@@ -560,6 +560,8 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.take-over": ["接管：", "take over:"],
   "ui.app.task": ["任务", "task"],
   "ui.app.task-l": ["任务 L", "task L"],
+  "ui.app.spend-not-yours": ["无权查看", "Not yours to see"],
+  "ui.app.spend-tasks-not-yours": ["个任务你无权查看，它们共用", "task(s) are not yours to see; together they used"],
   "ui.app.task-s-not-shown-nothing": ["个任务未显示：记录里找不到它们所在的回合。", "task(s) not shown: nothing on file names the turns they were worked in."],
   "ui.app.team": ["· 团队", "· team"],
   "ui.app.team-label": ["团队", "team"],

@@ -22,6 +22,10 @@ import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
+import { NEXT_BESIDE_CSS, NEXT_BESIDE_JS } from "./next-beside-ui.ts";
+import { NEXT_SIDE_FIT_CSS, NEXT_SIDE_FIT_JS } from "./next-side-fit-ui.ts";
+import { NEXT_PLACE_JS } from "./next-place-ui.ts";
+import { NEXT_BESIDE_SAY_CSS, NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -72,7 +76,9 @@ import { NEXT_LOCAL_CSS, NEXT_LOCAL_JS } from "./next-local-ui.ts";
 import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_THIS_COMPUTER_CSS, NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
-import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_USAGE_CSS, NEXT_USAGE_HTML, NEXT_USAGE_JS } from "./next-usage-ui.ts";
+import { NEXT_SPEND_CSS, NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_HEALTH_CSS, NEXT_HEALTH_JS } from "./next-health-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_CSS, NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -87,6 +93,8 @@ import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_REVIEW_CSS, NEXT_REVIEW_JS } from "./next-review-ui.ts";
 import { NEXT_CONTROLS_CSS } from "./next-controls-ui.ts";
+import { NEXT_DIAGRAM_CSS, NEXT_DIAGRAM_JS } from "./next-diagram-ui.ts";
+import { NEXT_RECAP_CSS, NEXT_RECAP_JS } from "./next-recap-ui.ts";
 import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
@@ -397,7 +405,7 @@ header.bar { position: relative; }
 .find { display: flex; align-items: center; gap: 10px; padding: 8px 24px; border-bottom: 1px solid var(--border); }
 .find input { flex: 1; max-width: 420px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 #screen-toggle[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
-.screen { width: min(46vw, 640px); flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+${NEXT_SIDE_FIT_CSS}
 .screen > header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 52px; }
 .screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; flex: none; }
 .screen > header .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .screen > header .tabs .seg { flex: none; }
@@ -640,7 +648,12 @@ ${NEXT_RUN_CSS}
 ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
+${NEXT_USAGE_CSS}
+${NEXT_SPEND_CSS}
+${NEXT_HEALTH_CSS}
 ${NEXT_SIDE_TABS_CSS}
+${NEXT_BESIDE_CSS}
+${NEXT_BESIDE_SAY_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
@@ -676,7 +689,6 @@ ${NEXT_SIDE_TABS_CSS}
   .side { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
   .side { max-height: none; flex: 1; }
   body[data-open="1"] .side { display: none; }
-  .screen { position: fixed; inset: 0; width: auto; z-index: 2; }
   body:not([data-open="1"]) main { display: none; }
   header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px 14px 44px; } .composer { padding: 8px 14px 12px; }
   .row { flex-wrap: wrap; } .when { display: none; }
@@ -707,7 +719,7 @@ export const NEXT_HTML = `<!doctype html>
 ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}
 ${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}${NEXT_SET_CONNECTORS_CSS}
 ${NEXT_SET_VAULT_CSS}${NEXT_SET_PERMISSIONS_CSS}${NEXT_SET_DEVICES_CSS}${NEXT_SET_CHAT_CHANNELS_CSS}
-${NEXT_COMMENTS_CSS}
+${NEXT_COMMENTS_CSS}${NEXT_DIAGRAM_CSS}${NEXT_RECAP_CSS}
 ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}${NEXT_ACCOUNT_CSS}</style>
 </head>
 <body>
@@ -775,8 +787,7 @@ ${NEXT_ACCOUNT_HTML}
   <section class="view" id="view"></section>
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
-  <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
-  <div class="session-note" id="session-note" hidden></div>
+  <div class="side-chips" id="side-chips" role="group" aria-label="{{ui.next.screen.chips}}" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
@@ -798,19 +809,23 @@ ${NEXT_ACCOUNT_HTML}
         <button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button>
       </div>
     </form>
+    ${NEXT_USAGE_HTML}
   </div>
 </main>
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
   <header>
+    <button type="button" class="beside-back" id="screen-back" hidden>‹ {{ui.next.screen.backToTalk}}</button>
     <span class="tabs">
       <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="routines" id="screen-tab-routines" aria-pressed="false">{{ui.next.screen.routines}}</button>
       <button class="seg" data-screen="out" id="screen-tab-out" aria-pressed="false">{{ui.next.screen.out}}</button>
     </span>
+    <button type="button" id="screen-wide" aria-pressed="false">⇔</button>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
   <div class="screen-body" id="screen-body"></div>
+  <div class="beside-say" id="screen-say" hidden></div>
 </aside>
 <div class="need-scrim" id="need-scrim" hidden></div>
 <div class="need-focus" id="need-focus" role="dialog" aria-modal="true" hidden></div>
@@ -860,7 +875,10 @@ function postJson(path, body, signal, options) {
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;
       // What was typed has been sent: the next redraw shows what the server holds (render in next-views-ui.ts).
-      document.querySelectorAll("#view [data-edited], #need-focus [data-edited]").forEach(function (node) { delete node.dataset.edited; });
+      // A field that is about one thing is sent by a call about that thing, and by no other (INV-3536, INV-3550).
+      document.querySelectorAll("#view [data-edited], #need-focus [data-edited], #screen-body [data-edited]").forEach(function (node) {
+        if (editSentBy(node.dataset.editKey, body)) delete node.dataset.edited;
+      });
       return data;
     });
   });
@@ -879,6 +897,8 @@ ${ROW_ORDER_JS}
 ${NEXT_VIEWS_JS}
 ${NEXT_REMINDER_ENDS_JS}
 ${NEXT_CHAT_JS}
+${NEXT_DIAGRAM_JS}
+${NEXT_RECAP_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
@@ -889,6 +909,10 @@ ${NEXT_FOLD_JS}
 ${NEXT_DELEGATE_JS}
 ${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
+${NEXT_BESIDE_JS}
+${NEXT_BESIDE_SAY_JS}
+${NEXT_PLACE_JS}
+${NEXT_SIDE_FIT_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}
@@ -942,6 +966,8 @@ ${NEXT_SET_ORGANISATION_JS}
 ${NEXT_SET_SHELL_JS}
 ${NEXT_SET_THIS_COMPUTER_JS}
 ${NEXT_SPEND_JS}
+${NEXT_HEALTH_JS}
+${NEXT_USAGE_JS}
 ${NEXT_COMPOSER_JS}
 ${NEXT_MEMBER_JS}
 ${PERSONAL_BOX_DIALOG_JS}${NEXT_BOXES_JS}

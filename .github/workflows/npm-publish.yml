@@ -1,0 +1,66 @@
+name: npm Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional package version override (defaults to package.json version)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-npm:
+    name: Publish @lumenopen/lumenbox to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies and build CLI + runtime artifacts
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage @lumenopen/lumenbox tarball directory
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            node scripts/pack-npm.mjs --version "$INPUT_VERSION"
+          else
+            node scripts/pack-npm.mjs
+          fi
+
+      - name: Smoke-test staged CLI bundle
+        run: |
+          NODE_PATH="$(pwd)/node_modules" node dist-npm/dist/cli.js --help | grep -qi "agentbox"
+
+      - name: Ensure npm >= 11.5 for OIDC Trusted Publishing
+        run: npm install -g npm@latest && npm --version
+
+      - name: Audit tarball contents
+        run: cd dist-npm && npm pack --dry-run
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          cd dist-npm
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            npm publish --access public --provenance
+          else
+            rm -f ~/.npmrc "$NPM_CONFIG_USERCONFIG"
+            unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+            npm publish --access public --provenance --registry=https://registry.npmjs.org/
+          fi

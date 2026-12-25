@@ -1,0 +1,115 @@
+<!-- doc: 135-usage-attribution
+     title: Usage attribution: whose work a model call was, and what the usage page may say
+     family: spec
+     status: current
+     domain: usage-attribution
+     updated: 2026-12-25
+-->
+# Usage attribution: whose work a model call was, and what the usage page may say
+
+INV-3563. The ledger already said which agent, turn and work id made a call. It did not say which request or routine
+that work came from, who asked whom, or which job of an engine a call belonged to, and compaction threw the history away.
+Choosing a model by cost is not part of this.
+
+## What each call records
+
+Written with the call, by the host, from facts the turn already has (`src/host/usage-source.ts`). Nothing is added to a
+request, a turn or a receipt for the sake of counting.
+
+| Field | Meaning |
+|---|---|
+| `call` | This call, once. The same id again is one call reported again, for as long as its row is in the detailed record: the last 5,000 rows or 48 hours, whichever is more. A report that comes after its row was added into the sums counts as a new call. A retry is a new call with an id of its own |
+| `source.origin` | `request`, `routine`, `event`, `proactive` or `shared`. Absent when the turn was only told the root |
+| `source.works` | On a shared turn only: the pieces of work it took in |
+| `source.root` | The request's id, or the routine run's. A turn resumed after a restart is a new turn with the same root |
+| `source.routine` | The scheduler's key, so two routines with one name are two |
+| `source.role` | `main`, `colleague`, `fork` or `delegate` |
+| `source.parent` | The agent and conversation that asked for this part |
+| `source.job` | For an engine: the job. One start, however many calls |
+| `source.execution` | For a fork, its id; for a colleague, the delegation it is answering, which is the id of the message that asked. Absent on the main execution, on an engine (its job is that id), and when nobody recorded which |
+| `source.turn`, `.step` | For a fork, a colleague's delegation or an engine: the parent's turn and the tool call in it that started this execution |
+| `labels` | `env`, `experiment`, `arm`, from `AGENTBOX_USAGE_ENV`, `AGENTBOX_USAGE_EXPERIMENT`, `AGENTBOX_USAGE_ARM`. They are set for the whole process |
+
+**Origin is read off what a message belongs to, never off who it is signed as.** The host speaks in the person's place
+when it resumes a turn. A colleague's result for a request set aside counts to that request, whatever the conversation is on now.
+
+**Only a request that asks a model for work is a call.** An engine's list of models, a prompt count and reading an answer
+back go through the same relay and are not recorded.
+
+**A turn that took in messages of two pieces of work is shared from there.** It is one figure under "shared", in no
+tree, run or list of calls. It is not split, because no record says how much of a call served which. Its rows name the
+pieces of work it took in (`source.works`, by the ids the messages carry), and each of those shows the turn beside its
+tree, marked as shared with a number of others. Which others is never said there: whose they are is their own record's to
+say. The turn's tokens stay under "shared", once, and in neither work's figures. A piece of work with no call of
+its own, served only by such turns, is still listed for whoever may read it, with no figure, so the turn can be found
+from it.
+
+**A call made beside a turn's rounds is that turn's.** A summary, a memory note, a review or a brief written inside a turn
+carries the turn's id and its source, and is listed with the turn's execution. One made with no turn on record (upkeep of a
+whole conversation or a memory between turns) is listed apart by what it was for, and is counted where it already was:
+under "shared" for upkeep, else not linked.
+
+## What is not known is said
+
+- **Not linked**: no id on record leads to a request or a run. Time, name and neighbouring calls are never used to guess.
+  Rows from before 2026-12-24 have no `source`; they are linked only when their work id is found among the runs or the requests, and the page says how much was.
+- **No parent on record**: the execution stands at the top of the tree and says so.
+- **Not measurable**: an engine that uses its own account, or an address the operator configured, sends its calls past this
+  host. The start is recorded (`unmetered_delegate`), its use is not.
+- **No count**: the provider answered without a usable count. The call is counted, its tokens are not.
+- **Cache not reported**: that input is outside the hit rate. The rate is cache reads over all input, weighted by input.
+- **No rate**: money covers what is priced and names the models and tokens that are not.
+- **Not here at all**: development scripts and evaluations that run in another home, and the separate decision model's own log.
+
+Two delegations to the same colleague in one request share that colleague's conversation, and so one node of the tree. Their
+rows are told apart all the same: each carries its own `source.execution`.
+
+### Which execution, and what started it
+
+An execution is named by an id that already exists and outlives a restart: a fork's ledger id, the id of the message that asked
+a colleague (its delegation, `src/agents/delegations.ts`), an engine's job. The host writes the parent's turn and tool call as it
+starts each of them: on the fork's `spawned` record, on the asking message and the delegation recorded from it, on the engine's
+route. A colleague's turn is the delegation its opening messages are, by id; the turn that goes on after a restart names the
+messages the cut one was opened by, and so is the same execution. A turn opened by two delegations, or by none on record, names
+neither, and a row from before this was recorded has no execution and no tool call: both read as not recorded, and nothing is
+filled in from a clock, a name or a text. These are records only. Nothing is admitted, refused or resumed by them.
+
+## The record outlives compaction
+
+Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in
+[docs/05 §2.4](05-data.md)). If the sums cannot be written, no row is dropped. Each batch names the sequence numbers it
+stands for, so a host that stops between the two writes counts nothing twice. A sum has no single calls and no round; the page says from when there are.
+
+**The single rows are kept thirty days.** The rows a batch stands for are set aside as one piece beside the ledger
+(`usage.jsonl.detail/`, `src/host/detail-archive.ts`) before the batch is written, and a reader takes a batch's piece in place
+of its sum, so each call is read once. The sums file has a size of its own and lets its oldest batches go; a piece
+older than its first batch is still read, so the thirty days do not depend on it. A piece is named for the rows it holds
+and when they began and ended, and a reader of a shorter time does not open one that ended before it. A piece is removed when its newest row is older than `AGENTBOX_DETAIL_DAYS` (default
+30), or, oldest first, when the pieces of the two detailed records together pass `AGENTBOX_DETAIL_MAX_MB` (default 200, half
+for each record). Removing a piece loses detail and no number: its sum is already there. If a piece cannot be written, no row
+is dropped. Both settings are read when used, so a value in `config.json` holds. The working ledger itself is as short as
+before, and the budget reads only that.
+
+## One selection, added up differently
+
+`src/host/usage-report.ts` turns the record into facts and every figure is a sum over one selection of them: the total, the
+trend, each grouping, the ranking, a tree and its calls. In a tree, **own** is one execution alone and **with below** adds
+everything it handed out; a filter takes away numbers, never the way up to the top.
+
+A call counts when it happened, or, when asked, all of a piece of work counts at the moment it began. Both count a call once.
+
+Every list that is cut (50 groups or pieces of work, 100 runs, 200 calls) says how many there are, and what stands in
+it plus what is left out is the total above it.
+
+## Who may see it
+
+The page is an Admin's. Being an Admin does not open somebody else's agent, so before anything is added up, whatever the
+reader may not read loses its names and ids and keeps its tokens. No option, filter or id made after that can say what
+was hidden, and asking by its id finds nothing. It is decided at each read, so a right taken away is gone at the next one, and the page
+then drops the open details and the filters that named it.
+
+Whose a piece of work is comes from its own record (the request's owner and task, the run's agent) and from the agent of a
+recorded main turn; every one of them must be readable. A colleague, fork or engine that helped says nothing about it: when
+that is all there is, the work keeps its tokens and has no name. The rule is one function, `src/web/work-source.ts`,
+shared with `GET /api/spend`. The operator and the Owner of a single machine read everything, also what names a removed
+agent. This page only reads. It changes nobody's rights and no run.

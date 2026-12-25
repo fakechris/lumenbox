@@ -369,6 +369,7 @@ export const SERVER_ERRORS = {
   "err.routine-mode": ["mode 必须是 off、observe 或 auto。", "mode must be off, observe or auto."],
   "err.routine-run-unknown": ["定时任务{slug}没有这次运行的记录，或者你看不到它。", "The routine {slug} has no record of this run, or you cannot see it."],
   "err.routine-unknown": ["你能看到的沙盒里没有叫{slug}的定时任务。", "No sandbox you can see has a routine called {slug}."],
+  "err.routine-unreadable": ["{slug}的文件现在读不出来，所以没有运行。请让管理员检查沙盒里技能文件的属主和权限。", "The file of {slug} cannot be read right now, so it did not run. Ask an Admin to check the owner and permissions of the skill files in the sandbox."],
   "err.routine-ambiguous": ["不止一只沙盒有叫{slug}的定时任务。请说明是哪只沙盒的（boxId）。", "More than one sandbox has a routine called {slug}. Say which sandbox's (boxId)."],
   "err.skill-slug-invalid": ["这不是 skill 的 slug。", "That is not a skill slug."],
   // ── teaching ─────────────────────────────────────────────────────────────────────────────────

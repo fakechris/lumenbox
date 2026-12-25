@@ -21,6 +21,7 @@ import { namesControlSurface } from "./control-surfaces.ts";
 import type { SkillFilesDiff } from "./org-skill-diff.ts";
 import { digestOf, type OrgSkill, type OrgSkills, type SkillFiles } from "./org-skills.ts";
 import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
+import { isMissingPathError } from "./skills-unread.ts";
 import { parseSkillFile, SKILL_FILENAME, skillFrom } from "./skills.ts";
 
 export const ORG_UPSTREAM_FILE = ".org-upstream.json";
@@ -133,12 +134,6 @@ export interface InspectedSkillUpgrade {
   localDiff?: SkillFilesDiff;
   directDiff: SkillFilesDiff;
   revisions: LocalSkillRevisionMeta[];
-}
-
-function isMissingPathError(error: unknown): boolean {
-  if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return true;
-  const msg = error instanceof Error ? error.message : String(error);
-  return /\bENOENT\b|no such (?:file or )?directory/i.test(msg);
 }
 
 async function readOptionalFile(

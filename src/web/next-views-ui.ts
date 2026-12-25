@@ -690,7 +690,7 @@ function measureChatPlace(view) {
 function renderView(view) {
   measureChatPlace(view);
   view.replaceChildren();
-  if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
+  if (settings.me && ((["system", "usage", "health"].includes(next.view) && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
   document.body.dataset.view = next.view;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
@@ -714,7 +714,7 @@ function renderView(view) {
   else if (next.view === "auto") renderAuto(view);
   else if (next.view === "files") renderFiles(view);
   else if (next.view === "boxes") renderBoxes(view);
-  else if (next.view === "system") { if (canOperateInstallation()) renderSystem(view); }
+  else if (["system", "usage", "health"].includes(next.view)) { if (canOperateInstallation()) ({ usage: renderUsagePage, health: renderHealthPage }[next.view] || renderSystem)(view); }
   else renderWork(view);
 }
 
@@ -834,15 +834,15 @@ function comeBackWhenDue() {
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
   ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
-  if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
+  sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
   if (wasSettings || view === "settings") history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
+  else history.replaceState(history.state, "", url);
 }
 
 function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
-  selectView(["work", "inbox", "settings", "auto", "files", "boxes", "system"].includes(view) ? view : "chat", params.get("pane"));
+  selectView(["work", "inbox", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }
@@ -852,6 +852,7 @@ function selectView(view, pane) {
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
+  if (settings.pane === "skills" && typeof skillsUi !== "undefined") skillsUi.data = null; // read as it is now, each time it is opened
   if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 function navigateView(view, pane, href) {
@@ -876,7 +877,7 @@ function nextStart() {
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     button.addEventListener("click", function () { navigateView(button.dataset.nav); });
   });
-  window.addEventListener("popstate", function () { readViewAddress(); renderOpenedView(); });
+  window.addEventListener("popstate", function () { if (sidePop()) return; readViewAddress(); renderOpenedView(); });
   // Clear the view route before chatStart's back handler returns to the agent list.
   $("back").addEventListener("click", function () {
     if (next.view === "chat") return;
@@ -900,10 +901,7 @@ function nextStart() {
   var linked = new URLSearchParams(location.search).get("task");
   readViewAddress();
   panelStart();
-  // A field the person touched is theirs until it is sent or the view changes.
-  ["input", "change"].forEach(function (kind) {
-    [$("view"), $("dock"), $("need-focus"), $("panel-inner")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
-  });
+  editsStart();
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
   chatStart();
@@ -928,11 +926,8 @@ function nextStart() {
 }
 
 /**
- * The stream of events, kept open (INV-2853, 04-F6). The page used to open it once and never look at it again: a
- * connection the browser gave up on left every dot, badge and card as it was, with nothing said. Now its state is
- * shown while it is not connected, a connection the browser closed is opened again, and each (re)connection's first
- * word — the position the stream is at — is compared with what the page holds: when events were missed between the
- * two, everything is read again, exactly as when the host says so itself (a reset).
+ * Keep the event stream open (INV-2853, 04-F6). Show the person when it drops and retry if the browser gave up.
+ * Compare each connection's checkpoint with the page's position and refresh on a gap, just as on a host reset.
  */
 var stream = { source: null, state: "", tries: 0, timer: 0 };
 function streamState(value) {
@@ -945,7 +940,11 @@ function streamState(value) {
 function streamOpen() {
   var source = new EventSource("/api/events");
   stream.source = source;
-  source.onopen = function () { stream.tries = 0; streamState("connected"); };
+  source.onopen = function () {
+    if (stream.source !== source) return;
+    if (stream.lostAt) console.info("[sse] reconnected after " + (Date.now() - stream.lostAt) + " ms");
+    stream.lostAt = 0; stream.tries = 0; streamState("connected");
+  };
   source.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     pageEvent(event, message.lastEventId);
@@ -954,6 +953,7 @@ function streamOpen() {
   if (source.addEventListener) source.addEventListener("checkpoint", function (message) { if (storeCheckpoint(store, message.lastEventId) === "gap") pageEvent({ type: "reset" }, message.lastEventId); });
   source.onerror = function () {
     if (stream.source !== source) return;
+    if (!stream.lostAt) stream.lostAt = Date.now();
     // Still trying by itself (readyState 0), or given up (2): then it is opened again here, a little later each time.
     if (source.readyState !== 2) { streamState("reconnecting"); return; }
     source.close(); streamState("offline");
@@ -988,7 +988,7 @@ function pageEvent(event, id) {
     readWorkFiles(workFiles.box, workFiles.dir); render();
   }
   if ((kind === "task_changed" || kind === "task_execution") && event.taskId) panelChanged(event.taskId);
-  chatEvent(event, id);
+  chatEvent(event, id); if (typeof besideEvent === "function") besideEvent(event, id); // the conversation in the middle, and the sessions open beside it
   cardsEvent(event);
   boxSetupEvent(event);
   directoryEvent(event); // a computer an activation asked for moved (INV-2220)

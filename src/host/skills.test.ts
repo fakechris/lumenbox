@@ -19,7 +19,6 @@ import {
   loadSkills,
   parseSkillFile,
   renderSkills,
-  SkillCache,
   skillFrom,
   SKILL_FILENAME,
   SKILLS_DIR,
@@ -28,6 +27,7 @@ import {
   type Skill,
   type SkillSource,
 } from "./skills.ts";
+import { SkillCache } from "./skill-cache.ts";
 import { starterSkillsWithEvals } from "./starter-skills.ts";
 import { Scheduler } from "./schedule.ts";
 import { routinesOf } from "./routine-kinds.ts";
@@ -662,6 +662,21 @@ test("structured outbound declarations parse cleanly and prose or wildcards are 
     parseSkillFile("---\nname: Ops alert\ndescription: Watch service health.\nschedule: @every 15m\noutbound: notify the team when something breaks\n---\nCheck health.\n")
   );
   assert.ok("problem" in prose, "prose outbound declaration is refused");
+});
+
+test("a SKILL.md the sandbox may not read is reported, and a folder without one is not", async () => {
+  const source: SkillSource = {
+    async listDir(path: string) {
+      return { entries: path === SKILLS_DIR ? ["locked", "just-files"].map(name => ({ name, type: "directory" })) : [] };
+    },
+    async readFile(path: string) {
+      throw new Error(path.includes("/locked/") ? `/fs/read: EACCES: permission denied, open '${path}'` : `/fs/read: ENOENT: no such file or directory, open '${path}'`);
+    },
+  };
+  const loaded = await loadSkills(source);
+  assert.equal(loaded.skills.length, 0);
+  assert.equal(loaded.problems.length, 1);
+  assert.match(loaded.problems[0]!, /^locked: not loaded .*locked\/SKILL\.md/);
 });
 
 test("a synchronous root lookup failure leaves the next forced discovery free to read", async () => {

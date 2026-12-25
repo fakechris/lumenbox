@@ -6,6 +6,7 @@
 
 import { notable, type Notable } from "./context-notable.ts";
 import type { ModelCalls } from "./model-calls.ts";
+import { cacheReadShare } from "./usage.ts";
 
 type Call = ReturnType<ModelCalls["read"]>["calls"][number];
 type Context = NonNullable<Call["context"]>;
@@ -69,7 +70,8 @@ function requestOf(call: Call, before: Call | undefined): RequestView {
     status: result?.status, failure: result?.failure, ms: result?.durationMs,
     ...(context ? { ...fillsOf(context), threshold: context.trigger, thresholdSource: context.triggerSource, thresholdHeld: context.triggerHeld,
       window: context.window, windowSource: context.windowSource } : {}),
-    reported, cacheShare: reported !== undefined && reported > 0 && known(result?.cacheRead) ? result.cacheRead / reported : undefined,
+    reported, cacheShare: known(result?.input) && known(result.cacheRead)
+      ? cacheReadShare({ inputTokens: result.input, cacheReadTokens: result.cacheRead, cacheWriteTokens: result.cacheWrite ?? 0 }) : undefined,
     ...(main ? { compacted: { covers: main.covers, how: main.outcome } } : {}),
     ...(before && before.model !== call.model ? { changedFrom: before.model } : {}),
     steps: (call.tools ?? []).map(({ use, name, at, status, ms, waitedMs, chars, answer }) => ({ use, name, at, status, ms, chars,

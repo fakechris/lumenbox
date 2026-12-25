@@ -7,13 +7,21 @@
  */
 export const NEXT_SCREEN_JS = `
 var screen2 = {
+  places: {}, says: {}, wanted: null, layerFrame: 0, // what is open beside each agent's conversation, and what is being said there (next-beside-ui.ts)
+  over: false, // it lies over the conversation: the window does not hold both (next-side-fit-ui.ts)
+  turns: 0, // how often what the pane shows was changed (sideSpot, next-place-ui.ts)
+  popping: false, poppingTimer: 0, stepping: false, // the browser's back, tied to the pane's (next-place-ui.ts)
+  agentId: "", at: {}, folds: {}, drawnKey: "", seek: null, via: null, fileBox: "", fileBoxOf: "", // whose pane it is, where each thing in it was left, what a file was opened from
   open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
   previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
 };
 
 /** The sandbox the open agent lives in: the one its Desktop tab shows, so both tabs ask the server about the same one (INV-2493). */
-function screenBox() { var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || ""; }
+function screenBox() {
+  if (screen2.fileBox && screen2.fileBoxOf === chat.agentId) return screen2.fileBox; // a file of a teammate's, whose sandbox is another
+  var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || "";
+}
 function fileHref(path) { return "/api/file?boxId=" + encodeURIComponent(screen2.box) + "&path=" + encodeURIComponent(path); }
 
 function loadFiles(dir, recoverPreviewParent) {
@@ -44,10 +52,13 @@ function loadFiles(dir, recoverPreviewParent) {
   });
 }
 
-function openSandboxFile(path) {
-  var box = screenBox();
+/** "boxId" is the sandbox the path is in, where that is not this agent's; "beside" says it was pressed in a session on the right, which its back then leads to. */
+function openSandboxFile(path, boxId, beside) {
+  var own = (next.agents[chat.agentId] || {}).boxId || boxes.own || "", box = boxId || own;
   if (!box || typeof path !== "string" || !path.startsWith("/") || path.endsWith("/") || path.indexOf("\\0") >= 0) return false;
   revokePreviewObjectUrl();
+  screen2.via = beside && typeof besideShown === "function" ? besideShown() : null;
+  screen2.fileBox = box === own ? "" : box; screen2.fileBoxOf = chat.agentId;
   var parent = path.slice(0, path.lastIndexOf("/")) || "/";
   if (box !== screen2.box) {
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = false;
@@ -64,6 +75,24 @@ function selectScreenFile(path) {
   revokePreviewObjectUrl();
   screen2.preview = path; screen2.text = null; screen2.previewReady = false; screen2.previewRequest++;
   screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false;
+}
+
+/** The session a file was opened from, while it is still open for the agent in the middle. */
+function fileVia() { return screen2.via && screen2.via.home === chat.agentId && besideHolds(screen2.via) ? screen2.via : null; }
+/** The way back from one file: to the session it was opened from, on its own tab, else to the files. */
+function previewBack() {
+  var via = fileVia(), name = screen2.preview.split("/").pop();
+  var back = el("button", "file", "‹ " + (via ? t("ui.next.screen.backTo", { where: besideName(via) }) : name));
+  if (via) back.title = name;
+  back.addEventListener("click", closeScreenFile);
+  return back;
+}
+function closeScreenFile() {
+  var via = fileVia(), away = !!screen2.fileBox;
+  screen2.via = null; screen2.fileBox = ""; selectScreenFile("");
+  if (via) { screen2.tab = via.tab; renderScreen(); }
+  else if (away) loadFiles("");
+  else renderScreen();
 }
 
 function keepPreviewContext(rendered) {
@@ -137,9 +166,9 @@ function revokePreviewObjectUrl() {
 /** One file, looked at in place: what it holds when that can be shown, and always the way back. */
 function previewBlock() {
   var box = el("div", "files"), path = screen2.preview, name = path.split("/").pop(), href = fileHref(path), kind = previewKind(name);
-  var back = el("button", "file", "‹ " + name), acts = el("div", "acts");
-  back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
-  box.appendChild(back);
+  var acts = el("div", "acts");
+  box.appendChild(previewBack());
+  if (fileVia()) box.appendChild(el("div", "group", name));
   if (screen2.previewError) {
     box.appendChild(el("p", "why", screen2.previewError));
     if (screen2.previewFailure === "file-render-failed") {
@@ -298,9 +327,7 @@ function filesBlock() {
   if (screen2.error) {
     if (screen2.preview) {
       if (screen2.errorCode === "file-access-denied" && screen2.root) return previewBlock();
-      var back = el("button", "file", "‹ " + screen2.preview.split("/").pop());
-      back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
-      box.appendChild(back);
+      box.appendChild(previewBack());
     } else {
       var errorUp = filesParentButton();
       if (errorUp) box.appendChild(errorUp);
@@ -348,11 +375,7 @@ function offlineScreen(box, files) {
   var state = el("section", "screen-offline"), actions = el("div", "acts");
   state.appendChild(el("h2", "group", t("ui.next.screen.offline")));
   state.appendChild(el("p", "", t(files ? "ui.next.screen.offlineFiles" : "ui.next.screen.offlineNote", { name: box.name })));
-  if (files && screen2.preview) {
-    var back = el("button", "file", "‹ " + screen2.preview.split("/").pop());
-    back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
-    state.appendChild(back);
-  }
+  if (files && screen2.preview) state.appendChild(previewBack());
   if (box.id === boxes.own && canOperateInstallation() && !(boxes.state && boxes.state.backend === "kubernetes")) {
     var start = el("button", "act-primary", t(boxes.starting ? "ui.next.box.starting" : "ui.next.box.start"));
     start.disabled = boxes.starting;
@@ -366,7 +389,67 @@ function offlineScreen(box, files) {
   return state;
 }
 
+/** The agent the pane is of changed: its own tab comes back, and what the address asked for is opened once its agent is known. */
+function screenArrive() {
+  if (chat.agentId && screen2.agentId !== chat.agentId) {
+    var left = screen2.agentId ? besidePlace(screen2.agentId) : null, come = besidePlace(chat.agentId);
+    screen2.agentId = chat.agentId;
+    if (left) {
+      left.tab = screen2.tab; left.files = sideFilesLeave();
+      screen2.tab = come.tab || "desktop"; sideFilesCome(come.files);
+    }
+  }
+  var want = screen2.wanted;
+  if (!want || !next.agents[chat.agentId]) return;
+  screen2.wanted = null; sideOpenWanted(want);
+}
+/** What the pane shows, by name, so each thing in it is come back to where it was left. The first folder is one place, before and after the listing names it. */
+function screenKey(agent) {
+  var top = besideTop(agent), dir = screen2.dir === screen2.root ? "" : screen2.dir;
+  return [agent.id, screen2.tab, top ? top.id : screen2.tab !== "files" ? "" : screen2.filesOf === "all" ? screen2.preview || dir : "session"].join("|");
+}
+
+/**
+ * Keeps what the reader looks at where it is while the middle changes width: the thing they pressed, else the first message on
+ * screen. Somebody at the end stays at the end, which the thread does by itself (next-dock-ui.ts).
+ */
+function holdMiddle() {
+  if (next.view !== "chat" || typeof chatScroll === "undefined" || chatScroll.mode === "follow") return null;
+  var view = $("view"), box = view.getBoundingClientRect(), shows = function (node) { var at = node.getBoundingClientRect(); return at.bottom > box.top + 1 && at.top < box.bottom; };
+  var pressed = document.activeElement, node = pressed && view.contains(pressed) && shows(pressed) ? pressed : Array.prototype.filter.call(view.querySelectorAll("[data-entry-key]"), shows)[0];
+  if (!node) return null;
+  if (node === pressed) chatStay(); // they are at what they pressed, not on the way to the end (INV-3544)
+  var top = node.getBoundingClientRect().top;
+  return function () { view.scrollTop += node.getBoundingClientRect().top - top; };
+}
+
+/** Draws the pane, and what goes with it: the box a timed task is told things in, the marks on what is open, and the address. */
 function renderScreen() {
+  var body = $("screen-body"), beside = typeof besideTop === "function";
+  if (beside) screenArrive();
+  if (beside && screen2.drawnKey && body.clientHeight) screen2.at[screen2.drawnKey] = body.scrollTop;
+  var agent = next.agents[chat.agentId], key = beside && agent && screen2.open && next.view === "chat" ? screenKey(agent) : "";
+  var turned = key !== screen2.drawnKey, press = beside ? store.ui.answerPress : null;
+  if (press && !turned && body.contains(press.on)) { press.redraw = true; return; } // Send is held down here: its button stays until the click is over (holdAnswerPress)
+  if (turned) {
+    screen2.turns++;
+    if (screen2.drawnKey) screen2.folds[screen2.drawnKey] = keepEdits(body).open;
+    screen2.drawnKey = key; screen2.seek = key && screen2.at[key] ? { top: screen2.at[key], until: Date.now() + 2000 } : null;
+    if (key) body.scrollTop = 0;
+  }
+  var hold = beside && $("screen").hidden === !!key ? holdMiddle() : null; // opening or closing the pane wraps the conversation's lines again
+  drawScreen();
+  if (!beside) return;
+  if (hold) hold();
+  if (turned && screen2.folds[key]) restoreEdits(body, { fields: {}, open: screen2.folds[key], focusedFold: "" });
+  if (screen2.seek) { // a list still being read is not long enough yet: tried again as it fills, for a moment
+    body.scrollTop = screen2.seek.top;
+    if (body.scrollTop >= screen2.seek.top - 1 || Date.now() > screen2.seek.until) screen2.seek = null;
+  }
+  sideCover(!!key); besideSayDraw(); besideMarks(); if (agent) sideTabMarks(agent); renderSideChips();
+  if (!screen2.stepping && !sideHistory()) rememberPlace();
+}
+function drawScreen() {
   var pane = $("screen"), agent = next.agents[chat.agentId], body = $("screen-body");
   var shown = screen2.open && next.view === "chat" && !!agent;
   pane.hidden = !shown;
@@ -377,7 +460,9 @@ function renderScreen() {
   document.querySelectorAll("[data-screen]").forEach(function (button) {
     button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));
   });
-  // The same four tabs for every agent (INV-3301): two follow the session in the middle, two are the agent's own.
+  var open = typeof besideTop === "function" ? besideTop(agent) : null;
+  if (open) { if (open.stale) besideRead(open); besideDraw(body, open); return; } // a session opened from this tab, over its list (next-beside-ui.ts)
+  // The same four tabs for every agent (INV-3301).
   if (screen2.tab === "routines") { body.replaceChildren(routinesTab(agent)); return; }
   if (screen2.tab === "out") { body.replaceChildren(dispatchedTab(agent)); return; }
   if (screen2.tab === "files") {
@@ -393,7 +478,8 @@ function renderScreen() {
       return;
     }
     if (screen2.box !== screenBox()) loadFiles("");
-    body.replaceChildren(which, filesBlock()); return;
+    if (screen2.preview && fileVia()) body.replaceChildren(filesBlock()); else body.replaceChildren(which, filesBlock()); // one file, read from a session: not the list
+    return;
   }
   var box = boxById(agent.boxId);
   if (box && box.connected === false) { body.replaceChildren(offlineScreen(box)); return; }
@@ -483,12 +569,21 @@ function filesWhich() {
 }
 
 function screenStart() {
+  sideFitStart();
   $("screen-toggle").addEventListener("click", function () { screen2.open = !screen2.open; renderScreen(); });
   $("screen-close").addEventListener("click", function () { screen2.open = false; renderScreen(); });
   document.querySelectorAll("[data-screen]").forEach(function (button) {
-    button.addEventListener("click", function () { screen2.tab = button.dataset.screen; if (screen2.tab === "out" && typeof sideOutStale === "function") sideOutStale(chat.agentId); // come back to: read again
-      if (screen2.tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen();
-    });
+    button.addEventListener("click", function () { screenTab(button.dataset.screen); });
   });
+}
+/** A tab pressed: what was open in it is still there. The one already shown, pressed again, goes back to its own list. */
+function screenTab(tab) {
+  if (tab === screen2.tab && screen2.open) {
+    besideStack(chat.agentId, tab).length = 0;
+    if (tab === "files" && screen2.preview) { screen2.via = null; closeScreenFile(); return; }
+  }
+  screen2.open = true; screen2.tab = tab;
+  if (tab === "out" && typeof sideOutStale === "function") sideOutStale(chat.agentId); // come back to: read again
+  if (tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen();
 }
 `;

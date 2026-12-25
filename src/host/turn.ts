@@ -81,12 +81,12 @@ import {
 import {
   decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
-import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { meteredTokens, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
+import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts"; import { personSpokeAt } from "./person-stops.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -131,6 +131,7 @@ import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
+import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import { closeDiagrams } from "./diagram.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
@@ -160,6 +161,7 @@ import {
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { forwardedFor } from "./fork-handoff.ts";
+import { turnSource } from "./usage-source.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-policy.ts";
@@ -184,7 +186,7 @@ import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits
 import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
+import { catalogHint, executionTarget, lookupPair, orderChatTools, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -535,6 +537,8 @@ export type TranscriptEntry =
       turnId?: string;
       executionId?: string;
       attempt?: number;
+      /** The model call whose output this is (model-calls.ts). Absent on what the host wrote, and on entries from before it was kept. */
+      callId?: string;
       textThrough?: number; answeredBy?: string; fallbackFrom?: string;
       /**
        * Written by the host, not said by the model (INV-775): the note a turn leaves when the
@@ -552,7 +556,7 @@ export type TranscriptEntry =
       messageAt?: string;
       turnId?: string;
       executionId?: string;
-      attempt?: number;
+      attempt?: number; callId?: string;
       textThrough?: number; /** Its text went to the person while the tools ran: the opening line (INV-1841). */ told?: true;
       /** The turn ended in deliberate silence — `NothingToSay` was called — and why (INV-775). */
       silent?: { reason: string };
@@ -739,6 +743,15 @@ export type Meter = ((
   profile: ProviderProfile,
   usage: Anthropic.Message["usage"]
 ) => void) & { scope?: Aside };
+
+/** Asks for a corrected drawing beside the turn (diagram-repair.ts): no tools and no conversation, over at `until`. */
+async function redrawDiagram(prompt: string, client: Anthropic, profile: ProviderProfile, bill: Meter, until: AbortSignal): Promise<string> {
+  const response = await observeAside(bill.scope, "review", profile, () => client.messages.create({
+    model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
+  }, { signal: until }), until);
+  bill("review", profile, response.usage);
+  return responseText(response);
+}
 
 /** Produces one summary of the given entries, or undefined when the model would not cooperate. */
 async function summarise(
@@ -929,6 +942,7 @@ export async function compactHistory(options: {
         `pre-summarising ${cut.index} entries in the background on ${summaryProvider.model}; ` +
           `this turn proceeds uncompacted`
       );
+      options.observed?.preparing();
       pendingSummaries.set(summaryKey, {
         covers: cut.index,
         computedFrom: active.length,
@@ -1070,17 +1084,18 @@ export async function compactHistory(options: {
     pendingSummaries.delete(summaryKey);
   }
 
+  const check = options.observed && { entries: view.length, maxEntries: policy.maxEntries, tokens: estimateTokens(view), threshold: policy.triggerTokens };
   // The one write. If it fails, nothing was adopted: the transcript on disk still holds
   // every entry, the request goes out uncompacted from the unchanged history, and the
   // next turn computes again (INV-148 A3 — a crash here loses a summary, never history).
   try {
     registry.appendTranscript(agent.id, entry, conversation);
   } catch (error) {
-    options.observed?.reduced(event, false);
+    options.observed?.reduced(event, false, check);
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
-  options.observed?.reduced(event, true);
+  options.observed?.reduced(event, true, check);
   onCompacted(event);
   log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];
@@ -1275,8 +1290,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // What this turn has read, for the one host note that says "this is getting heavy" (INV-1222).
   const readLoad = { chars: 0, toolRounds: 0, nudged: false };
   const callsThisTurn: string[] = [];
-  /** Who this turn addressed with SendToAgent, by the name or id it used, lowercased. */
-  const messagedThisTurn = new Set<string>();
   // The turn is the attempt; the work is what the attempts are attempts at. A resumption inherits rather than
   // mints, which is the whole point of the field: without it a turn that resumed twice appears in every report
   // as three unrelated short turns. A goal continuation inherits the pursuit's id the same way a resumption
@@ -1312,7 +1325,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const pressure = new RefreshPressure(record => console.error("[compaction]", JSON.stringify({ turnId, ...record })));
   const meter: Meter = (kind, profile, usage) => {
     if (goal !== undefined) {
-      const cost = weightedCost({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0 }, profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+      const cost = weightedCost(meteredTokens(usage), profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
       recoveryBudget().recordCost(randomUUID(), cost); asideCost += cost;
     }
     deps.usage?.recordAside({
@@ -1333,8 +1346,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
   const billReview: Meter = (kind, profile, usage) => {
     const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
-      inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: usage.cache_creation_input_tokens ?? 0, metering: cacheMetering(usage) });
+      ...meteredTokens(usage) });
     if (verdict?.kind === "warn") spendWarning = verdict.text;
     else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
     meter(kind, profile, usage);
@@ -1373,7 +1385,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
-  const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  let turnCost = 0; // weighed call by call: a sum of tokens no longer says which cache reads were unverified
   // Keep the first diagnosis separate from retry evidence (INV-1235).
   let modelFailure: FailureCategory | undefined, failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
@@ -1483,6 +1495,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     throw new Error("The originating routine is no longer active.");
   const routineContext = openingRun?.id === workId;
   const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
+  // Whose work this turn's calls are, on every ledger row it writes (usage-source.ts).
+  deps.usage?.sources.open(turnId, turnSource({
+    agentId: agent.id, conversation, inbound, requested: work !== undefined, lineage: executionCheck.lineage,
+    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), fork: activeFork,
+    run: rootRun ? { ...openingRun, id: rootRun } : undefined, delegations: work && bus.workAttention?.byId(work.id)?.delegations, resumed: deps.resumeOf?.asked,
+  }));
   const currentTools = () => buildTools(
     box !== undefined,
     provider.vision,
@@ -1623,14 +1641,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let system = [identity()];
   if (!volatileInTail) system.push({ type: "text", text: promptParts.volatile + forkLine, ...cache });
 
-  // A stop belongs to the turn that was running. Clearing it as the next turn starts means a
-  // person's next instruction is not silently refused — which would read as the agent having broken
-  // rather than having been stopped.
-  //
-  // Here, at the top, rather than after the history is assembled. Compaction can wait on a
-  // summariser for several seconds, and a stop pressed during that wait was cleared by this line
-  // moments later: one flag meant both "stop the turn that was running" and "stop the turn that is
-  // starting", and clearing the first threw away the second. The Stop button did nothing, silently.
+  // A stop belongs to the turn that was running: cleared as the next one starts, or the person's next instruction is
+  // refused in silence. Here at the top, not after the history is assembled: a stop pressed while compaction waited
+  // on a summariser was cleared moments later, and the button did nothing. What it stopped waits for them (person-stops.ts).
+  deps.policy?.personSpoke(agent.id, conversation, personSpokeAt(inbound));
   if (!goal) deps.policy?.resume(agent.id);
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
@@ -1808,11 +1822,12 @@ ${outcome.text}`;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
-   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0.
+   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0, unless it is the host's
+   * word of how a colleague's turn ended, which carries that exchange's depth.
    */
   const chainHops = personOpened
     ? 0
-    : inbound.reduce((deepest, message) => (registry.tryGet(message.fromId) === undefined ? deepest : Math.max(deepest, (message.hops ?? 0) + 1)), 0);
+    : inbound.reduce((deepest, message) => Math.max(deepest, registry.tryGet(message.fromId) === undefined ? message.hops ?? 0 : (message.hops ?? 0) + 1), 0);
   /**
    * Whether this is a turn nobody is waiting on (INV-775): a teammate's wake, a fork landing,
    * a schedule, a webhook, a listener, or a room message that named nobody. Only then is
@@ -1837,9 +1852,8 @@ ${outcome.text}`;
   const home = registry.boxOf(agent.id), mcp = deps.templateSetup !== undefined || activeFork?.mode === "explore" ? undefined : deps.mcp?.forBox(home.id);
   const currentAllowedMcp = () => (mcp?.toolsFor(deps.bundles?.forBox(home)?.mcpServers) ?? []).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
-  // Past a certain number they stop being a list and start being a document every turn pays
-  // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
-  // built-ins live (INV-1341). Offered whenever either kind is behind it.
+  // Large MCP lists use the same discovery pair as deferred built-ins.
+  const tailRoster = volatileInTail && conversation === MAIN_CONVERSATION && !audit && !bound;
   const mcpOverBudget = allowedMcp.length > TOOL_BUDGET_WARNING;
   const directMcp: Anthropic.Tool[] = mcpOverBudget
     ? []
@@ -1850,7 +1864,7 @@ ${outcome.text}`;
       }));
   const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
   const discovering = canDiscover && mcp?.pendingDiscovery?.(deps.bundles?.forBox(home)?.mcpServers);
-  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred, discovering);
+  const externalCount = mcpOverBudget ? allowedMcp.length : 0;
 
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
@@ -1877,10 +1891,11 @@ ${outcome.text}`;
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
     (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
   const deferred = roster.deferred;
-  const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
+  const scoped = [...roster.resident, ...directMcp, ...lookupPair(externalCount, deferred, discovering, tailRoster)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
+  const tools = tailRoster ? orderChatTools(scoped, directMcp, PERSON_FACING_TOOLS, SILENCE_TOOL) : scoped;
   const rosterTools = [...tools, ...deferred];
   const readKept = rosterTools.some(tool => tool.name === "ReadKept");
   if (!audit && deps.hooks?.has("PreCompact")) {
@@ -1928,13 +1943,10 @@ ${outcome.text}`;
     promptParts.stable += routineRun.authority.text;
     system[0] = identity();
   }
-  // The per-turn reminder rides the API copy of the person's message only (docs/31 layer
-  // 2b): the transcript keeps what the person said, and a later replay re-appends nothing.
+  // The transcript keeps the person's words. Only the API copy carries these reminders.
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
-  // The API copy of the turn's message: what was said, the standing-file diff (INV-777, given once,
-  // never replayed), then — without breakpoints — the volatile tier, then the reminder last, beside
-  // the request, as docs/31 measured. The transcript keeps only what the person said.
-  const sources = () => routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools);
+  const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
+  const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
   const initialSources = sources();
   if (initialSources) {
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
@@ -1959,8 +1971,8 @@ ${outcome.text}`;
     else last.content = [...last.content, { type: "text", text: tail }];
   }
 
-  // The prompt in three digests (INV-782): stable prefix, volatile tail, tool definitions as sent — the tool set was never in
-  // `promptHash`, and it moves with skills, MCP servers and the lane. Compared with the previous turn in this conversation
+  // The prompt in three digests (INV-782): stable prefix, volatile tail, canonical tools. Raw order is compared at fetch.
+  // Compare with the previous turn in this conversation
   // so the ledger says *which* part moved. Record and compare only: nothing here changes the prompt.
   const promptFingerprint: PromptFingerprint = {
     stable: promptHashOf(stable()),
@@ -1998,8 +2010,8 @@ ${outcome.text}`;
    * SendToAgent, so the questions went nowhere and the handoff stalled (2026-09-08). Nobody reads
    * a peer-woken agent's prose but the peer, so the host carries it. One hop: a turn woken by a
    * relayed message does not relay back, which is what keeps two agents from bouncing
-   * acknowledgements at each other. A turn that already messaged the sender itself said what it
-   * meant to say.
+   * acknowledgements at each other. A turn that messaged the sender itself is carried too (INV-3574):
+   * it was told its closing words are its reply, and what it sent before may have been word of progress.
    */
   const relayProseToPeer = (text: string): void => {
     if (personOpened || text.trim() === "") return;
@@ -2011,8 +2023,6 @@ ${outcome.text}`;
     const peerRecord = registry.tryGet(peer.fromId);
     // A system note (a fork landing, a saved secret) is not a peer; prose after it is for the record.
     if (peerRecord === undefined) return;
-    const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
-    if (names.some(name => messagedThisTurn.has(name))) return;
     const origin = inbound[0]?.childScope;
     const childScope = origin && { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId, lineage: origin.lineage };
     const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, answering: inbound.filter(message => message.fromId === peer.fromId).map(message => message.id), asked: !unrequestedTurn(inbound, work, personOpened, registry) });
@@ -2041,9 +2051,7 @@ ${outcome.text}`;
     recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),
     workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
-    ...(deps.resumeOf !== undefined
-      ? { resumeOf: deps.resumeOf.id, attempt: deps.resumeOf.attempt }
-      : {}),
+    resumed: deps.resumeOf,
     // Which model, which build, which prompt (R24). The hash covers the prompt as assembled
     // for round one; the volatile half is rebuilt on continuation, and that rewrite is the
     // same code with newer state, not a different prompt.
@@ -2121,7 +2129,7 @@ ${outcome.text}`;
         how: confirmationPending && endedHow === "done" ? "waiting_confirmation" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: activityHash(rounds),
-        cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
+        cost: turnCost + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
@@ -2180,6 +2188,10 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false, outcomeOnly = false;
+  /** One request for a corrected drawing: inside the turn's call and spending limits, over at a stop or a deadline. */
+  const redraw = (prompt: string): Promise<string> | undefined =>
+    audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit" ? undefined
+      : redrawDiagram(prompt, client, answering, billReview, AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]));
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -2190,7 +2202,7 @@ ${outcome.text}`;
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
-    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
+    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + turnCost + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
     const spend = budget.call();
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
@@ -2242,6 +2254,7 @@ ${outcome.text}`;
         personCanAnswer = true;
         silenceOffered = false;
       }
+      deps.usage?.sources.join(turnId, steered);
       delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
       const steer = turnOpener(steered);
       observed?.said(steer);
@@ -2257,11 +2270,11 @@ ${outcome.text}`;
       kind: "model-call",
       agentId: agent.id,
       agentName: agent.profile.name,
-      round,
+      round, conversation,
       ...(personOf(deps.caller) !== undefined ? { principalId: personOf(deps.caller)! } : {}), // only the per-person spend cap reads it: one person, one cap, however they signed in (INV-3378)
     });
     if (permitted !== undefined && !permitted.allow) {
-      stoppedBy = deps.policy?.isStopped(agent.id) ? "person" : "spend_limit";
+      stoppedBy = deps.policy?.isStopped(agent.id) || deps.policy?.waitsForPerson(agent.id, conversation) ? "person" : "spend_limit";
       registry.appendTranscript(agent.id, {
         role: "assistant",
         text: permitted.reason,
@@ -2366,6 +2379,8 @@ ${outcome.text}`;
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
       { agentId: agent.id, turnId, conversation, workId, context, links, cause }, agent.profile.name, promptFingerprint, promptChanged);
+    // What the model says and asks for in this call is filed under it (INV-3587): read back by id, never matched by time.
+    const called = call ? { callId: call.id } : {}, made = () => ({ turnId, executionId, attempt, textThrough, ...called });
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -2391,7 +2406,7 @@ ${outcome.text}`;
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
-    ));
+    ), call?.observe);
     forceTools = undefined;
 
     const sawProgress = () => { outputProduced = true; deadline.progress(); };
@@ -2515,22 +2530,14 @@ ${outcome.text}`;
     recoveries.succeeded();
     // Reported and written down. The event drives the UI; the record is what a collector outside
     // the box pulls, and what a bill is eventually made of — see src/host/usage.ts.
-    const usage = {
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
-      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-    };
     // A cache field the provider left out is not a zero (INV-1260): the row is marked and
     // spend.ts leaves it unpriced rather than billing a number nobody reported.
-    const metering = cacheMetering(response.usage);
-    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), weightedCost(usage, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS));
+    const { metering, reported, ...usage } = meteredTokens(response.usage);
+    const cost = weightedCost({ ...usage, metering }, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), cost);
     emit({ type: "usage", agentId: agent.id, round, ...usage,
       ...(metering !== undefined ? { metering } : {}) });
-    turnUsage.inputTokens += usage.inputTokens;
-    turnUsage.outputTokens += usage.outputTokens;
-    turnUsage.cacheReadTokens += usage.cacheReadTokens;
-    turnUsage.cacheWriteTokens += usage.cacheWriteTokens;
+    turnCost += cost;
     // The turn's opening call, scored for the cache ledger (INV-782): what share came from
     // cache, and — when enough turns in a row came in low with a segment moving — why.
     let cacheShare: number | undefined;
@@ -2587,6 +2594,7 @@ ${outcome.text}`;
       );
     }
     const usageRow: Omit<UsageRecord, "seq" | "at"> = {
+      ...(call ? { call: call.id } : {}),
       agentId: agent.id,
       agentName: agent.profile.name,
       // The turn loop's own spend. Was never set here, so every turn row read as
@@ -2618,7 +2626,7 @@ ${outcome.text}`;
       model: deps.provider ? answering.model : "unknown",
       round,
       ...usage,
-      ...(metering !== undefined ? { metering } : {}),
+      ...(metering !== undefined ? { metering } : {}), ...(reported !== undefined ? { reported } : {}),
       ...(cacheShare !== undefined ? { cacheShare } : {}),
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
@@ -2776,7 +2784,7 @@ ${outcome.text}`;
           (block): block is Anthropic.TextBlock | Anthropic.ToolUseBlock => block.type === "text" || block.type === "tool_use"
         ),
         at,
-        turnId, executionId, attempt, textThrough,
+        ...made(),
         silent: { reason },
       } satisfies TranscriptEntry, conversation);
       registry.appendTranscript(agent.id, {
@@ -2799,6 +2807,14 @@ ${outcome.text}`;
 
     if (toolUses.length === 0) {
       const finalText = responseText(response);
+      /** An answer a gate holds: on the record, where no reply is read from. */
+      const fileDraft = () => registry.appendTranscript(agent.id, {
+        role: "assistant",
+        kind: "blocks",
+        blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
+        at: new Date().toISOString(),
+        ...made(),
+      } satisfies TranscriptEntry, conversation);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -2817,13 +2833,7 @@ ${outcome.text}`;
           console.error(
             `[conduct] ${agent.profile.name}: quote gate — ${report.exact} exact, ${report.near} near, ${report.notLocated} not found`
           );
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({
             role: "user",
             content:
@@ -2846,13 +2856,7 @@ ${outcome.text}`;
           deliverableNudges += 1; sentBack = finalText;
           if (finalText && !quietGoal) emit(delegation.revising(agent.id, round, deliverableNudges));
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({ role: "user", content: `${report}\n\n${NOT_YET_SEEN}` });
           finishing = false;
           continue;
@@ -2869,13 +2873,7 @@ ${outcome.text}`;
         const newer = deps.bus.newerFromPerson?.(agent.id, conversation, roundStartedAt) ?? [];
         if (newer.length > 0) {
           console.error(`[conduct] ${agent.profile.name}: ${newer.length} newer message(s) arrived while answering; one look before delivery`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           const note = newerMessageNote(newer.map(message => message.text), chinese);
           registry.appendTranscript(agent.id, { role: "user", text: note, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
           messages.push({ role: "user", content: note });
@@ -2907,7 +2905,9 @@ ${outcome.text}`;
       if (finalText.trim() || pendingBrief) {
         const suffix = notice.suffix(confirmationPending, chinese,
           delegation.incomplete(pendingBrief, gap, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
-        const answer = answerAfterSendBack(sentBack, finalText) + suffix;
+        const held = answerAfterSendBack(sentBack, finalText);
+        const answer = (quietGoal ? held : closeDiagrams(await repairDiagrams(held, redraw, line => console.error(`[conduct] ${agent.profile.name}: ${line}`)))) + suffix;
+        if (!executionCheck.current()) throw new TurnAborted();
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;
@@ -2921,14 +2921,14 @@ ${outcome.text}`;
             kind: "blocks",
             blocks: [{ type: "text", text: finalText }],
             at: writtenAt,
-            turnId, executionId, attempt, textThrough,
+            ...made(),
             silent: { reason: "goal continuation: kept on the record, not delivered" },
           } satisfies TranscriptEntry, conversation);
         } else registry.appendTranscript(agent.id, {
           role: "assistant",
           text: answer, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}),
           at: writtenAt,
-          turnId, executionId, attempt, textThrough,
+          ...made(),
         } satisfies TranscriptEntry, conversation);
         // A Stop hook may send the model back once: its reason becomes the next user message,
         // and `stop_hook_active` tells the hook it already did so, which is how a hook avoids
@@ -3010,11 +3010,11 @@ ${outcome.text}`;
       const writtenAt = new Date().toISOString();
       if (!quietGoal) say(roundText, "reply");
       registry.appendTranscript(agent.id, quietGoal
-        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, silent: { reason: "goal continuation: kept on the record, not delivered" } }
+        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, ...called, silent: { reason: "goal continuation: kept on the record, not delivered" } }
         // Stamped with the turn (INV-1264): the channel reply is selected by turn id, and an
         // unstamped answer was the one entry it skipped — a 15K analysis filed here was never
         // delivered, and the person saw only the closing line.
-        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, ...made() } satisfies TranscriptEntry, conversation);
     }
 
     // The opening line reaches the person while the tools run (docs/31 layer 1a). Grok Bot needs a SendToUser
@@ -3052,7 +3052,7 @@ ${outcome.text}`;
           (block.type === "text" && !filedAnswer) || block.type === "tool_use"
       ),
       at: requestedAt, messageAt: textAt,
-      turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
+      ...made(), ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const repeated: string[] = [], unavailable: string[] = [];
     const results: Anthropic.ToolResultBlockParam[] = [];
@@ -3082,11 +3082,6 @@ ${outcome.text}`;
       call?.tool({ use: toolUse.id, name: namedTool(toolUse), at: startedAt });
       toolsUsedThisTurn.add(toolUse.name);
       callsThisTurn.push(describeCall(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>));
-      if (toolUse.name === "SendToAgent") {
-        const shaped = (toolUse.input ?? {}) as { target_id?: unknown; target?: unknown };
-        const raw = String(shaped.target_id ?? shaped.target ?? "").trim().replace(/^@/, "");
-        if (raw !== "") messagedThisTurn.add(raw.toLowerCase());
-      }
 
       // Auto-review, for the binding class only. Shadow mode classifies beside the call and
       // records the verdict; enforce mode waits for it and hands a BLOCK back to the model as the

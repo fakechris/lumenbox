@@ -54,9 +54,11 @@ function entryFor(entries, item) {
 /** Opens an item's conversation on its message; a question no longer waiting still opens its conversation, and says so. */
 function landOn(item) {
   var at = item.at || {}, conversation = at.conversation || "main";
-  // A routine's own conversation is no topic of the main one: it is a page of its own, and what waits there is answered on it (INV-3382).
-  var routine = conversation.split("/");
-  if (routine[0] === "routine" && routine.length > 1) { openSession(at.agentId, conversation, { routine: { slug: routine.slice(1).join("/") } }); return; }
+  // A routine's own conversation is no topic of the main one: it is read on the right, and what waits there is answered there (INV-3382).
+  if (besideOwn(conversation)) {
+    if (at.question && !questionWaits(at.question, at.agentId, conversation, true)) { failed(new Error(t("ui.next.done.gone"))); readAgain(["attention", "state"]); }
+    openSession(at.agentId, conversation, at.question ? { question: at.question } : {}); return;
+  }
   var gone = !!at.question && !questionWaits(at.question, at.agentId, conversation, true), mark = !gone && !!(at.question || at.turn || at.message);
   chat.anchor = mark ? (at.question ? { question: at.question } : at.turn ? { turn: at.turn } : { message: at.message }) : null;
   chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
@@ -126,7 +128,7 @@ function focusAnchor(view) {
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: "center" });
     showEnd(view, target);
-    next.scrollTop = view.scrollTop; chat.jump = false;
+    next.scrollTop = view.scrollTop; if (typeof chatStay === "function") chatStay();
     if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
     else next.atEnd = false;
     if (typeof view.dispatchEvent === "function") view.dispatchEvent(new Event("scroll"));
@@ -247,10 +249,23 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   });
 }
 
+/** A field the person touched is theirs until it is sent or the view changes: in every part of the page that is drawn again under them (keepEdits). */
+function editsStart() {
+  ["view", "dock", "need-focus", "panel-inner", "screen-body"].map($).forEach(function (root) {
+    if (root) ["input", "change"].forEach(function (kind) { root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
+  });
+}
+
+/** Whether a request that went through sent this field: one named for a thing (data-edit-key) by a request that names the same thing, any other by every request of the page. */
+function editSentBy(editKey, body) {
+  if (!editKey) return true;
+  return [body && body.questionId, body && body.id, body && body.digest].some(function (id) { return !!id && (":" + editKey + ":").indexOf(":" + id + ":") >= 0; });
+}
+
 function holdAnswerPress(event) {
   if (!event.isPrimary || event.button !== 0) return;
   var previous = store.ui.answerPress;
-  var press = { drawing: next.drawn, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
+  var press = { drawing: next.drawn, on: event.currentTarget, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
   store.ui.answerPress = press;
   function release(ended) {
     if (ended.type !== "blur" && ended.pointerId !== event.pointerId) return;
@@ -278,7 +293,10 @@ function questionAnswerForm(item, onSent) {
   }
   send.type = "button";
   send.addEventListener("pointerdown", holdAnswerPress);
-  send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
+  send.addEventListener("click", function () {
+    if (!input.value.trim()) { toast(t("ui.next.teach.answerFirst")); input.focus(); return; }
+    sendQuestionAnswer(item, input.value, [input, send], onSent);
+  });
   form.appendChild(input); form.appendChild(send);
   return form;
 }

@@ -39,6 +39,8 @@ function fact(label, value) {
  */
 function exceptionWhy(entry) {
   if (entry.subject?.startsWith("Recovery interrupted · ")) return { words: t("ui.next.boxset.recovery") };
+  // The names follow the last colon (skills-unread.ts).
+  if (entry.subject?.startsWith("Skills not read · ")) return { words: t("ui.next.system.unreadWhy", { names: entry.reason.split(": ").pop() }) };
   if (entry.outcome === "unreported") return { words: t("ui.next.system.why.unreported") };
   // The start of a JSON body, spelled without the character so this function's own braces stay paired for whoever reads it out.
   var reason = String(entry.reason || ""), at = reason.indexOf(String.fromCharCode(123) + '"');
@@ -47,13 +49,20 @@ function exceptionWhy(entry) {
   return { words: head ? t("ui.next.system.why.service", { code: head }) : t("ui.next.system.why.serviceBare"), raw: reason };
 }
 
+/** Which sandbox, when there is more than one to be. */
+function unreadTitle(id) {
+  var box = boxes.list.length > 1 && boxes.list.find(function (one) { return one.id === id; });
+  return box ? t("ui.next.system.unreadIn", { box: box.name }) : t("ui.next.system.unread");
+}
+
 function exceptionRow(entry) {
   var row = el("div", "row"), body = el("span", "body"), acts = el("span", "acts");
   // A routine's skipped windows say how many in their own sentence (INV-2646); a failure says its reason and how many times.
   var said = entry.skip ? { words: "" } : exceptionWhy(entry);
   var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : said.words + (entry.attempt > 1 ? " ×" + entry.attempt : "");
   // The routine's name; which sandbox it is in is the row's hover, not slug@box in its title (INV-3241).
-  var subject = String(entry.subject || ""), named = el("div", "title", entry.skip ? stallTitle(entry.skip) : subject.startsWith("Recovery interrupted · ") ? t("ui.next.boxset.interrupted") : subject.split("@")[0]);
+  var subject = String(entry.subject || ""), named = el("div", "title", entry.skip ? stallTitle(entry.skip) : subject.startsWith("Recovery interrupted · ") ? t("ui.next.boxset.interrupted")
+    : subject.startsWith("Skills not read · ") ? unreadTitle(subject.split(" · ")[1]) : subject.split("@")[0]);
   if (!entry.skip && subject.indexOf("@") > 0) named.title = subject;
   body.appendChild(named);
   var handed = !entry.handedAt ? "" : entry.handedBy === "host" || !entry.handedBy ? t("ui.next.system.handedHost") : t("ui.next.system.handed", { name: entry.handedBy });
@@ -115,6 +124,7 @@ function renderSystem(view) {
   view.appendChild(componentVersions(state, boxes.list, system.meta));
 
   view.appendChild(spendBlock());
+  view.appendChild(healthBlock());
 
   var open = [];
   ((system.exceptions && system.exceptions.groups) || []).forEach(function (group) {

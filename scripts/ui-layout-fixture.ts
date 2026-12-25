@@ -14,6 +14,7 @@ import { agentboxHome } from "../src/config.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { buildWakePrompt } from "../src/host/prompt.ts";
+import { DIAGRAM_EXAMPLE } from "../src/host/diagram-skill.ts";
 import { BOX_VOLUMES, KubernetesBoxDriver } from "../src/box/kubernetes-box.ts";
 import { KubeBoxes } from "../src/control/kube-box.ts";
 import { staticDecision } from "../src/control/policy.ts";
@@ -72,6 +73,12 @@ if (process.argv.includes("--conversation")) {
   const inbound = (text: string, n: number) => ({ id: `m${n}`, fromId: bob.id, fromName: "Bob", text, priority: false, receivedAt: at(500 + n) });
   registry.appendTranscript(ada.id, { role: "user", text: buildWakePrompt([inbound("Checked the DST branch: correct.", 1), inbound("One nit: the test name could say which zone.", 2)]), at: at(510) });
   registry.appendTranscript(ada.id, { role: "assistant", text: "Bob confirmed the fix. The export now keeps the time zone.", at: at(530) });
+}
+if (process.argv.includes("--diagram")) {
+  // A reply with a drawing in it (docs/79 §14): the skill's own example, and what a hostile one would try.
+  const hostile = '<script>window.drawingRan = true</script><image href="/api/agents" width="1" height="1" onerror="window.drawingRan = true"/>';
+  registry.appendTranscript(agent.id, { role: "user", fromPerson: true, text: "How is an order processed?", at: new Date().toISOString() });
+  registry.appendTranscript(agent.id, { role: "assistant", text: "Here is the path of one order.\n\n```svg\n" + DIAGRAM_EXAMPLE.replace("</svg>", hostile + "</svg>") + "\n```\n\nThe worker charges the card.", at: new Date().toISOString() });
 }
 if (process.argv.includes("--needs")) {
   // What waits on the person (INV-2189): something only they can do elsewhere, and a go-ahead with the agent's two outcomes.

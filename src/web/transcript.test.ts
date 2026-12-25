@@ -789,3 +789,14 @@ test("a queued delegation to a reused label follows its receipt", () => {
   assert.equal(row.tools[0]?.delegate?.toId, "old");
   assert.equal(row.tools[0]?.delegate?.to, "Renamed");
 });
+
+test("what a model call said and asked for keeps the call's id on the way to the page, and an older entry has none", () => {
+  const shown = toDisplayEntries([
+    { role: "assistant", kind: "blocks", turnId: "t1", callId: "c1", at: "2026-12-25T00:00:00Z",
+      blocks: [{ type: "text", text: "Looking." }, { type: "tool_use", id: "u1", name: "bash", input: { command: "ls" } }] },
+    { role: "assistant", text: "Done.", turnId: "t1", callId: "c2", at: "2026-12-25T00:00:01Z" },
+    { role: "assistant", text: "From before.", turnId: "t0", at: "2026-12-24T00:00:00Z" },
+  ], []) as { kind: string; text?: string; callId?: string; tools?: { toolUseId?: string; callId?: string }[] }[];
+  assert.deepEqual(shown.map(entry => entry.kind === "tools" ? entry.tools!.map(tool => [tool.toolUseId, tool.callId]) : [entry.text, entry.callId]),
+    [["Looking.", "c1"], [["u1", "c1"]], ["Done.", "c2"], ["From before.", undefined]]);
+});

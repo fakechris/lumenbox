@@ -184,16 +184,16 @@ test("on the bus: asked twice, answered by name in the other order, across a foc
   focus.settle(first, "waiting", "waiting for related work", "dependency");
   away(focus, first);
   assert.equal(focus.eligible("bo", "peer", prices!), true, "what was asked before the focus moved is still Bo's to start");
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "prices are in", work: first, answering: [prices!.id] }), /^Recorded/);
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "prices are in", work: first, relayed: true, answering: [prices!.id] }), /^Recorded/);
   assert.deepEqual(state(focus, first.id), { [quotes!.id]: "open", [prices!.id]: "returned" });
   back(focus, first);
   assert.equal(focus.eligible("bo", "peer", quotes!), true, "and after the request was taken up again");
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, answering: [quotes!.id] }), /^Recorded/, "under the stamp Bo was asked with, a generation ago");
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, relayed: true, answering: [quotes!.id] }), /^Recorded/, "under the stamp Bo was asked with, a generation ago");
   const results = inbox.pending().map(row => row.message).filter(message => message.settles);
   assert.deepEqual(results.map(message => [message.settles!.delegations, message.noticeOf, message.work?.generation, message.fromId]),
     [[[prices!.id], first.id, undefined, "system"], [[quotes!.id], undefined, focus.get("ada", "main")!.generation, "bo"]], "set aside it was kept as a notice of the request; taken up again it is the result of the work in hand");
   assert.equal(focus.eligible("ada", "main", results[1]!), true, "which the owner reads in the request's own turn");
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes again", work: first, answering: [quotes!.id] }), /^Recorded/, "a second answer to a settled delegation is kept and read");
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes again", work: first, relayed: true, answering: [quotes!.id] }), /^Recorded/, "a second answer to a settled delegation is kept and read");
   assert.deepEqual(inbox.pending().at(-1)?.message.settles?.delegations, [], "and settles nothing");
   // Asked a third time; then everything in the inbox is met again at a restart.
   assert.match(bus.send({ fromId: "ada", toId: "bo", text: "the totals", work: focus.get("ada", "main")! }), /^Recorded/);
@@ -211,7 +211,7 @@ test("on the bus: the process ends between keeping a result and settling its del
     if (setAside) away(focus, first);
     const settled = focus.settled.bind(focus);
     focus.settled = () => { throw new Error("the process ended here"); };
-    assert.throws(() => bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, answering: focus.byId(first.id)!.delegations!.map(item => item.id) }), /ended here/);
+    assert.throws(() => bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, relayed: true, answering: focus.byId(first.id)!.delegations!.map(item => item.id) }), /ended here/);
     focus.settled = settled;
     const restarted = new WorkAttention(at.work);
     assert.deepEqual([restarted.byId(first.id)?.awaiting, inbox.pending().filter(row => row.message.settles).length], [["bo"], 1], "kept, and still owed on the record");
@@ -225,7 +225,7 @@ test("on the bus: a report that names no delegation — from work started under 
   const first = focus.begin("ada", "main", [person("m1")])!;
   bus.send({ fromId: "ada", toId: "bo", text: "the quotes", work: first });
   const d1 = inbox.pending()[0]!.message.id;
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, answering: [d1] }), /^Recorded/);
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: first, relayed: true, answering: [d1] }), /^Recorded/);
   bus.send({ fromId: "ada", toId: "bo", text: "the prices", work: first });
   const d2 = inbox.pending().at(-1)!.message.id;
   for (const answering of [undefined, ["some fork's report"], [d1]])
@@ -233,7 +233,7 @@ test("on the bus: a report that names no delegation — from work started under 
   const reread = new WorkAttention(at.work);
   busOver(reread, at.inbox).bus.recover();
   assert.deepEqual([state(focus, first.id), state(reread, first.id), reread.byId(first.id)?.awaiting], [{ [d1]: "returned", [d2]: "open" }, { [d1]: "returned", [d2]: "open" }, ["bo"]], "the only open delegation is not thereby the one it answers, now or after a restart");
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "prices are in", work: first, answering: [d2] }), /^Recorded/);
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "prices are in", work: first, relayed: true, answering: [d2] }), /^Recorded/);
   assert.deepEqual(state(focus, first.id), { [d1]: "returned", [d2]: "returned" }, "and its own answer still settles it");
 });
 
@@ -248,7 +248,7 @@ test("a fresh post-upgrade message cannot become the identity of a previously re
   const work = focus.byId("m1")!, old = work.delegations![0]!.id;
   assert.match(bus.send({fromId:"ada", toId:"bo", work, text:"New assignment"}), /^Recorded/);
   const id = inbox.pending().at(-1)!.message.id;
-  assert.match(bus.send({fromId:"bo", toId:"ada", work, text:"New result", answering:[id], expectResult:false}), /^Recorded/);
+  assert.match(bus.send({fromId:"bo", toId:"ada", work, text:"New result", relayed:true, answering:[id], expectResult:false}), /^Recorded/);
   const rows = new WorkAttention(path).byId("m1")!.delegations!;
   assert.equal(rows.find(d => d.id === id)?.settled?.why, "returned");
   assert.ok(rows.some(d => d.id === old && d.settled?.why !== "returned"), "preserve legacy history separately");

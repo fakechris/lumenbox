@@ -60,7 +60,7 @@ function placeSplitMenu(menu) {
 /** Every menu closed, and forgotten where a redraw would draw it open again. */
 function closeSplitMenus() {
   if (typeof cards !== "undefined") cards.splitOpen = "";
-  Object.keys(store.ui.forms).forEach(function (key) { if (key.indexOf("more:") === 0) delete store.ui.forms[key]; }); // the work's "…" menu (next-stop-work-ui.ts)
+  Object.keys(store.ui.forms).forEach(function (key) { if (key.indexOf("more:") === 0) delete store.ui.forms[key]; }); // the work's "…" menu (next-stop-work-ui.ts), the times to put a request off to (next-need-ui.ts)
   if (typeof localUi !== "undefined") localUi.always = "";
   document.querySelectorAll(".split-menu").forEach(function (node) { node.hidden = true; });
   document.querySelectorAll(".split-act [aria-haspopup]").forEach(function (node) { node.setAttribute("aria-expanded", "false"); });

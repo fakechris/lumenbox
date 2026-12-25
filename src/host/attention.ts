@@ -1,4 +1,5 @@
 import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
+import { UNREAD_SUBJECT, unreadNames } from "./skills-unread.ts";
 import { handler } from "./routine-help.ts";
 import { taskAudience } from "./task-audience.ts";
 /**
@@ -313,6 +314,7 @@ export const TITLE_WORDS = {
   "verification": "{who} verified {id}: {title}",
   "org-review": "An organisation item you own is due for review ({id})",
   "org-stale": "An organisation item you own is stale: {what} was {kind} ({id})",
+  "skills-unread": "Files of skills or automations could not be read: {what}",
 } as const;
 export type TitleCode = keyof typeof TITLE_WORDS;
 /**
@@ -521,7 +523,8 @@ export function attentionFor(input: AttentionInput): Attention {
     if (entry.dutyView?.hidden) destination = history;
     destination.push({
       ...(entry.dutyView ? { dutyView: entry.dutyView } : {}),
-      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
+      kind: "exception", ref: entry.id, ...(entry.subject?.startsWith(UNREAD_SUBJECT) ? said("skills-unread", { what: unreadNames(entry.reason) }) : { title: entry.reason }),
+      ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
       ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
         !entry.help.owner ? { resolution: { kind: "help" as const, subject: routine?.slug, help: entry.help.kind } } : {}),
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? routine?.slug ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,

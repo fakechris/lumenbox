@@ -4,7 +4,22 @@ function callsUrl(agentId, conversation, turnId) {
 }
 function drawCallContext(ctx) {
   var box = el("details", "call-context"), size = ctx.estimates;
-  box.appendChild(el("summary", "", t("ui.next.calls.context")));
+  var changes = ctx.reductions || [];
+  var fmt = function (n) { return n.toLocaleString("en-US"); };
+  var heading = t("ui.next.calls.context");
+  var event = changes.find(function (r) { return r.outcome === "notSaved" || r.outcome === "trim"; })
+    || changes.find(function (r) { return r.outcome === "summary"; });
+  var compared = Number.isFinite(ctx.compared) && Number.isFinite(ctx.trigger)
+    ? fmt(ctx.compared) + " / " + fmt(ctx.trigger) : "";
+  if (event) {
+    heading += " · " + t("ui.next.calls." + event.outcome, {count:event.covers});
+    if (event.outcome === "summary" && event.tokensBefore != null && event.tokensAfter != null)
+      heading += " · ≈ " + fmt(event.tokensBefore) + " → " + fmt(event.tokensAfter);
+  } else if (ctx.preparing) heading += " · " + t("ui.next.calls.preparing");
+  else if (compared) heading += " · " + compared;
+  box.appendChild(el("summary", "", heading));
+  if (compared) box.appendChild(el("div", "why", t("ui.next.calls.compared", {ratio:compared})));
+  if (ctx.messages != null) box.appendChild(el("div", "why", t("ui.next.calls.sentMessages", {count:ctx.messages})));
   box.appendChild(el("div", "why", t("ui.next.calls.estimate", {
     instructions:size.instructions, tools:size.tools, history:size.history, trigger:ctx.trigger
   })));
@@ -30,7 +45,10 @@ function drawCallContext(ctx) {
       : t("ui.next.calls.deltaUnchanged", {delta:ctx.change.messageDelta});
     box.appendChild(el("div", "why", delta));
   }
-  ctx.reductions.forEach(function (r) {
+  changes.forEach(function (r) {
+    if (r.check) box.appendChild(el("div", "why", t("ui.next.calls.before", {
+      tokens:fmt(r.check.tokens), threshold:fmt(r.check.threshold), entries:r.check.entries, limit:r.check.maxEntries
+    })));
     box.appendChild(el("div", "why", t("ui.next.calls." + r.outcome, {count:r.covers}) +
       (r.outcome !== "notSaved" && r.tokensBefore != null && r.tokensAfter != null ? " · ≈ " + r.tokensBefore + " → " + r.tokensAfter : "")));
   });
@@ -79,59 +97,39 @@ function turnActivity(agentId, conversation, turnId) {
   chat.entries.forEach(function (item) {
     if (!item || typeof item !== "object") return;
     if (item.kind === "text" && item.role === "assistant" && item.turnId === turnId && item.text) {
-      items.push({kind:"text", text:item.text, at:item.at, executionId:item.executionId || "",
-        opening:!!item.opening, aside:!!item.aside});
+      items.push({kind:"text", text:item.text, at:item.at, callId:item.callId || "", opening:!!item.opening, aside:!!item.aside});
       return;
     }
     if (item.kind === "tools" && Array.isArray(item.tools)) {
       var tools = item.tools.filter(function (tool) { return tool && tool.turnId === turnId; }).map(function (tool) {
         return tool.at || !item.at ? tool : Object.assign({at:item.at}, tool);
       });
-      if (tools.length) items.push({kind:"tools", tools:tools, at:item.at, executionId:(tools[0] && tools[0].executionId) || ""});
+      if (tools.length) items.push({kind:"tools", tools:tools, at:item.at});
     }
   });
   return items;
 }
-function pairRoundActivity(calls, items, partial) {
-  var byCall = {}, unmatched = [];
-  if (!items || !items.length) return {byCall:byCall, unmatched:unmatched};
-  var groups = {}, groupKeys = [];
+// What a call said and asked for is filed under it by id (INV-3587): the entry names its call, or the step's own id is one
+// the call recorded. An entry with neither, or whose call is no longer on record, is listed as not linked, never placed by its time.
+function groupCallActivity(calls, items) {
+  var byCall = {}, unmatched = [], known = {}, asked = {};
   (calls || []).forEach(function (row) {
-    if (!row || row.purpose || !row.result || row.result.status !== "completed" || typeof row.at !== "number") return;
-    var key = row.executionId || "";
-    if (!groups[key]) { groups[key] = []; groupKeys.push(key); }
-    groups[key].push(row);
+    if (!row || !row.id) return;
+    known[row.id] = true;
+    (row.tools || []).forEach(function (tool) { if (tool && tool.use) asked[tool.use] = asked[tool.use] === undefined ? row.id : null; });
   });
-  groupKeys.forEach(function (key) {
-    groups[key].sort(function (a, b) {
-      return a.at - b.at || (a.round || 0) - (b.round || 0) || (a.attempt || 0) - (b.attempt || 0);
+  function under(callId) { return byCall[callId] || (byCall[callId] = {texts:[], tools:[]}); }
+  (items || []).forEach(function (item) {
+    if (item.kind === "text") {
+      if (item.callId && known[item.callId]) under(item.callId).texts.push(item); else unmatched.push(item);
+      return;
+    }
+    var loose = [];
+    item.tools.forEach(function (tool) {
+      var callId = tool.callId && known[tool.callId] ? tool.callId : !tool.callId && tool.toolUseId ? asked[tool.toolUseId] : null;
+      if (callId) under(callId).tools.push(tool); else loose.push(tool);
     });
-  });
-  function pushTo(callId, item) {
-    if (!byCall[callId]) byCall[callId] = {texts:[], tools:[]};
-    if (item.kind === "text") byCall[callId].texts.push(item);
-    else byCall[callId].tools = byCall[callId].tools.concat(item.tools);
-  }
-  items.forEach(function (item) {
-    var ms = Date.parse(item.at || "");
-    if (!Number.isFinite(ms)) { unmatched.push(item); return; }
-    var group = item.executionId ? groups[item.executionId] : (groupKeys.length === 1 ? groups[groupKeys[0]] : null);
-    if (!group || !group.length) { unmatched.push(item); return; }
-    var idx = -1;
-    for (var i = 0; i < group.length; i++) {
-      if (group[i].at <= ms) idx = i;
-      else break;
-    }
-    if (idx < 0) { unmatched.push(item); return; }
-    var hit = group[idx], next = group[idx + 1];
-    var hasGapAfter = !next ? !!partial : (next.continuation === hit.continuation &&
-      typeof hit.round === "number" && typeof next.round === "number" && next.round > hit.round + 1);
-    if (hasGapAfter) {
-      var endAt = hit.at + (typeof hit.result.durationMs === "number" ? hit.result.durationMs : 0);
-      if (ms > endAt + 5000) { unmatched.push(item); return; }
-    }
-    if (item.kind === "tools" && hit.result.stop && hit.result.stop !== "tool_use") { unmatched.push(item); return; }
-    pushTo(hit.id, item);
+    if (loose.length) unmatched.push({kind:"tools", tools:loose, at:item.at});
   });
   return {byCall:byCall, unmatched:unmatched};
 }
@@ -195,6 +193,20 @@ function callMetricsLine(row, result) {
   else if (result.status === "completed") parts.push(t("ui.next.calls.metricCacheWrite", {value:t("ui.next.calls.unreported")}));
   return parts.join(" · ");
 }
+function prefixLine(p) {
+  if (p.state !== "compared") return t("ui.next.calls.prefix." + p.state);
+  var data = { seconds: Math.round(p.gapMs / 1000), added: p.added, removed: p.removed,
+    commonTools: p.commonTools, before: p.before, after: p.after, index: p.common + 1 };
+  var parts = [t("ui.next.calls.prefix." + (p.sameTurn ? "within" : "across"), data)];
+  (p.changes.length ? p.changes : ["same"]).forEach(function (change) {
+    parts.push(t("ui.next.calls.prefix." + change, data));
+  });
+  if (p.changes.some(function (c) { return ["toolSet", "toolOrder", "toolDefinition", "keyOrder"].includes(c); }))
+    parts.push(t("ui.next.calls.prefix.toolPrefix", data));
+  parts.push(t("ui.next.calls.prefix.notice"));
+  return parts.join(" · ");
+}
+
 function drawModelCall(row, activity) {
   var result = row.result || {}, card = el("details", "call-card");
   var head = row.purpose
@@ -208,6 +220,7 @@ function drawModelCall(row, activity) {
   card.appendChild(el("div", "why", meta.join(" · ")));
   var metrics = callMetricsLine(row, result);
   if (metrics) card.appendChild(el("div", "why", metrics));
+  if (result.prefix) card.appendChild(el("div", "why", prefixLine(result.prefix)));
   var outcome = [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ");
   if (outcome) card.appendChild(el("div", "why", outcome));
   if (row.id) card.appendChild(el("code", "why", row.id));
@@ -259,7 +272,7 @@ function showModelCalls(button, entry, agentId) {
     if (got.partial) panel.appendChild(el("div", "why", t("ui.next.calls.partial")));
     else if (!got.calls.length) panel.appendChild(el("div", "why", t("ui.next.calls.none")));
     if (got.calls.length) panel.appendChild(modelChildren(got));
-    var paired = pairRoundActivity(got.calls, turnActivity(targetAgent, targetConversation, entry.turnId), got.partial);
+    var paired = groupCallActivity(got.calls, turnActivity(targetAgent, targetConversation, entry.turnId));
     got.calls.forEach(function (row) { panel.appendChild(drawModelCall(row, paired.byCall[row.id])); });
     if (paired.unmatched.length) panel.appendChild(drawUnmatchedActivity(paired.unmatched, entry.turnId));
   }, function () {

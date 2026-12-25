@@ -2622,6 +2622,10 @@ function renderSpend(data) {
     sections.push('<div class="caveat" style="padding-top:6px">' + num(data.tasksHidden) +
       " {{ui.app.task-s-not-shown-nothing}}</div>");
   }
+  if (data.tasksRestricted) {
+    sections.push('<div class="caveat" style="padding-top:6px">' + num(data.tasksRestricted.n) + " {{ui.app.spend-tasks-not-yours}} " +
+      num(data.tasksRestricted.totals.inputTokens) + " {{ui.app.tokens-in-2}} " + num(data.tasksRestricted.totals.outputTokens) + " {{ui.app.out-2}}</div>");
+  }
   // What the board recorded, which is the "execution" half of the drill-down: the cost is
   // only half the answer to "what happened to this task".
   if (data.task) {

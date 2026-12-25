@@ -24,7 +24,7 @@
 
 import { modelFetch } from "./model-capture.ts";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { UsageMetering } from "./usage.ts";
+import { officialOpenAIAddress, openAIUsage } from "./provider-usage.ts";
 
 interface OpenAIMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -204,45 +204,12 @@ interface OpenAIChoiceMessage {
   tool_calls?: OpenAIToolCall[];
 }
 
-/** OpenAI Chat Completions usage, not the differently shaped Responses API usage. */
-interface OpenAIUsage {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
-}
-
-/**
- * OpenAI documents prompt_tokens_details.cached_tokens as tokens *inside*
- * prompt_tokens (https://developers.openai.com/api/docs/guides/prompt-caching).
- * Do not apply that rule to arbitrary "compatible" endpoints: their fields,
- * inclusion relation and write charges are not guaranteed to match.
- */
-function wireUsage(usage: OpenAIUsage | null | undefined, officialOpenAI: boolean): Anthropic.Usage {
-  const valid = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
-  const prompt = usage?.prompt_tokens, output = usage?.completion_tokens;
-  const cached = usage?.prompt_tokens_details?.cached_tokens;
-  let metering: UsageMetering;
-  if (!usage || prompt === undefined || output === undefined) metering = "missing";
-  else if (!valid(prompt) || !valid(output) || (cached !== undefined && (!valid(cached) || cached > prompt)))
-    metering = "invalid";
-  else if (!officialOpenAI || cached === undefined) metering = "cache_unknown";
-  else metering = "complete";
-
-  return {
-    input_tokens: valid(prompt) ? (metering === "complete" ? prompt - (cached ?? 0) : prompt) : 0,
-    output_tokens: valid(output) ? output : 0,
-    cache_read_input_tokens: metering === "complete" ? cached! : null,
-    cache_creation_input_tokens: metering === "complete" ? 0 : null,
-    metering,
-  } as unknown as Anthropic.Usage;
-}
-
 /** Chat completion response → Anthropic.Message. Exported for its tests. */
 export function fromOpenAIResponse(body: {
   id?: string;
   model?: string;
   choices?: { message?: OpenAIChoiceMessage; finish_reason?: string }[];
-  usage?: OpenAIUsage | null;
+  usage?: unknown;
 }, options: { officialOpenAI?: boolean } = {}): Anthropic.Message {
   const choice = body.choices?.[0];
   const content: Anthropic.ContentBlock[] = [];
@@ -282,7 +249,7 @@ export function fromOpenAIResponse(body: {
     content,
     stop_reason,
     stop_sequence: null,
-    usage: wireUsage(body.usage, options.officialOpenAI === true),
+    usage: openAIUsage(body.usage, options.officialOpenAI === true),
   } as Anthropic.Message;
 }
 
@@ -293,7 +260,7 @@ interface StreamTally {
   text: string;
   calls: Map<number, { id: string; name: string; args: string }>;
   finish: string;
-  usage?: OpenAIUsage;
+  usage?: unknown;
 }
 
 /**
@@ -419,7 +386,7 @@ class OpenAIWireStream {
         delta?: { content?: string | null; tool_calls?: Partial<OpenAIToolCall & { index: number; function: { name?: string; arguments?: string } }>[] };
         finish_reason?: string | null;
       }[];
-      usage?: OpenAIUsage | null;
+      usage?: unknown;
     };
     try {
       parsed = JSON.parse(payload);
@@ -488,7 +455,7 @@ export class OpenAIWireClient {
     const key = options.auth === "x-api-key" ? undefined : options.key;
     const headers = (extra?: Record<string, string>) => options.auth === "x-api-key" && options.key
       ? { ...extra, "x-api-key": options.key } : extra;
-    const officialOpenAI = new URL(baseURL).hostname === "api.openai.com";
+    const officialOpenAI = officialOpenAIAddress(baseURL);
     const request = (p: CreateParams) => toOpenAIRequest(p, officialOpenAI, options.nonStrictModel === p.model);
     this.messages = {
       create: async (params, createOptions) => {

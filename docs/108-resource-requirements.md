@@ -144,7 +144,7 @@ ask for, kept whole.
 
 On top of the per-person rows, a fixed part of a few hundred MiB at most: the feeds that cap
 themselves — `changes.jsonl` (30 days, at most 200,000 lines, tens of MiB), `usage.jsonl` (20,000
-records), `activity.jsonl` — plus `config.json`, the roster, skills and templates.
+records, and at most 32 MB of older ones added up), `activity.jsonl` — plus `config.json`, the roster, skills and templates.
 
 **What retention exists today, and what it does to the size.** Little. Only `results/` and
 `fetched/` age out (90 days), so their row stops growing after three months; every other row grows

@@ -5,7 +5,7 @@
  *    and live semantic activity verb).
  * 2. A quiet, non-blocking active background summary bar above the composer whenever the parent
  *    conversation has running/waiting child runs (keeping the composer ready for immediate replies).
- * 3. A read-only right split-pane inspector (`screen2.tab === "worker"`) with a collapsible
+ * 3. Its record, read on the right (next-beside-ui.ts), under a collapsible
  *    Handoff Contract header (Forwarded Request, Scope, Do not touch, Done when), live execution
  *    stream, and custody-preserving controls (`Stop run` and `Guide via <agent>`).
  */
@@ -14,7 +14,6 @@ export const NEXT_FORK_CSS = `
 .fork-chip { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 11px; border-radius: 10px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; transition: border-color .15s, background .15s; }
 .fork-chip:hover { border-color: var(--accent); background: var(--bg); }
-.fork-chip[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .fork-chip[data-status="waiting"] { border-color: var(--warn); background: var(--warn-soft); }
 .fork-chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
 .fork-chip[data-status="running"] .fork-chip-dot { background: var(--blue); animation: fork-pulse 1.5s infinite; }
@@ -29,15 +28,6 @@ export const NEXT_FORK_CSS = `
 .fork-chip[data-status="waiting"] .fork-chip-badge { background: var(--warn-soft); color: var(--warn); }
 .fork-chip[data-status="done"] .fork-chip-badge { background: var(--ok-soft); color: var(--ok); }
 .fork-chip[data-status="failed"] .fork-chip-badge, .fork-chip[data-status="stuck"] .fork-chip-badge, .fork-chip[data-status="fenced"] .fork-chip-badge { background: var(--bad-soft); color: var(--bad); }
-.bg-work-bar { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 7px 24px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); cursor: pointer; }
-.bg-work-bar:hover { background: var(--bg); }
-.bg-work-dots { display: inline-flex; gap: 3px; flex: none; }
-.bg-work-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); animation: fork-pulse 1.4s infinite; }
-.bg-work-dots span:nth-child(2) { animation-delay: .2s; }
-.bg-work-dots span:nth-child(3) { animation-delay: .4s; }
-.bg-work-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
-.bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
 .fork-pane { display: flex; flex-direction: column; gap: 8px; max-width: var(--thread, 720px); margin: 0 auto 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-sizing: border-box; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -114,8 +104,8 @@ function forkLater(held, came) {
 function forksInstalled(list) {
   return list.map(function (came) { return forkLater((chat.forks || []).filter(function (held) { return held.id === came.id; })[0], came); });
 }
-/** The runs sent out of this conversation: all the page holds but the run whose own page this is. */
-function forksSent() { return (chat.forks || []).filter(function (fork) { return fork.child !== chat.conversation; }); }
+/** The runs sent out of this conversation. */
+function forksSent() { return chat.forks || []; }
 
 function upsertChatFork(fork) {
   if (!fork || !fork.id) return;
@@ -134,10 +124,9 @@ function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
     if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
-    // A run sent out of this conversation, or the run whose own page this is, wherever it was sent from.
-    if ((event.conversation || "main") !== chat.conversation && event.fork.child !== chat.conversation) return false;
+    if ((event.conversation || "main") !== chat.conversation) return false;
     upsertChatFork(event.fork);
-    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+    if (next.view === "chat") render();
     return true;
   }
   var conv = event.conversation || "";
@@ -146,10 +135,10 @@ function handleForkEvent(event) {
   if (!target) return false;
   if (event.type === "tool_start") {
     target.doing = forkDoingText(event.phrase) || event.tool || "";
-    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+    if (next.view === "chat") render();
   } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     target.doing = "";
-    if (next.view === "chat") renderBackgroundForkBar();
+    if (next.view === "chat") renderSideChips();
   }
   return true;
 }
@@ -161,7 +150,7 @@ function renderForkChip(fork, open, lastStep) {
   btn.dataset.forkId = fork.id;
   btn.dataset.forkChild = fork.child;
   btn.dataset.status = display.status || "running";
-  if (chat.conversation === fork.child) btn.dataset.selected = "true";
+  btn.dataset.opens = besideId(fork.agentId || chat.agentId, fork.child); // marked while it is open on the right (besideMark)
   btn.appendChild(el("span", "fork-chip-dot"));
   var main = el("span", "fork-chip-main");
   main.appendChild(el("span", "fork-chip-title", fork.title || fork.brief || fork.id));
@@ -174,6 +163,7 @@ function renderForkChip(fork, open, lastStep) {
   if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
   btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
+  besideMark(btn);
   btn.addEventListener("click", function () { if (open) open(); else openForkPage(fork); });
   return btn;
 }
@@ -242,40 +232,16 @@ function renderConversationForkStrip(thread) {
   });
 }
 
-/** Quiet, non-blocking background activity bar above the composer when active forks exist. */
-function renderBackgroundForkBar() {
-  var bar = $("bg-work-bar");
-  forkOpenWanted(); if (typeof landDelegation === "function") landDelegation(); // after the thread is drawn: what a press elsewhere asked this page to show
-  if (!bar) return;
-  var active = forksSent().filter(forkActive);
-  if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
-    bar.hidden = true;
-    bar.replaceChildren();
-    return;
-  }
-  bar.hidden = false;
-  bar.replaceChildren();
-  var dots = el("span", "bg-work-dots");
-  dots.appendChild(el("span")); dots.appendChild(el("span")); dots.appendChild(el("span"));
-  bar.appendChild(dots);
-  var titles = active.slice(0, 3).map(function (f) { return f.title || f.brief; }).join("、");
-  bar.appendChild(el("span", "bg-work-text", tCount("ui.next.fork.bgSummary", active.length, { titles: titles })));
-  var waiting = active.filter(function (f) { return f.status === "waiting"; });
-  if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
-  bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
-  bar.onclick = function () { openForkPage(waiting[0] || active[0]); };
-}
-
 /** A background run as the conversations list tells of it (a row under the conversation that sent it), in the shape a run's own record has. */
 function forkFromRow(row, parent, agentId) {
   return { id: row.forkId, child: row.id, agentId: agentId, parent: parent, title: row.title, brief: row.brief, status: row.status, reason: row.reason, waitingFor: row.waitingFor, lastAt: row.lastAt, light: true };
 }
 
-/** Opens a background run on its own page in the middle (INV-3302): its record is read and drawn as a conversation is. */
-function openForkPage(fork) {
+/** Opens a background run on the right (INV-3533): its record is read and drawn as a conversation is. "from" is the session it was opened from inside of, if any. */
+function openForkPage(fork, from) {
   if (!fork || !fork.child) return;
   var name = String(fork.title || fork.brief || "").replace(/\\s+/g, " ").trim();
-  openSession(fork.agentId || chat.agentId, fork.child, { label: clip(name, 60), parent: fork.parent || "main", fork: fork });
+  openSession(fork.agentId || chat.agentId, fork.child, { label: clip(name, 60), parent: fork.parent || "main", fork: fork }, from);
 }
 
 /**
@@ -283,6 +249,7 @@ function openForkPage(fork) {
  * this conversation's runs, or among those the agent's conversations list. Asked again on each draw until then.
  */
 function forkOpenWanted() {
+  if (forkUi.wanted && forkUi.wantedAt && forkUi.wantedAt !== sideSpot()) forkUi.wanted = "";
   if (!forkUi.wanted || next.view !== "chat") return;
   var id = forkUi.wanted, found = (chat.forks || []).filter(function (fork) { return fork.id === id; })[0];
   if (!found && chat.topicsFor === chat.agentId) (chat.conversations || []).forEach(function (row) {
@@ -290,13 +257,13 @@ function forkOpenWanted() {
   });
   if (!found) return;
   forkUi.wanted = "";
-  setTimeout(function () { openForkPage(found); }, 0); // after this draw: opening it draws again
+  // after this draw: opening it draws again. The reader may have gone elsewhere by then, too.
+  setTimeout(function () { if (!forkUi.wantedAt || forkUi.wantedAt === sideSpot()) openForkPage(found); }, 0);
 }
 
-/** A run opened from its work's panel (INV-2676): its own page, with the panel left beside it where there is room. */
+/** A run opened from its work's panel (INV-2676): read where the panel stood, with the way back to that work over it (forkHead). */
 function openTaskFork(fork, task) {
   forkUi.workTitles[task.id] = task.title;
-  if (typeof closePanel === "function" && !(typeof panelDocked === "function" && panelDocked())) closePanel();
   openForkPage(fork);
 }
 
@@ -311,7 +278,7 @@ function stopForkFromPage(fork) {
     fork.doing = "";
     toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
     render();
-    renderBackgroundForkBar();
+    renderSideChips();
   }, function (error) {
     delete forkUi.stopping[fork.id];
     failed(error);
@@ -321,15 +288,23 @@ function stopForkFromPage(fork) {
 
 /**
  * Saying more about a background run is said to the agent that sent it, in the conversation it was sent from (docs/42):
- * that conversation is opened with the opening words drafted, for the person to finish and send.
+ * the opening words are drafted there, for the person to finish and send. A timed task's conversation is on the right; a
+ * run that was itself sent out by a run takes no words, so there it is said to the agent in its main conversation.
  */
 function guideForkViaParent(fork, agent) {
   if (watchOnly() || !forkCanGuide(fork)) return;
   var followUp = fork.status === "stuck";
   var prefix = t(followUp ? "ui.next.fork.verify" : "ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
-  openChat(agent.id, fork.parent || "main");
+  var parent = fork.parent || "main", begin = function (had) { return had.indexOf(prefix) === 0 ? had : prefix + (followUp && had ? "\\n\\n" : "") + had; };
+  if (parent.indexOf("routine/") === 0) {
+    var say = besideSay({ agentId: agent.id, conversation: parent });
+    say.text = begin(say.text); openSession(agent.id, parent, {}, besideShown());
+    var box = $("screen-say").querySelector("textarea"); if (box) box.focus();
+    return;
+  }
+  openChat(agent.id, besideOwn(parent) ? "main" : parent);
   var key = chatTarget(), had = chatDraft(key);
-  if (had.indexOf(prefix) !== 0) setChatDraft(key, prefix + (followUp && had ? "\\n\\n" : "") + had);
+  setChatDraft(key, begin(had));
   render();
   var input = $("composer-text");
   if (input && input.focus) input.focus();

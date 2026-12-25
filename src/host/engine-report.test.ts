@@ -298,7 +298,7 @@ test("mcode's exec.completed line is the report: succeeded, failed, the step bud
     `${JSON.stringify({ schemaVersion: 1, type: "exec.started", sequence: 1, runId: "r", sessionId: "s1", turnId: "t" })}\n` +
     `${JSON.stringify({ schemaVersion: 1, type: "exec.completed", sequence: 9, runId: "r", sessionId: "s1", turnId: "t", result: { schemaVersion: 1, type: "exec.result", runId: "r", sessionId: "s1", turnId: "t", durationMs: 10, ...result } })}\n`;
   const ok = parseEngineReport("mcode", line({ status: "succeeded", output: "done: 3 files", usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 50 } }));
-  assert.deepEqual(ok, { engine: "mcode", status: "completed", finalText: "done: 3 files", usage: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0 }, sessionId: "s1" });
+  assert.deepEqual(ok, { engine: "mcode", status: "completed", finalText: "done: 3 files", usage: { input: 100, output: 20, cacheRead: 50 }, sessionId: "s1" });
   const failed = parseEngineReport("mcode", line({ status: "failed", error: { category: "runtime", code: "PROVIDER_ERROR", message: "400 bad request" } }));
   assert.equal(failed?.status, "failed");
   assert.equal(failed?.detail, "400 bad request");
@@ -316,7 +316,7 @@ test("mcode 0.6.12's real output: a succeeded run and a relay it could not reach
   const ok = parseEngineReport("mcode", fixture("mcode-ok"))!;
   assert.equal(ok.status, "completed");
   assert.equal(ok.finalText, "Done. I read the brief and there was nothing to change.");
-  assert.deepEqual(ok.usage, { input: 42, output: 12, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(ok.usage, { input: 42, output: 12 });
   assert.match(ok.sessionId ?? "", /^mvs_/);
   const refused = parseEngineReport("mcode", fixture("mcode-refused"))!;
   assert.equal(refused.status, "failed");

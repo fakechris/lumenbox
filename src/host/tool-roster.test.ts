@@ -7,8 +7,9 @@ import { test } from "node:test";
 import { PolicyGate } from "./policy.ts";
 import { Claims } from "./claims.ts";
 import { declaredTools } from "./side-effects.ts";
-import { describeDeferred, lookupPair, RESIDENT_TOOLS, splitRoster } from "./tool-roster.ts";
-import { buildTools, dispatchTool } from "./tools.ts";
+import { catalogHint, orderChatTools, describeDeferred, lookupPair, RESIDENT_TOOLS, splitRoster } from "./tool-roster.ts";
+import { buildTools, dispatchTool, PERSON_FACING_TOOLS, SILENCE_TOOL } from "./tools.ts";
+import { resolveProvider } from "./provider.ts";
 import { runEpisode } from "./scenario.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -198,4 +199,64 @@ test("an offered lookup is usable without granting execution or parent reporting
   assert.match((await dispatchTool("UseMcpTool", { tool: "write_file" }, context)).text, /outside/);
   active = false;
   assert.match((await find("Checkpoint")).text, /no longer active/);
+});
+
+test("a changing discovery inventory can leave the lookup definition intact without obscuring the current names", () => {
+  const { deferred } = splitRoster(everything);
+  const tell = everything.find(t => t.name === "Tell")!;
+  const first = lookupPair(0, deferred, false, true);
+  assert.deepEqual(first, lookupPair(41, [...deferred, tell], false, true));
+  assert.deepEqual(first, lookupPair(0, [], true, true));
+  assert.deepEqual(lookupPair(0, [], false, true), []);
+  assert.doesNotMatch(first[0]!.description!, /PackTemplate|\bTell\b/);
+  assert.match(catalogHint(41, [...deferred, tell]), /41 tools.*PackTemplate.*\bTell\b/);
+  assert.doesNotMatch(catalogHint(0, deferred), /\bTell\b/);
+  assert.match(catalogHint(0, [], true), /connecting/);
+});
+
+test("reordering only permutes offered objects, including when external discovery finishes in a different order", () => {
+  const make = (name: string) => ({ name, input_schema: { type: "object" as const } });
+  const [a, z] = [make("one__a"), make("two__z")];
+  const tools = [make("Tell"), make("bash"), make("read_file"), make("NothingToSay")];
+  const scoped = [...tools, z, a];
+  const after = orderChatTools(scoped, [z, a], PERSON_FACING_TOOLS, SILENCE_TOOL);
+  assert.deepEqual(after, orderChatTools([...tools, a, z], [a, z], PERSON_FACING_TOOLS, SILENCE_TOOL));
+  assert.deepEqual(after.map(t => t.name), ["bash", "read_file", a.name, z.name, "Tell", "NothingToSay"]);
+  assert.equal(after.length, scoped.length);
+  assert.ok(scoped.every(tool => after.includes(tool)));
+  assert.equal(scoped[0]!.name, "Tell");
+});
+
+test("a work notice preserves the common chat tools and moves the current catalog into the host context", async () => {
+  const seen: { offered: string[]; catalog?: string }[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: [], provider: { ...resolveProvider("anthropic"), promptCaching: false },
+    script: ({ offered, messages }) => {
+      const text = String(messages.at(-1)?.content);
+      const catalog = text.split("<host_context>")[1]?.split("</host_context>")[0]?.split("\n").find(line => line.startsWith("FindMcpTool:"));
+      seen.push({ offered, catalog });
+      return { say: "Finished." };
+    },
+    drive: async ({ bus, frontId, say }) => {
+      await say("Check the first item.");
+      const attention = bus.workAttention!;
+      const work = attention.existing(frontId, "main", attention.get(frontId, "main")!.id);
+      assert.equal(bus.deliverSystem(frontId, "Work has finished.", "main", work).how, "queued");
+      await bus.idle();
+      await say("Check another item.");
+    },
+  });
+  try {
+    assert.equal(seen.length, 3);
+    const [first, notice, last] = seen;
+    assert.deepEqual(first, last);
+    assert.ok(first!.offered.includes("AskUser") && first!.offered.includes("Tell") && !first!.offered.includes(SILENCE_TOOL));
+    assert.ok(!notice!.offered.includes("AskUser") && !notice!.offered.includes("Tell") && notice!.offered.includes(SILENCE_TOOL));
+    assert.match(first!.catalog ?? "", /ReadHistory/);
+    assert.doesNotMatch(first!.catalog!, /\bTell\b/);
+    assert.match(notice!.catalog ?? "", /\bTell\b/);
+    const count = first!.offered.indexOf("UseMcpTool") + 1;
+    assert.ok(count > 1);
+    assert.deepEqual(first!.offered.slice(0, count), notice!.offered.slice(0, count));
+  } finally { episode.cleanup(); }
 });

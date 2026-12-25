@@ -61,6 +61,8 @@ export function quietWiring(deps: QuietWiring) {
   return {
     queue,
     teller,
+    /** How long a conversation is left alone after a person writes, for whatever else is said unasked (recap-desk.ts). */
+    windowMinutes: settings.windowMinutes,
     /** The chat doors' sender, with the queue in front of it. */
     door: <Input extends { chatKey: string; text: string; purpose: OutboundPurpose }, Out extends Sent>(inner: { send(input: Input, after?: () => Promise<void>): Promise<Out> }) =>
       quietChatDoor(inner, queue, { conversationOf: conversationIdFor, push, approved: () => settings.urgent, log: deps.log }),

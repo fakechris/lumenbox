@@ -21,8 +21,9 @@ function loadEvents() {
 
 /** The background run an event is waiting on: its agent's conversation is opened, and the run's own page once the page knows the run (forkOpenWanted). */
 function openEventWork(event, forkId) {
-  forkUi.wanted = forkId;
+  forkUi.wanted = forkId; forkUi.wantedAt = "";
   showConversation(event.agentId, event.conversation);
+  forkUi.wantedAt = sideSpot(); // where the reader is meant to be when it is found: gone elsewhere since, it is not opened over that
 }
 
 function eventRow(event) {

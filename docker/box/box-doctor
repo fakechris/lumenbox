@@ -16,6 +16,8 @@
 # anything FAILed, so a caller can gate on it.
 set -uo pipefail
 
+WORKSPACE_ONLY=0
+if [ "${1:-}" = --workspace ]; then WORKSPACE_ONLY=1; shift; fi
 N="${1:-${DISPLAY:-:1}}"
 N="${N#:}"
 N="${N%%.*}"
@@ -47,6 +49,25 @@ listening() {
   (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && { exec 3<&- 2>/dev/null; return 0; }
   return 1
 }
+
+# ── files root left in the workspace ──────────────────────────────────────────────
+# The last sweep's result: run as box, a check cannot see inside a folder box may not enter.
+# `box-doctor --workspace` sweeps now, in the box's own mode, and says only this.
+workspace_owners() {
+  local said
+  if said=$(/usr/local/sbin/box-own status 2>&1); then pass workspace-owners "${said}"; return 0; fi
+  warn workspace-owners "${said:-cannot confirm}"
+  return 1
+}
+if [ "${WORKSPACE_ONLY}" = 1 ]; then
+  root=(); [ "${EUID}" -eq 0 ] || root=(sudo -n)
+  if ! "${root[@]}" /usr/local/sbin/box-own sweep > /dev/null 2>&1; then
+    warn workspace-owners "cannot confirm: the sweep failed, so what follows is older"
+    workspace_owners; exit 1
+  fi
+  workspace_owners; exit $?
+fi
+workspace_owners || true
 
 # ── the display ───────────────────────────────────────────────────────────────────
 if geometry=$(xdpyinfo -display "${DISP}" 2>/dev/null | awk '/dimensions:/ {print $2}'); then

@@ -93,7 +93,7 @@ test("context view omits dash placeholders when settings are unchanged or exclud
   assert.doesNotMatch(card, /—/);
 });
 
-test("showModelCalls pairs thread tool steps and replies to each completed round by turn, execution and time", async () => {
+test("showModelCalls files what each call said and asked for under it by id, whatever the clock says, and lists the rest as not linked", async () => {
   const t0 = Date.parse("2026-12-22T01:45:20.191Z");
   const t1 = Date.parse("2026-12-22T01:45:23.628Z");
   const t2 = Date.parse("2026-12-22T01:45:27.979Z");
@@ -102,30 +102,34 @@ test("showModelCalls pairs thread tool steps and replies to each completed round
   const calls = [
     { id: "brief-1", purpose: "brief", provider: "OpenAI", model: "gpt-6.1-terra", at: t0, executionId: "e1",
       result: { status: "completed", stop: "end_turn", durationMs: 3427, input: 314, output: 83, cacheRead: 0, cacheWrite: 0 } },
-    { id: "r0-fail", round: 0, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t1 - 500, executionId: "e1",
+    { id: "r0-fail", round: 0, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t1, executionId: "e1",
       result: { status: "failed", failure: "transient", durationMs: 200 } },
     { id: "r0", round: 0, attempt: 2, provider: "OpenAI", model: "gpt-6.1-terra", at: t1, executionId: "e1",
       result: { status: "completed", stop: "tool_use", durationMs: 4315, firstTextMs: 3139, input: 24195, output: 108, cacheRead: 0, cacheWrite: 0 } },
-    { id: "r1", round: 1, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t2, executionId: "e1",
+    { id: "r1", round: 1, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t1, executionId: "e1",
       result: { status: "completed", stop: "tool_use", durationMs: 4202, input: 135, output: 22, cacheRead: 24192, cacheWrite: 0 } },
-    { id: "r2", round: 2, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t3, executionId: "e1",
+    { id: "r2", round: 2, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t0, executionId: "e1", tools: [{ use: "u3", name: "Tasks" }],
       result: { status: "completed", stop: "tool_use", durationMs: 4157, input: 231, output: 132, cacheRead: 24324, cacheWrite: 0 } },
-    { id: "r3", round: 3, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t4, executionId: "e1",
+    { id: "r3", round: 3, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t1, executionId: "e1",
       result: { status: "completed", stop: "end_turn", durationMs: 3435, firstTextMs: 2753, input: 174, output: 61, cacheRead: 24552, cacheWrite: 0 } },
   ];
   const entries = [
     { kind: "text", role: "user", turnId: "turn-1", text: "王广峰每天写日报", at: "2026-12-22T01:45:20.168Z" },
-    { kind: "text", role: "assistant", opening: true, turnId: "turn-1", executionId: "e1", text: "明白了，我记下这个情况。", at: "2026-12-22T01:45:27.951Z" },
+    { kind: "text", role: "assistant", opening: true, turnId: "turn-1", executionId: "e1", callId: "r0", text: "明白了，我记下这个情况。", at: "2026-12-22T01:45:27.951Z" },
     { kind: "tools", at: "2026-12-22T01:45:27.951Z", tools: [
-      { turnId: "turn-1", executionId: "e1", toolUseId: "u1", name: "RememberFact", phrase: { zh: "记住一件事", en: "remembering a fact" }, detail: "王广峰每天写日报", result: "Kept." },
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u1", callId: "r0", name: "RememberFact", phrase: { zh: "记住一件事", en: "remembering a fact" }, detail: "王广峰每天写日报", result: "Kept." },
     ] },
     { kind: "tools", at: "2026-12-22T01:45:32.182Z", tools: [
-      { turnId: "turn-1", executionId: "e1", toolUseId: "u2", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946" },
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u2", callId: "r1", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946" },
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u2b", callId: "r1", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "history", result: "three entries" },
     ] },
     { kind: "tools", at: "2026-12-22T01:45:36.349Z", tools: [
       { turnId: "turn-1", executionId: "e1", toolUseId: "u3", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "submit", result: "submitted" },
     ] },
-    { kind: "text", role: "assistant", turnId: "turn-1", executionId: "e1", text: "记下了：王广峰每天都写日报。", at: "2026-12-22T01:45:39.887Z" },
+    { kind: "text", role: "assistant", turnId: "turn-1", executionId: "e1", callId: "r3", text: "记下了：王广峰每天都写日报。", at: "2026-12-22T01:45:19.000Z" },
+    // Written before entries named their call, and one whose call is no longer on record: shown, and filed under none.
+    { kind: "text", role: "assistant", turnId: "turn-1", executionId: "e1", text: "an older line", at: "2026-12-22T01:45:24.000Z" },
+    { kind: "tools", at: "2026-12-22T01:45:24.000Z", tools: [{ turnId: "turn-1", executionId: "e1", toolUseId: "u7", callId: "gone", name: "Bash", detail: "echo kept" }] },
     { kind: "tools", at: "2026-12-22T01:45:32.182Z", tools: [
       { turnId: "other-turn", executionId: "e9", toolUseId: "u9", name: "Bash", detail: "echo wrong" },
     ] },
@@ -147,29 +151,34 @@ test("showModelCalls pairs thread tool steps and replies to each completed round
   show({ nextElementSibling: panel }, { conversation: "routine/brief", turnId: "turn-1" }, "a1");
   await new Promise(r => setImmediate(r));
 
-  // children[0] is modelChildren, then 6 call cards in order
+  // children[0] is modelChildren, then 6 call cards in order, then what is linked to none
   const cards = children.slice(1).map(c => JSON.stringify(c));
-  assert.equal(cards.length, 6);
-  // brief & failed attempt do not steal thread activity
+  assert.equal(cards.length, 7);
+  // The brief and the attempt that failed take nothing, though they began at the same instant as the attempt that answered.
   assert.doesNotMatch(cards[0]!, /RememberFact|明白了/);
   assert.doesNotMatch(cards[1]!, /RememberFact|明白了/);
   // round 0 gets opening text + RememberFact
   assert.match(cards[2]!, /记住一件事 王广峰每天写日报/);
   assert.match(cards[2]!, /明白了，我记下这个情况。/);
   assert.match(cards[2]!, /Kept\./);
-  // round 1 gets Tasks read
-  assert.match(cards[3]!, /查看任务板 read/);
+  // round 1 asked for two steps side by side, and has both
+  assert.match(cards[3]!, /roundSteps:\{\\"first\\":\\"查看任务板\\",\\"count\\":2\}/);
   assert.match(cards[3]!, /t1946/);
-  // round 2 gets Tasks submit
+  assert.match(cards[3]!, /three entries/);
+  // round 2 gets Tasks submit: its entry names no call, and the call recorded that step's own id
   assert.match(cards[4]!, /查看任务板 submit/);
   assert.match(cards[4]!, /submitted/);
   // round 3 gets final reply
   assert.match(cards[5]!, /记下了：王广峰每天都写日报。/);
+  assert.doesNotMatch(cards[5]!, /an older line|echo kept/);
+  assert.match(cards[6]!, /otherActivity:\{\\"count\\":2\}/);
+  assert.match(cards[6]!, /an older line/);
+  assert.match(cards[6]!, /echo kept/);
   // other turn's tool never leaks
   assert.doesNotMatch(JSON.stringify(children), /echo wrong/);
 });
 
-test("diagnostics view for another conversation never attaches chat.entries, and partial calls keep unmatched steps separate", async () => {
+test("diagnostics view for another conversation never attaches chat.entries, and entries that name no call are all listed as not linked", async () => {
   const show = vm.runInNewContext(`${MODEL_CALLS_JS.replaceAll("{{@locale}}", "en")};showModelCalls`, {
     chat: {
       agentId: "a1",
@@ -203,7 +212,7 @@ test("diagnostics view for another conversation never attaches chat.entries, and
   await new Promise(r => setImmediate(r));
   assert.doesNotMatch(JSON.stringify(otherChildren), /Tasks|late reply|otherActivity/);
 
-  // Same conversation with partial=true: r0 gets the tool at +100ms after end, while the late reply (+15s) goes to otherActivity
+  // Same conversation: neither entry names a call, so neither is placed under r0 by when it was written, and both are still shown
   const sameChildren: unknown[] = [];
   const samePanel = {
     hidden: true, firstChild: undefined as unknown,
@@ -213,9 +222,9 @@ test("diagnostics view for another conversation never attaches chat.entries, and
   show({ nextElementSibling: samePanel }, { conversation: "main", turnId: "t1" }, "a1");
   await new Promise(r => setImmediate(r));
   const serialized = JSON.stringify(sameChildren);
-  assert.match(serialized, /Tasks/);
-  assert.match(serialized, /otherActivity/);
-  assert.match(serialized, /late reply/);
+  assert.match(serialized, /otherActivity:\{\\"count\\":2\}/);
+  assert.match(JSON.stringify(sameChildren.at(-1)), /Tasks.*late reply|late reply.*Tasks/s);
+  assert.doesNotMatch(JSON.stringify(sameChildren.slice(0, -1)), /Tasks|late reply/);
 });
 
 test("when NEXT_FOLD_JS is loaded, paired tool steps render via stepLine with expandable results", async () => {
@@ -231,7 +240,7 @@ test("when NEXT_FOLD_JS is loaded, paired tool steps render via stepLine with ex
       conversation: "main",
       entries: [
         { kind: "tools", at: "2026-12-22T01:45:27.951Z", tools: [
-          { turnId: "t1", executionId: "e1", toolUseId: "u1", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946 [doing]" },
+          { turnId: "t1", executionId: "e1", toolUseId: "u1", callId: "c1", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946 [doing]" },
         ] },
       ],
     },
@@ -257,4 +266,33 @@ test("when NEXT_FOLD_JS is loaded, paired tool steps render via stepLine with ex
   assert.match(serialized, /call-step:c1:u1/);
   assert.match(serialized, /05:45 PM/);
   assert.match(serialized, /t1946 \[doing\]/);
+});
+
+test("context title distinguishes comparison, preparation and actual changes, including older records", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawCallContext`, { t: fakeT, el: fakeEl });
+  const show = (extra: object) => draw({
+    estimates: { instructions: 10, tools: 20, history: 53910 }, personal: {}, shared: {},
+    compared: 43870, trigger: 200000, reductions: [], ...extra,
+  });
+  const title = (extra: object) => show(extra).children[0].value;
+  assert.match(title({}), /43,870 \/ 200,000/);
+  assert.equal(title({ compared: undefined }), "ui.next.calls.context");
+  assert.match(title({ preparing: true }), /preparing/);
+  const summary = { outcome: "summary", covers: 8, tokensBefore: 2500, tokensAfter: 180,
+    check: { entries: 321, maxEntries: 320, tokens: 3200, threshold: 200000 } };
+  assert.match(title({ reductions: [summary] }), /summary.*2,500 → 180/);
+  assert.match(JSON.stringify(show({ reductions: [summary] })), /calls.before.*321/);
+  assert.match(title({ reductions: [{ ...summary, outcome: "trim" }] }), /trim/);
+  const failed = title({ reductions: [{ ...summary, outcome: "notSaved" }] });
+  assert.match(failed, /notSaved/);
+  assert.doesNotMatch(failed, /→/);
+});
+
+test("prefix changes appear without recordings or known cache counts, old calls still render", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, { t: fakeT, el: fakeEl });
+  const row = { at: 1, round: 0, model: "fixture", provider: "test", result: { status: "completed" } };
+  assert.doesNotMatch(JSON.stringify(draw(row)), /prefix\./);
+  const prefix = { state: "compared", changes: ["toolSet", "history"], added: 1, removed: 2, common: 3, before: 4, after: 6, gapMs: 1000, sameTurn: false };
+  const shown = JSON.stringify(draw({ ...row, result: { ...row.result, prefix } }));
+  for (const key of ["prefix.across", "prefix.toolSet", "prefix.history", "prefix.notice", "unreported"]) assert.ok(shown.includes(key), key);
 });

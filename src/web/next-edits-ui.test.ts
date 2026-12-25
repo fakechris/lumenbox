@@ -80,6 +80,74 @@ test("what was typed for one question stays with that question when the list abo
   assert.deepEqual(fields(redrawn).map(field => field.value), ["", "Ada"]);
 });
 
+test("an answer being written outlasts what the page or the person sends about anything else, and is sent once; an empty one is said (INV-3536)", async () => {
+  const view = el("div"), said: string[] = [], sent: string[] = [];
+  const globals: Record<string, unknown> = {
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, toast: (words: string) => said.push(words), JSON,
+    document: { activeElement: null, querySelectorAll: () => view.querySelectorAll("[data-edited]") },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+    sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
+  };
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "postJson"], globals);
+  const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(questionCard(page, "q1")); page.restoreEdits!(view, kept); };
+  const press = () => all(view).find(node => node.tagName === "BUTTON")!.press!();
+  redraw(); press();
+  assert.deepEqual([sent, said], [[], ["ui.next.teach.answerFirst"]], "a press on an empty box says what is missing");
+  type(fields(view)[0]!, "Europe");
+  // Another request is put off, another question is answered: neither sent these words.
+  await page.postJson!("/api/tasks/snooze", { id: "t1" }); redraw();
+  await page.postJson!("/api/prompt", { questionId: "q2", text: "Asia" }); redraw();
+  press();
+  assert.deepEqual([fields(view)[0]!.value, sent], ["Europe", ["Europe"]]);
+  await page.postJson!("/api/prompt", { questionId: "q1", text: "Europe" }); redraw();
+  assert.equal(fields(view)[0]!.value, "", "once sent, its box shows what the server holds");
+});
+
+test("in every part of the page that is drawn again, a field somebody typed in is theirs; telling the host what was looked at forgets none (INV-3536)", async () => {
+  const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
+  const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "postJson"], {
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
+    document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+  });
+  page.editsStart!();
+  const plain = () => { const box = el("input"); box.placeholder = "Why"; return box; };
+  for (const id of parts) {
+    const draw = () => { const kept = page.keepEdits!(roots[id]); roots[id]!.replaceChildren(questionCard(page, id), plain()); page.restoreEdits!(roots[id], kept); }; draw();
+    for (const [at, words] of ["Europe", "too early"].entries()) { const field = fields(roots[id]!)[at]!; field.value = words; heard[`${id} input`]!({ target: field }); }
+    await page.postJson!("/api/agents/viewed", {}, undefined, { keepEdits: true }); draw();
+    assert.deepEqual(fields(roots[id]!).map(field => field.value), ["Europe", "too early"], id);
+  }
+});
+
+test("what is written about one thing is let go only by a request about it; a form named for nothing shows what the server holds after any (INV-3550)", async () => {
+  const parts = ["view", "need-focus", "screen-body"], roots = Object.fromEntries(parts.map(id => [id, el("div")])), replies = [true];
+  const page = pageFunctions([...EDITS, "editSentBy", "postJson"], {
+    JSON, document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
+    fetch: () => { const ok = replies.shift() ?? true; return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve({}) }); },
+  });
+  const keys = ["result:t1:changes", "result:t12:changes", "need:t2:why", "outbox:d1:body", "teach:l1:answer", "question:q1", ""];
+  const draw = () => { for (const id of parts) {
+    const kept = page.keepEdits!(roots[id]);
+    roots[id]!.replaceChildren(...keys.map(key => { const box = el("textarea"); if (key) box.dataset.editKey = key; else { box.placeholder = "Name"; box.value = "saved"; } return box; }));
+    page.restoreEdits!(roots[id], kept);
+  } };
+  const left = () => parts.map(id => keys.filter((_, at) => fields(roots[id]!)[at]!.value === "typed"));
+  const after = async (path: string, body: unknown, gone: string[]) => {
+    draw(); for (const id of parts) for (const field of fields(roots[id]!)) type(field, "typed");
+    await page.postJson!(path, body).catch(() => {}); draw();
+    assert.deepEqual(left(), parts.map(() => keys.filter(key => !gone.includes(key))), JSON.stringify(body));
+  };
+  await after("/api/tasks/update", { id: "t1", status: "doing", note: "typed" }, ["result:t1:changes", ""]);
+  await after("/api/tasks/update", { id: "t9", snoozeUntil: "tomorrow" }, [""]);
+  await after("/api/outbox/decide", { id: "d1", decision: "edit", body: "typed" }, ["outbox:d1:body", ""]);
+  await after("/api/prompt", { agent: "ada", conversation: "main", text: "hello" }, [""]);
+  await after("/api/prompt", { questionId: "q1", text: "typed" }, ["question:q1", ""]);
+  replies.unshift(false);
+  await after("/api/tasks/update", { id: "t1", status: "doing", note: "typed" }, []);
+});
+
 /** An Outbox draft's row, drawn by the page's own inboxRow, over a store of the test's own. */
 function outboxPage() {
   const posts: unknown[] = [], store = { ui: { forms: {} as Record<string, unknown> } };
@@ -203,4 +271,60 @@ test("an idle inbox refreshes at host notice retirement and replaces its prior d
   assert.deepEqual(reads, ["attention"]);
   page.installAttention!({});
   assert.equal(timers.size, 0);
+});
+
+/** The times "Remind me later" offers, drawn by the page's own functions, with requests a test answers by hand. */
+function laterPage() {
+  const forms: Record<string, unknown> = {}, sent: { body: unknown; ok(): void; refuse(): void }[] = [], said: string[] = [];
+  const globals: Record<string, unknown> = {
+    el, store: { ui: { forms } }, t: (key: string) => key, chat: { changing: "" }, need: { refusing: "" }, panel: { taskId: "" }, cards: { splitOpen: "" },
+    document: { querySelectorAll: () => [], querySelector: () => null }, agentName: () => "Ada", render() {}, renderPanel() {}, loadPanel() {}, openPanel() {}, readAgain() {}, refreshSoon() {},
+    nextNeedOf: (row: { family: string }) => row.family, nextLaterTimes: () => [{ key: "evening", at: "E" }, { key: "tomorrow", at: "2026-12-25T09:00:00Z" }],
+    toast: (text: string) => said.push(text), failed: () => said.push("failed"),
+    postJson: (_path: string, body: unknown) => new Promise<void>((resolve, reject) => sent.push({ body, ok: resolve, refuse: () => reject(new Error("no")) })),
+  };
+  const page = pageFunctions(["putOffUntil", "laterClose", "laterTimes", "laterButton", "needActs", "sayNeed", "resultActs", "wireSplitMenu", "placeSplitMenu", "closeSplitMenus"], globals);
+  const draws: Record<string, (id: string) => Node> = {
+    "the card of a request": id => { const box = el("div"); page.needActs!(box, { id, family: "act", title: id }); return box; },
+    "the menu beside a refusal": id => { const box = el("div"); page.needActs!(box, { id, family: "release", title: id }); return box; },
+    "the card of a result": id => { const box = el("div"); page.resultActs!(box, { id, title: id }); return box; },
+    "a row of the inbox": id => { const box = el("div"); box.appendChild(page.laterButton!(id, () => {})); return box; },
+  };
+  const buttons = (box: Node, label: string) => all(box).filter(node => node.tagName === "BUTTON" && node.text === label && !(node.parentNode!.cls === "split-menu" && node.parentNode!.hidden));
+  return { page, forms, sent, said, draws, buttons, settle: () => new Promise(resolve => setImmediate(resolve)) };
+}
+
+test("the times \"Remind me later\" opened stay open on the same request when the page is drawn again, and the one picked is sent once (INV-3549)", async () => {
+  for (const place of ["the card of a request", "the menu beside a refusal", "the card of a result", "a row of the inbox"]) {
+    const p = laterPage(), draw = p.draws[place]!, tomorrow = "ui.next.later.tomorrow";
+    const opener = place === "the menu beside a refusal" ? "▾" : "ui.next.act.snooze";
+    assert.equal(p.buttons(draw("t1"), tomorrow).length, 0, `${place}: closed until asked`);
+    p.buttons(draw("t1"), opener)[0]!.press!();
+    const again = draw("t1");
+    assert.equal(p.buttons(again, tomorrow).length, 1, `${place}: still open after a redraw`);
+    assert.equal(p.buttons(draw("t2"), tomorrow).length, 0, `${place}: another request's are not`);
+    // Picked, and the page is drawn again before the answer: neither the button pressed nor the new one sends it again.
+    const picked = p.buttons(again, tomorrow)[0]!;
+    picked.press!(); picked.press!();
+    const waiting = all(draw("t1")).find(node => node.text === tomorrow);
+    if (waiting) { assert.equal(waiting.disabled, true, `${place}: waits for the answer`); waiting.press!(); }
+    assert.deepEqual(JSON.parse(JSON.stringify(p.sent.map(one => one.body))), [{ id: "t1", snoozeUntil: "2026-12-25T09:00:00Z" }], place);
+    // Refused: the same choice is there to press again.
+    p.sent[0]!.refuse(); await p.settle();
+    assert.deepEqual(p.said, ["failed"]);
+    const retry = p.buttons(draw("t1"), tomorrow)[0]!;
+    assert.equal(retry.disabled, false, `${place}: can be picked again`);
+    retry.press!(); p.sent[1]!.ok(); await p.settle();
+    assert.deepEqual([p.said.at(-1), Object.keys(p.forms)], ["ui.next.done.snoozed", []], `${place}: put off, and closed for the next time`);
+  }
+});
+
+test("a request answered another way leaves no times open on what it asks next, and a menu closed by a press elsewhere stays closed (INV-3549)", async () => {
+  const p = laterPage(), card = p.draws["the card of a request"]!, menu = p.draws["the menu beside a refusal"]!;
+  p.buttons(card("t1"), "ui.next.act.snooze")[0]!.press!();
+  p.buttons(card("t1"), "ui.next.need.done")[0]!.press!(); p.sent[0]!.ok(); await p.settle();
+  assert.equal(p.buttons(card("t1"), "ui.next.later.tomorrow").length, 0);
+  p.buttons(menu("t3"), "▾")[0]!.press!();
+  p.page.closeSplitMenus!(); // the page's own click
+  assert.equal(p.buttons(menu("t3"), "ui.next.later.tomorrow").length, 0);
 });

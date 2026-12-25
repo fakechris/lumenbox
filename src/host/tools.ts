@@ -9,7 +9,7 @@ import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTo
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import type { OrgSkills } from "./org-skills.ts";
 import { ORG_SKILLS_TOOL, orgSkillsToolDefinition, runOrgSkillsTool } from "./org-skill-tool.ts";
-import { childExecution, routineOwner } from "./routine-execution.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts"; import { spawnPoint } from "./usage-source.ts";
 import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
 import { saveCheckpoint } from "./routine-progress.ts";
 import { policySource } from "./routine-authority.ts";
@@ -36,6 +36,7 @@ import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import 
  */
 
 import { showUIRequiresPerson } from "./show-ui.ts";
+import { showUiTool } from "./show-ui-guide.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { packTemplateTool } from "./pack-template-tool.ts";
@@ -240,6 +241,7 @@ export interface ToolContext extends TellContext, CommentsContext {
     surface: string;
     components?: unknown;
     data?: unknown;
+    patch?: unknown;
     title?: string;
     close?: boolean; /** The agent's box's work directory: where a FilePreview or Link may point (INV-1736). */ workDir?: string;
   }) => Promise<{ where: string } | { error: string }>;
@@ -1132,58 +1134,7 @@ export function buildTools(
           required: ["question", "default"], // the words ask for one every time, so the schema does (INV-2656)
         },
       },
-      {
-        name: "ShowUI",
-        description:
-          "Show the person a card you compose when prose would make them squint. Use one when you are " +
-          "comparing three or more options side by side, showing a table of five or more rows, reporting " +
-          "progress through several steps, or asking the person to pick or approve something with a press. " +
-          "Otherwise answer in text. It renders in the app and, as far as it can, in their chat.\n\n" +
-          "`components` is an A2UI v0.9 component list; one has id \"root\"; `children` is a plain JSON array of ids. " +
-          "Every property but the content has a good default: leave the rest out. Available: Text (`text`, simple Markdown; " +
-          "`variant` h1–h5, caption), Row, Column, List, Card (one `child`), Divider, Button (`child` is the id of a Text; `action` is " +
-          "`{\"event\": {\"name\": \"...\", \"context\": {...}}}`), TextField (`label`, `value` bound as {\"path\": \"/field\"}), CheckBox, " +
-          "ChoicePicker (`options` of {label, value}, `variant` mutuallyExclusive or multipleSelection), Tabs, Modal, Slider, DateTimeInput, Icon, " +
-          "and lumenbox's own Table (`rows` inline or bound {\"path\": \"/rows\"}; `columns` of {key, label, kind text|badge|number|link} " +
-          "only to order or name them, else the rows' fields; `selectable` with the chosen keys in `value` bound {\"path\": \"/picked\"}; " +
-          "`caption`), Progress (`steps` [{label, status todo|doing|done|failed}] or `value` 0–100, `title`, `label`), Markdown (`text`), " +
-          "Code (`text`, `language`, `variant` code|diff, `title`), Approve (`title`, `detail`, and a `context` that rides on both presses, e.g. " +
-          "`\"context\": {\"rows\": {\"path\": \"/picked\"}}`; presses come back as `approve`/`reject` with it), Chart (`points` [{label, value}], " +
-          `\`kind\` bar|line, \`unit\`), FilePreview (\`path\` under ${DOCKER_WORK}), Badge (\`text\`, \`tone\` ok|warn|danger|info|neutral), ` +
-          "KeyValue (`items` [{key, value, tone?}]), Stat (`label`, `value`, `unit`, `delta`, `tone`; several in a Row), " +
-          "Callout (`tone`, `title`, `text` Markdown), Link (`to`: a box file path, a task id like t12, or an http(s) URL; `text`). " +
-          "Anything else is refused with the reason.\n\n" +
-          "Do not repeat `title` as a heading inside the card. A board card: a Row of three Stat, a Table with a badge status column, " +
-          "a Callout for the one thing that must not be missed, an Approve. A complete card:\n" +
-          "[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"t\",\"go\"]}," +
-          "{\"id\":\"t\",\"component\":\"Text\",\"text\":\"Ready?\"}," +
-          "{\"id\":\"go\",\"component\":\"Button\",\"child\":\"gol\",\"action\":{\"event\":{\"name\":\"go\"}}}," +
-          "{\"id\":\"gol\",\"component\":\"Text\",\"text\":\"Go\"}]\n\n" +
-          "A press comes back as a message like `[Action \"pick\" on card s1: {\"choice\": \"a\"}]` — your event name and context; " +
-          "to get a field's value back, bind it in the context: `\"context\": {\"name\": {\"path\": \"/name\"}}`. " +
-          "Your turn does not end: say what the card is for in a line and continue, or stop if you are waiting on it. " +
-          "The same `surface` again: new `components` redraw it; only `data` or `patch` moves what it shows (a Progress between " +
-          "tool calls) and keeps what the person entered; `close: true` removes it. A property may be computed on the page from the card's " +
-          "data, with no round trip to you: {\"call\": \"formatString\", \"args\": {\"value\": \"${multiply(a: ${/n}, b: 40)} g\"}}; also " +
-          "formatNumber, formatDate, pluralize, and/or/not, add, subtract, divide, equals, greater_than, less_than. Use AskUser for a " +
-          "plain question; use this when the shape of the information is the point.",
-        input_schema: {
-          type: "object",
-          properties: {
-            surface: { type: "string", description: "Your id for this card: short, stable, e.g. \"plan\" or \"options-1\"." },
-            components: {
-              type: "array",
-              description: "The A2UI components, one of them with id \"root\". Every call carries the whole card.",
-              items: { type: "object" },
-            },
-            data: { type: "object", description: "Optional data model; components bind to it with {\"path\": \"/key\"}. With `surface` alone (no components) it moves an existing card in place." },
-            patch: { type: "array", description: "Edit an existing card's data by path without resending components: [{\"path\": \"/steps/1/status\", \"value\": \"done\"}].", items: { type: "object" } },
-            title: { type: "string", description: "The card's title line. Defaults to your name." },
-            close: { type: "boolean", description: "Remove the card instead of drawing it." },
-          },
-          required: ["surface"],
-        },
-      },
+      showUiTool(),
       {
         name: "edit_file",
         description:
@@ -2316,7 +2267,7 @@ function tellAssignee(
   if (assigneeId === undefined || assigneeId === context.agent.id) return "";
   const ack = context.bus.send({
     fromId: context.agent.id,
-    hops: context.chainHops ?? 0, asked: context.unrequested !== true, // the request's standing travels with the assignment (INV-1844)
+    hops: context.chainHops ?? 0, asked: context.unrequested !== true, by: spawnPoint(context), // the request's standing travels with the assignment (INV-1844)
     toId: assigneeId,
     text:
       `Task ${taskId} is assigned to you: "${title}". Read it with Tasks (action: read, id: ${taskId}), ` +
@@ -2827,6 +2778,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (chosen.route && !managed)
         return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
       if (proposal && !managed) return { text: "The managed connection changed.", isError: true };
+      const startedBy = { jobId, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...spawnPoint(context) };
+      const uncounted = () => context.modelRelay?.outside({ ...startedBy, agentId: context.agent.id, agentName: context.agent.profile.name,
+        conversation: context.conversation ?? MAIN_CONVERSATION, preset: preset.name });
       let destination = "";
       let enginePaths = paths;
       let relayKey: string | undefined;
@@ -2851,7 +2805,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
-          ...(context.workId !== undefined ? { workId: context.workId } : {}),
+          ...startedBy,
           preset: preset.name,
         });
         if ("error" in minted) return { text: minted.error, isError: true };
@@ -2895,7 +2849,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             },
             jobId
           );
-          if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId);
+          if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId); else uncounted();
           bound = true;
           return {
             text:
@@ -3042,7 +2996,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         throw error;
       }
       // A box from before slice two mints its own id; the ledger then follows the box's.
-      if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id);
+      if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id); else uncounted();
       bound = true;
       if (started.job_id !== jobId) {
         if (routeKey !== undefined) context.mcpFace?.bindJob(routeKey, started.job_id);
@@ -3152,6 +3106,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         surface, ...(context.work ? { work: context.work } : {}), workDir: workDir(boxOf(context)), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
         ...(input.components !== undefined ? { components: input.components } : {}),
         ...(input.data !== undefined ? { data: input.data } : {}),
+        ...(input.patch !== undefined ? { patch: input.patch } : {}),
         ...(typeof input.title === "string" && input.title.trim() !== "" ? { title: input.title.trim() } : {}),
         ...(input.close === true ? { close: true } : {}),
       });
@@ -4176,7 +4131,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         toId: targetId,
         text: String(input.message ?? ""),
         priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true, answering: context.memorySources?.flatMap(source => source.startsWith("message:") ? [source.slice(8)] : []),
-        hops: context.chainHops ?? 0,
+        hops: context.chainHops ?? 0, by: spawnPoint(context),
       });
       return { text: ack };
     }

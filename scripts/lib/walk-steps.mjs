@@ -5,7 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
-import { FILE, SETUP } from "./walk-script.mjs";
+import { DRAWN, FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -43,6 +43,12 @@ const turnEndReads = reads => {
     ...want(wholeWork === 0, `a turn's end read the whole list of work ${wholeWork} time(s), not the rows its events named`),
     ...want(often.length === 0, `a turn's end read a list more than twice: ${often.map(([name, times]) => `${name} × ${times}`).join(", ")}`)];
 };
+
+/** Every drawing in the thread: its source, and whether the browser drew it. */
+const drawings = page => page.evaluate(() => [...document.querySelectorAll(".thread .diagram")].map(node => {
+  const image = node.querySelector("img");
+  return { source: node.querySelector("code")?.textContent ?? "", shown: !!image && image.complete && image.naturalWidth > 0 };
+}));
 
 export const STEPS = [
   {
@@ -301,6 +307,32 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3568. The request's state is served to the page as the host would answer it for a member's turn given up with
+    // nobody told; what the host answers is covered where it is built (web/work-attention.test.ts). Here: the default page draws it.
+    name: "an interrupted request with a reason on record: the thread says so in the page's words and shows the recorded reason",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "Bo did not finish what it was asked: it was not picked up again after a restart. Whoever asked could not be told (the note could not be kept).";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", reason: said, said } } });
+      const line = c.page.locator(".thread [data-interrupted]");
+      c.interrupted = { said, own: "", detail: "", after: -1 };
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        await until(c.page, async () => (await line.count()) > 0, 8000);
+        c.interrupted.own = await line.locator(".what-said").innerText().catch(() => "");
+        c.interrupted.detail = await line.locator("pre").innerText().catch(() => "");
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+      await until(c.page, async () => (await line.count()) === 0, 8000);
+      c.interrupted.after = await line.count();
+    },
+    expect: async c => [
+      ...want(inc(c.interrupted.own, c.t("ui.work.interrupted")), `the thread does not say "${c.t("ui.work.interrupted")}": "${c.interrupted.own}"`),
+      ...want(inc(c.interrupted.detail, c.interrupted.said), `the recorded reason is not shown under it: "${c.interrupted.detail}"`),
+      ...want(c.interrupted.after === 0, "the line stayed after the request was no longer interrupted"),
+    ],
+    needs: 0,
+  },
+  {
     name: "a reply's call details open the whole conversation's context, and a request in it opens its own card",
     act: async c => {
       const time = c.page.locator(".msg-time:has(> .call-records)").last();
@@ -312,12 +344,14 @@ export const STEPS = [
       const cols = c.page.locator(".ctx-col"), before = await c.page.evaluate(() => document.querySelector(".ctx").textContent);
       await cols.last().click();
       await c.page.waitForSelector(".ctx-open .call-card", { timeout: 10000 });
-      c.context = { before, notable: await c.page.locator(".ctx-notable").count(), count: await cols.count(), pressed: await c.page.locator('.ctx-col[aria-pressed="true"]').count() };
+      const headline = await c.page.locator(".ctx-open .call-context > summary").first().textContent({ timeout: 5000 });
+      c.context = { headline, before, notable: await c.page.locator(".ctx-notable").count(), count: await cols.count(), pressed: await c.page.locator('.ctx-col[aria-pressed="true"]').count() };
       await c.page.locator(".ctx-open > button").click();
       c.context.back = await c.page.evaluate(() => document.activeElement?.classList.contains("ctx-col") === true);
       await entry.click(); await time.locator("> button").click(); await time.evaluate(node => { node.open = false; });
     },
     expect: async c => [
+      ...want(/^(上下文|Context) · /.test(c.context.headline), "missing per-call context figures or event"),
       ...want(c.context.count > 0, "no request is drawn"),
       ...want(!/undefined|NaN/.test(c.context.before), `a missing figure is shown raw: ${c.context.before}`),
       ...want(c.context.notable === 0, `an ordinary conversation is said to be worth a look: ${c.context.before}`),
@@ -325,6 +359,100 @@ export const STEPS = [
       ...want(c.context.back, "closing the card does not go back to its column"),
     ],
     note: c => `${c.context.count} requests`,
+    needs: 0,
+  },
+  {
+    // The turns above were real ones: what they used is the record this page reads (INV-3563).
+    name: "the usage page: every cut adds up to the total, and a piece of work opens to how it ran and to its calls, and back",
+    act: async c => {
+      const { page } = c, number = text => Number(text.replace(/[^\d]/g, "")), aside = page.locator(".usage-detail");
+      await page.evaluate(() => { spend.data = null; navigateView("system"); });
+      await page.getByRole("button", { name: c.t("ui.usage.open"), exact: true }).click();
+      await page.waitForSelector(".usage-tiles", { timeout: 10000 });
+      const total = number(await page.locator(".usage-tile b").first().getAttribute("title"));
+      const cuts = {};
+      for (const by of ["origin", "agent", "role", "kind", "model"]) {
+        await page.locator("#usage-group").selectOption(by);
+        await until(page, () => page.evaluate(want => spend.data?.group === want, by));
+        cuts[by] = await page.evaluate(() => [spend.data.groups.reduce((all, one) => all + one.tokens, 0), spend.data.totals.tokens, document.querySelectorAll(".usage-main table")[0].rows.length - 1 === spend.data.groups.length]);
+      }
+      const row = page.locator(".usage-main section").last().locator("tbody tr").filter({ has: page.locator("button.usage-name") }).first();
+      await row.locator("button.usage-name").click();
+      if (await until(page, () => aside.locator("tbody button.usage-name").count(), 3000)) await aside.locator("tbody button.usage-name").first().click(); // a routine opens on its runs first
+      await aside.locator(".usage-tree").waitFor({ timeout: 10000 });
+      const facts = async () => number(await aside.locator(".usage-facts dd").first().innerText());
+      const ran = await page.evaluate(() => { const got = spend.path[spend.path.length - 1].got; return { total: got.totals.tokens, tops: got.nodes.filter(one => !one.parent).reduce((all, one) => all + one.within.tokens, 0) }; });
+      const treeTotal = await facts();
+      await aside.locator(".usage-tree button.usage-name").first().click();
+      await aside.locator("table").waitFor({ timeout: 10000 });
+      const own = await facts(), listed = await page.evaluate(() => spend.path[spend.path.length - 1].got.calls.reduce((all, one) => all + one.tokens, 0));
+      await page.evaluate(() => render()); // an event redraws the view: what is open stays open
+      const kept = await aside.locator("table").count();
+      await aside.getByRole("button", { name: c.t("ui.usage.toTree"), exact: true }).click();
+      await aside.locator(".usage-tree").waitFor({ timeout: 10000 });
+      const words = await page.locator(".usage-page").innerText();
+      // The right to read it is taken away while its row is still drawn. Pressing that row is refused, and then its name
+      // stands nowhere: not beside, not in the ranking behind it, not in a filter.
+      await page.locator("#usage-close").click();
+      const name = await row.locator("button.usage-name").innerText(), taken = await page.evaluate(() => {
+        spend.filters.agent = spend.data.options.agent[0].value;
+        return spend.data.ranking.find(one => usageLevelOf(one)).value;
+      });
+      await page.route("**/api/usage-report?*", async route => {
+        const reply = await route.fetch(), body = await reply.json(), asked = new URL(route.request().url()).searchParams;
+        await route.fulfill({ response: reply, json: asked.has("root") || asked.has("work") ? { gone: true, nodes: [], calls: [], runs: [] }
+          : { ...body, ranking: body.ranking.filter(one => one.value !== taken), goneFilters: asked.has("f.agent") ? ["agent"] : [] } });
+      });
+      await row.locator("button.usage-name").click();
+      await until(page, () => page.evaluate(() => spend.path[0]?.kind === "gone" && spend.data && !Object.keys(spend.filters).length));
+      const revoked = { page: await page.locator(".usage-page").innerText(), name, said: c.t("ui.usage.gone"), filters: await page.evaluate(() => Object.keys(spend.filters)) };
+      await page.unroute("**/api/usage-report?*");
+      await page.locator("#usage-close").click();
+      c.usage = { revoked, total, cuts, ran, treeTotal, own, listed, kept, closed: await aside.count(), words };
+      await page.evaluate(() => { enterChat(); render(); });
+    },
+    expect: async c => [
+      ...want(c.usage.total > 0, "the page shows no usage after real turns"),
+      ...Object.entries(c.usage.cuts).flatMap(([by, [sum, all, drawn]]) => want(sum === all && drawn, `by ${by}: the rows add up to ${sum}, the total is ${all}, all drawn: ${drawn}`)),
+      ...want(c.usage.ran.total === c.usage.treeTotal && c.usage.ran.tops === c.usage.ran.total, `the tree: ${JSON.stringify(c.usage.ran)}, shown ${c.usage.treeTotal}`),
+      ...want(c.usage.own === c.usage.listed, `the calls add up to ${c.usage.listed}, the execution says ${c.usage.own}`),
+      ...want(c.usage.kept === 1 && c.usage.closed === 0, "a redraw closed the open calls, or closing left them open"),
+      ...want(c.usage.revoked.page.includes(c.usage.revoked.said) && !c.usage.revoked.page.includes(c.usage.revoked.name) && c.usage.revoked.filters.length === 0, `after the right was taken away: ${JSON.stringify(c.usage.revoked)}`),
+      ...want(!/undefined|NaN|ui\.usage\./.test(c.usage.words), "a missing figure or word is shown raw"),
+    ],
+    note: c => `${c.usage.total} tokens`,
+    needs: 0,
+  },
+  {
+    // The turns above are the record it adds up (docs/136).
+    name: "the health page: every turn is in the total once, in the chart and in its table, and nothing unknown reads as a figure",
+    act: async c => {
+      const { page } = c;
+      await page.evaluate(() => navigateView("system"));
+      await page.getByRole("button", { name: c.t("ui.health.open"), exact: true }).click();
+      await page.waitForSelector(".health-page .usage-tiles", { timeout: 10000 });
+      const seen = await page.evaluate(() => {
+        const { turns, trend, calls } = next.health.data, sum = key => trend.points.reduce((all, one) => all + one[key], 0);
+        return { total: turns.total - turns.running, parts: ["finished", "stopped", "failed", "unknown"].reduce((all, one) => all + sum(one), 0), calls: calls.calls,
+          columns: document.querySelectorAll("#health-ends .usage-col").length, points: trend.points.length, line: document.querySelectorAll("#health-turn .typical, #health-turn .health-dot").length };
+      });
+      await page.locator("#health-ends").focus();
+      seen.tip = await page.locator("#health-ends .usage-tip").count();
+      await page.locator("#health-flip").click();
+      seen.rows = await page.locator(".health-page table").first().locator("tbody tr").count();
+      seen.words = await page.locator(".health-page").innerText();
+      await page.locator("#health-flip").click();
+      c.health = seen;
+      await page.evaluate(() => { enterChat(); render(); });
+    },
+    expect: async c => [
+      ...want(c.health.total > 0 && c.health.calls > 0, `nothing on record after real turns: ${JSON.stringify(c.health)}`),
+      ...want(c.health.total <= c.health.parts, `the periods add up to ${c.health.parts}, the total is ${c.health.total}`),
+      ...want(c.health.columns === c.health.points && c.health.rows === c.health.points, `${c.health.points} periods, ${c.health.columns} columns, ${c.health.rows} rows`),
+      ...want(c.health.line > 0 && c.health.tip === 1, "no time is drawn, or a period cannot be read by keyboard"),
+      ...want(!/undefined|NaN|ui\.(health|usage)\./.test(c.health.words), "a missing figure or word is shown raw"),
+    ],
+    note: c => `${c.health.total} turns`,
     needs: 0,
   },
   {
@@ -436,6 +564,7 @@ export const STEPS = [
       await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });
       c.doneNudgeGone = await doneRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
       await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
+      await c.page.evaluate(() => render()); // drawn again between the two presses (INV-3549)
       await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
       c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
       await c.open();
@@ -695,6 +824,7 @@ export const STEPS = [
       await until(c.page, async () => (await c.page.evaluate(readQuestionLanding, target)).card, 10000, 50);
       await c.page.evaluate(() => render()); // The landed card must keep its position when replaced by a background redraw.
       const landing = await c.page.evaluate(readQuestionLanding, target);
+      await c.shown(c.said.at(-1));
       c.questionCardLandingBox = landing;
       c.questionCardOnLanding = Boolean(landing.card && landing.view && landing.card.bottom > landing.view.top && landing.card.top < landing.view.bottom);
     },
@@ -708,7 +838,7 @@ export const STEPS = [
     act: async c => {
       await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
       c.said.push(c.w.crossPerson); c.questionTopicMessages.push(c.w.crossPerson);
-      await c.idle();
+      await c.idle(); await c.shown(c.w.crossPerson);
       await c.restorePersonalRoster();
     },
     expect: async (c, seen) => [...want(Boolean(c.questionId), "the question id was lost before another person spoke"),
@@ -819,6 +949,10 @@ export const STEPS = [
       c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
       c.inlineAskCount = await topic.locator(".ask[data-question-id]").count();
       await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
+      // The page says on its own that this was looked at, and draws again: what is being written stays (INV-3536).
+      const looked = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/agents/viewed", { timeout: 5000 });
+      await c.page.evaluate(() => seeChat(true)); await looked; await c.page.waitForTimeout(100);
+      await c.page.evaluate(() => render());
       await card.locator(".question-answer button").click();
       c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
       await until(c.page, async () => {
@@ -853,6 +987,44 @@ export const STEPS = [
       ...want(c.inlineTopicAnswerBubbles === 1, `the expanded topic shows ${c.inlineTopicAnswerBubbles} answer bubbles, not one`),
       ...want(c.inlineTopicAnswerOrdered, "the expanded topic's prompt, answer and reply are out of order"),
       ...want(inc(c.inlineTopicAnswerText, c.w.askTopicAnswer) && inc(c.inlineTopicAnswerText, c.s.topicRegionDone), `the inline topic omits its answer or Ada reply: ${JSON.stringify(c.inlineTopicAnswerText)}`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-3547: a question asked in a timed task's conversation is answered on the right, where the page is drawn again as often.
+    name: "a question answered on the right: what is written stays while the page is drawn again, at 1440 and 800 wide, and is sent once to the conversation that asked",
+    act: async c => {
+      const size = c.page.viewportSize(), conversation = "routine/right-side-question", aside = c.page.locator("#screen-body"), field = aside.locator(".question-answer textarea"), send = aside.locator(".question-answer button");
+      try {
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation, text: c.w.askTopic });
+        await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+        await c.page.evaluate(([agent, id]) => openSession(agent, id, {}), [c.meta.agent, conversation]);
+        await field.waitFor({ state: "visible", timeout: 15000 });
+        const redraw = async () => { await c.page.evaluate(async () => { await sliceRead("attention"); render(); renderScreen(); }); return field.inputValue(); };
+        c.rightKept = []; c.rightPosts = [];
+        for (const width of [1440, 800]) {
+          await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
+          await field.fill(c.w.askTopicAnswer + width); c.rightKept.push(await redraw() === c.w.askTopicAnswer + width);
+        }
+        await c.page.route("**/api/prompt", route => { c.rightPosts.push(route.request().postDataJSON()); return c.rightPosts.length === 1 ? route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"walk refuses once"}' }) : route.continue(); });
+                await field.fill(c.w.askTopicAnswer); await send.click();
+        await until(c.page, async () => c.rightPosts.length === 1 && await field.isEnabled(), 5000, 50);
+        c.rightKept.push(await redraw() === c.w.askTopicAnswer); // refused: still there to be sent again
+        await send.hover(); await c.page.mouse.down();
+        try { c.rightKept.push(await redraw() === c.w.askTopicAnswer); } finally { await c.page.mouse.up(); }
+        await until(c.page, async () => c.rightPosts.length > 1, 5000, 50);
+        c.rightCleared = await until(c.page, async () => !(await c.seen()).needsText && await field.count() === 0, 10000, 50);
+        c.rightAnswered = await until(c.page, async () => { const text = await aside.innerText(); return inc(text, c.w.askTopicAnswer) && inc(text, c.s.topicRegionDone); }, 15000, 50);
+      } finally {
+        await c.page.unroute("**/api/prompt"); await c.page.setViewportSize(size);
+        if (await c.page.locator("#screen-close").isVisible()) await c.page.locator("#screen-close").click();
+        await c.open(); await c.idle();
+      }
+    },
+    expect: async c => [
+      ...want(c.rightKept?.length === 4 && c.rightKept.every(Boolean), `what was written on the right was lost when the page was drawn again (1440, 800, after a refusal, Send held down): ${JSON.stringify(c.rightKept)}`),
+      ...want(c.rightPosts?.length === 2 && c.rightPosts.every(post => post.conversation === "routine/right-side-question" && post.text === c.w.askTopicAnswer && post.questionId), `the answer was not sent once more after the refusal, to the conversation that asked: ${JSON.stringify(c.rightPosts)}`),
+      ...want(c.rightCleared === true && c.rightAnswered === true, `the question did not go, or the answer and the reply are not on the right: ${JSON.stringify([c.rightCleared, c.rightAnswered])}`),
     ],
     needs: 0,
   },
@@ -1134,13 +1306,16 @@ export const STEPS = [
   {
     name: "sent back with a reason: the agent gets a turn and delivers again",
     act: async c => {
-      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));
+      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack);
+      // Something else is sent meanwhile and the page is drawn again: the note is still being written (INV-3550).
+      await c.page.evaluate(async () => { await postJson("/api/agents/viewed", { id: chat.agentId, conversation: "main" }); render(); });
+      c.noteKept = await c.page.locator("#need-focus textarea").inputValue(); await c.dockButton(c.t("ui.next.act.send"));
       await until(c.page, async () => !!(await c.seen()).needPill, 20000); await c.idle(); await c.openNeed();
       await until(c.page, async () => inc(((await c.seen()).dock?.all ?? ""), c.s.notesV2), 20000); await c.idle();
     },
     expect: async (c, seen) => {
       const turns = c.turns().filter(([said]) => said.includes(c.w.sendBack)).length;
-      return [...want(turns >= 1, "the agent was not woken by the send-back"), ...want(!!seen.dock && inc(seen.dock.all, c.s.notesV2), `the second result is not on the card: ${JSON.stringify(seen.dock?.all)}`),
+      return [...want(c.noteKept === c.w.sendBack, `what was being written was emptied when something else was sent: "${c.noteKept}"`), ...want(turns >= 1, "the agent was not woken by the send-back"), ...want(!!seen.dock && inc(seen.dock.all, c.s.notesV2), `the second result is not on the card: ${JSON.stringify(seen.dock?.all)}`),
         ...want(has(seen.bubbles.map(b => b.text), c.w.sendBack) || has(seen.receipts, c.w.sendBack), `the reason "${c.w.sendBack}" is nowhere in the thread`)];
     },
     said: c => c.w.sendBack,
@@ -1677,11 +1852,15 @@ export const STEPS = [
   },
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
+    // CI walks the main conversation in two jobs, and the second starts here on a fresh server (walk-parts.mjs, INV-3539).
+    partStart: true,
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();
       const about = async () => (await c.fetchTurns()).filter(([said]) => said.includes(c.w.later)).reduce((n, [, k]) => n + k, 0);
       c.later = (await c.seen()).dock?.id; c.laterTurns = await about();
-      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.locator("#need-focus .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click();
+      // The page draws the card again between the two presses, as it does whenever something arrives: the times stay open (INV-3549).
+      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.evaluate(() => render());
+      await c.page.locator("#need-focus .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click({ timeout: 5000 });
       await until(c.page, async () => !(await c.seen()).needPill, 8000);
       c.woke = false; for (let n = 0; n < 20; n++) { if ((await c.seen()).live.length) c.woke = true; await c.page.waitForTimeout(150); }
       c.woke = c.woke || (await about()) !== c.laterTurns;
@@ -2380,8 +2559,26 @@ export const STEPS = [
           "Let that worker continue its existing plan.",
         ];
       const followup = `${c.w.workerFollowup}\n\n${Array.from({ length: 4 }, () => followupContext).flat().join("\n")}`;
-      await c.send(followup, followup);
-      await c.idle();
+      // The page is slow to read what was just sent, and the person scrolls up meanwhile with the wheel: the read coming back leaves them there (INV-3544).
+      let held = 0, letGo; const released = new Promise(resolve => { letGo = resolve; }), hold = async route => { held++; await released; await route.continue(); };
+      await c.page.route("**/api/transcript?*", hold);
+      try {
+        await c.send(followup, followup);
+        await waitUntil("the read after sending held", async () => held > 0, 5000, 50);
+        const reader = () => c.page.evaluate(() => {
+          const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+          const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.getBoundingClientRect().bottom > top + 1);
+          return { mode: chatScroll.mode, room: view.scrollHeight - view.clientHeight, at: `${node?.dataset.entryKey} ${node && Math.round((node.getBoundingClientRect().top - top) / 4)}` };
+        });
+        const over = await c.page.locator("#view").boundingBox();
+        await c.page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+        await c.page.evaluate(() => { chat.jump = true; }); // still owed: a redraw since Send, for something else that arrived, pays it early
+        await c.page.mouse.wheel(0, -400); await c.page.waitForTimeout(300);
+        const scrolledTo = await reader();
+        letGo(); await c.idle();
+        c.readerHeld = [scrolledTo, await reader()];
+      } finally { letGo(); await c.page.unroute("**/api/transcript?*", hold); }
+      await c.page.evaluate(() => { const view = document.getElementById("view"); scrollToEnd(view); });
       await waitUntil("follow-up reply visible", async () => c.page.evaluate(followup => {
         const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
         const user = messages.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
@@ -2408,20 +2605,68 @@ export const STEPS = [
 
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
       if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
-      // A background run is read on its own page in the middle (INV-3302): its chip opens it, a line over it goes back, and
-      // nothing is written to it there.
-      const pane = c.page.locator("#view .fork-pane"), steps = c.page.locator("#view .thread .fold");
+      // From the list of work sent out, a run is read on the right (INV-3532): the middle stays where it was, place and draft included.
+      // The place is what is on screen, not a number of pixels: the run's card may grow a line meanwhile. At the end one stays at the end.
+      const middle = () => c.page.evaluate(() => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+        const held = { conversation: chat.conversation, agent: chat.agentId, draft: document.getElementById("composer-text").value };
+        window.walkMiddle ??= view.scrollHeight - view.scrollTop - view.clientHeight < 80 ? "end" : [...view.querySelectorAll(".thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > top + 1).dataset.entryKey;
+        const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.dataset.entryKey === window.walkMiddle);
+        return { ...held, at: window.walkMiddle === "end" ? view.scrollHeight - view.scrollTop - view.clientHeight < 80 : node ? Math.round((node.getBoundingClientRect().top - top) / 4) : "gone", from: window.walkMiddle };
+      });
+      await c.page.fill("#composer-text", "half a sentence");
+      await c.page.locator("#screen-toggle").evaluate(node => node.click()); await c.page.locator("#screen-tab-out").click();
+      const listed = c.page.locator("#screen-body .side-tab .row", { hasText: c.workerTitle }).first();
+      await waitFor("the run listed in the work sent out", listed, { state: "visible", timeout: 10000 });
+      const before = await middle();
+      await listed.locator(".open").click();
+      const aside = c.page.locator("#screen-body .beside-session");
+      await waitFor("the run's head on the right", aside.locator(".fork-pane"), { state: "visible", timeout: 10000 });
+      await waitUntil("the run's steps on the right", async () => (await aside.locator(".thread .fold").count()) > 0, 20000, 100);
+      c.besideBackWords = await aside.locator(".beside-back").innerText();
+      c.besideMiddle = [before, await middle()].map(one => JSON.stringify(one));
+      await aside.locator(".beside-back").click();
+      c.besideReturned = await until(c.page, () => listed.isVisible(), 5000, 50);
+      c.besideMiddle.push(JSON.stringify(await middle()));
+      await c.page.fill("#composer-text", ""); await c.page.locator("#screen-close").click();
+      // Its chip in the conversation opens the same thing in the same place (INV-3533): on the right, read only, the middle
+      // where it was, and the chip marked for as long as it is open.
+      const pane = c.page.locator("#screen-body .fork-pane"), steps = c.page.locator("#screen-body .thread .fold");
+      // The middle gets narrower when the right side opens, so its lines wrap again: the place is what is on screen, not a number of pixels.
+      const chipAt = () => chip.evaluate(node => Math.round(node.getBoundingClientRect().top - document.getElementById("view").getBoundingClientRect().top));
+      // Scrolled to and the page has heard of it: a redraw in the very frame of the scroll still follows the end.
+      await waitUntil("the run's card in view, the end left", async () => {
+        await chip.evaluate(node => node.scrollIntoView({ block: "center" })); await c.page.waitForTimeout(200);
+        return await c.page.evaluate(() => chatScroll.mode === "reading") && await chipAt() >= 0;
+      }, 5000, 100);
+      const chipTop = await chipAt();
+      // The card was seen to move here twice and never again under a trace (INV-3544): who moved the view is kept, for the message of the next time.
+      await c.page.evaluate(() => {
+        const view = document.getElementById("view"), own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"); window.walkMoves = [];
+        const note = what => window.walkMoves.push(`${Math.round(performance.now())} ${what} ${chatScroll.mode} jump=${chat.jump} height=${view.scrollHeight}/${view.clientHeight}`);
+        Object.defineProperty(view, "scrollTop", { configurable: true, get() { return own.get.call(this); }, set(value) {
+          const was = own.get.call(this); own.set.call(this, value);
+          note(`${Math.round(was)}->${Math.round(own.get.call(this))} by ${new Error().stack.split("\n").slice(2, 6).map(line => line.trim().split(" ")[1]).join("<")}`);
+        } });
+        window.walkScrolled = () => note(`scrolled to ${Math.round(view.scrollTop)}`);
+        view.addEventListener("scroll", window.walkScrolled);
+        note(`at ${Math.round(view.scrollTop)}`);
+      });
       await chip.click();
-      await waitFor("the run's own page after its chip", pane, { state: "visible", timeout: 5000 });
-      c.workerCrumb = await c.page.locator("#session-crumb").innerText();
-      c.workerComposerHidden = !(await c.page.locator("#composer").isVisible());
+      await waitFor("the run on the right after its chip", pane, { state: "visible", timeout: 5000 });
+      await c.page.waitForTimeout(200);
+      c.chipMoved = [chipTop, await chipAt(), await c.page.evaluate(() => chat.conversation)];
+      c.chipMoves = await c.page.evaluate(() => { const view = document.getElementById("view"); delete view.scrollTop; view.removeEventListener("scroll", window.walkScrolled); return window.walkMoves; });
+      // The conversation draws its cards again on its own, without the right side drawing: the new card is marked too.
+      c.workerMarked = await c.page.evaluate(() => { const view = document.createElement("div"); renderThread(view); return view.querySelectorAll(".fork-chip .opened-mark").length; });
+      c.workerSayHidden = !(await c.page.locator("#screen-say").isVisible());
       await waitUntil("worker tool fold available", async () => (await steps.count()) > 0, 20000, 100);
-      const readDone = () => c.page.evaluate(() => (chat.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
+      const readDone = () => c.page.evaluate(() => (besideShown()?.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
         tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
       await waitUntil("completed read_file result visible", readDone, 20000, 100);
       c.workerToolHistory = await readDone();
       await steps.locator("summary").first().click();
-      const fileLink = c.page.locator("#view .thread .fold .workspace-file-path").first();
+      const fileLink = c.page.locator("#screen-body .thread .fold .workspace-file-path").first();
       await waitFor("completed file path link visible", fileLink, { state: "visible", timeout: 10000 });
       c.workerFileLink = await fileLink.getAttribute("aria-label");
       await fileLink.click();
@@ -2429,6 +2674,10 @@ export const STEPS = [
         screen2.open && screen2.tab === "files" && screen2.preview === path && screen2.text !== null, c.workerPath), 15000, 100);
       c.workerOpenedPath = await c.page.evaluate(() => screen2.preview);
       c.workerPreviewHeading = await c.page.locator("#screen-body .report h1").textContent();
+      // Back from the file leads to the run it was opened in, as it was left.
+      c.workerFileBack = await c.page.locator("#screen-body .files button.file").first().innerText();
+      await c.page.locator("#screen-body .files button.file").first().click();
+      await waitFor("the run again after its file", pane, { state: "visible", timeout: 5000 });
       c.workerFoldAfterRedraw = await steps.first().evaluate(node => node.open);
 
       const contract = pane.locator(".fork-contract");
@@ -2444,29 +2693,44 @@ export const STEPS = [
           res.request().method() === "POST" && res.request().postDataJSON()?.forkId === c.workerId, { timeout: 10000 }),
         pane.locator(`[data-fork-stop-confirm="${c.workerId}"]`).click(),
       ]);
-      const status = () => c.page.evaluate(() => chat.session?.fork?.status ?? "");
+      const status = () => c.page.evaluate(() => besideShown()?.about.fork?.status ?? "");
       await waitUntil("worker cancelled after Stop", async () => (await status()) === "cancelled", 10000, 50);
       c.workerCancelStatus = cancelled.status();
       c.workerStatus = await status();
       c.workerContractAfterStop = await contract.evaluate(node => node.open);
       c.workerFoldAfterStop = await steps.first().evaluate(node => node.open);
-      const stoppedFileLink = c.page.locator("#view .thread .fold .workspace-file-path").first();
+      const stoppedFileLink = c.page.locator("#screen-body .thread .fold .workspace-file-path").first();
       await waitFor("completed file path link visible after Stop", stoppedFileLink, { state: "visible", timeout: 10000 });
       c.workerFileLinkAfterStop = await stoppedFileLink.getAttribute("aria-label");
       await stoppedFileLink.click();
       await waitUntil("completed file path reopens in Files after Stop", async () => c.page.evaluate(path =>
         screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
       c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
-      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100); // back to the conversation that sent it
-      c.workerBack = await until(c.page, () => chip.isVisible(), 10000, 100);
+      await c.page.locator("#screen-body .files button.file").first().click();
+      await c.page.locator("#view").evaluate(view => { view.scrollTop = 0; });
+      await c.page.locator("#screen-body [data-locate]").click();
+      c.workerLocated = await until(c.page, () => chip.evaluate(node => {
+        const at = node.getBoundingClientRect(), view = document.getElementById("view").getBoundingClientRect();
+        return at.top >= view.top && at.bottom <= view.bottom;
+      }), 5000, 50) && await c.page.evaluate(() => chat.conversation === "main" && !!besideShown());
+      await c.page.locator("#screen-body .beside-back").click();
+      c.workerUnmarked = await chip.locator(".opened-mark").count();
+      await c.page.locator("#screen-close").click();
       await c.idle();
     },
     expect: async c => [
+      ...want(c.readerHeld.every(one => one.mode === "reading") && c.readerHeld[0].at === c.readerHeld[1].at,
+        `scrolling up while the sent message was still being read did not keep the reader there: ${JSON.stringify(c.readerHeld)}`),
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
       ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
-      ...want(c.workerCrumb && c.workerComposerHidden === true, `the run's page has no line back to its conversation, or offers a box to write to the run: "${c.workerCrumb}"`),
-      ...want(c.workerBack === true, "the line over the run did not go back to the conversation that sent it"),
+      ...want(new Set(c.besideMiddle).size === 1 && c.besideMiddle[0].includes('"main"'), `reading a run on the right moved the middle: ${c.besideMiddle.join(" / ")}`),
+      ...want(inc(c.besideBackWords, c.t("ui.next.screen.out")) && c.besideReturned === true, `the run on the right has no way back to the list it was opened from: "${c.besideBackWords}"`),
+      ...want(c.chipMoved[2] === "main" && Math.abs(c.chipMoved[0] - c.chipMoved[1]) <= 4, `the run's chip did not stay where it was pressed: ${JSON.stringify(c.chipMoved)}; what moved the view: ${JSON.stringify(c.chipMoves)}`),
+      ...want(c.workerSayHidden === true, "a background run offers a box to write to it"),
+      ...want(c.workerMarked === 1 && c.workerUnmarked === 0, `the chip is not marked exactly while its run is open: ${c.workerMarked}, ${c.workerUnmarked}`),
+      ...want(inc(c.workerFileBack, c.workerTitle), `back from a file opened in the run does not name the run: "${c.workerFileBack}"`),
+      ...want(c.workerLocated === true, "Show in conversation did not bring the run's chip into view with the conversation and the run left as they were"),
       ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
@@ -2478,6 +2742,55 @@ export const STEPS = [
       ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop redrew the page"),
     ],
     note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
+  {
+    // INV-3544: Send asks for the end when it is answered, and an answer may come after the reply was read; a read further back asked for it too.
+    name: "what somebody went to while their message was being sent stays on screen, and so does what they read when older messages are read in",
+    act: async c => {
+      await c.open(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const lines = n => Array.from({ length: 8 }, (_, i) => `Synthetic place ${n}, line ${i + 1}.`).join("\n");
+      for (const n of [1, 2, 3]) { await c.send(lines(n)); await c.idle(); }
+      const at = key => c.page.evaluate(key => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top, nodes = [...view.querySelectorAll(".thread [data-entry-key]")];
+        const node = key ? nodes.find(one => one.dataset.entryKey === key) : nodes.find(one => one.getBoundingClientRect().bottom > top + 5 && one.getBoundingClientRect().top < top + view.clientHeight);
+        return { key: node?.dataset.entryKey, top: node ? Math.round(node.getBoundingClientRect().top - top) : null, left: view.scrollHeight - view.scrollTop - view.clientHeight, entries: chat.entries.length };
+      }, key);
+      let taken = 0, letGo; const released = new Promise(resolve => { letGo = resolve; });
+      const hold = async route => { const response = await route.fetch(); taken++; await released; await route.fulfill({ response }); };
+      await c.page.route("**/api/prompt", hold);
+      try {
+        await c.page.fill("#composer-text", lines(4)); await c.page.keyboard.press("Enter"); c.said.push(lines(4));
+        await until(c.page, async () => taken > 0, 10000, 25);
+        await until(c.page, c.quiet, 15000, 50); await c.page.waitForTimeout(500); // not idle(): that waits for the answer held here
+        // To an earlier request of theirs, by the list of what they asked.
+        await c.page.evaluate(words => {
+          const list = [...document.querySelectorAll(".thread details.fold")].find(one => one.querySelector(":scope > summary").textContent === words);
+          list.open = true; [...list.querySelectorAll("button")].at(-1).click();
+        }, await c.page.evaluate(() => t("ui.next.chat.yours", { n: chat.entries.filter(entry => entry.kind === "text" && entry.role === "user").length })));
+        await c.page.waitForTimeout(200);
+        const went = await at(); letGo();
+        await until(c.page, () => c.page.evaluate(() => !chatComposer.pending.size), 10000, 25); await c.idle();
+        c.wentTo = [went, await at(went.key)];
+      } finally { letGo(); await c.page.unroute("**/api/prompt", hold); }
+      // A conversation longer than what is read of it.
+      await c.page.evaluate(() => { chat.tail = 5; loadThread(); });
+      await until(c.page, () => c.page.evaluate(() => chat.entries[0]?.skipped > 0), 10000, 50);
+      const earlier = c.page.locator(".thread > button.elsewhere", { hasText: await c.page.evaluate(() => t("ui.next.chat.earlier", { n: chat.entries[0].skipped })) });
+      // Topics older than the first message read stand above the button: with it at the top of the view, what is on screen is what follows it.
+      await earlier.evaluate(node => node.scrollIntoView({ block: "start" })); await c.page.waitForTimeout(200);
+      const read = await at(); await earlier.click();
+      await until(c.page, async () => (await at()).entries > read.entries, 10000, 50); await c.page.waitForTimeout(300);
+      c.readBack = [read, await at(read.key)];
+      c.readNew = await c.page.evaluate(() => chatJump.unseen > 0 || document.getElementById("chat-jump").dataset.fresh === "1");
+      await c.page.evaluate(() => { chat.tail = 0; loadThread(); scrollToEnd(document.getElementById("view")); }); await c.idle();
+    },
+    // The same message, found both times: a missing one has no place to compare.
+    expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
+      ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
+      ...want(c.readNew === false, "the older messages read in are announced as new"),
+      ...want(c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && stayed(c.readBack), `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
+    ]; },
     needs: 0,
   },
   {
@@ -2651,7 +2964,7 @@ export const STEPS = [
       await pane.getByText(c.t("ui.next.fork.noVerdict"), { exact: true }).waitFor({ timeout: 10000 });
       // What is said about it is said to the agent that sent it: the press goes to that conversation with the opening words drafted.
       await pane.getByRole("button", { name: c.t("ui.next.fork.followUp") }).click();
-      c.closedMissing = await pane.isHidden() && !(await c.page.locator("#session-crumb").isVisible()) && (await c.page.locator("#composer-text").inputValue()) !== "";
+      c.closedMissing = await c.page.evaluate(() => chat.conversation === "main") && (await c.page.locator("#composer-text").inputValue()) !== "";
       await c.page.locator("#composer-text").fill("");
       c.pairWork = (await c.get(`/api/tasks/item?task=${pairTask}`)).task;
       // As a person finds it: All work, by its words.
@@ -2670,8 +2983,8 @@ export const STEPS = [
       c.pairInspector = await c.page.locator(".fork-pane h3").innerText();
       const back = c.page.locator(".fork-pane [data-fork-work]");
       c.pairBack = await back.innerText();
-      await until(c.page, async () => (await c.page.locator("#view .thread .fold").count()) > 0, 20000, 100);
-      c.pairStream = await c.page.locator("#view .thread .fold").count();
+      await until(c.page, async () => (await c.page.locator("#screen-body .thread .fold").count()) > 0, 20000, 100);
+      c.pairStream = await c.page.locator("#screen-body .thread .fold").count();
       await back.click();
       await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
       c.pairReturned = await c.page.locator("#panel-inner h3").innerText();
@@ -2784,7 +3097,7 @@ export const STEPS = [
       for (const n of [1, 2]) {
         await c.api("/api/schedules/model", { slug, boxId: owner.boxId || page.defaultBox, runnerId: owner.runnerId, model: n === 1 ? chosen.id : "" });
         await c.api("/api/schedules/run", { slug });
-        if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 10000, 100)) throw new Error(`routine run ${n} did not record its result`);
+        if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 30000, 100)) throw new Error(`routine run ${n} did not record its result`);
       }
       const [newer, older] = (await runs()).runs;
       if (!older.models?.includes(chosen.model) || !newer.models?.includes("walk")) {
@@ -2802,31 +3115,34 @@ export const STEPS = [
       await routine.click();
       const rows = c.page.locator("#view .runs .fact");
       c.routineResultTexts = [];
-      // Each run opens as a session in the middle (INV-3302, INV-3264): its own delivered text and what it was told over its own words.
-      const whole = c.page.locator("#view");
+      // Each run opens on the right (INV-3533, INV-3264), its agent's main conversation in the middle: its own delivered text and what it was told over its own words.
+      const whole = c.page.locator("#screen-body");
       for (const n of [2, 1]) {
         await rows.filter({ hasText: `Result from run ${n}` }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
         if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && inc(await whole.locator(".thread").innerText().catch(() => ""), `Result from run ${n}`), 5000, 100)) throw new Error(`routine run ${n} did not show a result or its words`);
         c.routineResultTexts.unshift((await whole.locator("[data-run-delivered]").allTextContents())[0]);
         if (n === 2) {
           c.runOpenedText = await whole.innerText();
-          c.runOpened = inc(c.runOpenedText, c.t("ui.next.run.brief")) && inc(await c.page.locator("#session-crumb").innerText(), name);
+          c.runOpened = inc(c.runOpenedText, c.t("ui.next.run.brief")) && inc(await whole.locator(".beside-here").innerText(), name) && await c.page.evaluate(() => chat.conversation === "main");
         }
         await c.page.evaluate(() => navigateView("auto"));
-        if (!await until(c.page, () => rows.first().isVisible(), 3000, 100)) await routine.click();
+        if (!await c.page.evaluate(() => auto.open)) await routine.click(); // still open: its runs are being read, and a press would close it
+        await rows.first().waitFor();
       }
       await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
-      await c.page.locator("#screen-toggle").click();
-      // The agent's own timed tasks are a tab beside its conversation (INV-3301): a task opens on its runs, and a run opens in
-      // the middle as a conversation does (INV-3300), holding that run's words and no other's, under a line that goes back.
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      // The agent's own timed tasks are a tab beside its conversation (INV-3301): a task opens on its runs, and a run opens
+      // over them (INV-3533), holding that run's words and no other's, under a line that goes back.
       await c.page.locator('[data-screen="routines"]').click();
-      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
+      if (await c.page.locator("#screen-body .beside-back").isVisible()) await c.page.locator("#screen-body .beside-back").click(); // the run opened last is still open here
+      if (!await c.page.locator("#screen .side-tab .kid .open").first().isVisible()) await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
       await c.page.locator("#screen .side-tab .kid .open").first().click();
-      const middle = c.page.locator("#view .thread");
+      const middle = c.page.locator("#screen-body .thread");
       c.defaultRoutineOpened = await until(c.page, async () => inc(await middle.innerText(), "Result from run 2"), 5000, 100)
-        && !inc(await middle.innerText(), "Result from run 1") && inc(await c.page.locator("#session-crumb").innerText(), name);
-      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
-      c.backInMain = !await c.page.locator("#session-crumb").isVisible();
+        && !inc(await middle.innerText(), "Result from run 1") && inc(await c.page.locator("#screen-body .beside-here").innerText(), name);
+      await c.page.locator("#screen-body .beside-back").click();
+      c.backInMain = await c.page.locator("#screen .side-tab .kid .open").first().isVisible() && await c.page.evaluate(() => chat.conversation === "main");
+      await c.page.locator("#screen-close").click();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
@@ -2834,8 +3150,8 @@ export const STEPS = [
       ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
       ...want(!inc(c.runOpenedText, c.t("ui.next.run.inferred")), "the run was matched by time, not by the id its opening carries"),
       ...want(c.runOpened && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show, under its task's name, what it was told and its own words and no other run's: ${c.runOpenedText}`),
-      ...want(c.defaultRoutineOpened, "the agent's timed tasks tab did not open its routine's latest run in the middle, alone and under its name"),
-      ...want(c.backInMain, "the line over the run did not go back to the main conversation"),
+      ...want(c.defaultRoutineOpened, "the agent's timed tasks tab did not open its routine's latest run on the right, alone and under its name"),
+      ...want(c.backInMain, "back from the run did not lead to the task's runs, with the main conversation in the middle"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
@@ -2843,74 +3159,213 @@ export const STEPS = [
     needs: 0,
   },
   {
-    // INV-3300: the page in the middle is one scope, and everything that acts on "the conversation" asks it. On a run's page
-    // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
-    name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
+    // INV-3533: the walk from left to right and back. Whatever is opened on the right, and however deep, the middle is the
+    // agent's main conversation with the reader's place in it; and reading one run marks nothing else as read.
+    name: "a sub-run's card, another one, a timed task's run and a file in it open on the right, and back leads out step by step, with the conversation in the middle where it was",
     act: async c => {
-      const name = "WALK-ROUTINE-RESULT";
+      const name = "WALK-ROUTINE-RESULT", aside = c.page.locator("#screen-body");
       await c.open();
-      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const chips = c.page.locator(".thread .fork-chip");
+      await chips.nth(1).waitFor({ timeout: 10000 });
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
+      // Pressed in the page: a driver's click waits for the desktop's frame to load, and there is no desktop here.
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").evaluate(node => node.click()); // open first: the middle keeps one width through all of this
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
+      // The message at the top of the view, and how far into it: what the reader is looking at.
+      const where = () => c.page.evaluate(() => {
+        const view = document.getElementById("view").getBoundingClientRect(), key = window.chainAnchor ?? [...document.querySelectorAll("#view .thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > view.top + 1)?.dataset.entryKey;
+        window.chainAnchor = key;
+        const node = [...document.querySelectorAll("#view .thread [data-entry-key]")].find(one => one.dataset.entryKey === key);
+        return JSON.stringify([chat.agentId, chat.conversation, node ? Math.round((node.getBoundingClientRect().top - view.top) / 4) : "gone"]);
+      });
+      c.chainSeen = [];
+      const note = async step => { c.chainSeen.push([step, await where(), (await aside.locator(".beside-here").count()) ? await aside.locator(".beside-here").innerText() : ""]); };
+      await note("start");
+      const title = n => chips.nth(n).locator(".fork-chip-title").innerText();
+      c.chainTitles = [await title(0), await title(1)];
+      const viewed = [], heard = request => { if (new URL(request.url()).pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main"); };
+      await chips.first().click(); await aside.locator(".fork-pane").waitFor(); await note("first");
+      await chips.nth(1).evaluate(node => node.click()); await aside.locator(".fork-pane").waitFor(); await note("second");
+      c.chainMarks = await c.page.locator(".thread .fork-chip .opened-mark").count();
+      c.page.on("request", heard);
       await c.page.locator('[data-screen="routines"]').click();
-      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
-      // A real refresh of main can land during Playwright's actionability wait. Observe in the
-      // browser from the capturing click, before the run handler, not when the driver starts waiting.
-      const selector = "#screen .side-tab .kid .open";
-      await c.page.evaluate(selector => {
-        const original = window.fetch, viewed = [], reads = [];
-        const start = event => {
-          if (!event.target.closest(selector)) return;
-          document.removeEventListener("click", start, true);
-          window.fetch = function (input, init) {
-            const url = new URL(input instanceof Request ? input.url : input, location.href);
-            if (url.pathname === "/api/agents/viewed") viewed.push(JSON.parse(init.body).conversation ?? "main");
-            if (url.pathname === "/api/schedules/runs/process") reads.push(url.searchParams.get("run"));
-            return original.apply(this, arguments);
-          };
-        };
-        document.addEventListener("click", start, true);
-        window.finishRunObservation = () => {
-          document.removeEventListener("click", start, true);
-          window.fetch = original;
-          delete window.finishRunObservation;
-          return { viewed, reads };
-        };
-      }, selector);
-      try {
-        await c.page.locator(selector).first().click();
-        const thread = c.page.locator("#view .thread");
-        if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
-        c.scopeConversation = await c.page.evaluate(() => chat.conversation);
-        const found = async words => {
-          await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
-          await c.page.locator("#find-text").fill(words);
-          await c.page.waitForTimeout(200);
-          const said = await thread.innerText().catch(() => "");
-          await c.page.locator("#find-close").click();
-          return said;
-        };
-        c.scopeFindsOwn = await found("Result from run 2");
-        c.scopeFindsOther = await found("Result from run 1");
-        await c.page.locator("#thread-more").click();
-        const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
-        c.scopeExport = readFileSync(await download.path(), "utf8");
-        c.scopeLink = await c.page.evaluate(() => sessionLink());
-        await c.page.waitForTimeout(500);
-      } finally {
-        const { viewed, reads } = await c.page.evaluate(() => window.finishRunObservation());
-        c.scopeReadRun = reads.includes(new URL(c.scopeLink, c.page.url()).searchParams.get("run"));
-        c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
-      }
-      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
+      await aside.locator(".side-tab .row").filter({ hasText: name }).locator(".open").click();
+      await aside.locator(".side-tab .kid .open").first().click();
+      c.chainRun = await until(c.page, async () => inc(await aside.locator(".thread").innerText().catch(() => ""), "Result from run 2"), 5000, 100);
+      await c.page.waitForTimeout(300);
+      c.page.off("request", heard); 
+      // The run's own, and the main conversation, which is on screen beside it and is looked at whenever it is read again.
+      c.chainViewed = viewed.filter(one => !one.startsWith("routine/") && one !== "main");
+      await note("run");
+      // The run of this fixture names no file: the press is the one a path in its words makes.
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(await c.page.evaluate(() => next.agents[chat.agentId].boxId))}`);
+      const path = `${String(listing.root).replace(/\/+$/, "")}/examples/demo/chain.md`;
+      await c.api("/api/file", { path, base64: Buffer.from("# Synthetic chain file\n").toString("base64") });
+      await c.page.evaluate(path => openSandboxFile(path, next.agents[chat.agentId].boxId, true), path);
+      await until(c.page, async () => inc(await aside.innerText(), "Synthetic chain file"), 10000, 100); await note("file");
+      const back = aside.locator(".files button.file").first();
+      c.chainFileBack = await back.innerText();
+      await back.click(); await aside.locator(".run-head").waitFor(); await note("run");
+      await aside.locator(".beside-back").click(); c.chainList = await aside.locator(".side-tab .kid .open").first().isVisible(); await note("list");
+      await c.page.locator("#screen-tab-out").click(); await note("second");
+      await aside.locator(".beside-back").click(); await note("list");
+      c.chainUnmarked = await c.page.locator(".opened-mark").count();
+      await c.page.evaluate(() => { delete window.chainAnchor; });
       await c.page.locator("#screen-close").click();
     },
     expect: async c => [
-      ...want(inc(c.scopeFindsOwn, "Result from run 2"), `search on the run's page does not find the run's own words: ${c.scopeFindsOwn}`),
-      ...want(!inc(c.scopeFindsOther, "Result from run 1"), `search on a run's page found another run's words: ${c.scopeFindsOther}`),
-      ...want(inc(c.scopeExport, "Result from run 2") && !inc(c.scopeExport, "Result from run 1"), `the export of a run's page is not that run alone: ${c.scopeExport.slice(0, 600)}`),
-      ...want(/[?&]session=/.test(c.scopeLink) && /[?&]run=/.test(c.scopeLink), `the link of a run's page does not name the run: ${c.scopeLink}`),
-      ...want(c.scopeReadRun, "the selected run was not read from its own record"),
-      ...want(c.scopeViewedElsewhere.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.scopeViewedElsewhere)}`),
+      ...want(new Set(c.chainSeen.map(row => row[1])).size === 1 && c.chainSeen[0][1].includes('"main"'), `the middle moved while the right side was used: ${JSON.stringify(c.chainSeen)}`),
+      ...want(c.chainSeen[1][2] === c.chainTitles[0] && c.chainSeen.filter(row => row[0] === "second").every(row => row[2] === c.chainTitles[1]), `a card did not open its own run, or it was not there on coming back to its tab: ${JSON.stringify([c.chainTitles, c.chainSeen])}`),
+      ...want(c.chainMarks === 1 && c.chainUnmarked === 0, `not exactly the open run is marked: ${c.chainMarks}, then ${c.chainUnmarked}`),
+      ...want(c.chainRun && c.chainSeen.filter(row => row[0] === "run").every(row => inc(row[2], "WALK-ROUTINE-RESULT")) && inc(c.chainFileBack, "WALK-ROUTINE-RESULT"), `the run did not open, or the file does not lead back to it: "${c.chainFileBack}" ${JSON.stringify(c.chainSeen)}`),
+      ...want(c.chainList === true, "back from the run did not lead to the task's runs"),
+      ...want(c.chainViewed.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.chainViewed)}`),
     ],
+    needs: 0,
+  },
+  {
+    // INV-3534: the right side keeps its place. A tab left and come back to, a reload, and the browser's own back all lead to
+    // where the person was, and none of them moves the middle.
+    name: "a run opened on the right is there after another tab and after a reload, scrolled as it was; the browser's back takes one step out of it; the line over the box says what the tabs say",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT", aside = c.page.locator("#screen-body"), ready = () => until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      await c.open(); await ready();
+      c.chipsClosed = await c.page.locator("#side-chips").innerText();
+      await c.page.locator('[data-chip="routines"]').click();
+      const row = aside.locator(".side-tab .row").filter({ hasText: name }), runs = aside.locator(".side-tab .kid .open");
+      await row.waitFor();
+      await until(c.page, async () => /\d/.test(await c.page.locator("#screen-tab-out").innerText()), 10000, 50);
+      c.chipWords = await c.page.locator('[data-chip] > span:first-child').allInnerTexts();
+      c.tabWords = [await c.page.locator("#screen-tab-out").innerText(), await c.page.locator("#screen-tab-routines").innerText(), await c.page.locator('[data-screen="files"]').innerText()];
+      await row.locator(".open").click(); await runs.first().click();
+      await aside.locator(".run-head").waitFor();
+      await until(c.page, async () => inc(await aside.innerText(), "Result from run"), 10000, 50);
+      await aside.evaluate(body => { body.style.maxHeight = "160px"; body.scrollTop = 60; }); // the fixture's run is short: a low pane, so there is something to scroll
+      const here = () => c.page.evaluate(() => JSON.stringify([screen2.tab, besideShown()?.conversation, besideShown()?.run, chat.agentId, chat.conversation]));
+      c.placeAt = [await here()]; c.placeTop = [await aside.evaluate(body => body.scrollTop)];
+      await c.page.locator('[data-screen="files"]').click();
+      c.placeDots = await c.page.locator("[data-screen][data-holds]").evaluateAll(nodes => nodes.map(node => node.dataset.screen));
+      await c.page.locator('[data-screen="routines"]').click();
+      c.placeAt.push(await here()); c.placeTop.push(await aside.evaluate(body => body.scrollTop));
+      c.placeDotsHere = await c.page.locator('[data-screen="routines"][data-holds]').count();
+      await aside.evaluate(body => { body.style.maxHeight = ""; });
+      await c.page.reload(); await ready();
+      await aside.locator(".run-head").waitFor({ timeout: 15000 });
+      c.placeAt.push(await here());
+      c.placeAddress = await c.page.evaluate(() => location.search);
+      await c.page.goBack();
+      c.placeBack = await until(c.page, () => c.page.evaluate(() => screen2.open && screen2.tab === "routines" && !besideShown() && chat.conversation === "main" && next.view === "chat"), 5000, 50);
+      await c.page.goForward();
+      c.placeForward = await until(c.page, async () => (await here()) === c.placeAt[0], 5000, 50);
+      await aside.locator(".beside-back").click();
+      c.placeOut = await until(c.page, () => c.page.evaluate(() => !screen2.popping && !besideShown() && !/session=/.test(location.search)), 5000, 50);
+      // One inside another: after a reload the one under it is still what back leads to.
+      await row.waitFor(); if (!await runs.count()) await row.locator(".open").click(); // the list is folded after the reload
+      await runs.first().click(); await aside.locator("[data-whole]").click();
+      await until(c.page, () => c.page.evaluate(() => !!besideShown() && !besideShown().run), 5000, 50);
+      await c.page.reload(); await ready(); await aside.locator(".beside-back").waitFor({ timeout: 15000 });
+      c.deepAt = [await here()]; await aside.locator(".beside-back").click();
+      await aside.locator(".run-head").waitFor({ timeout: 10000 }); c.deepAt.push(await here());
+      // An address whose parts do not belong together: the box under the run is of the conversation the run was done in.
+      const right = await c.page.evaluate(() => location.href), wrong = new URL(right); wrong.searchParams.set("session", "routine/another-task"); wrong.searchParams.set("asked", "not-this");
+      await c.page.goto(wrong.href); await ready(); await aside.locator(".run-head").waitFor({ timeout: 15000 });
+      await c.page.locator("#screen-say textarea").waitFor({ timeout: 5000 });
+      c.wrongAt = [await here(), await c.page.evaluate(() => location.href) === right];
+      // Nor is a timed task a teammate's work, whatever request the address names beside it.
+      for (const key of ["run", "routine", "box"]) wrong.searchParams.delete(key);
+      wrong.searchParams.set("session", new URL(right).searchParams.get("session")); await c.page.goto(wrong.href); await ready();
+      await c.page.locator("#screen-say textarea").waitFor({ timeout: 5000 });
+      await until(c.page, async () => inc(await aside.locator(".beside-here").innerText(), name), 10000, 50); // called by its name once the schedules are read
+      c.wrongAsk = await c.page.evaluate(() => [/asked=/.test(location.search), !!document.querySelector("#screen-body [data-locate]"), document.querySelector("#screen-body .beside-here").textContent]);
+      await aside.locator(".beside-back").click();
+      await c.page.locator("#screen-close").click();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(new Set(c.placeAt).size === 1 && inc(c.placeAt[0], "routine/"), `the run was not there after another tab or after a reload: ${JSON.stringify([c.placeAt, c.placeAddress])}`),
+      ...want(inc(c.deepAt[0], "routine/") && !inc(c.deepAt[0], JSON.parse(c.placeAt[0])[2]) && c.deepAt[1] === c.placeAt[0], `the run was not under its whole conversation after a reload: ${JSON.stringify([c.deepAt, c.placeAt[0]])}`),
+      ...want(c.wrongAt[0] === c.placeAt[0] && c.wrongAt[1], `a run opened with another task's conversation in the address was not put right: ${JSON.stringify([c.wrongAt, c.placeAt[0]])}`),
+      ...want(c.wrongAsk[0] === false && c.wrongAsk[1] === false && inc(c.wrongAsk[2], "WALK-ROUTINE-RESULT"), `a timed task was shown as the work of a request the address named beside it: ${JSON.stringify(c.wrongAsk)}`),
+      ...want(c.placeTop[0] > 0 && c.placeTop[0] === c.placeTop[1], `the run was not where it was scrolled to: ${JSON.stringify(c.placeTop)}`),
+      ...want(c.placeDots.includes("routines") && c.placeDotsHere === 0, `the dot is not on the tab that holds the run, only while another is shown: ${JSON.stringify([c.placeDots, c.placeDotsHere])}`),
+      ...want(c.placeBack === true && c.placeForward === true && c.placeOut === true, `the browser's back and forward are not the right side's steps: ${JSON.stringify([c.placeBack, c.placeForward, c.placeOut])}`),
+      ...want(JSON.stringify(c.chipWords) === JSON.stringify(c.tabWords), `the line over the box and the tabs say different things: ${JSON.stringify([c.chipWords, c.tabWords])}`),
+      ...want(["out", "routines", "files"].every(tab => inc(c.chipsClosed, c.t("ui.next.screen." + tab))), `the line over the box does not name the three: ${c.chipsClosed}`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-3535: the three widths. Wide, both sides keep a width to read at and the right can take what the middle does not
+    // need; narrow, the right lies over the conversation and back leads out to it, the same conversation at the same place.
+    name: "at 1440, 1100 and 800 wide the page fits, the line over the conversation is one line and the box to write in is there; at 800 a run covers the conversation and back uncovers it as it was",
+    act: async c => {
+      const shot = async what => { if (process.env.WALK_SHOTS) await c.page.screenshot({ path: `${process.env.WALK_SHOTS}/${c.lang}-${what}.png` }); };
+      const size = c.page.viewportSize(), aside = c.page.locator("#screen-body"), chip = c.page.locator(".thread .fork-chip").first();
+      const ready = () => until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      const seen = () => c.page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect(), bar = box("main > header.bar"), title = box("#view-title"), say = box("#composer-text"), main = box("main"), right = box("#screen");
+        const at = document.elementFromPoint(say.x + say.width / 2, say.y + say.height / 2);
+        return { fits: document.documentElement.scrollWidth <= innerWidth, bar: Math.round(bar.height), title: Math.round(title.height), say: say.width > 200 && say.bottom <= innerHeight && at?.id === "composer-text", main: Math.round(main.width), right: Math.round(right.width),
+          cut: [...document.querySelectorAll("#screen-body .thread .msg")].filter(node => node.scrollWidth > node.clientWidth + 1).length, over: document.body.dataset.sideOver === "1" };
+      });
+      try {
+        await c.open(); await ready();
+        // A long name and a long account of what it does, the pair that used to wrap and push the buttons out.
+        const long = () => c.page.evaluate(() => { document.getElementById("view-title").textContent = "Ada the keeper of the sample ledgers"; document.getElementById("view-hint").textContent = "Reads, sorts and reports the fictional sample files of this walk ".repeat(4); });
+        c.widths = {};
+        for (const width of [1440, 1100, 800]) {
+          await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
+          await long(); const closed = await seen(); await shot(`${width}-closed`);
+          await chip.evaluate(node => node.scrollIntoView({ block: "nearest" }));
+          const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop, document.getElementById("composer-text").value])), write = c.page.locator("#composer-text");
+          if (width === 800) await write.fill("walk draft kept under the cover");
+          let before = ""; await until(c.page, async () => { const was = before; before = await place(); return was === before; }, 5000, 200); // once it has stopped moving
+          await chip.evaluate(node => node.click()); // pressed in the page: a press by the browser tool may first scroll the card into view
+          await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
+          await long(); const open = await seen(); await shot(`${width}-open`);
+          c.widths[width] = { closed, open };
+          if (width === 1440) {
+            await c.page.locator("#screen-wide").click(); c.widths.wide = await seen(); await shot("1440-wide");
+            await c.page.reload(); await ready(); await aside.locator(".fork-pane").waitFor();
+            c.widths.wideKept = await seen();
+            await c.page.locator("#screen-wide").click(); c.widths.back = await seen();
+          }
+          if (width === 800) {
+            c.coverSteps = [await c.page.locator("#screen-back").isVisible()];
+            c.coverHeld = await c.page.evaluate(() => { const box = document.getElementById("composer-text"); box.focus(); return document.querySelector("main").inert && document.activeElement !== box; });
+            await aside.locator(".beside-back").click();
+            c.coverSteps.push(await aside.locator(".side-tab").isVisible(), await c.page.locator("#screen-back").isVisible());
+            await c.page.locator("#screen-back").click();
+            c.coverSteps.push(await c.page.locator("#screen").isVisible());
+            await until(c.page, async () => await place() === before, 2000, 100); c.coverPlace = [before, await place()];
+            await write.press("End"); await write.pressSequentially("!"); c.coverWrites = await write.inputValue(); await write.fill("");
+            await until(c.page, () => c.page.evaluate(() => !screen2.popping), 3000, 50);
+            await chip.click(); c.coverAgain = await until(c.page, () => aside.locator(".fork-pane").isVisible(), 5000, 50);
+            await c.page.goBack(); await until(c.page, () => aside.locator(".side-tab").isVisible(), 5000, 50); await c.page.goBack();
+            c.coverBrowserBack = await until(c.page, async () => !await c.page.locator("#screen").isVisible(), 5000, 50) && await c.page.evaluate(() => chat.conversation === "main" && next.view === "chat");
+          } else await c.page.locator("#screen-close").click();
+        }
+      } finally {
+        await c.page.evaluate(() => localStorage.removeItem("lumen-side-wide"));
+        await c.page.setViewportSize(size); await c.open();
+      }
+    },
+    expect: async c => {
+      const each = [1440, 1100, 800].flatMap(width => [["closed", width, c.widths[width].closed], ["open", width, c.widths[width].open]]), said = JSON.stringify(c.widths);
+      return [
+        ...want(each.every(([, , at]) => at.fits), `the page is wider than the window: ${said}`),
+        ...want(each.every(([, , at]) => at.bar <= 60 && at.title <= 30), `the line over the conversation is not one line: ${said}`),
+        ...want(each.every(([what, width, at]) => at.say || what === "open" && width === 800), `the box to write in is not there to use: ${said}`),
+        ...want(!c.widths[1440].open.over && !c.widths[1100].open.over && c.widths[800].open.over, `the right side lies over the conversation at the wrong widths: ${said}`),
+        ...want([c.widths[1440].open, c.widths[1100].open, c.widths.wide].every(at => at.main >= 420 && at.right >= 360 && at.cut === 0), `a side is narrower than it can be read at, or cuts its words: ${said}`),
+        ...want(c.widths.wide.right > c.widths[1440].open.right + 80 && c.widths.wideKept.right === c.widths.wide.right && c.widths.back.right === c.widths[1440].open.right, `widening did not widen, was not kept over a reload, or did not go back: ${said}`),
+        ...want(JSON.stringify(c.coverSteps) === "[false,true,true,false]", `back did not lead from the run to its list and then to the conversation: ${JSON.stringify(c.coverSteps)}`),
+        ...want(c.coverPlace[0] === c.coverPlace[1], `the conversation under it was not as it was left: ${c.coverPlace.join(" / ")}`),
+        ...want(c.coverHeld === true && c.coverWrites === "walk draft kept under the cover!", `the box under it took a key while covered, or none after: ${JSON.stringify([c.coverHeld, c.coverWrites])}`),
+        ...want(c.coverAgain === true && c.coverBrowserBack === true, `the card did not open it again, or the browser's back did not lead to the conversation: ${JSON.stringify([c.coverAgain, c.coverBrowserBack])}`),
+      ];
+    },
     needs: 0,
   },
   {
@@ -2931,23 +3386,29 @@ export const STEPS = [
       await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
       const open = c.page.locator("#view .runs").getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).first();
       await open.click();
-      const head = c.page.locator("#view .run-head"), composer = c.page.locator("#composer-text"), crumb = c.page.locator("#session-crumb");
+      const head = c.page.locator("#screen-body .run-head"), composer = c.page.locator("#screen-say textarea"), main = c.page.locator("#composer-text");
       await head.waitFor({ state: "visible" });
       c.failedRunHead = await head.innerText();
       c.failedRunButtons = await head.locator("button").count();
-      c.failedRunCrumb = await crumb.innerText();
+      c.failedRunCrumb = await c.page.locator("#screen-body .beside-here").innerText();
       const typed = "Was the sample saved?";
       await composer.fill(typed);
-      await crumb.locator("button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100); // back to the main conversation
-      c.mainDraft = await composer.inputValue();
+      c.mainDraft = await main.inputValue();
       await c.page.evaluate(() => navigateView("auto"));
       // The page may come back with the task still opened on its runs; it is opened only where it is not.
       if (!await until(c.page, () => open.isVisible(), 3000, 100)) await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
       await open.click();
       await head.waitFor({ state: "visible" });
       c.runDraftKept = await composer.inputValue() === typed;
-      await composer.fill("");
-      await crumb.locator("button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
+      // Sent from there, the words are the timed task's: its conversation is what is shown next, and the middle holds none of them.
+      const said = c.page.waitForRequest(request => new URL(request.url()).pathname === "/api/prompt" && request.method() === "POST");
+      await composer.press("Enter");
+      c.runSaidTo = (await said).postDataJSON().conversation;
+      c.runSaidShown = await until(c.page, async () => inc(await c.page.locator("#screen-body .thread").innerText().catch(() => ""), typed), 10000, 100);
+      c.runSaidInMain = inc(await c.page.locator("#view .thread").innerText(), typed);
+      c.runSaidMiddle = await c.page.evaluate(() => chat.conversation);
+      await until(c.page, () => c.page.evaluate(() => !besideShown()?.live), 15000, 100);
+      await c.page.locator("#screen-close").click();
       await c.api("/api/schedules/pause", { slug });
     },
     expect: async c => [
@@ -2956,12 +3417,13 @@ export const STEPS = [
       ...want(inc(c.failedRunCrumb, "WALK-ROUTINE-QUESTION"), `the line over the run does not name its timed task: ${c.failedRunCrumb}`),
       ...want(c.mainDraft === "", `what was typed on the run's page showed in the main conversation: ${c.mainDraft}`),
       ...want(c.runDraftKept, "what was typed on the run's page was not there on coming back to it"),
+      ...want(c.runSaidTo.startsWith("routine/") && c.runSaidShown === true && c.runSaidInMain === false && c.runSaidMiddle === "main", `words sent under a timed task did not go to its conversation alone: ${JSON.stringify([c.runSaidTo, c.runSaidShown, c.runSaidInMain, c.runSaidMiddle])}`),
     ],
     needs: 0,
   },
   {
     // INV-3304: a teammate does what it was asked in a conversation of that work's own. The request opens that conversation
-    // in the middle, as a page that is read, with the way back to who asked; and it is listed with the work sent out.
+    // on the right, as a page that is read, with who asked left in the middle; and it is listed with the work sent out.
     name: "a request made of a teammate is listed in Sent out and opens the conversation the teammate did it in: read, not written to, with the way back",
     act: async c => {
       await c.open();
@@ -2972,15 +3434,24 @@ export const STEPS = [
       await asked.first().waitFor({ state: "visible", timeout: 10000 });
       c.mateListed = await asked.count();
       await asked.first().click();
-      const thread = c.page.locator("#view .thread"), crumb = c.page.locator("#session-crumb");
-      c.mateOpened = await until(c.page, async () => (await c.page.evaluate(() => chat.conversation)).startsWith("peer-") && inc(await thread.innerText().catch(() => ""), c.s.askMateWords), 15000, 100);
-      c.mateWhose = await c.page.locator("#view-title").innerText();
+      const thread = c.page.locator("#screen-body .thread"), crumb = c.page.locator("#screen-body .beside-back");
+      c.mateOpened = await until(c.page, async () => (await c.page.evaluate(() => besideShown()?.conversation ?? "")).startsWith("peer-") && inc(await thread.innerText().catch(() => ""), c.s.askMateWords), 15000, 100);
+      c.mateWhose = await c.page.evaluate(() => next.agents[besideShown()?.agentId]?.name ?? "");
       c.mateCrumb = await crumb.innerText().catch(() => "");
-      c.mateWritable = await c.page.locator("#composer").isVisible();
-      c.mateNote = await c.page.locator("#session-note").innerText().catch(() => "");
-      c.mateSeen = c.mateOpened ? "" : "what the page holds: " + await c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, (chat.entries || []).slice(-4).map(entry => [entry.kind, String(entry.text || "").slice(0, 60)])]));
-      if (await crumb.isVisible()) await crumb.locator("button").first().click(); else await c.open();
-      c.mateBack = await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 10000, 100);
+      c.mateWritable = await c.page.locator("#screen-say").isVisible();
+      c.mateNote = await c.page.locator("#screen-body .session-note").innerText().catch(() => "");
+      c.mateSeen = c.mateOpened ? "" : "what the page holds: " + await c.page.evaluate(() => JSON.stringify([besideShown()?.agentId, besideShown()?.conversation, (besideShown()?.entries || []).slice(-4).map(entry => [entry.kind, String(entry.text || "").slice(0, 60)])]));
+      // After a reload it is still that request's: its card is marked, and is brought into view.
+      await c.page.reload(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      c.mateKept = await until(c.page, async () => await c.page.locator('.thread [data-opens^="ask:"] .opened-mark').count() === 1 && (await c.page.evaluate(() => besideShown()?.conversation ?? "")).startsWith("peer-"), 10000, 50);
+      c.mateNamed = await c.page.locator("#screen-body .beside-here").innerText().catch(() => "");
+      await c.page.locator("#screen-body [data-locate]").click({ timeout: 5000 });
+      c.mateLocated = await until(c.page, () => c.page.evaluate(() => {
+        const at = document.querySelector('#view [data-opens^="ask:"][data-opened]')?.getBoundingClientRect(), view = document.getElementById("view").getBoundingClientRect();
+        return !!at && at.top >= view.top && at.bottom <= view.bottom;
+      }), 5000, 50);
+      if (await crumb.isVisible()) await crumb.click();
+      c.mateBack = await asked.first().isVisible() && await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 10000, 100);
       c.mateBackSeen = c.mateBack ? "" : await c.page.evaluate(() => JSON.stringify([next.view, next.agents[chat.agentId]?.name, chat.conversation, chat.loadedFor === chat.agentId, chat.loading, chat.readFailed, location.search]));
       if (await c.page.locator("#screen-close").isVisible()) await c.page.locator("#screen-close").click();
       await c.idle();
@@ -2988,8 +3459,9 @@ export const STEPS = [
     expect: async c => [
       ...want(c.mateListed === 1, `the request is listed ${c.mateListed} times in Sent out, not once`),
       ...want(c.mateOpened === true && c.mateWhose === "Ada copy", `the request did not open the conversation the teammate did it in: "${c.mateWhose}" ${c.mateSeen}`),
-      ...want(inc(c.mateCrumb, "Ada") && c.mateWritable === false && c.mateNote !== "", `the teammate's work is not a read page with the way back: "${c.mateCrumb}" / writable ${c.mateWritable} / "${c.mateNote}"`),
-      ...want(c.mateBack === true, `the line over the teammate's work did not go back to the conversation that asked: ${c.mateBackSeen}`),
+      ...want(inc(c.mateCrumb, c.t("ui.next.screen.out")) && c.mateWritable === false && c.mateNote !== "", `the teammate's work is not a read page with the way back: "${c.mateCrumb}" / writable ${c.mateWritable} / "${c.mateNote}"`),
+      ...want(c.mateKept === true && c.mateLocated === true && inc(c.s.askMateWords, c.mateNamed.replace(/…$/, "")), `after a reload it was no longer that request's: ${JSON.stringify([c.mateKept, c.mateLocated, c.mateNamed])}`),
+      ...want(c.mateBack === true, `back from the teammate's work did not lead to the list, with who asked in the middle: ${c.mateBackSeen}`),
     ],
     needs: 0,
   },
@@ -3428,5 +3900,29 @@ export const STEPS = [
       ...want((seen.visible.match(/Edition 417/g) || []).length === 1, "the report was lost or duplicated in main"),
     ],
     reload: true,
+  },
+  {
+    // The first drawing's words run out of their box, so the host asks for that drawing again (docs/79 §14). The page has
+    // streamed the first by then: it stands alone until the settled reply takes its place, and the two are never side by side.
+    name: "a drawing in a reply is shown, and its correction takes its place",
+    when: c => !c.t("ui.next.diagram.source").startsWith("«"),
+    act: async c => {
+      c.most = 0;
+      const look = async () => { const found = await drawings(c.page); c.most = Math.max(c.most, found.length); return found; };
+      await c.send(c.w.draw);
+      c.firstShown = await until(c.page, async () => (await look()).some(one => one.shown && one.source.includes(DRAWN[c.lang].tooLong)), 15000, 50);
+      c.corrected = await until(c.page, async () => (await look()).some(one => one.shown && one.source.includes(DRAWN[c.lang].fits + "<")), 15000, 50);
+      await c.idle(); await look();
+    },
+    expect: async (c, seen) => {
+      const found = await drawings(c.page);
+      return [
+        ...want(c.firstShown, "the drawing was not shown while the reply was being finished"),
+        ...want(c.corrected && c.most === 1, `the corrected drawing did not take the first one's place (at most ${c.most} at once)`),
+        ...want(found.length === 1 && found[0].shown && !found[0].source.includes(DRAWN[c.lang].tooLong), `the thread does not end with the one corrected drawing: ${JSON.stringify(found).slice(0, 300)}`),
+        ...want(inc(seen.visible, DRAWN[c.lang].before), "the words around the drawing are gone"),
+      ];
+    },
+    reload: "afterwards",
   },
 ];

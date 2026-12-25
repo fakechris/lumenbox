@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_RESULT_JS } from "./next-result-ui.ts";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const text = (value: string, through = 0) => ({ kind: "text", role: "assistant", text: value, executionId: "run", textThrough: through });
@@ -200,20 +202,23 @@ test("a read that answers after the person left replays nothing into the hidden 
   assert.deepEqual(f.words(), ["A", "B"]); assert.equal(f.c.chat.live, null);
 });
 
-test("a conversation left for a run's page while it was being read is read again on the way back", async () => {
-  // Seen in a walk: Ada's conversation was mid-read when a page read from its own record was opened (a run, a teammate's
-  // work on a request); back on Ada's conversation the old read still counted as out, none was started, and the page stayed empty.
-  const f = fixture();
-  f.c.loadThread();
-  assert.equal(f.reads.length, 1, "Ada's conversation is being read");
-  const asked: string[] = [], whole = f.c.getJson;
-  f.c.getJson = (url: string) => { asked.push(url); return url.startsWith("/api/schedules/runs/process") ? Promise.resolve({ entries: [] }) : whole(url); };
-  f.c.pageRead = () => {}; // what the run delivered: not this test's
-  f.c.setChatTarget("ada", "routine/stock", "r1"); f.c.chat.session = { routine: { slug: "stock", boxId: "" }, run: { run: "r1" } }; // openSession, without the page around it
-  f.c.loadThread(); await tick();
-  assert.ok(asked.some(url => url.startsWith("/api/schedules/runs/process")), "the run's own record was read");
-  f.c.setChatTarget("ada", "main"); f.c.loadThread();
-  assert.equal(f.reads.length, 2, "back in the conversation: it is read, not left waiting on the read that was dropped");
-  f.reads.pop()!.resolve({ entries: [text("back")], cursor: "epoch:9", live: null }); await tick();
-  assert.deepEqual([f.c.chat.loadedFor, f.words()], ["ada", ["back"]]);
+test("reading further back keeps the conversation shown and owes no jump to the end, also when the read fails (INV-3544)", async () => {
+  const f = fixture(); vm.runInContext(NEXT_RESULT_JS, f.c);
+  let press = () => {}; const button = { disabled: false, addEventListener(_: string, run: () => void) { press = run; } };
+  Object.assign(f.c, { el: () => button, t: (key: string) => key });
+  f.c.earlierRow({ skipped: 3 }, "main"); press();
+  assert.match(f.reads[0]!.url, /tail=1600/);
+  assert.deepEqual([f.c.chat.loadedFor, f.words(), button.disabled], ["ada", ["A"], true], "what is shown stays while it is read");
+  await f.rejectRead();
+  assert.deepEqual([f.c.chat.loadedFor, f.c.chat.jump, f.words()], ["ada", false, ["A"]]);
+  press(); await f.snapshot(1, [text("Older"), text("A")], 0);
+  assert.deepEqual([f.c.chat.jump, f.words()], [false, ["Older", "A"]]);
+});
+
+test("reading further back in a topic is staying there too: the answer to a message still being sent asks for no jump to the end (INV-3544)", () => {
+  const f = fixture(); vm.runInContext(NEXT_RESULT_JS + NEXT_DOCK_JS, f.c);
+  let press = () => {}; const asked: unknown[] = [];
+  Object.assign(f.c, { el: () => ({ addEventListener(_: string, run: () => void) { press = run; } }), t: (key: string) => key, openTopic: (...args: unknown[]) => { asked.push(args); } });
+  f.c.chat.jump = true; f.c.earlierRow({ skipped: 3 }, "topic-1"); press();
+  assert.deepEqual([f.c.chat.jump, f.c.chatScroll.left, asked.length, f.reads.length], [false, true, 1, 0]);
 });

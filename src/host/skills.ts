@@ -2,7 +2,6 @@
 
 import { processOf } from "./routine-process.ts";
 import { posix } from "node:path";
-import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen, reportTargetProblem } from "./routine-resolve.ts";
@@ -18,6 +17,7 @@ import { isMcpEntry } from "./scopes.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
 import { type Urgency, urgencyOf } from "./event-urgency.ts";
+import { boxGone, isMissingPathError, readRefused, type UnreadSkill } from "./skills-unread.ts";
 
 /**
  * Where skills live inside a Docker or attached box: the work volume, for the reasons in docs/93 §1.
@@ -760,6 +760,8 @@ export interface SkillsLoad {
    * catch, and because the two outcomes are both ordinary rather than one being exceptional.
    */
   read: boolean;
+  /** What is there and could not be loaded (INV-3579); absent when the box did not answer, which says nothing about any file. */
+  unread?: UnreadSkill[];
 }
 
 /**
@@ -782,16 +784,26 @@ export async function loadSkills(
   let entries: { name: string; type: string }[];
   try {
     entries = (await source.listDir(dir)).entries;
-  } catch {
-    // Either the directory does not exist — the normal state of a fresh box — or the box is not
-    // answering. Indistinguishable from here, so it is reported as "not read" and the caller decides.
-    return { skills: [], problems: [], read: false };
+  } catch (error) {
+    // No directory is the normal state of a fresh box; a box not answering is not an answer.
+    const unread: UnreadSkill[] | undefined = readRefused(error) ? [{ path: dir, why: "refused" }] : isMissingPathError(error) ? [] : undefined;
+    return { skills: [], problems: [], read: false, ...(unread ? { unread } : {}) };
   }
 
   const skills: Skill[] = [];
   const problems: string[] = [];
+  const unread: UnreadSkill[] = [];
+  let gone = false;
   const seen = new Map<string, string>();
   const fromOrg = (root: string) => org?.root !== undefined && root === org.root;
+  const invalid = (root: string, slug: string, detail: string) => {
+    problems.push(detail);
+    unread.push({ slug, path: `${root}/${slug}/${SKILL_FILENAME}`, why: "invalid", detail: detail.replace(`${slug}: `, "") });
+  };
+  const unlisted = (root: string, error: unknown) => {
+    gone ||= boxGone(error);
+    if (readRefused(error)) unread.push({ path: root, why: "refused" });
+  };
   const readRoot = async (root: string, list: { name: string; type: string }[]) => {
     for (const entry of list) {
       if (entry.type !== "directory" || entry.name.startsWith(".")) continue;
@@ -802,8 +814,13 @@ export async function loadSkills(
         const inside = await source.listDir(`${root}/${entry.name}`);
         hasOrgUpstream = !fromOrg(root) && inside.entries.some(f => f.type === "file" && f.name === ".org-upstream.json");
         helpers = inside.entries.filter(f => f.type === "file" && f.name !== SKILL_FILENAME && !f.name.startsWith(".")).map(f => f.name);
-      } catch {
-        // A directory under skills/ with no readable SKILL.md is a directory, not a broken skill.
+      } catch (error) {
+        // No SKILL.md: a directory, not a broken skill. One that is there and refused is a skill gone missing.
+        gone ||= boxGone(error);
+        if (readRefused(error)) {
+          problems.push(`${entry.name}: not loaded — the sandbox may not read ${root}/${entry.name}/${SKILL_FILENAME}. Its owner or mode is wrong.`);
+          unread.push({ slug: entry.name, path: `${root}/${entry.name}/${SKILL_FILENAME}`, why: "refused" });
+        }
         continue;
       }
       // Earlier roots win, and the box's own is first: a skill you wrote beats one you
@@ -821,7 +838,7 @@ export async function loadSkills(
       // control-surfaces.ts. Said as a problem, so the person who put it there finds out.
       const named = namesControlSurface(text);
       if (named !== undefined) {
-        problems.push(`${entry.name}: not loaded — it names ${named}, which a skill may not touch.`);
+        invalid(root, entry.name, `${entry.name}: not loaded — it names ${named}, which a skill may not touch.`);
         continue;
       }
       const result = skillFrom(entry.name, parseSkillFile(text), helpers, root);
@@ -833,14 +850,14 @@ export async function loadSkills(
         skills.push(due === undefined ? mine : { ...mine, setupDue: due });
         seen.set(entry.name, root);
         if (result.note !== undefined) problems.push(result.note);
-      } else problems.push(result.problem);
+      } else invalid(root, entry.name, result.problem);
     }
   };
   // The one rule for a name both have (docs/93 §1a): a skill the organisation requires is read
   // and the box's own is not; any other organisation skill gives way to the box's own, as an
   // installed one always has. An organisation's directory that is not there yet is a box not
   // synced yet, or an organisation with no skills: nothing, and nothing to say.
-  const orgList = org?.root === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, () => []);
+  const orgList = org?.root === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, error => (unlisted(org.root!, error), []));
   await readRoot(org?.root ?? dir, orgList.filter(entry => org!.required.has(entry.name)));
   await readRoot(dir, entries);
   await readRoot(org?.root ?? dir, orgList.filter(entry => !org!.required.has(entry.name)));
@@ -849,7 +866,8 @@ export async function loadSkills(
     let list: { name: string; type: string }[];
     try {
       list = (await source.listDir(root)).entries;
-    } catch {
+    } catch (error) {
+      unlisted(root, error);
       // Configured and not there is worth a line — it is the operator's list, and a root
       // that exists on one box and not another says so here rather than nowhere.
       problems.push(`skill root ${root} could not be listed on this box.`);
@@ -857,102 +875,8 @@ export async function loadSkills(
     }
     await readRoot(root, list);
   }
-  return { skills, problems, read: true };
-}
-
-/**
- * Skills, re-read at most every few seconds.
- *
- * A prompt is built once per turn, so without this a four-agent box makes four listings and a read
- * per skill every time anyone says anything — over a local socket that is survivable and still
- * pointless. Short rather than long, because a person who has just edited a skill in the files view
- * should see it apply on their next message, not in a minute.
- */
-export class SkillCache {
-  private loaded: SkillsLoad = { skills: [], problems: [], read: false };
-  // Undefined distinguishes "never read" from a read at time zero.
-  private attemptAt: number | undefined;
-  private inFlight: Promise<void> | undefined;
-  private started = 0;
-  private readAt = 0;
-
-  constructor(
-    private readonly source: () => SkillSource | undefined,
-    /** Further roots to search after the box's own, read at each refresh (R26). */
-    private readonly roots: () => readonly string[] = () => [],
-    private readonly ttlMs = envNumber("AGENTBOX_SKILL_TTL_MS", 5_000),
-    private readonly now: () => number = Date.now,
-    /** The box's own skills directory, read at each refresh: a box's record may change under it. */
-    private readonly dir: () => string = () => SKILLS_DIR,
-    /** The organisation's skills in this box, read at each refresh: undefined on a personal installation (INV-2222). */
-    private readonly org: () => OrgSkillRoot | undefined = () => undefined
-  ) {}
-
-  /** What was last read. Synchronous, because prompt assembly is. */
-  current(): SkillsLoad {
-    return this.loaded;
-  }
-
-  async readFresh(): Promise<SkillsLoad | undefined> {
-    const before = this.started;
-    const loaded = await this.refresh(true);
-    return this.readAt > before ? loaded : undefined;
-  }
-
-  /**
-   * Re-reads if the cache is stale. Awaited by the caller before assembling a prompt.
-   *
-   * Concurrent calls share one read: four agents waking at once should not produce four listings of
-   * the same directory.
-   */
-  async refresh(force = false): Promise<SkillsLoad> {
-    // A read already running is joined before anything else is decided. This order is
-    // the fix for a race the TTL-on-attempt change introduced on 2026-09-01: arming the
-    // gate at the *start* of a read made a concurrent first caller pass the TTL check
-    // and return the empty pre-read cache instead of waiting — two callers, two
-    // different answers, from one refresh.
-    // A forced caller (it just wrote a file) needs a read that started after it asked: a read
-    // already running may have listed the directory before the write. Reads never overlap, so an
-    // older one cannot publish over a newer one.
-    const asked = this.started;
-    while (this.inFlight !== undefined) {
-      const runningStartedAfterAsk = this.started > asked;
-      await this.inFlight;
-      if (!force || runningStartedAfterAsk) return this.loaded;
-    }
-    if (force && this.started > asked) return this.loaded;
-    // Gated on the last *attempt*, not the last success: a box that is down (or a fresh
-    // box with no skills directory yet) used to fail the read, leave the gate unarmed,
-    // and every turn and scheduler tick re-issued the listing — negative results need
-    // the same TTL as positive ones, or the cache only works when nothing is wrong.
-    if (!force && this.attemptAt !== undefined && this.now() - this.attemptAt < this.ttlMs) {
-      return this.loaded;
-    }
-    const source = this.source();
-    if (source === undefined) return this.loaded;
-
-    this.started += 1;
-    this.inFlight = (async () => {
-      try {
-        const loaded = await loadSkills(source, this.roots(), this.dir(), this.org());
-        // Only replaced when the directory was actually read. A box that is restarting must not make
-        // an agent believe its skills were deleted — and since the list is in the prompt, an empty
-        // one reads as "you have none" rather than "we could not check".
-        if (loaded.read) {
-          this.loaded = loaded;
-          this.readAt = this.started;
-        }
-      } catch {
-        // Same reasoning for anything loadSkills did not catch itself.
-      }
-    })().finally(() => {
-      // Even a synchronous error obtaining roots must clear the slot *after* assignment.
-      this.inFlight = undefined;
-      this.attemptAt = this.now();
-    });
-    await this.inFlight;
-    return this.loaded;
-  }
+  // A box that went away part-way answered for some files only: not a reading of the directory.
+  return gone ? { skills: [], problems: [], read: false } : { skills, problems, read: true, unread };
 }
 
 /** The most of one description the index carries (INV-760): enough for "when", not the paragraph. */

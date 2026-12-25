@@ -194,7 +194,28 @@ function placeDock(dock, agent) {
 var chatJump = { saved: null, landed: false, count: -1, unseen: 0 };
 var JUMP_SHOW_GAP = 200;
 /** Single source of truth for chat viewport scroll mode: "follow" (at bottom) vs "reading" (scrolled up). */
-var chatScroll = { mode: "follow", anchor: null };
+var chatScroll = { mode: "follow", anchor: null, hand: false, left: false };
+
+/**
+ * A message sent takes the view to the end once the record holds it (\`chat.jump\`), unless the person scrolled up meanwhile:
+ * then they are reading, and stay (INV-3544). A scroll alone does not say whose it is, as a redraw and a narrower window
+ * scroll too: \`hand\` is whether the person's own hand was on it since Send. Where the view was then says nothing: a browser
+ * scrolls first and tells the page of the wheel after.
+ */
+function chatSent() { chatScroll.hand = false; chatScroll.left = false; }
+/** They are at something in the conversation, by their own scroll or a press that brought them to it: a jump owed is let go, and so is the one Send would still ask for when its answer comes late. */
+function chatStay() { chatScroll.left = true; chat.jump = false; }
+function chatHand(event) {
+  var view = $("view"), at = event.target, kind = event.type;
+  if (next.view !== "chat") return; // the same view holds the other pages: a scroll there is not one of the conversation
+  if (kind === "keydown" ? (["ArrowUp", "PageUp", "Home"].indexOf(event.key) >= 0 || (event.key === " " && event.shiftKey)) &&
+      (at === document.body || view.contains(at)) && !/^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)
+    : kind === "pointerdown" ? at === view // on the view itself: its scroll bar
+    : view.contains(at) && !(kind === "wheel" && event.deltaY >= 0)) chatScroll.hand = true;
+}
+function chatScrolled() {
+  if (next.view === "chat" && chatScroll.mode === "reading" && chatScroll.hand) chatStay();
+}
 
 function chatIsAtEnd(view) {
   return !view || view.scrollHeight - view.scrollTop - view.clientHeight < 80;
@@ -220,37 +241,55 @@ function jumpAnchorKey(node) {
   return "";
 }
 
+/** What a place is known by, in the order drawn. A topic is one piece of the thread: what it holds comes before it, so that older messages read into it move nothing. */
+function jumpAnchors(thread) {
+  var found = [];
+  Array.prototype.forEach.call(thread.children || [], function (child) {
+    var inside = child.dataset && child.dataset.topic && child.querySelectorAll ? Array.prototype.slice.call(child.querySelectorAll("[data-entry-key]")) : [];
+    inside.concat(child).forEach(function (node) { var key = jumpAnchorKey(node); if (key && node.getBoundingClientRect) found.push({ key: key, node: node }); });
+  });
+  return found;
+}
+
+/** Where the person reads: everything on screen that has a name, first to last. The first may be gone in the next draw, as steps cut by the length of the read are other steps in a longer one. */
 function captureJumpPlace(view) {
-  var saved = { key: chatTarget(), scrollTop: view.scrollTop, anchor: "", offset: 0 };
+  var saved = { key: chatTarget(), scrollTop: view.scrollTop, anchors: [] };
   var thread = view.querySelector && view.querySelector(".thread");
   if (!thread || !view.getBoundingClientRect) return saved;
-  var edge = view.getBoundingClientRect().top, children = thread.children || [];
-  for (var i = 0; i < children.length; i++) {
-    var child = children[i], key = jumpAnchorKey(child);
-    if (!key || !child.getBoundingClientRect) continue;
-    var box = child.getBoundingClientRect();
-    if (box.bottom > edge + 4) { saved.anchor = key; saved.offset = box.top - edge; break; }
-  }
+  var edge = view.getBoundingClientRect();
+  jumpAnchors(thread).forEach(function (one) {
+    var box = one.node.getBoundingClientRect();
+    if (box.bottom > edge.top + 4 && (!saved.anchors.length || box.top < edge.bottom)) saved.anchors.push({ key: one.key, offset: box.top - edge.top });
+  });
   return saved;
 }
 
 function restoreJumpPlace(view, saved) {
   var thread = view.querySelector && view.querySelector(".thread");
-  if (saved.anchor && thread && view.getBoundingClientRect) {
-    var children = thread.children || [];
-    for (var i = 0; i < children.length; i++) {
-      var child = children[i];
-      if (jumpAnchorKey(child) === saved.anchor && child.getBoundingClientRect) {
-        view.scrollTop = Math.max(0, view.scrollTop + (child.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.offset));
-        return;
-      }
+  if (saved.anchors.length && thread && view.getBoundingClientRect) {
+    var drawn = jumpAnchors(thread);
+    for (var i = 0; i < saved.anchors.length; i++) {
+      var at = drawn.filter(function (one) { return one.key === saved.anchors[i].key; })[0];
+      if (!at) continue;
+      view.scrollTop = Math.max(0, view.scrollTop + (at.node.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.anchors[i].offset));
+      return;
     }
   }
   view.scrollTop = saved.scrollTop;
 }
 
+/**
+ * How long the conversation is, whatever part of it was read: older messages read in are not new ones (INV-3544). -1 when it
+ * is not known: a read around an older message (next-land-ui.ts) that filled its length does not say what it left out.
+ */
+function chatEntryTotal() {
+  var entries = chat.entries || [], skipped = entries.length && entries[0].skipped ? entries[0].skipped : 0;
+  if (skipped) return skipped + entries.length - 1; // the line that says how many is not one of them
+  return chat.anchorRead && entries.length >= (chat.tail || 400) ? -1 : entries.length;
+}
+
 function noteChatJumpEntries(view) {
-  var total = (chat.entries || []).length;
+  var total = chatEntryTotal();
   var gap = view ? view.scrollHeight - view.scrollTop - view.clientHeight : 0;
   if (chatJump.count >= 0 && total > chatJump.count && gap >= 80) chatJump.unseen += total - chatJump.count;
   chatJump.count = total;
@@ -320,7 +359,8 @@ function dockStart() {
     }
   };
   var syncJump = function () { if (typeof renderChatJump === "function") renderChatJump(view); };
-  view.addEventListener("scroll", function () { syncMode(); syncJump(); });
+  view.addEventListener("scroll", function () { syncMode(); if (typeof chatScrolled === "function") chatScrolled(); syncJump(); });
+  ["wheel", "touchmove", "pointerdown", "keydown"].forEach(function (kind) { if (typeof chatHand === "function") document.addEventListener(kind, chatHand, { capture: true, passive: true }); });
   syncMode("follow");
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
   if (window.ResizeObserver) new ResizeObserver(function () {
@@ -498,6 +538,7 @@ function replyTarget() {
 
 /** Reply, pressed on a card: closes any focus overlay so the composer is reachable and binds the box to that card until sent, × or Esc. */
 function replyOn(row) {
+  if (typeof besideReply === "function" && besideReply(row)) return;
   need.replying = row.id; if (row.assigneeId) need.page[row.assigneeId] = row.id;
   if (need.focusOpen) need.focusOpen = false;
   render(); $("composer-text").focus();

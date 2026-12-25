@@ -1,3 +1,4 @@
+import { PrefixHistory, type PrefixReport } from "./cache-prefix.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyFailure } from "./transient.ts";
 import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
@@ -5,9 +6,11 @@ import type { TurnCause } from "./turn-cause.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
+import { CallHistory } from "./call-history.ts";
+import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
 import type { traceAttempts, Tracer } from "./trace.ts";
 
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -21,8 +24,14 @@ type Purpose = "summarize" | "brief" | "select" | "review" | "pitfall";
 type Scope = Pick<Identity, "agentId" | "conversation"> & { turnId?: string; workId?: string; executionId?: string };
 export type Aside = Scope & { calls?: ModelCalls };
 type Auxiliary = Scope & { turnId: string; purpose: Purpose; model: string; provider: string };
-type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity>) & { id: string; at: number };
+/**
+ * One model call of a delegated engine, as the relay saw it pass (INV-3590): which engine, which job of it, and which call of
+ * that job. It is no turn's own call, so a turn's list leaves it out; `turnId` is the turn that started the job.
+ */
+type Engine = Scope & { turnId: string; engine: string; job?: string; round: number; model: string; provider: string };
+type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity> | Engine & Partial<Identity> & { purpose?: never }) & { id: string; at: number; engine?: string; job?: string };
 type Metrics = {
+  prefix?: PrefixReport;
   status: "completed" | "failed" | "cancelled" | "timeout";
   failure?: string; responseModel?: string; stop?: string | null;
   firstTextMs?: number; durationMs: number;
@@ -42,6 +51,11 @@ interface ToolCall {
   status?: string;
   /** From start to result, the checks before it included and the time below left out. */
   ms?: number;
+  /**
+   * For a tool an engine ran itself: the most it can have taken, from the end of the answer that asked for it to the arrival
+   * of the request that carried its result. Nobody measured the tool, so this is a ceiling and never added up as a duration.
+   */
+  atMostMs?: number;
   /** Time the call stood still for a person's answer while it ran. */
   waitedMs?: number;
   /** The result as the model gets it. */
@@ -53,21 +67,77 @@ type Tool = { id: string; tool: ToolCall };
 type Answer = { how: string; waitedMs: number };
 type Row = Start | End | Read | Tool | { approval: string; answer: Answer };
 
+const placeKey = (agentId: string, conversation: string) => `${agentId}\u0000${conversation}`;
+
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
+  private readonly prefixes = new PrefixHistory();
   readonly captures = new ModelCaptures();
   // A failed write has a known owner even when it was the first row of the call.
   private readonly gaps = new Set<string>();
-  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {}
+  /** What rotation took off this record, added up (docs/136). */
+  readonly history: CallHistory;
+  /** After sums could not be kept: the size at which that is tried again. */
+  private rotateAt: number;
+  /** The files rotation set aside, kept as single calls for a time (detail-archive.ts). */
+  private readonly detail: DetailArchive;
+  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024, private readonly now: () => number = Date.now) {
+    this.history = new CallHistory(path + ".history.jsonl");
+    this.detail = new DetailArchive(path + ".detail", 0.5, now);
+    this.rotateAt = limit;
+  }
+
+  /**
+   * The older file, already added up, becomes a piece of the detail kept. Beside it goes the list of conversations it has
+   * calls of, so reading one turn opens the pieces that hold it and not every piece.
+   */
+  private shelve(older: string): void {
+    if (!existsSync(older)) return;
+    if (detailDays() <= 0 || detailBytes() <= 0) return; // none kept: the next rotation writes over it, as before
+    let newest = 0;
+    const keys = new Set<string>();
+    for (const row of readRecords<Row>(older, () => {})) {
+      if (!row || typeof row !== "object" || !("agentId" in row) || typeof row.at !== "number") continue;
+      keys.add(placeKey(row.agentId, row.conversation));
+      newest = Math.max(newest, row.at);
+    }
+    this.detail.adopt(newest || this.now(), randomUUID().slice(0, 8), older, [...keys]);
+    this.detail.prune();
+  }
+
+  /** Which conversations a piece has calls of. The piece never changes, so its list is worked out once. */
+  private readonly keysOf = new Map<string, Set<string>>();
+  private holds(piece: string, key: string): boolean {
+    let keys = this.keysOf.get(piece);
+    if (!keys) {
+      const listed = this.detail.keysOf(piece);
+      keys = new Set(listed);
+      if (!listed) try {
+        for (const row of readRecords<Row>(piece, () => {})) if (row && typeof row === "object" && "agentId" in row) keys.add(placeKey(row.agentId, row.conversation));
+      } catch { return true; } // cannot tell: read it
+      this.keysOf.set(piece, keys);
+      if (this.keysOf.size > 512) this.keysOf.delete(this.keysOf.keys().next().value!);
+    }
+    return keys.has(key);
+  }
+
+  /** The older file is added up before the newer one takes its place. While the sums cannot be kept nothing is dropped, and the file grows. */
+  private rotate(size: number): void {
+    try {
+      this.history.keep(this.path + ".previous", this.path);
+      this.shelve(this.path + ".previous");
+      renameSync(this.path, this.path + ".previous");
+      this.rotateAt = this.limit;
+    } catch { this.rotateAt = size + this.limit / 4; }
+  }
 
   private write(row: Row, owner?: Start): void {
     try {
       const line = JSON.stringify(row);
       if (Buffer.byteLength(line) > 8192) throw new RangeError("oversize index row");
       mkdirSync(dirname(this.path), { recursive: true });
-      if ((statSync(this.path, { throwIfNoEntry: false })?.size ?? 0) >= this.limit) {
-        renameSync(this.path, this.path + ".previous");
-      }
+      const size = statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
+      if (size >= this.rotateAt) this.rotate(size);
       appendLine(this.path, line);
     } catch {
       if (!owner) return;
@@ -76,15 +146,17 @@ export class ModelCalls {
     }
   }
 
-  start(identity: Identity | Auxiliary) {
+  start(identity: Identity | Auxiliary | Engine) {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start, start);
+    const probe = "purpose" in identity || "engine" in identity ? undefined : this.prefixes.start(identity);
     let closed = false;
-    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
+    return { id: start.id, observe: probe?.observe, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
       tool: (tool: ToolCall) => this.write({ id: start.id, tool }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
-      this.write({ id: start.id, result: { ...result, durationMs: Math.max(0, Date.now() - start.at),
+      const prefix = result.status === "completed" ? probe?.complete() : undefined;
+      this.write({ id: start.id, result: { ...result, ...(prefix && { prefix }), durationMs: Math.max(0, Date.now() - start.at),
         ...(textAt ? { firstTextMs: Math.max(0, Date.parse(textAt) - start.at) } : {}) } }, start);
     } };
   }
@@ -94,13 +166,21 @@ export class ModelCalls {
     this.write({ approval: approval.id, answer: { how, waitedMs: Math.max(0, Date.now() - Date.parse(approval.requestedAt)) } });
   }
 
-  /** The calls of one turn, or of the whole conversation when no turn is named. */
-  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access) {
+  /** Every call this record still speaks for, added up. `damaged`: a row could not be written or read, so there may have been more. */
+  sums() {
+    const { damaged, ...all } = this.history.everything(this.path + ".previous", this.path);
+    return { ...all, damaged: damaged || this.gaps.size > 0 };
+  }
+
+  /** The calls of one turn, or of the whole conversation when no turn is named; or, with `job`, the calls an engine made in that job, which no turn's list has. */
+  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access, job?: string) {
     const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[]; tools?: Map<string, ToolCall> }>();
     const answers = new Map<string, Answer>();
     const lost = (one: string) => { const [agent, thread] = JSON.parse(one) as string[]; return agent === agentId && thread === conversation; };
     let partial = turnId === undefined ? [...this.gaps].some(lost) : this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
-    for (const path of [this.path + ".previous", this.path]) {
+    // A call's later rows may be in the piece after the one it started in.
+    const pieces = this.detail.pieces().map(piece => piece.path), key = placeKey(agentId, conversation), held = pieces.map(piece => this.holds(piece, key));
+    for (const path of [...pieces.filter((_, i) => held[i] || held[i - 1]), this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
           if (!row || typeof row !== "object") { partial = true; continue; }
@@ -122,7 +202,8 @@ export class ModelCalls {
         }
       } catch { partial = true; }
     }
-    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId));
+    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId)
+      && (job === undefined ? row.engine === undefined : row.job === job));
     const related = access && relations(selected, rows.values(), access);
     const calls = selected.map(({ links, reads, tools, ...row }) => ({
       ...row,

@@ -21,6 +21,7 @@ function chatMissedAway() {
 }
 /** Shows the chat view. Every way back into it comes through here, so what the open conversation missed is read; when it missed nothing, nothing is asked. */
 function enterChat() {
+  if (next.view !== "chat" && typeof recapLeft === "function") recapLeft(); // back from another view is coming back
   next.view = "chat";
   var missed = chatMissed === chatTarget();
   chatMissed = "";
@@ -50,6 +51,7 @@ function chatApplyEvent(event, cursor) {
   if (position && bound && position.epoch === bound.epoch && position.seq <= bound.seq) return;
   if (chatMissedAway()) return; // a read that answers while another view is shown replays what it buffered into here
   applyChatEvent(event);
+  if (typeof usageEvent === "function") usageEvent(event); // next-usage-ui.ts
   if (chat.live && !chat.live.executionId && event.executionId && (!chat.live.turnId || chat.live.turnId === event.turnId)) chat.live.executionId = event.executionId;
 }
 function chatSyncNeedsRead() {

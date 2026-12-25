@@ -290,8 +290,11 @@ function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[
   const msg = { id: "msg_" + Math.random().toString(36).slice(2), type: "message", role: "assistant", model: "walk", stop_reason: null, stop_sequence: null,
     usage: { input_tokens: 10, output_tokens: 10 } };
   if (body.stream !== true) {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ...msg, content: blocks.map(({ wait: _wait, ...b }) => b), stop_reason: stop }));
+    setTimeout(() => {
+      if (res.destroyed) return;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ...msg, content: blocks.map(({ wait: _wait, ...b }) => b), stop_reason: stop }));
+    }, Math.max(0, ...blocks.map(b => Number(b.wait ?? 0))));
     return;
   }
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -455,7 +458,7 @@ const kept: Record<string, unknown> = {
     // The cap only keeps a walk that broke before releasing it from hanging.
     if (path === "/work/annual.txt") await Promise.race([annualRead, new Promise(resolve => setTimeout(resolve, 60_000))]);
     if (/\/resume-(?:\d+|delivery)\.txt$/.test(path) && !files.has(path)) throw new Error("file does not exist");
-    if ((path.endsWith("/SKILL.md") || path.endsWith("/skill.yaml")) && !files.has(path)) throw new Error("file not found");
+    if ((path.endsWith("/SKILL.md") || path.endsWith("/skill.yaml")) && !files.has(path)) throw new Error(`/fs/read: ENOENT: no such file or directory, open '${path}'`);
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },

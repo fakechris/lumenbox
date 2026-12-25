@@ -31,11 +31,11 @@ export type PolicyEvent =
       gate?: GateVerdict;
     }
   | { at: string; kind: "rules-loaded"; hash: string; ids: string[]; problems: { id: string; problem: string }[] }
-  | { at: string; kind: "stop"; agentId: string; by: string }
+  | { at: string; kind: "stop"; agentId: string; by: string; /** The conversations whose work the stop was for: they wait for the person's word. */ conversations?: string[] }
   | { at: string; kind: "mandate-stale"; taskId: string; by: string; reasons: string[] } // A wake the task's mandate refused (INV-1457).
   | { at: string; kind: "reply-refused"; purpose: string; chatKey: string; reason: string } // A host push whose purpose's claim did not hold (INV-1459).
   | { at: string; kind: "observed"; slug: string; would: string } // A routine in observe mode was triggered and did not run (INV-1458).
-  | { at: string; kind: "resume"; agentId: string; by: string }
+  | { at: string; kind: "resume"; agentId: string; by: string; /** The person spoke here again: this conversation no longer waits. */ conversation?: string }
   | ({
       at: string; kind: "approval-requested"; chatModel?: string; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
       runLater?: RunLaterFinding; onceOnly?: true; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string; personId?: string;

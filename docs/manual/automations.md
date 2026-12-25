@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-21
+     updated: 2026-12-25
 -->
 # Automations
 
@@ -127,6 +127,9 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   routine, its address, its secret and how many times it was called.
 - *Needs you*: a routine that has stopped running, with what ends it.
 - The chat named by `deliver:`: the report itself.
+- The agent's main conversation: when you come back to it, or are there when a run ends, a *Recap*
+  lists the runs that ended and that nobody was told about, each with its outcome. Press one to
+  open the run. See [Agent](agent.md).
 - Settings → *System* → *Events*: every call to a routine's URL, message a listener matched, question
   asked in a chat and urgent report — where it came from, its words, how urgent it was, where the
   answer goes and each step of how it was handled. One still owed (its work went to the background
@@ -135,6 +138,8 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
 
 ## Limits
 
+- A routine whose skill file cannot be read does not run. The top of this page says so, and an Admin gets an entry in the
+  list of what went wrong and under *Needs you*. It runs again once the file can be read.
 - A routine that fails 3 times in a row (or the number you set) is paused, with the last
   failure as the reason, until someone presses *Turn on*. Being paused is under *Needs you*, and
   you are told once. A single failed run before that is in its runs and in the list of what went
@@ -260,6 +265,10 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   creates on a recurring schedule with no end is told once, when it writes the file, how to give it one.
 - Only an Admin sees a webhook routine's address and secret and may make a new secret; anyone else
   is told so. A viewer may not switch a routine's mode.
+- A webhook routine keeps its address while its file is edited or cannot be read. A new routine made in the
+  app under a deleted one's name gets a new address and secret, and the old ones stop working. A skill file
+  deleted and written again inside the sandbox keeps the old address: make a new secret and stop the
+  previous one to end it.
 
 ## Next
 

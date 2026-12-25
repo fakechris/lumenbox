@@ -1083,7 +1083,7 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
 
   // The click on the agent whose conversation is already loaded.
   const looked: unknown[] = [];
-  const openChat = pageFunction("openChat", {
+  const openChat = pageFunction("openChat", { sideAway: () => {},
     setChatTarget: storeFunctions({ chat: { agentId: "ada" } }).setChatTarget, chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
     selectView: () => {}, writeViewAddress: () => {}, firstScreenSee: () => {}, render: () => {}, seeChat: (force: boolean) => looked.push(force),
   }) as (id: string) => void;
@@ -1215,7 +1215,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["consentHistory", "besideOwn", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -1229,6 +1229,7 @@ function withWork(globals: Record<string, unknown>): Record<string, unknown> {
   // A person's action reads again only the lists it changes (`readAgain`, INV-2853): a test that stands in for the read with `refreshSoon` is asked the same.
   if (!("readAgain" in globals) && typeof globals.refreshSoon === "function") Object.defineProperty(globals, "readAgain", { value: () => (globals.refreshSoon as () => void)(), enumerable: true });
   // The forms a person has open are held in the page's store (store.ui.forms, INV-2853): a test with no store of its own has none open.
+  if (!("chat" in globals)) Object.defineProperty(globals, "chat", { value: {}, enumerable: true, writable: true });
   if (!("store" in globals)) Object.defineProperty(globals, "store", { value: { ui: { forms: {} } }, enumerable: true });
   return globals;
 }
@@ -1300,7 +1301,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     panel: { taskId: "", task: null },
     settings: { pane: "" },
     EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
-    readViewAddress() {}, panelStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
+    readViewAddress() {}, panelStart() {}, editsStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
     screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
     refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
     invalidateAgentTemplate,
@@ -2036,7 +2037,7 @@ test("a result waiting for the person says where it came from and what was repor
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
-    embedInto, laterButton, askBrief, cardMore,
+    embedInto, laterButton, laterClose: () => {}, askBrief, cardMore,
     reportBlock, REPORT_BRIEF: DELIVERY_BRIEF, el, t, agentName, originOf, chat, signOffLines, agoText: () => "3d", rich, toast: () => {}, refreshSoon: () => {}, failed: () => {}, encodeURIComponent,
     render: () => {}, document: { querySelector: () => null },
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
@@ -2243,6 +2244,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const plainRow = pageFunction("exceptionRow", {
     el, t: said, stallWay, stallTitle, agentName: () => "Mia", initial: () => "M", agoText: () => "3 h ago", isTask: () => false,
     exceptionWhy: pageFunction("exceptionWhy", { t: said }), system: { exceptions: {} },
+    unreadTitle: pageFunction("unreadTitle", { t: said, boxes: { list: [{ id: "box_1", name: "Office" }, { id: "box_2", name: "Lab" }] } }),
     openPanel: () => {}, postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
   }) as (entry: unknown) => Fake;
   const silent = plainRow({ id: "e1", agent: "mia", at: "", subject: "group-listener@box_1369d81d", reason: "routine ended without calling ReportRoutineOutcome", outcome: "unreported", handedAt: "x", handedBy: "host" });
@@ -2254,6 +2256,8 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const refusedBody = refused.kids[1]!;
   assert.equal(refusedBody.kids[1]!.text, "ui.next.system.why.service(429) ×3");
   assert.deepEqual([refusedBody.kids[2]!.kids[0]!.text, refusedBody.kids[2]!.kids[1]!.text], ["ui.next.system.why.detail", '429 {"type":"error","error":{"type":"GoUsageLimitError"}}'], "the body, word for word, is one unfold away");
+  const unread = plainRow({ id: "e4", at: "", kind: "box", retryable: false, subject: "Skills not read · box_1", reason: "These could not be read, so: digest, locked" });
+  assert.deepEqual(unread.kids[1]!.kids.map(kid => kid.text), ["ui.next.system.unreadIn(Office)", "ui.next.system.unreadWhy(digest, locked)"]);
   const told = plainRow({ id: "e3", agent: "mia", at: "", subject: "watch", reason: "The feed did not answer.", handedAt: "x", handedBy: "Chris" });
   assert.equal(told.kids[1]!.kids[1]!.text, "The feed did not answer. · ui.next.system.handed(Chris)", "a reason in words, and a person who took it, read as before");
 
@@ -2587,13 +2591,6 @@ test("slash reopens with fresh skills and ignores a response from a previously s
   assert.equal(rows(), "Newly published", "an empty, old or failed read is not kept for the lifetime of the page");
 });
 
-test("the share of input served from cache is of everything read, and unknown when nothing was", () => {
-  const cacheHit = pageFunction("cacheHit", {});
-  assert.equal(cacheHit({ inputTokens: 250, cacheReadTokens: 750 }), 75);
-  assert.equal(cacheHit({ inputTokens: 0, cacheReadTokens: 0 }), undefined);
-  assert.equal(cacheHit(undefined), undefined);
-});
-
 test("a configuration version is said by what it changed, and a restored one by where it went back to", () => {
   const versionLine = pageFunction("versionLine", { t: (key: string, values?: { n?: number }) => key + (values?.n ?? "") });
   assert.equal(versionLine({ n: 3, changes: [{ field: "model" }, { field: "tools" }] }), "model, tools");
@@ -2899,7 +2896,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
       setTimeout: (run: () => void, delay: number) => { timers.push({ run, delay }); return timers.length; },
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileVia", "previewBack", "closeScreenFile", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -3368,17 +3365,17 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   assert.equal(draw({ state: {}, backupByDefault: true }).find(node => node.type === "checkbox")!.checked, true, "the server's default, whatever it is");
 });
 
-test("the files beside a page are that page's: a session shows its own work's report, a run none of the conversation's, and no two pages share a drawing", () => {
+test("the files beside a page are that page's: a topic shows its own work's report, and no two pages share a drawing", () => {
   // INV-3300 review: "this conversation's files" showed the main conversation's delivery beside a timed task's page, under one cache key.
   const rows = [
     { id: "T-main", assigneeId: "sec", report: { at: "1" } },
     { id: "T-b", assigneeId: "sec", conversation: "routine/b", report: { at: "2" } },
     { id: "T-other", assigneeId: "ada", report: { at: "3" } },
   ];
-  const at = { conversation: "main", run: "" };
+  const at = { conversation: "main" };
   const globals: Record<string, unknown> = {
     taskRows: () => rows, screen2: { reviewRef: "" }, collectThreadDiffs: () => [], extractEntityRefs: () => [],
-    chat: at, sessionRunId: () => at.run, chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
+    chat: at, chatTarget: () => JSON.stringify(["sec", at.conversation]),
   };
   globals.reviewTasks = pageFunction("reviewTasks", globals); globals.matchReviewTask = pageFunction("matchReviewTask", globals);
   const tasks = globals.reviewTasks as (agent: unknown) => { id: string }[], signature = pageFunction("reviewSignature", globals) as (agent: unknown) => string;
@@ -3390,9 +3387,6 @@ test("the files beside a page are that page's: a session shows its own work's re
   const session = signature(sec);
   assert.notEqual(session, main, "two pages are two drawings");
   assert.match(session, /T-b/); assert.doesNotMatch(session, /T-main/);
-  at.run = "r1";
-  assert.equal(tasks(sec).length, 0, "work records its conversation, not its run: beside one run it is not offered as that run's");
-  assert.notEqual(signature(sec), session);
 });
 
 test("a sandbox update's log shows every line kept, follows the newest, and stays where the person scrolled to across redraws", () => {
@@ -3444,8 +3438,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
   const embedInto = pageFunction("embedInto", { ...shared, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
-  const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
-  const sayNeed = pageFunction("sayNeed", shared);
+  const laterButton = pageFunctions(["laterButton", "laterTimes", "putOffUntil", "laterClose"], { ...shared, nextLaterTimes: nextLogic.nextLaterTimes, store: { ui: { forms: {} } } }).laterButton!;
+  const sayNeed = pageFunction("sayNeed", { ...shared, laterClose: () => {} });
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
   const replyOn = (row: { id: string }) => { need.replying = row.id; };
   const replyBelow = pageFunction("replyBelow", { ...shared, typedAnswers: () => newest, replyOn, stopReplying: () => { need.replying = ""; }, $: () => ({ focus: () => { focused++; } }) });
@@ -3957,7 +3951,7 @@ test("a reload stays on the computer and agent the person was on, and a new sign
   const location = { href: "http://box/?ui=next&view=work" };
   const history = { replaceState: (_s: unknown, _t: string, url: URL) => { location.href = String(url); } };
   const body = { dataset: {} as Record<string, string> };
-  const globals = (chat: Record<string, unknown>, view = "chat") => ({ PLACE_KEY: "lumen-place", next: { view }, chat, localStorage, location, history, document: { body }, JSON, URL });
+  const globals = (chat: Record<string, unknown>, view = "chat") => ({ PLACE_KEY: "lumen-place", next: { view }, chat, screen2: {}, sideAddress: () => {}, localStorage, location, history, document: { body }, JSON, URL });
   body.dataset.open = "1";
   pageFunction("rememberPlace", globals({ box: "shared", agentId: "ada" }))();
   assert.equal(location.href, "http://box/?ui=next&view=work&agent=ada", "an open conversation is named in the address; the rest of the address stays");
@@ -4147,8 +4141,10 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   };
   globals.clearChatJump = pageFunction("clearChatJump", globals);
   globals.jumpAnchorKey = pageFunction("jumpAnchorKey", globals);
+  globals.jumpAnchors = pageFunction("jumpAnchors", globals);
   globals.captureJumpPlace = pageFunction("captureJumpPlace", globals);
   globals.restoreJumpPlace = pageFunction("restoreJumpPlace", globals);
+  globals.chatEntryTotal = pageFunction("chatEntryTotal", globals);
   globals.noteChatJumpEntries = pageFunction("noteChatJumpEntries", globals);
   globals.scrollToEnd = pageFunction("scrollToEnd", globals);
   globals.renderChatJump = pageFunction("renderChatJump", globals);
@@ -4177,6 +4173,20 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   noteChatJumpEntries(view);
   renderChatJump(view);
   assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpNew(2)", "latest", "1"]);
+
+  // 4b. Reading further back is not something new (INV-3544); what arrives with it is.
+  const rows = (n: number) => Array.from({ length: n }, () => ({})), unseen = (entries: unknown[], extra = {}) => {
+    Object.assign(chat, { entries, anchorRead: null, tail: 0, ...extra }); noteChatJumpEntries(view); return chatJump.unseen;
+  };
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen([{ skipped: 15 }, ...rows(5)]), unseen(rows(20)), unseen(rows(21))], [0, 0, 1], "fifteen older ones, then one new");
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen([{ skipped: 30 }, ...rows(5)]), unseen([{ skipped: 12 }, ...rows(25)])], [0, 2], "older ones and two new in one read");
+  assert.equal(unseen([{ skipped: 13 }, ...rows(25)]), 3, "one more, with the read as long as before");
+  // A read around an older message says nothing of how many there are; the newest part read after it is no thousand new messages.
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen(rows(400), { anchorRead: {} }), unseen([{ skipped: 900 }, ...rows(400)]), unseen([{ skipped: 901 }, ...rows(400)])], [0, 0, 1]);
+  chatJump.count = 7; chatJump.unseen = 2; Object.assign(chat, { entries: rows(7), anchorRead: null, tail: 0 }); renderChatJump(view);
 
   // 5. Press pill: captures visible entry:4 + offset 18, jumps to the end, clears unseen, and offers ↑ Back where you were.
   pressChatJump();
@@ -4713,7 +4723,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
 });
 
-test("inline parallel worker pills, idle background summary bar, and the head over a background run's own page (INV-2604, INV-3302)", async () => {
+test("inline parallel worker pills and the head over a background run's own page (INV-2604, INV-3302)", async () => {
   const { NEXT_FORK_JS } = await import("./next-fork-ui.ts");
   type Fake = {
     tag: string; cls: string; text: string; kids: Fake[]; attrs: Record<string, string>;
@@ -4755,7 +4765,6 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     };
     return node;
   };
-  const bgBar = makeEl("div", "bg-work-bar");
   const composerInput = makeEl("textarea");
   const posted: { url: string; body: unknown }[] = [];
   const transcriptUrls: string[] = [];
@@ -4800,14 +4809,14 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     el: makeEl,
     fold: fakeFold,
     linkifyWorkspacePaths: (target: Fake, boxId: string) => { linkedWorkspaceTargets.push({ target, boxId }); },
-    $: (id: string) => (id === "bg-work-bar" ? bgBar : id === "composer-text" ? composerInput : null),
+    $: (id: string) => (id === "composer-text" ? composerInput : null),
     t: (k: string, vars?: Record<string, unknown>) => (vars ? `${k}(${Object.values(vars).join(",")})` : k),
     tCount: (k: string, n: number, vars?: Record<string, unknown>) => `${k}:${n}:${vars?.titles ?? ""}`,
     clip: (s: string, n: number) => s.slice(0, n),
     chat, next: { view: "chat" }, screen2,
     watchOnly: () => false,
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
-    chatTarget: () => '["ada","main"]',
+    chatTarget: () => '["ada","main"]', besideMark: () => {}, besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
     getJson: (url: string) => {
       transcriptUrls.push(url);
@@ -4896,18 +4905,7 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     { kind: "text", role: "assistant", text: "Correction received." },
   ];
 
-  // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
-  chat.live = { text: "Parent turn still running" };
-  (sandbox.renderBackgroundForkBar as () => void)();
-  assert.equal(bgBar.hidden, true, "the summary bar waits until the parent turn is idle");
-  chat.live = null;
-  (sandbox.renderBackgroundForkBar as () => void)();
-  assert.equal(bgBar.hidden, false);
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-text" && k.text.includes("iOS flows")));
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-wait" && k.text.includes("1")));
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-hint"));
-
-  // 3. A chip opens the run's own page in the middle (INV-3302). Over its record stands what it is, what was handed to it,
+  // 2. A chip opens the run's own page in the middle (INV-3302). Over its record stands what it is, what was handed to it,
   // and Stop and Guide, each with a line saying what it does. How it did it is the thread's: there is no second list here.
   const openedPages: unknown[][] = [], openedChats: unknown[][] = [];
   Object.assign(sandbox, {
@@ -4975,12 +4973,11 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
   const light = head({ id: "pw-7", child: "fork/main-7", title: "Row only", status: "running", light: true });
   assert.ok(!actsIn(light) && !JSON.stringify(light).includes("fork-pane-acts"), "no Stop and no Guide before the run's own record is read");
 
-  // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
+  // 4. Settling remaining fork via SSE is recorded at once.
   (sandbox.handleForkEvent as (ev: unknown) => boolean)({
     type: "fork_update", agentId: "ada", conversation: "main",
     fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done", lastAt: "2026-12-03T10:00:20Z" },
   });
-  assert.equal(bgBar.hidden, true);
   // A read of the page that left before that event and lands after it does not bring the run back (review of INV-3302):
   // the page showed "done", then the late snapshot said "running" and Stop appeared again.
   const installed = (sandbox.forksInstalled as (list: unknown[]) => { id: string; status: string }[])([
@@ -5105,11 +5102,12 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const entries: unknown[] = [said("ask", "user"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, { ...said("told"), told: true }, said("more"), { kind: "tools", turnId: "t1", tools: steps(4, 10) }, said("reply")];
   const next = { view: "chat", drawn: "", atEnd: true, scrollTop: 0, agents: { ada: { id: "ada", name: "Ada" } }, mine: [] as unknown[], keptView: null as unknown };
   const chat = { agentId: "ada", conversation: "main", loadedFor: "ada", jump: true, find: "", focus: "", anchor: null, live: null, liveSurfaces: {}, entries, unread: [] as unknown[] };
-  const chatScroll = { mode: "follow", anchor: null as unknown };
+  const chatScroll = { mode: "follow", anchor: null as unknown, hand: false, left: false };
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
+  const body = { tagName: "BODY", dataset: { view: "chat" } };
   const globals: Record<string, unknown> = {
     next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
-    document: { activeElement: null, body: { dataset: { view: "chat" } }, createTextNode: (text: string) => box("#text", "", text) },
+    document: { activeElement: null, body, createTextNode: (text: string) => box("#text", "", text) },
     $: (id: string) => id === "view" ? view : null, el: box, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text,
     chatTarget: () => "ada/main", entryKey: (entry: { messageId: string }) => "m:" + entry.messageId, bubble: (entry: { text: string }) => box("div", "msg", entry.text),
     topicsOf: none, renderReplyTo: none, placeDock: none, needDock: none, heldLines: empty, planIsMine: () => false, setupCard: none, askedList: none, olderTopicsButton: none,
@@ -5118,7 +5116,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
   };
   const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
-    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd"], globals);
+    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatStay", "chatHand", "chatScrolled"], globals);
   const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 
   page.render!();
@@ -5144,6 +5142,89 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   entries.push(said("last"));
   page.render!();
   assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"]);
+
+  // INV-3544: a message was sent and its read has not come back. The next draw owes a jump to the end.
+  const scrolled = () => { page.syncChatScrollMode!(view); page.chatScrolled!(); }; // the scroll event
+  const wheelTo = (top: number) => { view.scrollTop = top; page.chatHand!({ type: "wheel", deltaY: -100, target: folds()[0] }); scrolled(); }; // the browser scrolls first
+  const owe = () => { page.chatSent!(); chat.jump = true; };
+  // Scrolled up by hand meanwhile: they stay there when it does.
+  owe(); wheelTo(100); page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode], [100, "reading"], "the read coming back does not move somebody who scrolled up");
+  // Sent from up in the thread, and nobody touched it: a scroll of the page's own, or a press on the composer or on a card, is no scroll of theirs.
+  owe(); page.chatHand!({ type: "pointerdown", target: folds()[0] }); page.chatHand!({ type: "keydown", key: "ArrowUp", target: { tagName: "TEXTAREA" } }); page.chatHand!({ type: "wheel", deltaY: 40, target: folds()[0] }); view.scrollTop = 60; scrolled();
+  page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"], "what they sent is brought into view");
+  // By the scroll bar and by the keyboard it is theirs.
+  for (const event of [{ type: "pointerdown", target: view }, { type: "keydown", key: "PageUp", target: body }, { type: "keydown", key: " ", shiftKey: true, target: body }]) {
+    page.scrollToEnd!(view); owe(); page.chatHand!(event); view.scrollTop = 100; scrolled(); page.render!();
+    assert.equal(view.scrollTop, 100, event.type);
+  }
+  // Brought to a topic by a link while a jump was owed: the redraw after it leaves them at the topic.
+  owe(); globals.focusTopic = () => { view.scrollTop = 120; return true; }; page.render!();
+  globals.focusTopic = () => false; page.render!();
+  assert.equal(view.scrollTop, 120, "a topic somebody was brought to is not left by the next redraw");
+  assert.equal(chatScroll.left, true, "nor by the answer to what they sent before it, which comes after");
+  // A key pressed elsewhere on the page (Space on a button that opens the right side), Space down, and a scroll of another page are none of theirs.
+  for (const event of [{ type: "keydown", key: " ", shiftKey: true, target: { tagName: "BUTTON" } }, { type: "keydown", key: " ", target: body }]) {
+    owe(); page.chatHand!(event); assert.equal(chatScroll.hand, false, JSON.stringify(event));
+  }
+  owe(); next.view = "work"; page.chatHand!({ type: "wheel", deltaY: -100, target: folds()[0] }); assert.equal(chatScroll.hand, false);
+  chatScroll.hand = true; view.scrollTop = 40; scrolled();
+  assert.deepEqual([chatScroll.left, chat.jump], [false, true], "scrolling the list of work is not reading the conversation");
+  next.view = "chat"; chat.jump = false;
+
+  // Older messages read in above (INV-3544): the steps at the top edge were cut by the length of the read and are other steps now; the message on screen stays.
+  entries.splice(0, 1); view.scrollTop = 0; page.syncChatScrollMode!(view, "reading"); page.render!(); view.scrollTop = 0; page.syncChatScrollMode!(view, "reading");
+  const told = () => all(root).filter(node => node.dataset.entryKey === "m:told")[0]!.getBoundingClientRect().top, before = told();
+  (entries[0] as { tools: unknown[] }).tools.unshift(step("c0")); entries.unshift(said("older-ask", "user"), said("older"));
+  page.render!();
+  assert.deepEqual([told(), view.scrollTop > 0], [before, true], "what they were reading is where it was");
+});
+
+test("a card pressed in the conversation is where the person is while the right side opens; a press outside it says nothing of that (INV-3544)", () => {
+  const box = { getBoundingClientRect: () => ({ top: 10, bottom: 50 }) }, outside = { getBoundingClientRect: () => ({ top: 10, bottom: 50 }) };
+  for (const [pressed, stays] of [[box, 1], [outside, 0]] as const) {
+    let stayed = 0;
+    const view = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0, bottom: 300 }), contains: (node: unknown) => node === box, querySelectorAll: () => [box] };
+    const holdMiddle = pageFunction("holdMiddle", { next: { view: "chat" }, chatScroll: { mode: "reading" }, $: () => view, document: { activeElement: pressed }, Array, chatStay: () => { stayed++; } });
+    assert.equal(typeof holdMiddle(), "function"); assert.equal(stayed, stays);
+  }
+});
+
+test("a topic is read by what is said in it: older messages read into it leave the line on screen where it was (INV-3544)", () => {
+  type Node = { dataset: Record<string, string>; y: number; h: number; children?: Node[]; querySelectorAll?: () => Node[]; getBoundingClientRect(): { top: number; bottom: number } };
+  const view = { scrollTop: 100, getBoundingClientRect: () => ({ top: 0, bottom: 300 }), querySelector: () => thread };
+  const node = (dataset: Record<string, string>, y: number, h: number, kids: Node[] = []): Node => ({ dataset, y, h, children: kids, querySelectorAll: () => kids, getBoundingClientRect: () => ({ top: y - view.scrollTop, bottom: y + h - view.scrollTop }) });
+  const draw = (older: number) => ({ children: [node({ topic: "t" }, 80, 400 + older, [...(older ? [node({ entryKey: "m:old" }, 100, older)] : []), node({ entryKey: "m:a" }, 100 + older, 200)])] });
+  let thread = draw(0);
+  const page = pageFunctions(["jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace"], { chatTarget: () => "ada/main", Array, Math });
+  const saved = page.captureJumpPlace!(view);
+  thread = draw(500); page.restoreJumpPlace!(view, saved);
+  assert.equal(view.scrollTop, 600);
+});
+
+test("a press that brings the person somewhere while their message is still being sent is not undone when its answer comes (INV-3544)", async () => {
+  const f = chatComposerTest();
+  f.input.value = "hello";
+  const sending = f.press(); await f.settle();
+  vm.runInContext("chatStay()", f.context); // a topic or a message opened, a card pressed
+  f.posts[0]!.accept(); await sending;
+  assert.deepEqual([f.chat.jump, f.loaded.length], [false, 1]);
+  f.input.value = "again";
+  const next = f.press(); await f.settle(); f.posts[1]!.accept(); await next;
+  assert.equal(f.chat.jump, true, "the next message is brought into view as ever");
+});
+
+test("scrolling up while a message is still being sent keeps the reader there; otherwise the end is shown (INV-3544)", async () => {
+  for (const [scrolls, jump] of [[true, false], [false, true]] as const) {
+    const f = chatComposerTest(), view = { scrollTop: 900, contains: () => true }, nodeOf = f.context.$ as (id: string) => unknown;
+    f.context.$ = (id: string) => (id === "view" ? view : nodeOf(id));
+    f.input.value = "hello";
+    const sending = f.press(); await f.settle();
+    if (scrolls) { view.scrollTop = 200; vm.runInContext("chatHand", f.context)({ type: "wheel", deltaY: -100, target: {} }); vm.runInContext("chatScroll.mode = 'reading'; chatScrolled()", f.context); }
+    f.posts[0]!.accept(); await sending;
+    assert.deepEqual([f.chat.jump, f.loaded.length], [jump, 1]);
+  }
 });
 
 test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrollToEnd sets follow, and step folds get unique foldKeys", () => {
@@ -5539,23 +5620,15 @@ test("a press on the row lands on the message the reply answers, where its bubbl
   assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
 });
 
-test("a consent a routine's run asked for opens the routine's own page, where its card is answered (INV-3382)", () => {
+test("a consent a routine's run asked for opens the routine's own conversation on the right, where its card is answered (INV-3382)", () => {
   const item = { kind: "approval", ref: "ap-2", agentId: "ada", at: { agentId: "ada", conversation: "routine/nightly" } };
   const chat: Record<string, unknown> = { agentId: "bob", conversation: "main", session: null };
   const opened: unknown[] = [];
   const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, render: () => {}, failed: () => {}, t: (key: string) => key,
     openChat: (id: string) => { opened.push(["chat", id]); }, showConversation: (id: string, conversation: string) => { opened.push(["topic", id, conversation]); },
-    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); Object.assign(chat, { agentId: id, conversation, session: about }); } });
+    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); } });
   landOn(item);
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", { routine: { slug: "nightly" } }]]);
-  // On that page the consent is an entry of the pill, with the card the page holds for it; on the main conversation it is not.
-  const sessionRunId = pageFunction("sessionRunId", { chat }), sessionShows = pageFunction("sessionShows", { chat, sessionRunId });
-  const entries = () => (pageFunction("listedEntries", { next: { mine: [item] }, sessionShows, entryFor: () => null, itemEntryId: () => "need:approval:ap-2",
-    itemAgent: () => "ada", itemConversation: pageFunction("itemConversation", { itemRow: () => null }),
-    itemCard: (row: { ref: string }) => ({ id: row.ref, node: "the card" }) }) as (agent: unknown, standing: unknown[]) => { id: string; node: string }[])({ id: "ada" }, []);
-  assert.deepEqual(JSON.parse(JSON.stringify(entries())), [{ id: "ap-2", node: "the card" }]);
-  chat.conversation = "main";
-  assert.equal(entries().length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", {}]]);
 });
 
 test("the empty sandbox exposes the same creation flow only to drivers (INV-3015)", () => {

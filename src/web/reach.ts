@@ -63,6 +63,9 @@ export function readerOf(people: Pick<Principals, "resolve" | "isKnown" | "insta
   return { personId, known: people.isKnown(identity), ...(people.isKnown(identity) ? ownerMark(installation, personId) : {}) };
 }
 
+/** Whether a reader reads everything, also what names an agent that was removed: the operator, and the Owner of a single machine. */
+export function readsAll(who: Reader | undefined): boolean { return who === undefined || who.owner === true; }
+
 /** `owner` on a reader when the person is the Owner of a single-machine installation: the one place that rule is written. */
 export function ownerMark(installation: Pick<Installation, "mode" | "ownerId">, personId: string): { owner?: true } {
   return installation.mode === "single-machine" && installation.ownerId === personId ? { owner: true } : {};

@@ -33,6 +33,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { TaskStore } from "./tasks.ts";
 import { fetchedDir } from "./fetched.ts";
 import { keptMentioning, removeDigests } from "./kept-files.ts";
+import { forgetRecap, forgotten, recapMentions } from "./recap.ts";
 import { resultsDir } from "./results.ts";
 import { loadSkills } from "./skills.ts";
 import { rewriteFrontmatter } from "./template.ts";
@@ -63,6 +64,8 @@ export interface ForgetInventory {
   keptFiles: number;
   tasks: number;
   commitments: number;
+  /** Agents whose recap says it (recap.ts): a summary of what was said is a copy of it. */
+  recaps: number;
   /** Routines — scheduled, listening, webhook — whose text holds it: the producers. */
   routines: string[];
   /** Other skills that mention it: not ours to rewrite. */
@@ -105,6 +108,7 @@ export async function inventory(phrase: string, stores: ForgetStores): Promise<F
     keptFiles: stores.tasks?.path == null ? 0 : keptMentioning(stores.tasks.path, phrase).length,
     tasks: stores.tasks?.mentioning(phrase) ?? 0,
     commitments: linesMentioning(join(stores.home, "commitments.jsonl"), needle),
+    recaps: recapsMentioning(stores.registry, phrase).length,
     routines,
     skills,
     kept: {
@@ -117,7 +121,7 @@ export async function inventory(phrase: string, stores: ForgetStores): Promise<F
 
 export interface ForgetOutcome {
   /** What was done, by place. */
-  done: { memory: number; sharedMemory: number; memoryMirror: number; fetchedPages: number; keptResults: number; keptFiles: number; tasks: number; taskHistory: boolean; commitments: number; routinesPaused: string[] };
+  done: { memory: number; sharedMemory: number; memoryMirror: number; fetchedPages: number; keptResults: number; keptFiles: number; tasks: number; taskHistory: boolean; commitments: number; recaps: number; routinesPaused: string[] };
   /** The fresh search afterwards: anything non-zero here in a cleanable place was not forgotten. */
   after: ForgetInventory;
 }
@@ -144,10 +148,13 @@ export async function executeForget(phrase: string, stores: ForgetStores): Promi
   const taskHistory = stores.tasks?.fileMentions(phrase) ?? false;
   const tasks = stores.tasks?.scrub(phrase) ?? 0;
   const commitments = scrubLines(join(stores.home, "commitments.jsonl"), phrase);
+  const recapped = recapsMentioning(stores.registry, phrase);
+  recapped.forEach(forgetRecap);
+  forgotten.times++; // and one being written now is not kept
   // 3. A fresh look, so "forgotten" is a finding, not an intention.
   const after = await inventory(phrase, stores);
   return {
-    done: { memory: memory.personal, sharedMemory: memory.shared, memoryMirror, fetchedPages, keptResults, keptFiles, tasks, taskHistory, commitments, routinesPaused },
+    done: { memory: memory.personal, sharedMemory: memory.shared, memoryMirror, fetchedPages, keptResults, keptFiles, tasks, taskHistory, commitments, recaps: recapped.length, routinesPaused },
     after,
   };
 }
@@ -183,6 +190,7 @@ export function forgetOutcomeReport(outcome: ForgetOutcome): string {
     d.keptFiles > 0 ? `${d.keptFiles} file(s) kept as delivered or sent` : "",
     d.tasks > 0 ? `${d.tasks} task(s), history included` : d.taskHistory ? "earlier wording in the board's task history" : "",
     d.commitments > 0 ? `${d.commitments} commitment line(s)` : "",
+    d.recaps > 0 ? `${d.recaps} conversation recap(s)` : "",
   ].filter(line => line !== "");
   const left = cleanablePlaces(outcome.after);
   return (
@@ -204,6 +212,7 @@ function cleanablePlaces(found: ForgetInventory): string[] {
     found.keptFiles > 0 ? `${found.keptFiles} file(s) kept as delivered or sent` : "",
     found.tasks > 0 ? `${found.tasks} task(s)` : "",
     found.commitments > 0 ? `${found.commitments} commitment line(s)` : "",
+    found.recaps > 0 ? `${found.recaps} conversation recap(s)` : "",
   ].filter(line => line !== "");
 }
 
@@ -217,6 +226,11 @@ function keptLine(found: ForgetInventory): string {
 }
 
 // ── the stores ──────────────────────────────────────────────────────────────────────────────
+
+/** The transcripts whose recap says it. */
+function recapsMentioning(registry: AgentRegistry, phrase: string): string[] {
+  return registry.list().map(agent => registry.transcriptPathFor(agent.id)).filter(transcript => recapMentions(transcript, phrase));
+}
 
 function linesMentioning(path: string, needle: string): number {
   if (!existsSync(path)) return 0;

@@ -31,6 +31,10 @@ test("a preference follows the person across browsers, and the operator has a se
     // Clearing one field, junk dropped, a long team name clamped.
     assert.deepEqual(store.set("feishu:ou_1", { team: null, groupBy: "sideways", colour: "red" }), { groupBy: "az" });
     assert.equal(store.set("feishu:ou_3", { team: "x".repeat(60) }).team?.length, 24);
+    // Recaps are on unless turned off, and "off" is the only word for it (docs/137).
+    assert.deepEqual(store.set("feishu:ou_4", { recap: "off" }), { recap: "off" });
+    assert.deepEqual(store.set("feishu:ou_4", { recap: "sometimes" }), { recap: "off" });
+    assert.deepEqual([store.set("feishu:ou_4", { recap: "off" }), store.set("feishu:ou_4", { recap: null })], [{ recap: "off" }, {}]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

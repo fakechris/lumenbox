@@ -9,10 +9,13 @@ test("recall counts are not memory text and changes compare adjacent attempts in
   const hello = { role: "user" as const, content: "hello" };
   const next = (model: string) => observer.snapshot("private", [], [hello], { total: 20, floor: 9 }, { model }, [])!;
   assert.equal(next("a").change, undefined);
+  observer.preparing();
+  assert.equal(next("a").preparing, true);
   observer.images(4);
   observer.reduced({ covers: 5, summarised: true, tokensBefore: 32, tokensAfter: 4 }, false);
   const current = next("b");
   assert.deepEqual(current.reductions.map(r => r.outcome), ["images", "notSaved"]);
+  assert.equal(current.preparing, undefined);
   assert.equal(current.estimates.history, 11);
   assert.equal(current.personal.body, 1);
   assert.equal(current.personal.index, 1);

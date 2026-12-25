@@ -150,11 +150,17 @@ export const otherWriters = new Map<string, string>([
   ["host/conversation-state.ts", "appendLine"],
   ["host/mcp-face.ts", "appendLine"],
   ["host/person.ts", "appendLine"],
+  // What a page is shown when somebody comes back. Lost or cut short, it is written again (docs/137).
+  ["host/recap.ts", "renameSync writeFileSync"],
   ["host/receipts.ts", "appendLine"],
   ["host/review-dispatch.ts", "appendLine"],
   ["host/show-ui.ts", "appendLine renameSync writeFileSync"],
   ["host/model-calls.ts", "appendLine renameSync"],
+  ["host/call-history.ts", "appendLineDurably renameSync writeFileSync"],
+  ["host/usage-history.ts", "appendLineDurably renameSync writeFileSync"],
   ["host/usage.ts", "appendLine renameSync writeFileSync"],
+  // Second copies of rows those two records already added up, for reading call by call. Lost, a sum still counts them (docs/135).
+  ["host/detail-archive.ts", "renameSync:2 writeFileSync:2"],
   // Web authentication, API request cache, preferences, uploads and UI event projections.
   ["web/activity.ts", "appendFileSync renameSync writeFileSync"],
   ["web/box-register-routes.ts", "writeFileSync"],

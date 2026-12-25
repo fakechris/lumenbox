@@ -31,6 +31,7 @@ export const WORDS = {
     modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
     skillPreview: "准备组织技能分享草稿",
+    draw: "画一下订单是怎么流转的",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary", stopPeer: "Carry on the work in the other topic",
@@ -55,6 +56,7 @@ export const WORDS = {
     modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
     skillPreview: "Prepare a draft to share a skill with the organisation",
+    draw: "Draw how an order moves",
   },
 };
 
@@ -64,6 +66,14 @@ export const WORDS = {
  */
 const LONG_END = { zh: "剩下一步只有你能做：下载十一月的发票。", en: "One step is left that only you can do: download November's invoice." };
 const longReport = (lang, item) => [...Array.from({ length: 40 }, (_, n) => item(n + 1)), LONG_END[lang]].join("\n\n");
+
+/** An answer with a drawing in it (docs/79 §14): `box` is the words in its one box, and the first of the two runs out of it. */
+const drawing = box => `<svg viewBox="0 0 680 120" xmlns="http://www.w3.org/2000/svg"><title>${box}</title><g class="c-blue"><rect x="40" y="30" width="160" height="56" rx="10"/><text class="th" x="120" y="58" text-anchor="middle">${box}</text></g></svg>`;
+export const DRAWN = {
+  zh: { before: "一共两步。", tooLong: "订单接口检查订单并保存到数据库再发消息", fits: "订单接口" },
+  en: { before: "There are two steps.", tooLong: "Order API checks the order and saves it", fits: "Order API" },
+};
+const drawn = box => `\`\`\`svg\n${drawing(box)}\n\`\`\``;
 
 /** What the agent says, by language: the replies whose words the walk looks for in the thread. */
 export const SAYS = {
@@ -135,6 +145,9 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf, seen } = turn;
+  // Asked beside the turn for the drawing alone (host/diagram-repair.ts): late enough for the walk to see the first one stand by itself.
+  if (has("<answer>") && has(DRAWN[lang].tooLong)) return [text(drawn(DRAWN[lang].fits), { wait: 2000 })];
+  if (has(w.draw)) return [text(`${DRAWN[lang].before}\n\n${drawn(DRAWN[lang].tooLong)}`)];
   if (has(w.skillPreview)) {
     const draft = { format: "skill-share/1", slug: "walk-notes", description: "Check notes", setup: "Choose a local folder.", instructions: "Check the notes." };
     if (rounds === 0) return [call("write_file", { path: "/home/box/work/skill-drafts/walk-notes.json", content: JSON.stringify(draft), overwrite: true })];

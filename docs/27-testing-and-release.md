@@ -229,7 +229,7 @@ installers with three packages in node_modules and every new user's first launch
    consent allowed once (and after a reload) and one refused with a reason, a result sent back
    and accepted, two messages sent while busy (and after a reload), "Remind me later" and the card
    coming back, three things waiting at once, a command on this computer with its two kinds of
-   "always", and the new-agent panel beside another sandbox's agent. Every step also holds: each
+   "always", a drawing in a reply and its correction, and the new-agent panel beside another sandbox's agent. Every step also holds: each
    typed message is exactly one of the person's bubbles, in order; no `[object …]`, `undefined`,
    `NaN`, raw key or raw JSON outside code; no English sentence on the Chinese cards and lines;
    the waiting entry sits between the thread and the composer under its folded cap with half the
@@ -238,7 +238,12 @@ installers with three packages in node_modules and every new user's first launch
    log in the run directory. A defect the walk sees and that is already reported is said as
    `KNOWN` in the step that sees it (`known:` in the step table) and does not fail the run; once
    fixed, the step passes plainly and the `known:` line goes. `RELEASE_CHECK_SKIP_WALK=1` only
-   where another step ran it (CI's `check` job runs it right after the layout check). To see that
+   where another step ran it: CI walks it in two jobs beside the layout check (`--part 1/2`, `--part 2/2`,
+   INV-3539), and `walk-parts` fails unless every step ran in one of them and only one, in each language.
+   The second half begins at the step marked `partStart`, on a fresh server, so a step from there on may
+   not need what an earlier one left behind. What the two halves do not check: that the first half's
+   messages are still there, once and in order, through the second half. Only the walk in one piece holds
+   that, which is `npm run walk` without `--part` and what `release:check` runs. To see that
    it still catches what it was written for, run it against the 0.4.14 tag with
    `npm run walk -- --root <a detached worktree of v0.4.14 with node_modules linked>`.
 3. **Build the app** (`npm run dist:mac`, …), and upload only artifacts the check above
@@ -448,3 +453,10 @@ fields and the template format.
 
 Not held, so the tick is not read as more: exit statuses, the files `audit export` writes, HTTP
 status codes, a flag read by a helper outside the command's own function, and the client API.
+
+## npm CLI package (`@lumenopen/lumenbox`)
+
+Publishing a GitHub Release (or manually dispatching `.github/workflows/npm-publish.yml` on `main`) builds the runtime bundle, stages it via `scripts/pack-npm.mjs` into `dist-npm/`, runs a `--help` smoke check, and publishes [`@lumenopen/lumenbox`](https://www.npmjs.com/package/@lumenopen/lumenbox) to npm using **OIDC Trusted Publishing** with Sigstore provenance (no `NPM_TOKEN` required):
+
+- Re-run or publish a specific version manually: `gh workflow run npm-publish.yml --repo fakechris/lumenbox --ref main` (optional `-f version=X.Y.Z`; defaults to `package.json`).
+- Root `package.json` remains unchanged for Electron packaging and existing release checks.

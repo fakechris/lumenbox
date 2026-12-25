@@ -237,9 +237,11 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const bus = new TestBus(registry, async () => {});
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const capture: Capture = { params: [] };
+    // One call read an unverified cache and the other a checked one: only the second is cheap (INV-3556).
+    const cached = (metering?: string) => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 100, cache_creation_input_tokens: 0, metering }) as unknown as Anthropic.Usage;
     const { client } = stubClient([
-      message([{ type: "tool_use", id: "t1", name: "SetTodos", input: { todos: [{ text: "x", status: "pending" }] } } as Anthropic.ContentBlock]),
-      message([textBlock("进度：写了两节。")]),
+      { ...message([{ type: "tool_use", id: "t1", name: "SetTodos", input: { todos: [{ text: "x", status: "pending" }] } } as Anthropic.ContentBlock]), usage: cached("cache_unverified") },
+      { ...message([textBlock("进度：写了两节。")]), usage: cached() },
       message([textBlock("做完了 1 和 2；3 还差数据。")]),
     ], capture);
     const reports: GoalTurnReport[] = [];
@@ -251,6 +253,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const marker: GoalMarker = { taskId: task.id, workId: "work-goal-1", seq: 1, personSeq: 0 };
     const inbound = (goal: GoalMarker, text: string) => [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", synthetic: true, goal }];
     await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
+    assert.equal(reports[0]!.cost, 100 + 10);
 
     const transcript = registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; host?: true; silent?: { reason: string }; blocks?: { text?: string }[] }[];
     const opener = transcript.find(entry => entry.role === "user" && entry.kind === undefined)!;
@@ -3479,7 +3482,7 @@ test("prose written on a teammate-woken turn is delivered to that teammate", asy
   }
 });
 
-test("a relayed reply is not relayed back, and a turn that already messaged the sender is left alone", async () => {
+test("a relayed reply is not relayed back; a turn that already messaged the sender has its closing words carried too", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
@@ -3497,7 +3500,9 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
     await bus.idle();
     assert.deepEqual(woken, []);
 
-    // Messaged the sender by name already: the prose is a note to self, not a second reply.
+    // Messaged the sender already: the closing words are carried all the same (INV-3574). The turn was told they are its
+    // reply; the host cannot tell word of progress from the answer, and a result that never arrives costs more than a
+    // second line that says little.
     const second = stubClient(
       [
         message([toolUseBlock("SendToAgent", { target_id: "Bob", message: "here you go" })], "tool_use"),
@@ -3509,7 +3514,7 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
       client: second.client, registry, bus, box: undefined, resolution: undefined,
     });
     await bus.idle();
-    assert.deepEqual(woken, ["Bob:here you go"]);
+    assert.deepEqual(woken, ["Bob:here you go", "Bob:Sent Bob the doc."]);
 
     // The user opened the turn: prose is for the user, never carried to a teammate.
     const third = stubClient([message([textBlock("Done.")])], { params: [] });
@@ -3520,7 +3525,7 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
       { client: third.client, registry, bus, box: undefined, resolution: undefined }
     );
     await bus.idle();
-    assert.deepEqual(woken, ["Bob:here you go"]);
+    assert.deepEqual(woken, ["Bob:here you go", "Bob:Sent Bob the doc."]);
   } finally {
     cleanup();
   }

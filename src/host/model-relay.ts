@@ -23,7 +23,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { agentSlot } from "../config-custom-models.ts";
 import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import type { ProviderProfile } from "./provider.ts";
-import type { UsageLog, UsageMetering } from "./usage.ts";
+import { countUsage, officialOpenAIAddress } from "./provider-usage.ts";
+import { toolsAnswered, toolsAsked } from "./relay-tools.ts";
+import { classifyFailure } from "./transient.ts";
+import type { UsageLog } from "./usage.ts";
+import type { UsageSource } from "./usage-source.ts";
 
 export const RELAY_PATH = /^\/relay\/([0-9a-f]{32})(\/.*)?$/;
 /** How long a route lives without traffic, and the absolute ceiling with it. */
@@ -31,6 +35,12 @@ export const RELAY_LEASE_MS = 30 * 60_000;
 export const RELAY_CEILING_MS = 12 * 60 * 60_000;
 const IN_FLIGHT_LIMIT = 8;
 const BODY_LIMIT_BYTES = 32 * 1024 * 1024;
+/**
+ * Whether a request asks a model for work, and so is a model call to count. Reading the list of models or an answer already
+ * given, counting a prompt and cancelling go the same way and use nothing. Any other POST counts, with no figure if none came.
+ */
+const asksModel = (method: string | undefined, suffix: string) =>
+  method === "POST" && !/\/(models|count_tokens|input_tokens|cancel)(\/|$)/.test(suffix.split("?")[0]!);
 /** What an engine may call. Anything else on the provider is not the engine's business. */
 const ALLOWED_SUFFIX = /^\/(v1\/)?(messages|chat\/completions|responses|models)(\/.*)?$/;
 
@@ -42,12 +52,26 @@ export interface RelayRoute {
   conversation: string;
   workId?: string;
   jobId?: string;
+  /** The turn and the tool step that asked for it, and the work that turn belongs to. */
+  root?: string;
+  turnId?: string;
+  step?: string;
   preset: string;
   createdAt: number;
   leaseUntil: number;
   ceiling: number;
   inFlight: number;
   calls: number;
+}
+
+/** A delegated engine's calls belong to the work of the turn that started it, one level below it, as the job they came from. */
+type Started = Pick<RelayRoute, "agentId" | "conversation" | "workId" | "jobId" | "turnId" | "step" | "root">;
+function delegateSource(from: Started): UsageSource {
+  return {
+    role: "delegate", parent: { agentId: from.agentId, conversation: from.conversation },
+    ...(from.root !== undefined ? { root: from.root } : {}), ...(from.jobId !== undefined ? { job: from.jobId } : {}),
+    ...(from.turnId !== undefined ? { turn: from.turnId } : {}), ...(from.step !== undefined ? { step: from.step } : {}),
+  };
 }
 
 export interface ModelRelayDeps {
@@ -61,70 +85,15 @@ export interface ModelRelayDeps {
   log?: (line: string) => void;
 }
 
-interface Counted {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  /** Set when the body never named a cache field: its zeros are "not said", not "none" (INV-1260). */
-  metering?: UsageMetering;
-}
+type ToolRow = Parameters<ReturnType<UsageLog["calls"]["start"]>["tool"]>[0];
+interface Awaited { askedAt: number; settle: (tool: ToolRow) => void }
+/** A tool whose result never comes back is forgotten once this many newer ones wait on a route. */
+const AWAITED_LIMIT = 512;
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
-}
-
-/**
- * Token counts out of whatever the provider answered: an Anthropic message or stream, an
- * OpenAI completion or stream. Best effort — a body this cannot read counts as nothing,
- * which understates rather than invents.
- */
-export function countUsage(body: string): Counted {
-  const counted: Counted = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  let sawUsage = false;
-  let sawCache = false;
-  const absorb = (usage: unknown) => {
-    if (typeof usage !== "object" || usage === null) return;
-    const u = usage as Record<string, unknown>;
-    sawUsage = true;
-    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-    // Anthropic names.
-    if ("input_tokens" in u) counted.inputTokens = Math.max(counted.inputTokens, n(u.input_tokens));
-    if ("output_tokens" in u) counted.outputTokens = Math.max(counted.outputTokens, n(u.output_tokens));
-    if ("cache_read_input_tokens" in u) { sawCache = true; counted.cacheReadTokens = Math.max(counted.cacheReadTokens, n(u.cache_read_input_tokens)); }
-    if ("cache_creation_input_tokens" in u) { sawCache = true; counted.cacheWriteTokens = Math.max(counted.cacheWriteTokens, n(u.cache_creation_input_tokens)); }
-    // OpenAI names.
-    if ("prompt_tokens" in u) counted.inputTokens = Math.max(counted.inputTokens, n(u.prompt_tokens));
-    if ("completion_tokens" in u) counted.outputTokens = Math.max(counted.outputTokens, n(u.completion_tokens));
-    const details = u.prompt_tokens_details as Record<string, unknown> | undefined;
-    if (details !== undefined && "cached_tokens" in details) {
-      sawCache = true;
-      counted.cacheReadTokens = Math.max(counted.cacheReadTokens, n(details.cached_tokens));
-    }
-  };
-  const lines = body.split("\n");
-  for (const raw of lines) {
-    const line = raw.startsWith("data:") ? raw.slice(5).trim() : raw.trim();
-    if (line === "" || line === "[DONE]") continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (typeof parsed !== "object" || parsed === null) continue;
-    const event = parsed as Record<string, unknown>;
-    absorb(event.usage);
-    const message = event.message as Record<string, unknown> | undefined;
-    if (message !== undefined) absorb(message.usage);
-  }
-  // No usage block at all is "missing"; a block that never named a cache field leaves the
-  // cache zeros unverified. Either way the row is counted but not priced.
-  if (!sawUsage) counted.metering = "missing";
-  else if (!sawCache) counted.metering = "cache_unknown";
-  return counted;
 }
 
 // Keep credentials out of routes. A named slot can change behind the same key reference.
@@ -143,6 +112,8 @@ export class ModelRelay {
   private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string; authorized?: () => boolean }>();
   private readonly routes = new Map<string, RelayRoute>();
   private readonly requests = new Map<string,Set<AbortController>>();
+  /** The tools each route's model has asked for whose results have not come back yet, by the provider's id for the call. */
+  private readonly awaited = new WeakMap<RelayRoute, Map<string, Awaited>>();
   private readonly now: () => number;
 
   constructor(private readonly deps: ModelRelayDeps) {
@@ -165,6 +136,9 @@ export class ModelRelay {
     agentName: string;
     conversation: string;
     workId?: string;
+    jobId?: string;
+    turnId?: string;
+    step?: string;
     preset: string;
   }): { route: RelayRoute; url: string } | { error: string } {
     if(input.workId && this.deps.isCancelled?.(input.workId))return {error:"Work cancelled"};
@@ -184,6 +158,9 @@ export class ModelRelay {
       agentName: input.agentName,
       conversation: input.conversation,
       ...(input.workId !== undefined ? { workId: input.workId } : {}),
+      ...(input.jobId !== undefined ? { jobId: input.jobId } : {}),
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}), ...(input.step !== undefined ? { step: input.step } : {}),
+      ...this.rootOf(input),
       preset: input.preset,
       createdAt: now,
       leaseUntil: now + RELAY_LEASE_MS,
@@ -195,6 +172,25 @@ export class ModelRelay {
     this.routes.set(route.key, route);
     this.deps.log?.(`relay route ${route.key} minted for ${input.agentName} (${input.preset} → ${profile.label})`);
     return { route, url: `${this.baseUrl.replace(/\/$/, "")}/relay/${route.key}` };
+  }
+
+  /** The work the starting turn is on, as the turn's own rows have it; its work id when the turn is not known. */
+  private rootOf(from: { turnId?: string; workId?: string }): { root?: string } {
+    const root = this.deps.usage?.()?.sources?.of(from.turnId)?.root ?? from.workId;
+    return root === undefined ? {} : { root };
+  }
+
+  /**
+   * An engine was started whose model calls go somewhere else: a relay the operator configured, or the box's own credential.
+   * They cannot be counted here. The start can, so a report says the figure is missing instead of showing nothing.
+   */
+  outside(from: Omit<Started, "root"> & { agentName: string; preset: string }): void {
+    const { label, model } = this.defaultProfile();
+    this.deps.usage?.()?.record({
+      kind: "anomaly", anomaly: "unmetered_delegate", engine: from.preset, agentId: from.agentId, agentName: from.agentName, conversation: from.conversation,
+      ...(from.workId !== undefined ? { workId: from.workId } : {}), source: delegateSource({ ...from, ...this.rootOf(from) }), provider: label, model, round: 0,
+      metering: "missing", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+    });
   }
 
   bindJob(key: string, jobId: string): void {
@@ -234,6 +230,42 @@ export class ModelRelay {
 
   active(): readonly RelayRoute[] {
     return [...this.routes.values()];
+  }
+
+  /**
+   * One of an engine's model calls, on the record of calls (INV-3590): when it began and how it ended, the tools its answer
+   * asked for, and, from the request now arriving, how the tools asked for earlier went. A tool the engine ran is never timed
+   * here, only bounded: it began no earlier than the answer that asked for it ended, and ended no later than its result arrived.
+   * Only what passes is read; nothing forwarded is changed, and a record that cannot be kept changes nothing else.
+   */
+  private watch(route: RelayRoute, provider: string, model: string, sent: unknown) {
+    const calls = this.deps.usage?.()?.calls;
+    if (calls === undefined || route.turnId === undefined) return undefined;
+    try {
+      const arrived = Date.now(), awaited = this.awaited.get(route) ?? new Map<string, Awaited>();
+      this.awaited.set(route, awaited);
+      for (const { use, failed } of toolsAnswered(sent)) {
+        const open = awaited.get(use);
+        if (open === undefined) continue; // sent again with the history, or never asked for through here
+        awaited.delete(use);
+        open.settle({ use, status: failed === undefined ? "unknown" : failed ? "failed" : "ok", atMostMs: Math.max(0, arrived - open.askedAt) });
+      }
+      const call = calls.start({
+        agentId: route.agentId, conversation: route.conversation, turnId: route.turnId, ...(route.workId !== undefined ? { workId: route.workId } : {}),
+        engine: route.preset, ...(route.jobId !== undefined ? { job: route.jobId } : {}), round: route.calls, provider, model,
+      });
+      return { id: call.id, end: (result: Parameters<typeof call.end>[0], answer?: string) => {
+        try {
+          call.end(result);
+          const askedAt = Date.now();
+          for (const tool of answer === undefined ? [] : toolsAsked(answer)) {
+            call.tool({ ...tool, at: askedAt });
+            awaited.set(tool.use, { askedAt, settle: call.tool });
+            if (awaited.size > AWAITED_LIMIT) awaited.delete(awaited.keys().next().value!);
+          }
+        } catch { /* the record is beside the traffic, never in its way */ }
+      } };
+    } catch { return undefined; }
   }
 
   /** Drops routes past their lease; called on a timer beside the face's renew. */
@@ -289,9 +321,10 @@ export class ModelRelay {
       return;
     }
     const { profile } = binding;
-    let model = binding.model ?? profile.model;
+    let model = binding.model ?? profile.model, sent: unknown;
     try {
       const parsed = JSON.parse(body.toString("utf8")) as { model?: unknown };
+      sent = parsed;
       if (typeof parsed.model === "string" && parsed.model !== "") model = parsed.model;
     } catch {
       // Not JSON, or empty: a models listing.
@@ -317,7 +350,9 @@ export class ModelRelay {
     const controller=new AbortController(), requests=this.requests.get(route.key) ?? new Set<AbortController>();requests.add(controller);this.requests.set(route.key,requests);
     const forget=()=>{requests.delete(controller);if(!requests.size)this.requests.delete(route.key);};
     route.inFlight += 1;
-    route.calls += 1;
+    const asked = asksModel(req.method, suffix);
+    if (asked) route.calls += 1;
+    const watch = asked ? this.watch(route, profile.label, model, sent) : undefined;
     const doFetch = this.deps.fetch ?? fetch;
     let response: Response;
     try {
@@ -330,6 +365,7 @@ export class ModelRelay {
       });
     } catch (error) {
       forget();route.inFlight -= 1;
+      watch?.end(controller.signal.aborted ? { status: "cancelled" } : { status: "failed", failure: classifyFailure(error) });
       res.writeHead(502, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: `The relay could not reach ${profile.label}: ${error instanceof Error ? error.message : String(error)}` } }));
       return;
@@ -344,7 +380,7 @@ export class ModelRelay {
     // Counted as it passes: the whole body is kept only up to a cap, which is far more
     // than the usage events need, and a stream longer than that is still forwarded whole.
     const seen: string[] = [];
-    let seenBytes = 0;
+    let seenBytes = 0, cut = false;
     try {
       if (response.body === null) {
         res.end();
@@ -365,22 +401,28 @@ export class ModelRelay {
       }
     } catch (error) {
       this.deps.log?.(`relay route ${route.key}: stream ended early (${error instanceof Error ? error.message : String(error)})`);
+      cut = true;
       res.end();
     } finally {
       forget();route.inFlight -= 1;
-      const counted = countUsage(seen.join(""));
+      const answer = seen.join(""), counted = countUsage(answer, officialOpenAIAddress(profile.baseUrl));
       const usage = this.deps.usage?.();
-      if (usage !== undefined && response.status < 400) {
+      // A call that failed is on record with no tokens: nobody said what it used, and that is not zero.
+      if (controller.signal.aborted) watch?.end({ status: "cancelled" });
+      else if (cut || response.status >= 400) watch?.end({ status: "failed", failure: cut ? "transient" : classifyFailure({ status: response.status }) });
+      else watch?.end({ status: "completed", ...(counted.metering === "missing" || counted.metering === "invalid" ? {}
+        : { input: counted.inputTokens, output: counted.outputTokens, cacheRead: counted.cacheReadTokens, cacheWrite: counted.cacheWriteTokens }) }, answer);
+      if (asked && usage !== undefined && response.status < 400) {
         usage.record({
           kind: "delegate", engine: route.preset,
           ...(binding.authorized ? { workerModel: profile.customModelSlot } : {}),
           agentId: route.agentId,
           agentName: route.agentName,
           ...(route.workId !== undefined ? { workId: route.workId } : {}),
-          conversation: route.conversation,
+          conversation: route.conversation, source: delegateSource(route),
           provider: profile.label,
           model,
-          round: route.calls,
+          round: route.calls, ...(watch ? { call: watch.id } : {}),
           ...counted,
         });
       }

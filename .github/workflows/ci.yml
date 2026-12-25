@@ -133,7 +133,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-shard-${{ matrix.shard }}
+          # The attempt is in the name: a rerun of this job adds its summary beside the earlier one, and test-shards takes the latest (INV-3595).
+          name: test-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: test-shards/shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 7
@@ -155,9 +156,15 @@ jobs:
       - name: every tracked test file ran in exactly one shard
         run: node scripts/test-shards.mjs test-shards
 
+  # Three jobs (INV-3539): in one they took 8.5 to 9 minutes and were the longest path. The walk is mostly waiting for
+  # turns and timers, with both languages already at once, so it is cut in two along its steps (scripts/lib/walk-parts.mjs).
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [layout, walk-1, walk-2]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -188,16 +195,44 @@ jobs:
       - name: install the layout-check browser
         run: bash scripts/ci-install-layout-browser.sh
       - name: panel layout and first-use guide browser regressions
+        if: matrix.run == 'layout'
         run: npm run test:layout
       # A whole conversation on the real page, both languages (INV-2388, docs/27): what 0.4.14 shipped broken
-      # while the other tests were green. About 75 s.
-      - name: a whole conversation walked on the real page
-        run: npm run walk
+      # while the other tests were green.
+      - name: half of a whole conversation walked on the real page
+        if: matrix.run != 'layout'
+        env:
+          RUN: ${{ matrix.run }}
+        run: npm run walk -- --part "${RUN#walk-}/2" --summary "walk-parts/$RUN.json"
+      - name: what this half walked, for walk-parts
+        if: always() && matrix.run != 'layout'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walk-part-${{ matrix.run }}
+          path: walk-parts/${{ matrix.run }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  walk-parts:
+    needs: [browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: walk-part-*
+          path: walk-parts
+      - name: every step of the walk ran once in each language
+        run: node scripts/walk-parts.mjs walk-parts
 
   # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
-  # combined result, a success only when all three shards succeeded.
+  # combined result, a success only when all three shards succeeded; `needs.browser.result` likewise.
   check:
-    needs: [static, test, test-shards, browser]
+    needs: [static, test, test-shards, browser, walk-parts]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -208,7 +243,9 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           SHARDS_RESULT: ${{ needs.test-shards.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
+          WALK_RESULT: ${{ needs.walk-parts.result }}
         run: |
-          echo "Static: $STATIC_RESULT; test shards: $TEST_RESULT; all shards together: $SHARDS_RESULT; browser: $BROWSER_RESULT"
+          echo "Static: $STATIC_RESULT; test shards: $TEST_RESULT; all shards together: $SHARDS_RESULT; browser: $BROWSER_RESULT; the walk together: $WALK_RESULT"
           test "$STATIC_RESULT" = success && test "$TEST_RESULT" = success &&
-            test "$SHARDS_RESULT" = success && test "$BROWSER_RESULT" = success
+            test "$SHARDS_RESULT" = success && test "$BROWSER_RESULT" = success &&
+            test "$WALK_RESULT" = success

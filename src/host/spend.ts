@@ -19,7 +19,7 @@
  * and an empty window says so rather than reporting a confident zero.
  */
 
-import { UNATTRIBUTED, type UsageRecord, type UsageTotals } from "./usage.ts";
+import { cacheFigures, UNATTRIBUTED, type UsageRecord, type UsageTotals } from "./usage.ts";
 
 /**
  * What a model costs, per million tokens.
@@ -64,6 +64,8 @@ export interface SpendReport {
   /** How many distinct turns contributed — an ask that took three attempts says three. */
   turns: number;
   totals: UsageTotals;
+  /** The cache hit rate, and how many of the calls reported what it needs (usage.ts). */
+  cache: ReturnType<typeof cacheFigures>;
   /** The part of it spent in turns nobody asked for (turn-standing.ts): what went in with no request to weigh it against. */
   unrequested: UsageTotals;
   byKind: { kind: string; totals: UsageTotals }[];
@@ -207,6 +209,7 @@ export function summariseSpend(records: readonly UsageRecord[], query: SpendQuer
     records: selected.length,
     turns: new Set(selected.map(record => record.turnId).filter(id => id !== undefined)).size,
     totals: selected.reduce(add, ZERO),
+    cache: cacheFigures(selected),
     unrequested: selected.filter(record => record.unrequested === true).reduce(add, ZERO),
     byKind: group(selected, record => record.kind ?? "unattributed", "kind"),
     byAgent: group(selected, record => record.agentName, "agent"),

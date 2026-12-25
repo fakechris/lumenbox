@@ -187,7 +187,7 @@ export class AgentBus {
     relayed?: boolean;
     answering?: readonly string[]; // the messages the sending turn was answering: what it sends back settles those delegations and no other (delegations.ts)
     /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
-    hops?: number;
+    hops?: number; by?: import("./admitted-message.ts").SpawnPoint;
   }): string {
     const text = clampMessage(input.text ?? "", AGENT_MESSAGE_MAX_LENGTH);
     if (text.length === 0) return "Message was empty; nothing was sent.";
@@ -231,7 +231,7 @@ export class AgentBus {
 
     const expectsResult = input.expectResult !== false;
     // What answers a delegation the request still has open is neither a new delegation nor a new wait, so it is asked first; set aside, the request is kept it as a notice (late-result.ts).
-    const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
+    const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering, input.relayed === true) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
     const targetWork = back ? undefined : this.workAttention?.get(target.id, MAIN_CONVERSATION), id = randomUUID();
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
     const work = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
@@ -242,7 +242,7 @@ export class AgentBus {
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
       ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
-      id,
+      id, ...(input.by?.turnId !== undefined ? { sentBy: input.by } : {}),
       fromId: input.fromId,
       fromName,
       text,
@@ -301,7 +301,7 @@ export class AgentBus {
    */
   private settle(agent: AgentRecord, inbound: readonly InboundMessage[], custody: TurnCustody, outcome: TurnOutcome): void {
     switch (outcome.how) {
-      case "completed": case "budget": custody.consume(); return;
+      case "completed": case "budget": custody.consume(); this.notifySenders(agent, inbound.filter(m => !!m.work && this.workAttention?.asked(m.work, m.id, agent.id)), "", "ended"); return;
       case "interrupted":
         // Cut short and not tried again: whoever asked is told, as for a failure, or their request waits for an answer that cannot come (INV-3483).
         custody.consume(); this.notifySenders(agent, inbound, outcome.reason ?? `stopped by ${outcome.by}`, true); return;
@@ -335,7 +335,7 @@ export class AgentBus {
    * notification about a notification is how a failing agent turns into a broadcast storm. Sent as
    * `system` for the same reason — nothing generated here can generate more of itself.
    */
-  private notifySenders(agent: AgentRecord, inbound: readonly InboundMessage[], reason: string, stopped = false): void {
+  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work" | "hops">[], reason: string, stopped: boolean | "ended" = false): void {
     const senders = new Set(
       inbound
         .filter(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER)
@@ -350,7 +350,7 @@ export class AgentBus {
       const work = inbound.find(message => message.fromId === senderId)?.work, note = unfinishedNote(agent.profile.name, theirs, reason, stopped);
       // The delegations that turn was answering end here, once the note is kept; for a request set aside meanwhile it is kept under it, as the result would have been (late-result.ts).
       const message = unfinishedFor(work ? this.workAttention?.returning(work, agent.id, senderId, theirs) : undefined, randomUUID(), SYSTEM_SENDER, senderId, agent.profile.name, note, work, stopped);
-      this.enqueue(senderId, message);
+      this.enqueue(senderId, { ...message, hops: Math.max(0, ...inbound.map(m => m.hops ?? 0)) + 1 }); // one more hop of that exchange: the turn it opens stays under the chain budget
       if (message.settles) this.workAttention!.settled(message.settles, message.id);
       void this.wake(senderId);
     }
@@ -742,7 +742,7 @@ export class AgentBus {
   /** What a conversation an urgent event cut off waits on before it goes on; undefined when none did. */
   cutOffUntil(agentId: string, conversation: string): Promise<unknown> | undefined { return this.cutOff.get(workerKey(agentId, conversation)); }
   /** The conversations where a person's own turn is in flight: what an urgent event leaves alone. */
-  personTurnsOf(agentId: string): string[] { return this.activeConversationsOf(agentId).filter(conversation => this.active.get(workerKey(agentId, conversation))?.userDriven === true); }
+  personTurnsOf(agentId: string, own = false): string[] { return this.activeConversationsOf(agentId).filter(c => { const t = this.active.get(workerKey(agentId, c)); return t?.userDriven === true || (own && t?.forPerson === true); }); }
 
   /** How many turns are in flight across every agent (INV-1538). */
   activeCount(): number {

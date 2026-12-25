@@ -193,6 +193,8 @@ export class JobWatch {
   private readonly recorded = new Map<string, RecordedEnd[]>();
   private readonly unconfirmedStops = new Map<string, string[]>();
   private readonly suppressedWakeConversations = new Set<string>();
+  /** How each job ended, in words that carry nothing of the job's own (`JobReceipt.brief`). */
+  private readonly briefs = new Map<string, string>();
   private readonly held = new Map<string, { entries: { job: WatchedJob; note: string }[]; timer: ReturnType<typeof setTimeout>; resolve: () => void; done: Promise<void> }>();
   /** Ended jobs whose notice is on its way: in the merge window, or in the turn it woke. */
   private readonly delivering = new Map<string, WatchedJob>();
@@ -254,6 +256,7 @@ export class JobWatch {
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
       if (job.execution && job.onEnd === "record") { this.paid(watched, "gone"); return; }
+      this.briefs.set(watched.jobId, error instanceof StopUnconfirmed ? "still running after it was told to stop" : "its end could not be read");
       if (recovered || this.owes(watched)) await this.hold(watched, error instanceof StopUnconfirmed ? stillRunningNote(watched) : lostJobNote(watched, detail, recovered));
     }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
@@ -452,6 +455,7 @@ export class JobWatch {
       return;
     }
     this.deps.log(`job watch ${job.jobId}: ended (${how}); waking ${job.agentId}`);
+    this.briefs.set(job.jobId, how);
     await this.hold(job, jobEndedNote(job, ended, killed));
   }
 
@@ -500,7 +504,7 @@ export class JobWatch {
     }
     const unread = due();
     if (!unread.length) return;
-    const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
+    const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note, ...(this.briefs.has(entry.job.jobId) ? { brief: this.briefs.get(entry.job.jobId)! } : {}) }));
     try {
       await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope);
       for (const entry of unread) this.paid(entry.job, "told");

@@ -1417,7 +1417,7 @@ test("the tool list names the box's own work directory on a host box, and is the
   const work = "/Users/ada/lumenbox";
   const host = JSON.stringify(toolsInBox(tools, { kind: "host", workDir: work }));
   assert.doesNotMatch(host, /\/home\/box\/work/);
-  assert.ok(host.includes(`detail in a file under ${work} and point at it`) && host.includes(`FilePreview (\`path\` under ${work}`), "SetPlan and ShowUI");
+  assert.ok(host.includes(`detail in a file under ${work} and point at it`) && host.includes(`FilePreview(path: under ${work}`), "SetPlan and ShowUI");
   assert.ok(host.includes(`The file's absolute path, under ${work}/.`), "DeliverFile");
   assert.equal(JSON.stringify(tools), image, "the list itself is not changed");
 });

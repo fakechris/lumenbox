@@ -6,9 +6,10 @@
 
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { A2uiLitElement } from "@a2ui/web_core/universal";
-import { ChartApi } from "../host/show-ui-components.ts";
+import { ChartApi, type ChartPointSchema } from "../host/show-ui-components.ts";
+import type { z } from "zod";
 
-type Point = { label: string; value: number };
+type Point = z.infer<typeof ChartPointSchema>;
 
 export class LumenboxChartElement extends A2uiLitElement<typeof ChartApi> {
   static readonly tagName = "lumenbox-chart";

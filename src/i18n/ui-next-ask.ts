@@ -50,4 +50,5 @@ export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
   "ui.next.team.lastUsed": ["最近一次：{who}，{where}，{when}", "last used by {who}, {where}, {when}"],
   "ui.next.team.where.host": ["在本机上", "on this computer"],
   "ui.next.team.where.sandbox": ["在沙盒里", "in its sandbox"],
+  "ui.next.teach.answerFirst": ["请先写下你的回答", "Write your answer first"],
 };

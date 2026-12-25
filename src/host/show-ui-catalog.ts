@@ -73,6 +73,8 @@ export function wholeDataMessages(surfaceId: string, input: { data?: unknown; pa
     for (const raw of input.patch as unknown[]) {
       const edit = (raw ?? {}) as { path?: unknown; value?: unknown };
       if (typeof edit.path !== "string" || !edit.path.startsWith("/")) return { ok: false, reason: "Every patch has a `path` starting with \"/\" and a `value`." };
+      // The root is every field at once, what the person typed among them: that is `data`, which is sent only where it differs (INV-3340).
+      if (/^\/+$/.test(edit.path)) return { ok: false, reason: "A patch changes one path below the root, like \"/steps/1/status\"; to give the card new data as a whole, pass `data`." };
       send.push({ version: "v0.9", updateDataModel: { surfaceId, path: edit.path, value: unwrapItems(edit.value) } });
     }
   }

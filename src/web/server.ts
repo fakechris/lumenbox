@@ -1,5 +1,4 @@
-import { contextView } from "../host/context-view.ts";
-import { thresholdSetting } from "../host/compaction-policy.ts";
+import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
@@ -262,7 +261,8 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
-import { schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
+import { isMissingPathError } from "../host/skills-unread.ts";
+import { runByHand, schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
 import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
@@ -308,7 +308,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import type { Rates } from "../host/spend.ts"; import { spendResponse } from "./spend-route.ts";
+import type { Rates } from "../host/spend.ts"; import { adminReport, isAdminReport } from "./admin-reports.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -331,6 +331,7 @@ import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { agentMaker, sweepTaskAging } from "../host/task-aging-sweep.ts"; import { noteForPeople } from "../host/exceptions.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
+import { recapDeskOf, recapRoute } from "./recap-desk.ts";
 import { startHelpWebhook } from "./help-webhook-wiring.ts";
 import { receiptChecks } from "./routine-receipts.ts";
 import { deliverMainReport, mainReportAgent } from "../host/routine-main.ts";
@@ -414,7 +415,7 @@ import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
-import { isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
+import { reactionRoute } from "./reaction-routes.ts";
 import { editDiffOf } from "./line-diff.ts";
 
 export interface WebOptions {
@@ -522,7 +523,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** Asked once: the answer cannot change while this process runs. */
   const build = buildInfo();
   const backend = boxBackendFromEnvironment(), kubernetes = backend.backend === "kubernetes";
-  const events = new SseReplay<PageEvent>();
+  const events = new SseReplay<PageEvent>(undefined, log);
 
   /**
    * Recent activity, so the feed is not blank on arrival.
@@ -940,6 +941,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // are kept as hashes, because a week-long code must outlive a restart (INV-2082, invite-store.ts).
   // Side-door tokens, one per person per client, kept across restarts as hashes (INV-1520, mcp-tokens.ts).
   const recordToken = tokenLedger(join(agentboxHome(), TOKENS_LEDGER), log); // every credential minted, revoked or rotated (R8)
+  const hookRevoked = (id: string, label: string, caller: { userId?: string }) =>
+    recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id, label, by: caller.userId ?? "operator", reason: "revoked" });
   const recordMint = (record: TokenRecord) => appendTokenRecord(join(agentboxHome(), TOKENS_LEDGER), record); // a mint's line, first; throws (INV-2313)
   const mcpTokens = new McpTokenStore(join(agentboxHome(), "mcp-tokens.json"), line => log(line), recordToken, recordMint);
 
@@ -2927,6 +2930,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       questionIdForCall(transcript, questions, id, conversation), layout,
       (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.path, id, conversation);
   };
+  const recaps = recapDeskOf({ registry, orchestrator, display: displayOf, windowMinutes: unprompted.windowMinutes, log }); // where things stand, for whoever comes back (docs/137)
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
@@ -3316,7 +3320,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       let unavailableBoxes: Set<string> | undefined;
       const agentBoxes = new Map<string, string>();
       // Read reach: same as the client API (docs/106 §4.3).
-      const readable = reachOf(() => readerOf(principals, caller.userId), {
+      const reader = () => readerOf(principals, caller.userId), readable = reachOf(reader, {
         boxById: id => registry.boxById(id), unavailable: () => (unavailableBoxes ??= unavailableHere()),
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });
@@ -3603,9 +3607,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        if (route === "GET /api/spend") { // spend-route.ts
+        if (isAdminReport(route)) { // admin-reports.ts
           if (refusedRole("admin")) return;
-          const got = spendResponse(url, orchestrator.usage, orchestrator.tasks, configuredRates());
+          const got = await adminReport(route, url, orchestrator, reader(), readable, configuredRates(), req);
           send(res, got.status, got.body);
           return;
         }
@@ -3830,7 +3834,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const hooked = await orchestrator.webhookRoutines();
           // Minted on sight rather than at save time: a routine's URL exists because the routine
-          // does, and there is no separate act of creation for a person to forget.
+          // does, and there is no separate act of creation for a person to forget. Never dropped
+          // here: one not in this read may be unreadable (INV-3578).
           const rows = hooked.filter(row => mayReadBox(row.boxId ?? registry.box.id)).map(routine => {
             const record = webhooks.ensure(routine.boxId ?? orchestrator.registry.box.id, routine.slug);
             return {
@@ -3845,7 +3850,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               lastResult: record.lastResult ?? null,
             };
           });
-          webhooks.prune(hooked.map(routine => ({ boxId: routine.boxId ?? orchestrator.registry.box.id, slug: routine.slug })));
           send(res, 200, { hooks: rows, reachable: process.env.AGENTBOX_PUBLIC_URL !== undefined });
           return;
         }
@@ -3873,7 +3877,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (!("record" in found)) { send(res, found.status, found.body); return; }
           const record = found.record;
           webhooks.revokePrevious(record.id);
-          recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator", reason: "revoked" });
+          hookRevoked(record.id, slug, caller);
           log(`webhook ${record.id} (${slug}): previous secret revoked`);
           send(res, 200, { ok: true });
           return;
@@ -3919,12 +3923,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           
           try {
             // Refuse to overwrite an existing skill — renaming or editing is a different action.
-            const existing = await box.readFile(`${dirPath}/${SKILL_FILENAME}`).catch(() => undefined);
+            const existing = await box.readFile(`${dirPath}/${SKILL_FILENAME}`).catch(error => { if (!isMissingPathError(error)) throw error; });
             if (existing !== undefined) {
               send(res, 409, apiError("skill-exists", { slug }));
               return;
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
+            const old = webhooks.forget(place.id, slug); // a deleted one's address
+            if (old) hookRevoked(old.id, slug, caller);
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
             routineMadeBy(orchestrator, place.id, slug, decision.agent, personOf());
             await orchestrator.skillsFor(place.id).refresh(true);
@@ -3939,18 +3945,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
-          const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
-          const choices = (await orchestrator.scheduler.status()).filter(row => (row.kind === "schedule" || row.kind === "once") && row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
-          if (choices.length > 1) { send(res, 400, apiError("routine-ambiguous", { slug })); return; }
-          const entry = choices[0];
-          const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
-          if (!entry || !mayReadBox(entry.boxId ?? registry.box.id) || (runner && !mayReadAgent(runLookup(registry).agentOf(runner)?.id ?? runner))) { send(res, 403, apiError("box-not-yours")); return; }
-          const result = await orchestrator.scheduler.runNow(slug, asked ?? entry.boxId ?? registry.box.id);
-          if (!result.ok) {
-            send(res, 400, { error: result.reason });
-            return;
-          }
-          send(res, 200, { ok: true });
+          const ran = await runByHand(orchestrator, scheduleAccess, await readJson(req));
+          send(res, ran.status, ran.body);
           return;
         }
 
@@ -5532,17 +5528,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (!res.writableEnded) send(res, out.status, out.body);
           return;
         }
-        if (route === "GET /api/transcript") {
+        if (route === "GET /api/transcript" || route === "GET /api/conversation-usage") {
           const id = url.searchParams.get("agent") ?? "";
           if (!registry.has(id)) {
             send(res, 404, apiError("agent-unknown", { agent: id }));
             return;
           }
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          if (url.searchParams.get("context") === "1") {
+          const summary = conversationRead(url, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined);
+          if (summary) {
             res.setHeader("Cache-Control", "no-store");
-            const { calls, partial } = orchestrator.usage.calls.read(id, conversation, undefined);
-            send(res, 200, contextView(calls, partial, thresholdSetting()));
+            send(res, 200, summary);
             return;
           }
           const turn = url.searchParams.get("calls");
@@ -5562,45 +5558,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        // One emoji per message, kept beside the transcript (INV-111). Read by anyone who
-        // can read the thread; set by anyone who may drive, because a viewer reads and
-        // changes nothing — and a reaction is a change other people see.
-        if (route === "GET /api/reactions") {
-          const id = url.searchParams.get("agent") ?? "";
-          if (!registry.has(id)) {
-            send(res, 404, apiError("agent-unknown", { agent: id }));
-            return;
-          }
-          const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          send(res, 200, readReactions(registry.contextStore(id, conversation).path("reactions")));
-          return;
-        }
-        if (route === "POST /api/reactions") {
-          if (refused()) return;
-          const body = await readJson(req);
-          const id = String(body.agent ?? "");
-          if (!registry.has(id)) {
-            send(res, 404, apiError("agent-unknown", { agent: id }));
-            return;
-          }
-          if (refused(id)) return;
-          const conversation = typeof body.conversation === "string" && body.conversation !== "" ? body.conversation : MAIN_CONVERSATION;
-          const index = Number(body.index);
-          if (!Number.isInteger(index) || index < 0) {
-            send(res, 400, apiError("message-index"));
-            return;
-          }
-          const emoji = body.emoji === null || body.emoji === "" ? null : body.emoji;
-          if (emoji !== null && !isReactionEmoji(emoji)) {
-            send(res, 400, apiError("reaction-unknown"));
-            return;
-          }
-          const by = caller.userId ?? "operator";
-          const map = setReaction(registry.contextStore(id, conversation).path("reactions"), { index, emoji, by });
-          broadcast({ type: "reaction", agentId: id, conversation, index, emoji, by });
-          send(res, 200, map);
-          return;
-        }
+        const recap = await recapRoute(route, recaps, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, off: preferences.get(caller.userId).recap === "off", has: id => registry.has(id),
+          mayRead: mayReadAgent, mayDrive: id => driveRefusal(id) === undefined, principal: personOf(), language: localeOf(req, url) === "zh" ? "Chinese" : "English" });
+        if (recap !== undefined) { send(res, recap.status, recap.body); return; }
+
+        const reaction = await reactionRoute(route, url, { registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused, by: caller.userId ?? "operator", broadcast });
+        if (reaction !== undefined) { if (reaction.status !== 0) send(res, reaction.status, reaction.body); return; }
 
         // Threads for the page switcher: team room first; outside chats by newest activity.
         if (route === "GET /api/conversations") {

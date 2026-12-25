@@ -213,7 +213,8 @@ wait; the audit export's manifest lists the windows written late or lost (`gaps`
 | `vault-audit.jsonl` | Each read of a secret by an agent | Yes | Settings → Audit (the secret's name) |
 | `memory-audit.jsonl` | Edits and withdrawals of memory, by whom | Yes, with the agent's box | Settings → Audit (who and whose agent, not the text) |
 | `network-events.jsonl` | Egress decisions | Yes, the rotated generation (`.1`) and the live file | Yes |
-| `usage.jsonl` | Tokens and cost per agent, box, person | Yes | Spend |
+| `usage.jsonl` | Tokens and cost per agent, box, person; sums of older rows in `usage.jsonl.history.jsonl` | Rows yes, sums no | System → Usage |
+| `usage.jsonl.calls.jsonl` | How each model and tool call went: status, times, sizes; sums of older ones in `usage.jsonl.calls.jsonl.history.jsonl` | No | System → Health |
 | Control plane `audit` table | Every act on the control plane's admin surface | Its own route | Its own page |
 
 Which ledger each Admin route writes, or why it writes none, is a table the build checks

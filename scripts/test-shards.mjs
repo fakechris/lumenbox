@@ -86,13 +86,31 @@ export function trackedTestFiles() {
     .filter(Boolean);
 }
 
-/** Every `*.json` under `dir`, at any depth: the downloaded artifacts keep one folder each. */
+/**
+ * One summary for each shard: its latest attempt's (INV-3595). After "Re-run failed jobs" a run holds the failed attempt's
+ * summary and the rerun's; judging the older one kept a run red whose shards had all passed. The latest is taken whether it
+ * passed or failed. Two summaries of one shard from one attempt are both kept, and `aggregateShards` says so.
+ * @param {{shard: {index: number}, attempt?: number}[]} shards
+ */
+export function latestAttempts(shards) {
+  const newest = new Map();
+  for (const s of shards) newest.set(s.shard.index, Math.max(newest.get(s.shard.index) ?? 0, s.attempt ?? 0));
+  return shards.filter(s => (s.attempt ?? 0) === newest.get(s.shard.index));
+}
+
+/** The attempt a summary's artifact folder names (`test-shard-<i>-<attempt>/…`), or 0 when it names none. */
+export function attemptOf(name) {
+  const match = /(?:^|[\\/])test-shard-\d+-(\d+)[\\/]/.exec(name);
+  return match ? Number(match[1]) : 0;
+}
+
+/** Every `*.json` under `dir`, at any depth: the downloaded artifacts keep one folder each, named with their attempt. */
 function readSummaries(dir) {
   return readdirSync(dir, { recursive: true })
     .map(String)
     .filter(name => name.endsWith(".json"))
     .sort()
-    .map(name => JSON.parse(readFileSync(join(dir, name), "utf8")));
+    .map(name => ({ ...JSON.parse(readFileSync(join(dir, name), "utf8")), attempt: attemptOf(name) }));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
@@ -101,7 +119,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.error("usage: node scripts/test-shards.mjs <dir-with-shard-summaries>");
     process.exit(2);
   }
-  const shards = readSummaries(dir);
+  const shards = latestAttempts(readSummaries(dir));
   const expected = trackedTestFiles();
   const result = aggregateShards(expected, shards);
   for (const s of shards) {

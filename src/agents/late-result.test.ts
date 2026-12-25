@@ -143,11 +143,11 @@ test("the result could not be written down: the debt stands, and the member can 
   const admit = inbox.admit.bind(inbox);
   inbox.admit = () => { throw new Error("inbox write failed"); };
   const answering = owed(focus, first.id, "bo");
-  assert.throws(() => bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, answering }), /inbox write failed/);
+  assert.throws(() => bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, relayed: true, answering }), /inbox write failed/);
   const reread = new WorkAttention(at.work);
   assert.deepEqual([reread.byId(first.id)?.awaiting, new Inbox<InboundMessage>(at.inbox).pending().length, reread.valid(first, "bo")], [["bo", "cy"], 0, true], "nothing kept, nothing cleared");
   inbox.admit = admit;
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, answering }), /^Recorded/);
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, relayed: true, answering }), /^Recorded/);
   const kept = new Inbox<InboundMessage>(at.inbox).pending().map(row => [row.message.noticeOf, row.message.settles?.delegations, row.message.id]), after = new WorkAttention(at.work).byId(first.id)!;
   assert.deepEqual([after.awaiting, kept], [["cy"], [[first.id, [after.delegations![0]!.id], after.delegations![0]!.settled?.ref]]], "kept, then settled: the delegation names the message that carries its result");
 });
@@ -175,7 +175,7 @@ test("a fork's report for a request set aside keeps the identity a restart finds
 test("the same colleague is asked by the newer request too: its result for the earlier one is a return, not a new wait", () => {
   const at = paths(), { focus, first, second } = setAside(at.work), { bus } = busOver(focus, at.inbox);
   focus.link(second, "ada", "bo");
-  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, answering: owed(focus, first.id, "bo") }), /^Recorded/, "not refused as a wait that would deadlock");
+  assert.match(bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, relayed: true, answering: owed(focus, first.id, "bo") }), /^Recorded/, "not refused as a wait that would deadlock");
   assert.deepEqual([open(focus, first.id), open(focus, second.id)], [["cy"], ["bo"]], "the earlier request's delegation is settled; the newer one still awaits its own answer");
   // Asking back under no request at all, while the current one awaits it, is still a wait that would deadlock.
   assert.match(bus.send({ fromId: "bo", toId: "ada", text: "and what about the rest?" }), /would deadlock/);
@@ -208,7 +208,7 @@ test("a failed outbound admission and successful retry leave only one debt", () 
   assert.match(bus.send(ask),/^Recorded/);
   const ids=inbox.pending().map(row=>row.message.id);
   assert.equal(ids.length,1);
-  assert.match(bus.send({fromId:"bo",toId:"ada",work,text:"done",answering:ids}),/^Recorded/);
+  assert.match(bus.send({fromId:"bo",toId:"ada",work,text:"done",relayed:true,answering:ids}),/^Recorded/);
   const restart=new WorkAttention(at.work);
   busOver(restart,at.inbox).bus.recover();
   assert.deepEqual(restart.byId(work.id)?.awaiting,[],"no outstanding delegation after the only delivered request is answered");

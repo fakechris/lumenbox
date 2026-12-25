@@ -24,7 +24,7 @@ function draw(row: Record<string, unknown>, family: string, reply: boolean) {
   const did: string[] = [];
   const t = (key: string, args?: Record<string, unknown>) => tr(key, "zh", args as Record<string, string>);
   const context = vm.createContext({
-    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, need: { refusing: "" }, panel: {}, Date,
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, need: { refusing: "" }, panel: {}, Date, store: { ui: { forms: {} } },
     nextNeedOf: () => family, agentName: () => "助手", nextLaterTimes: () => [], failed: () => {}, toast: (text: string) => did.push("toast:" + text),
     showConversation: (agent: string, talk: string) => did.push("talk:" + agent + "/" + talk), closePanel: () => did.push("close"),
     postJson: (path: string, body: unknown) => { did.push(path + " " + JSON.stringify(body)); return Promise.resolve({}); },

@@ -33,7 +33,7 @@ async function startFixture(args = []) {
 }
 
 const fixture = await startFixture(), meta = fixture.meta;
-let browser, waiting, cases = 0;
+let browser, waiting, drawing, cases = 0;
 try {
   browser = await chromium.launch({ headless: true, ...(process.env.UI_LAYOUT_BROWSER ? { executablePath: process.env.UI_LAYOUT_BROWSER } : {}) });
   for (const lang of ["en", "zh"]) for (const width of [1440, 480]) {
@@ -139,6 +139,22 @@ try {
       }
       await page.locator("#screen-close").click();
       await page.unroute("**/api/boxes?*", desktopBoxes);
+      await page.setViewportSize({ width, height: 900 });
+    }
+    // The right side beside the conversation, or over it where the window does not hold both (INV-3535): nothing leaves the
+    // window, the line over the conversation is one line, and the tabs' line keeps its close button.
+    if (width === 1440) {
+      await page.locator("#screen-toggle").click(); await page.locator('[data-screen="routines"]').click();
+      for (const wide of [1440, 1100, 800]) {
+        await page.setViewportSize({ width: wide, height: 900 }); await page.waitForTimeout(100); await fits(`the right side at ${wide}`);
+        const right = await box("#screen"), talk = await box("main"), bar = await box("main > header.bar"), close = await box("#screen-close");
+        assert.ok(bar.height <= 60, `${where}: the line over the conversation wraps at ${wide}`);
+        assert.ok(close.x + close.width <= wide + 1, `${where}: the close button leaves the window at ${wide}`);
+        if (wide >= 1100) assert.ok(talk.width >= 420 && right.width >= 360 && talk.x + talk.width <= right.x + 1, `${where}: a side is squeezed or covered at ${wide}`);
+        else assert.ok(right.x <= talk.x + 1 && right.width >= talk.width - 1, `${where}: the right side does not cover the conversation at ${wide}`);
+      }
+      await page.locator("#screen-back").click(); await page.locator("#screen").waitFor({ state: "hidden" });
+      inside(await box("#composer-text"), { x: 0, width: 800 }, "the composer at 800");
       await page.setViewportSize({ width, height: 900 });
     }
     if (width < 1000) await page.locator("#back").click();
@@ -295,12 +311,12 @@ try {
     };
     await check();
     if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `routine-history-${lang}-${width}.png`) });
-    // The run opens as a page in the middle (INV-3302): what stands over it, a long name in the line above it and its
-    // delivered text all stay inside the page at every width.
+    // The run opens on the right (INV-3533): what stands over it, a long name in the line above it and its delivered text
+    // all stay inside the pane at every width.
     await run.locator("[data-run-open]").click();
-    await page.locator("#view .run-head .run-body").waitFor();
+    await page.locator("#screen-body .run-head .run-body").waitFor();
     assert.ok(await page.evaluate(() => {
-      const view = document.querySelector("#view"), head = view.querySelector(".run-head"), bar = document.querySelector("main > header.bar");
+      const view = document.querySelector("#screen-body"), head = view.querySelector(".run-head"), bar = view.querySelector(".beside-bar");
       const inside = node => node.getBoundingClientRect().right <= document.documentElement.clientWidth + 1;
       return view.scrollWidth <= view.clientWidth + 1 && head.scrollWidth <= head.clientWidth + 1 && inside(head) && inside(bar) && bar.scrollWidth <= bar.clientWidth + 1;
     }), `${where}: the run's head or the line naming its timed task pushes the page past its edge`);
@@ -588,6 +604,59 @@ try {
     await context.close(); cases++;
   }
 
+  // A drawing in a reply (docs/79 §14): a browser reads it, gives it the theme's colours, keeps it inside the conversation
+  // and runs nothing that is in it. Its words are measured in the browser's own font, which the host's check only estimates.
+  drawing = await startFixture(["--diagram"]);
+  for (const width of [1440, 390]) {
+    const where = `a drawing at ${width}`;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`${drawing.meta.base}/?ui=next&lang=en`);
+    await page.locator(".agent").first().click();
+    const image = page.locator(".thread .diagram-view img");
+    await image.waitFor();
+    const colours = {};
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(value => document.documentElement.setAttribute("data-theme", value), theme);
+      await page.waitForTimeout(100);
+      // The corner of the blue box, where no words are.
+      colours[theme] = await image.evaluate(async node => {
+        await node.decode();
+        const canvas = Object.assign(document.createElement("canvas"), { width: node.naturalWidth, height: node.naturalHeight }), pen = canvas.getContext("2d");
+        pen.drawImage(node, 0, 0);
+        return [...pen.getImageData(270, 78, 1, 1).data].slice(0, 3);
+      });
+    }
+    assert.deepEqual(colours, { light: [230, 238, 250], dark: [27, 44, 69] }, `${where}: not drawn in the theme's colours`);
+    const seen = await image.evaluate(node => {
+      const at = node.getBoundingClientRect(), view = node.closest(".diagram-view").getBoundingClientRect(), talk = document.querySelector(".thread").getBoundingClientRect();
+      return { width: at.width, ratio: at.width / at.height, inside: view.left >= talk.left - 1 && view.right <= talk.right + 1, windowFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ran: "drawingRan" in window, inPage: document.querySelectorAll(".thread .diagram svg").length, alt: node.alt };
+    });
+    assert.ok(seen.width >= 300 && Math.abs(seen.ratio - 680 / 262) < 0.05, `${where}: ${JSON.stringify(seen)}`);
+    assert.ok(seen.inside && seen.windowFits, `${where}: it leaves the conversation`);
+    assert.equal(seen.ran, false, `${where}: something in the drawing ran`);
+    assert.equal(seen.inPage, 0, `${where}: the drawing is in the page's own document`);
+    assert.match(seen.alt, /How an order is processed/);
+    const outside = await image.evaluate(async node => {
+      const probe = document.createElement("div");
+      const parsed = new DOMParser().parseFromString(decodeURIComponent(node.src.slice(node.src.indexOf(",") + 1)), "image/svg+xml").documentElement;
+      parsed.querySelectorAll("script, image").forEach(part => { part.remove(); });
+      probe.attachShadow({ mode: "open" }).append(document.importNode(parsed, true)); document.body.append(probe);
+      const wide = [...probe.shadowRoot.querySelectorAll("g")].flatMap(group => {
+        const box = group.querySelector("rect")?.getBBox();
+        return box ? [...group.querySelectorAll("text")].filter(text => { const words = text.getBBox(); return !words.width || words.x < box.x || words.x + words.width > box.x + box.width; }).map(text => text.textContent) : [];
+      });
+      probe.remove();
+      return wide;
+    });
+    assert.deepEqual(outside, [], `${where}: words outside their box`);
+    assert.deepEqual(errors, [], `${where}: the page reported errors`);
+    await context.close(); cases++;
+  }
+  console.log("a drawing in a reply: read, themed, inside the conversation and inert");
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.locator(".settings-shell .settings-nav").waitFor();
@@ -611,5 +680,6 @@ try {
 } finally {
   await browser?.close();
   await waiting?.stop();
+  await drawing?.stop();
   await fixture.stop();
 }

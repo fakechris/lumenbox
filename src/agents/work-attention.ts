@@ -395,12 +395,12 @@ export class WorkAttention {
    * What a member of this request sends back under it, wherever the focus is and whatever the generation: to whoever asked it,
    * what answers delegations still open (`owedBy`, by name); to the owner, anything — a result that names no delegation is
    * still the request's to keep and read, and settles none. Asked before anything else of a member's message: giving back is
-   * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept.
+   * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept. `ends` false: word sent while the member's turn still runs, which ends nothing (INV-3574).
    */
-  returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = []): WorkReturning | undefined {
+  returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = [], ends = true): WorkReturning | undefined {
     const value = this.request(stamp), owed = value ? owedBy(value, from, to, named) : [];
     if (!value || (owed.length === 0 && !(to === value.owner && value.peers.includes(from)))) return undefined;
-    return { work: this.stamp(value), aside: !this.focused(value), settles: { request: value.id, delegations: owed.map(item => item.id), why: "returned" } };
+    return { work: this.stamp(value), aside: !this.focused(value), settles: { request: value.id, delegations: ends ? owed.map(item => item.id) : [], why: "returned" } };
   }
   /**
    * The message `ref` that carries what became of these delegations has been kept: each is settled, once. Called after that
@@ -522,11 +522,12 @@ export class WorkAttention {
     this.save();
     return true;
   }
-  /** A validated goal/resume already has a durable work identity; it is never replaced with a new UUID. */
+  /** A validated goal/resume already has a durable work identity; it is never replaced with a new UUID. A member goes on under the request it was asked in, as it is (INV-3561). */
   existing(agent: string, conversation: string, id: string, taskId?: string): WorkStamp {
     if (this.terminations.has(id)) throw new Error("This work was cancelled; start new work explicitly");
     const known = this.roots.get(id);
     if (known?.unresolved) throw new Error("Historical work linkage is unresolved; admit a new user request before executing it");
+    if (known && known.owner !== agent) { if (!this.valid(this.stamp(known), agent)) throw new Error("This work is another agent's request, and nothing it asked of this agent is still open"); return this.stamp(known); }
     if (known && known.owner === agent && !known.unresolved && known.epoch === this.epochOf(agent, known.conversation)) {
       if (taskId && known.taskId && taskId !== known.taskId) throw new Error("The work root belongs to another task");
       const focused = this.current.get(keyOf(known.owner, known.conversation));
@@ -576,7 +577,7 @@ export class WorkAttention {
   kept(message: InboundMessage, to: string): void {
     const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work) : undefined;
     if (message.settles) this.settled(message.settles, message.id);
-    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt); this.save(); }
+    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt, message.sentBy); this.save(); }
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. Asked directly, what it asks for is a delegation at once; the bus records it from the message, once kept (`kept`). */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true, id?: string): WorkStamp | undefined {

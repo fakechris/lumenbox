@@ -58,15 +58,15 @@ function taskRowsSoon() {
 /** Whether the agent has a turn in flight, in any of its conversations: the store's answer, which is the server's (page-store.ts, INV-2853). */
 function agentRunning(agent) { return !!agent && storeAgentRunning(store, agent.id); }
 /**
- * The one place what the middle of the page shows changes (INV-2853): the agent, which of its conversations (INV-3300),
- * and for one run of a timed task which run. What was the last one's goes with it — its words under
+ * The one place what the middle of the page shows changes (INV-2853): the agent, and its main conversation or, where one is
+ * opened by name, a topic of it (next-session-ui.ts). What was the last one's goes with it — its words under
  * way, its thread, plan and cards, what a press landed on, the read in flight for it — so nothing of one agent is
  * drawn, or acted on, as another's. True when it changed.
  */
-function setChatTarget(agentId, conversation, run) {
-  conversation = conversation || "main"; run = run || "";
-  if (agentId === chat.agentId && conversation === chat.conversation && run === (typeof sessionRunId === "function" ? sessionRunId() : "")) return false;
-  chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.loading = ""; chat.readFailed = ""; chat.entries = []; chat.unread = []; chat.conversation = conversation; chat.session = null; chat.plan = null; chat.liveSurfaces = {};
+function setChatTarget(agentId, conversation) {
+  conversation = conversation || "main";
+  if (agentId === chat.agentId && conversation === chat.conversation) return false;
+  chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.loading = ""; chat.readFailed = ""; chat.entries = []; chat.unread = []; chat.conversation = conversation; chat.plan = null; chat.liveSurfaces = {};
   chat.landed = ""; chat.markQuestion = ""; // what a press on "Needs you" landed on was that agent's (next-land-ui.ts)
   if (typeof need !== "undefined") { need.focusOpen = false; need.replying = ""; } // a card to reply on was the last page's: the box is this page's
   if (typeof clearChatJump === "function") clearChatJump();

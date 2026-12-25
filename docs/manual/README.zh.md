@@ -49,6 +49,8 @@
 | 记忆 | 设置 → 记忆 | — | `agentbox backup` 会复制它 | 有效 · 已撤回 | [记忆](memory.zh.md) |
 | 团队记忆审核 | 设置 → 团队 → 团队记忆 | — | — | 等待中 · 已批准 · 已拒绝 | [记忆](memory.zh.md) |
 | 任务 | 工作；这件工作的面板 | `看板`, `可以`, `停`, `/continue`, `/recover` | `agentbox usage --task tN` | open · doing · blocked · review · done · dropped | [任务与记录](tasks-and-records.zh.md) |
+| 用量 | 设置 → 系统 → 用量 | — | `agentbox usage` | — | [用量](usage.zh.md) |
+| 运行状况 | 设置 → 系统 → 运行状况 | — | — | — | [运行状况](health.zh.md) |
 | 交付物 | 任务详情 → 交付物 | 文件出现在聊天里 | MCP `fetch_deliverable` | 已交付 | [任务与记录](tasks-and-records.zh.md) |
 | 分工 | 任务详情 → 分工；分支挂在各自的线程下 | — | — | 已发出 · 已开始 · 已隔离 · 已汇报 · 已合并 · 已放弃 | [任务与记录](tasks-and-records.zh.md) |
 | 记录 | 工作面板底部的“技术细节” | — | `agentbox usage`, `audit export`, `scan-records` | 只追加 | [任务与记录](tasks-and-records.zh.md) |

@@ -28,7 +28,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
 | [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
 | [04-design](04-design.md) | Design | current | 2026-12-22 |
-| [05-data](05-data.md) | Data | current | 2026-12-07 |
+| [05-data](05-data.md) | Data | current | 2026-12-25 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
 | [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-06 |
@@ -38,6 +38,9 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-23 |
+| [134-work-causality](134-work-causality.md) | Work causality: whose a result is, and what may run because of it | current | 2026-12-23 |
+| [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-25 |
+| [136-health-figures](136-health-figures.md) | Health figures: how the work went, what each number means and what it may not claim | current | 2026-12-25 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-22 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
@@ -52,12 +55,13 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 
 | doc | title | status | updated |
 |---|---|---|---|
-| [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
+| [manual/agent](manual/agent.md) | Agent | current | 2026-12-25 |
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-21 |
-| [manual/automations](manual/automations.md) | Automations | current | 2026-12-21 |
+| [manual/automations](manual/automations.md) | Automations | current | 2026-12-25 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
-| [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
+| [manual/channels](manual/channels.md) | Channels | current | 2026-12-24 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
+| [manual/health](manual/health.md) | Health | current | 2026-12-25 |
 | [manual/memory](manual/memory.md) | Memory | current | 2026-11-29 |
 | [manual/README](manual/README.md) | The LumenBox manual | current | 2026-11-29 |
 | [manual/reference-commands](manual/reference-commands.md) | Reference: what you can say in a chat | current | generated |
@@ -76,6 +80,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |
 | [manual/templates](manual/templates.md) | Templates | current | 2026-11-29 |
 | [manual/this-computer](manual/this-computer.md) | This computer | current | 2026-11-30 |
+| [manual/usage](manual/usage.md) | Usage | current | 2026-12-24 |
 
 ## guide
 
@@ -134,6 +139,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [129-autonomous-recovery](129-autonomous-recovery.md) | 自主恢复与可信交付的目标和验收原则 | current | 2026-12-13 |
 | [131-delivery-is-a-fact](131-delivery-is-a-fact.md) | Delivery is a fact: when a result goes into review, and when the work ends | current | 2026-12-19 |
 | [133-closed-route-says-why](133-closed-route-says-why.md) | A closed route tells the engine that held it why | current | 2026-12-23 |
+| [137-recap](137-recap.md) | The recap: where things stand, for a person who comes back | current | 2026-12-25 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |
@@ -179,8 +185,8 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [75-cost-per-accepted-task](75-cost-per-accepted-task.md) | Cost per accepted task requires an auditable denominator | current | 2026-09-29 |
 | [77-agent-state-drift](77-agent-state-drift.md) | 状态漂移：同样的代码和模型，agent 为什么会滚成仪式——根因、归因实验与方案 | current | 2026-10-09 |
 | [78-context-handoff](78-context-handoff.md) | 建议换代：空闲时备好交接，人发 /new 时装入 | current | 2026-10-15 |
-| [79-genui](79-genui.md) | ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级 | current | 2026-12-21 |
-| [80-mcp-apps-host](80-mcp-apps-host.md) | MCP Apps 宿主：网页把 MCP 工具自带的 ui:// 界面装进第二 origin 的沙箱（spike 结论） | current | 2026-10-19 |
+| [79-genui](79-genui.md) | ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级 | current | 2026-12-24 |
+| [80-mcp-apps-host](80-mcp-apps-host.md) | MCP Apps 宿主：网页把 MCP 工具自带的 ui:// 界面装进第二 origin 的沙箱（spike 结论） | current | 2026-12-24 |
 | [81-delegate-session-acp](81-delegate-session-acp.md) | Delegate as a session: what mcode's ACP actually does, and what enters the host | current | 2026-10-21 |
 | [82-tailmsg-door](82-tailmsg-door.md) | The tailmsg door: another machine's agent writes to ours over the tailnet | current | 2026-10-20 |
 | [83-team-vs-single-eval](83-team-vs-single-eval.md) | Team versus one agent: the first measured comparison | current | 2026-11-01 |

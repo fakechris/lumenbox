@@ -132,10 +132,12 @@ export const DEFAULT_PURSUIT_LIMITS = { continuations: 30, activeMs: 12 * 3_600_
  */
 export const DEFAULT_TOKEN_WEIGHTS = { input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 4 } as const;
 export type TokenWeights = { input: number; cacheRead: number; cacheWrite: number; output: number };
-export interface TokenUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
+export interface TokenUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; metering?: import("./usage.ts").UsageMetering }
 
+/** A cache read whose price nobody checked counts as fresh input: seeing it does not make the budget longer (INV-3556). */
 export function weightedCost(usage: TokenUsage, weights: TokenWeights = DEFAULT_TOKEN_WEIGHTS): number {
-  return usage.inputTokens * weights.input + usage.cacheReadTokens * weights.cacheRead + usage.cacheWriteTokens * weights.cacheWrite + usage.outputTokens * weights.output;
+  const read = usage.metering === "cache_unverified" ? Math.max(weights.input, weights.cacheRead) : weights.cacheRead;
+  return usage.inputTokens * weights.input + usage.cacheReadTokens * read + usage.cacheWriteTokens * weights.cacheWrite + usage.outputTokens * weights.output;
 }
 
 /** The share of the budget spent at which the executor is told, and at which the goal stops. */

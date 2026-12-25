@@ -8,9 +8,11 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { A2uiLitElement } from "@a2ui/web_core/universal";
-import { BadgeApi, CalloutApi, KeyValueApi, LinkApi, StatApi } from "../host/show-ui-components.ts";
+import { BadgeApi, CalloutApi, KeyValueApi, type KeyValueItemSchema, LinkApi, StatApi, type ToneSchema } from "../host/show-ui-components.ts";
+import type { z } from "zod";
 
-type Tone = "ok" | "warn" | "danger" | "info" | "neutral";
+type Tone = z.infer<typeof ToneSchema>;
+type Item = { [Field in keyof z.infer<typeof KeyValueItemSchema>]?: unknown };
 
 /** A status word's colour when the agent gave none: done/open/blocked read as what they are. */
 export function toneOf(value: unknown, given?: string): Tone {
@@ -53,7 +55,7 @@ export class LumenboxKeyValueElement extends A2uiLitElement<typeof KeyValueApi> 
   override render(): TemplateResult | typeof nothing {
     const props = this.controller?.props as unknown as { items?: unknown } | undefined;
     if (!props) return nothing;
-    const items = (Array.isArray(props.items) ? props.items : []).filter((item): item is Record<string, unknown> => item !== null && typeof item === "object");
+    const items = (Array.isArray(props.items) ? props.items : []).filter((item): item is Item => item !== null && typeof item === "object");
     return html`<dl class="lb-kv">${items.map(item => html`<dt>${String(item.key ?? "")}</dt><dd>${item.tone !== undefined ? badge(item.value, String(item.tone)) : String(item.value ?? "")}</dd>`)}</dl>`;
   }
 }

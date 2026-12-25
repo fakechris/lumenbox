@@ -107,7 +107,7 @@ function planFeedback(card, todos) {
   cancel.addEventListener("click", function () { if (!form.pending) { delete store.ui.forms[key]; render(); } });
   send.addEventListener("click", async function () {
     function current() {
-      return next.view === "chat" && !chat.session && !watchOnly() && chatTarget() === target &&
+      return next.view === "chat" && !watchOnly() && chatTarget() === target &&
         store.ui.forms[key] === form && JSON.stringify(chat.plan && chat.plan.todos) === version && planIsMine();
     }
     if (send.disabled || form.pending || !current()) return;
@@ -128,6 +128,24 @@ function planFeedback(card, todos) {
     finally { form.pending = false; render(); }
   });
   update(); card.appendChild(field); card.appendChild(send); card.appendChild(cancel);
+}
+
+/**
+ * A request here that was interrupted, with something on record about this interruption in particular — who did not
+ * finish, why, who could not be told (work-attention.ts \`interruptionSaid\`): the same kind of line a failed turn gets,
+ * the page's own words and the host's sentence under them as it was written. Read from the progress answer the thread
+ * already has; while a turn runs it is that turn's line that speaks.
+ */
+function interruptedLine() {
+  var attention = chat.plan && chat.plan.attention;
+  if (!attention || attention.status !== "waiting" || attention.wait !== "interrupted" || !attention.said) return null;
+  var line = el("div", "status-fail"), said = el("div", "receipt"), detail = el("details", "fold");
+  if (line.dataset) line.dataset.interrupted = "1";
+  said.appendChild(el("span", "mark-off", "!")); said.appendChild(el("span", "what-said", t("ui.work.interrupted")));
+  detail.appendChild(el("summary", "", t("ui.next.chat.ended.detail"))); detail.appendChild(el("pre", "card-code", attention.said));
+  detail.open = true;
+  line.appendChild(said); line.appendChild(detail);
+  return line;
 }
 
 /** Whether the plan on record was made for something the person asked: its newest SetTodos is in their request, not behind a fold of other work. */
@@ -202,8 +220,11 @@ function statusRow(entry) {
 function earlierRow(entry, conversation) {
   var more = el("button", "elsewhere", t("ui.next.chat.earlier", { n: entry.skipped }));
   more.addEventListener("click", function () {
+    if (typeof chatStay === "function") chatStay(); // in a topic as in the conversation
     if (conversation && conversation !== chat.conversation) { openTopic(conversation, false, ((chat.topics[conversation] || {}).tail || 400) * 4); return; }
-    chat.tail = (chat.tail || 400) * 4; chat.loadedFor = ""; loadThread();
+    // The same conversation, read further back: what is shown stays, and so does the place in it (INV-3544).
+    more.disabled = true;
+    chat.tail = (chat.tail || 400) * 4; loadThread();
   });
   return more;
 }
@@ -219,7 +240,8 @@ function askedList() {
     var key = entryKey(row.entry); // the message itself, wherever a longer read has put it (04-F7)
     go.addEventListener("click", function () {
       var node = Array.prototype.slice.call(document.querySelectorAll("[data-entry-key]")).filter(function (one) { return one.dataset.entryKey === key; })[0];
-      if (node) node.scrollIntoView({ block: "center" });
+      if (!node) return;
+      node.scrollIntoView({ block: "center" }); if (typeof chatStay === "function") chatStay();
     });
     if (row.entry.at) line.appendChild(el("span", "why", agoText(row.entry.at) + " "));
     line.appendChild(go); list.appendChild(line);
@@ -300,7 +322,9 @@ function resultActs(box, row, card) {
     input.placeholder = t("ui.next.panel.changesPlaceholder"); input.dataset.editKey = "result:" + row.id + ":changes";
     send.addEventListener("click", function () {
       if (!input.value.trim()) return;
-      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id); }, failed);
+      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () {
+        chat.changing = ""; laterClose(row.id); toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id);
+      }, failed);
     });
     back.addEventListener("click", function () { chat.changing = ""; render(); });
     box.appendChild(input); acts.appendChild(send); acts.appendChild(back); box.appendChild(acts);

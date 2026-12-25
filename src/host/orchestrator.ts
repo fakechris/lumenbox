@@ -51,6 +51,7 @@ import { GoalGate } from "./goal-gate.ts";
 import { isRecoveryCommand } from "./task-recovery.ts";
 import { isRetryCommand } from "./retry-recovery.ts";
 import { AnswerReviewer, answerReviewMode, sampledForReview, type AnswerReviewInput, type AnswerVerdict } from "./answer-review.ts"; import { judgeBooks } from "./judge-calibration.ts"; import { billQuestion } from "./bill-question.ts";
+import type { BoundedAnswer, BoundedAsk } from "./bounded-ask.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus, type BusEvent, type InboundMessage, type Lane } from "../agents/bus.ts";
 import { Inbox, inboxPath } from "../agents/inbox.ts";
@@ -79,7 +80,7 @@ import {
   openTurnFor,
 } from "./resume.ts";
 import { reconcileCustody, recoveryReporter } from "./recovery-interrupt.ts";
-import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
+import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts"; import { closeAbandoned } from "./abandoned-turn.ts";
 import { approvalsHolding, describeHolding, goalWaits, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -163,7 +164,9 @@ import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } 
 import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
-import { type OrgSkillRoot, SkillCache } from "./skills.ts";
+import type { OrgSkillRoot } from "./skills.ts";
+import { SkillCache } from "./skill-cache.ts";
+import { skillsEverywhere } from "./skills-everywhere.ts";
 import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
 import { scheduleLogPath, parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import type { RoutineRunners } from "./routine-binding.ts";
@@ -652,17 +655,7 @@ export class Orchestrator {
     return cache;
   }
 
-  /** Every box's skills, each tagged with where it lives — what the scheduler unions over. */
-  private async skillsEverywhere(): Promise<{ boxId: string; skills: import("./skills.ts").Skill[] }[]> {
-    const out: { boxId: string; skills: import("./skills.ts").Skill[] }[] = [];
-    for (const entry of this.registry.listBoxes()) {
-      if (!this.boxClients.has(entry.id)) continue;
-      const { skills } = await this.skillsFor(entry.id).refresh();
-      for (const s of skills) if (s.outbound?.length) this.scheduler.routes.required(this.scheduler.keyOf({ slug: s.slug, boxId: entry.id }), true);
-      out.push({ boxId: entry.id, skills });
-    }
-    return out;
-  }
+  private readonly skillsEverywhere = skillsEverywhere(this);
 
   /** Webhook routines for the URLs page. */
   async webhookRoutines(): Promise<readonly { boxId?: string; slug: string; name: string }[]> {
@@ -865,6 +858,7 @@ export class Orchestrator {
         : (options.turns ??
           new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`), this.scheduler.executions.boot));
     // A turn a restart ends for good (given up, superseded, its agent gone) has no bus event: the ledger is where it is over.
+    if (this.turns) this.turns.onAbandon = (id, why) => closeAbandoned(this, id, why);
     if (this.turns) this.turns.onEnd = (id, how) => { if (this.tasks && how !== "resumed" && how !== "continued") settleDeliveredBy(this.tasks, id, this.settleWorld()); };
     this.steps =
       options.steps === null
@@ -2019,9 +2013,7 @@ export class Orchestrator {
       if (this.bus.hasPendingResume(turn.id)) continue;
       const agent = this.registry.tryGet(turn.agentId);
       if (agent === undefined) {
-        // The agent was deleted while it was working. Nothing to resume onto, and nothing lost that
-        // deleting the agent had not already discarded.
-        this.turns?.abandon(turn.id, "agent-gone");
+        this.turns?.abandon(turn.id, "agent-gone"); abandoned++;
         continue;
       }
 
@@ -2223,8 +2215,8 @@ export class Orchestrator {
    */
   async askBounded(
     agentId: string,
-    request: { system: string; prompt: string; maxTokens: number; timeoutMs: number; kind: "steward" | "handoff"; signal?: AbortSignal; principal?: string }
-  ): Promise<{ text: string; truncated: boolean } | undefined> {
+    request: BoundedAsk
+  ): Promise<BoundedAnswer> {
     const agent = this.registry.tryGet(agentId);
     if (agent === undefined) return undefined;
     try {
@@ -2242,7 +2234,7 @@ export class Orchestrator {
         { signal }
       );
       this.usage.recordAside({
-        kind: request.kind,
+        kind: request.kind, conversation: request.conversation,
         agentId: agent.id,
         agentName: agent.profile.name,
         provider: profile.label,

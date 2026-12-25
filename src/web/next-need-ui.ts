@@ -85,23 +85,50 @@ function embedInto(card, row) {
   card.appendChild(under);
 }
 
+/**
+ * Puts a request off until the time pressed, once: the times wait while it is on its way and are back if it is refused. Which
+ * times are open, and that one was pressed, are the store's (INV-3549): the page draws the buttons again whenever something arrives.
+ */
+function putOffUntil(taskId, time, done) {
+  var sending = "sending:later:" + taskId, until = new Date(time.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  if (store.ui.forms[sending]) return;
+  store.ui.forms[sending] = true;
+  postJson("/api/tasks/update", { id: taskId, snoozeUntil: time.at }).then(function () {
+    delete store.ui.forms[sending]; laterClose(taskId);
+    toast(t("ui.next.done.snoozed", { when: until })); done();
+  }, function (error) {
+    delete store.ui.forms[sending]; render(); if (panel.taskId === taskId) renderPanel();
+    failed(error);
+  });
+}
+
+/** The times of a request that was put off, or answered another way, are not open on what it asks next. */
+function laterClose(taskId) { delete store.ui.forms["later:" + taskId]; delete store.ui.forms["more:later:" + taskId]; }
+
+/** A button for each ready time, into \`into\`: pressed, all of them wait for the answer. */
+function laterTimes(into, taskId, cls, role, done) {
+  var all = nextLaterTimes(new Date()).map(function (time) {
+    var when = el("button", cls, t("ui.next.later." + time.key));
+    when.type = "button"; when.disabled = !!store.ui.forms["sending:later:" + taskId];
+    if (role) when.setAttribute("role", role);
+    when.addEventListener("click", function () { all.forEach(function (one) { one.disabled = true; }); putOffUntil(taskId, time, done); });
+    into.appendChild(when);
+    return when;
+  });
+}
+
 /** "Remind me later", as a few ready times: pressed, it becomes the choice, which says the card comes back then. */
 function laterButton(taskId, done) {
-  var later = el("button", "act", t("ui.next.act.snooze"));
-  later.title = t("ui.next.need.title.later");
-  later.addEventListener("click", function () {
+  var key = "later:" + taskId, later = el("button", "act", t("ui.next.act.snooze"));
+  var choice = function () {
     var pick = el("span", "acts");
     pick.appendChild(el("span", "why", t("ui.next.later.lead")));
-    nextLaterTimes(new Date()).forEach(function (time) {
-      var when = el("button", "act", t("ui.next.later." + time.key));
-      when.addEventListener("click", function () {
-        var until = new Date(time.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-        postJson("/api/tasks/update", { id: taskId, snoozeUntil: time.at }).then(function () { toast(t("ui.next.done.snoozed", { when: until })); done(); }, failed);
-      });
-      pick.appendChild(when);
-    });
-    later.replaceWith(pick);
-  });
+    laterTimes(pick, taskId, "act", "", done);
+    return pick;
+  };
+  if (store.ui.forms[key]) return choice();
+  later.title = t("ui.next.need.title.later");
+  later.addEventListener("click", function () { store.ui.forms[key] = true; later.replaceWith(choice()); });
   return later;
 }
 
@@ -116,7 +143,7 @@ function sayNeed(row, text, attachments, choiceId) {
   // Files chosen for the reply go with it: uploaded to this conversation, named by id (INV-2492).
   if (attachments && attachments.length) Object.assign(body, { attachments: attachments, conversation: chat.conversation });
   return postJson("/api/tasks/update", body).then(function () {
-    need.refusing = "";
+    need.refusing = ""; laterClose(row.id);
     toast(t("ui.next.done.sent", { name: name })); render(); if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id);
   });
 }
@@ -196,21 +223,13 @@ function needActs(box, row, reply) {
     caret.setAttribute("aria-label", t("ui.next.need.moreActions"));
     yes.addEventListener("click", function () { sayNeed(row, options[0] || t("ui.next.act.approve")).catch(failed); });
     refuse.addEventListener("click", function () { need.refusing = row.id; render(); if (panel.taskId === row.id) renderPanel(); });
-    wireSplitMenu(caret, menu, false, function (open) {
-      if (open && !menu.childNodes.length && typeof nextLaterTimes === "function") {
-        nextLaterTimes(new Date()).forEach(function (time) {
-          var when = el("button", "", t("ui.next.later." + time.key));
-          when.type = "button"; when.setAttribute("role", "menuitem");
-          when.addEventListener("click", function () {
-            menu.hidden = true;
-            var until = new Date(time.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-            postJson("/api/tasks/update", { id: row.id, snoozeUntil: time.at }).then(function () {
-              toast(t("ui.next.done.snoozed", { when: until })); if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id);
-            }, failed);
-          });
-          menu.appendChild(when);
-        });
-      }
+    var moreKey = "more:later:" + row.id, fill = function () {
+      laterTimes(menu, row.id, "", "menuitem", function () { if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id); });
+    };
+    if (store.ui.forms[moreKey]) fill();
+    wireSplitMenu(caret, menu, !!store.ui.forms[moreKey], function (open) {
+      if (open) store.ui.forms[moreKey] = true; else delete store.ui.forms[moreKey];
+      if (open && !menu.childNodes.length) fill();
     });
     split.appendChild(refuse); split.appendChild(caret); split.appendChild(menu);
     acts.appendChild(yes); acts.appendChild(split);
@@ -258,6 +277,7 @@ function replyBelow(row) {
   var line = el("button", "act-primary", t("ui.next.need.replyBelow"));
   line.title = t("ui.next.need.title.replyBelow");
   line.addEventListener("click", function () {
+    if (typeof besideReply === "function" && besideReply(row)) return; // its conversation is on the right: the box there answers it
     var newest = typedAnswers();
     if (newest && newest.id === row.id) { stopReplying(); $("composer-text").focus(); } else replyOn(row);
   });

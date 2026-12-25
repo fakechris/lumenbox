@@ -32,6 +32,8 @@ export interface DisplayTool {
   executionId?: string;
   attempt?: number;
   toolUseId?: string;
+  /** The model call that asked for this step, as its entry recorded it. */
+  callId?: string;
   name: string;
   /** What the step was, in words a person reads (activity-phrase.ts), in both languages: the page picks its own. */
   phrase?: { en: string; zh: string };
@@ -107,8 +109,8 @@ function messageSource(conversation?: string) {
   return /^(feishu|dingtalk|telegram)/.exec(conversation ?? "")?.[1] as "feishu" | "dingtalk" | "telegram" | undefined;
 }
 
-function stamp(raw: unknown): { answeredBy?: string; fallbackFrom?: string; at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
-  const entry = raw as { answeredBy?: unknown; fallbackFrom?: unknown; at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
+function stamp(raw: unknown): { answeredBy?: string; fallbackFrom?: string; at?: string; messageAt?: string; turnId?: string; executionId?: string; callId?: string; textThrough?: number; causedBy?: string[] } {
+  const entry = raw as { answeredBy?: unknown; fallbackFrom?: unknown; at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; callId?: unknown; textThrough?: unknown; causedBy?: unknown };
   return { ...(typeof entry.answeredBy === "string" ? { answeredBy: entry.answeredBy } : {}),
     ...(typeof entry.fallbackFrom === "string" ? { fallbackFrom: entry.fallbackFrom } : {}),
     ...(Array.isArray(entry.causedBy) ? { causedBy: entry.causedBy.filter((id): id is string => typeof id === "string") } : {}),
@@ -116,6 +118,7 @@ function stamp(raw: unknown): { answeredBy?: string; fallbackFrom?: string; at?:
     ...(entry.messageAt !== undefined ? { messageAt: typeof entry.messageAt === "string" ? entry.messageAt : "" } : {}),
     ...(typeof entry.turnId === "string" ? { turnId: entry.turnId } : {}),
     ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}),
+    ...(typeof entry.callId === "string" ? { callId: entry.callId } : {}),
     ...(typeof entry.textThrough === "number" ? { textThrough: entry.textThrough } : {}) };
 }
 
@@ -148,6 +151,8 @@ export type DisplayEntry = (
       /** When it was said, from the transcript; absent on entries written before it was kept. */
       at?: string;
       turnId?: string; executionId?: string; textThrough?: number; answeredBy?: string; fallbackFrom?: string; causedBy?: string[];
+      /** The model call that said it (INV-3587): what the call details file it under. Absent on what the host wrote and on older entries. */
+      callId?: string;
     }
   /** A turn a teammate started: the messages, without the scaffolding around them. */
   | { kind: "peer"; messages: WakeMessage[]; at?: string }
@@ -336,6 +341,7 @@ export function toDisplayEntries(
         const questionId = typeof entry.turnId === "string" && typeof block.id === "string" ? questionIdOf(entry.turnId, block.id) : undefined;
         return {
           ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
+          ...(typeof entry.callId === "string" ? { callId: entry.callId } : {}),
           name: String(block.name ?? "tool"), phrase: activityPhrases(String(block.name ?? "tool"), block.input),
           detail: toolDetail(String(block.name ?? ""), block.input, roster),
           ...delegateOf(String(block.name ?? ""), block.input, roster),
