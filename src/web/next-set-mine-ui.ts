@@ -4,14 +4,23 @@
  * sees their own; none of it is the installation's.
  */
 export const NEXT_SET_MINE_JS = `
-var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson: false, error: "", issued: "", again: "" };
+var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson: false, error: "", issued: "", again: "", tab: "profile" };
 var PERSON_FIELDS = ["responsibilities", "projects", "goals", "interests", "habits", "preferences"];
 
 function loadMine() {
-  Promise.all([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]).then(function (got) {
-    mine.person = got[0]; mine.tokens = (got[1].tokens || []).filter(function (token) { return token.mine; }); mine.policy = got[2]; mine.error = "";
-    mine.setup = got[1].setup || null;
-  }, function (error) { mine.error = error.message; mine.person = mine.person || {}; }).then(function () { if (next.view === "settings") render(); });
+  Promise.allSettled([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]).then(function (got) {
+    var errs = [];
+    if (got[0].status === "fulfilled") mine.person = got[0].value;
+    else { mine.person = mine.person || {}; errs.push(got[0].reason && got[0].reason.message || String(got[0].reason)); }
+    if (got[1].status === "fulfilled") {
+      mine.tokens = (got[1].value.tokens || []).filter(function (token) { return token.mine; });
+      mine.setup = got[1].value.setup || null;
+    } else { mine.tokens = mine.tokens || []; errs.push(got[1].reason && got[1].reason.message || String(got[1].reason)); }
+    if (got[2].status === "fulfilled") mine.policy = got[2].value;
+    else { mine.policy = mine.policy || {}; errs.push(got[2].reason && got[2].reason.message || String(got[2].reason)); }
+    mine.error = errs.join(" · ");
+    if (next.view === "settings") render();
+  });
 }
 
 /** Who wrote a line about the person: themselves, an agent, or a routine. */
@@ -23,14 +32,18 @@ function personSource(source) {
 }
 
 function aboutMeBlock() {
-  var box = el("section", "setting"), entries = mine.person.entries || [], field = el("select"), text = el("input"), add = el("button", "act", t("ui.next.mine.add")), row = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.mine.about")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var entries = mine.person.entries || [], field = el("select"), text = el("input"), add = el("button", "act-primary", t("ui.next.mine.add"));
+  var panel = el("div", "invite-panel"), row = el("div", "acts");
+  left.appendChild(el("h2", "group", t("ui.next.mine.about")));
+  left.appendChild(el("span", "chip", t("ui.next.mine.entryCount", { n: entries.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.mine.aboutNote")));
   PERSON_FIELDS.forEach(function (name) {
     var lines = entries.filter(function (entry) { return entry.field === name; });
     var option = el("option", "", t("ui.next.mine.field." + name)); option.value = name; field.appendChild(option);
     if (!lines.length) return;
-    box.appendChild(el("h2", "group", t("ui.next.mine.field." + name)));
+    box.appendChild(el("h3", "group", t("ui.next.mine.field." + name)));
     lines.forEach(function (entry) {
       var line = el("div", "fact"), who = personSource(entry.source), gone = el("button", "act", t("ui.next.mine.retract"));
       line.appendChild(el("span", "", entry.text + (who ? " · " + who : "")));
@@ -43,7 +56,8 @@ function aboutMeBlock() {
     if (!text.value.trim()) { text.focus(); return; }
     postJson("/api/person", { field: field.value, text: text.value.trim() }).then(loadMine, failed);
   });
-  row.appendChild(field); row.appendChild(text); row.appendChild(add); box.appendChild(row);
+  row.appendChild(field); row.appendChild(text); row.appendChild(add);
+  panel.appendChild(row); box.appendChild(panel);
   return box;
 }
 
@@ -61,8 +75,11 @@ function tokenSetupNotice() {
 }
 
 function tokensBlock() {
-  var box = el("section", "setting"), label = el("input"), issue = el("button", "act", t("ui.next.mine.issue")), row = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.mine.tokens")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var tokens = mine.tokens || [], label = el("input"), issue = el("button", "act-primary", t("ui.next.mine.issue")), row = el("div", "acts");
+  left.appendChild(el("h2", "group", t("ui.next.mine.tokens")));
+  left.appendChild(el("span", "chip", t("ui.next.mine.tokenCount", { n: tokens.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.mine.tokensNote")));
   var notice = tokenSetupNotice(); if (notice) box.appendChild(notice);
   if (mine.again) box.appendChild(signInAgainNotice(mine.again)); // a sign-in too old to mint (INV-2318)
@@ -73,7 +90,7 @@ function tokensBlock() {
     copy.addEventListener("click", function () { navigator.clipboard.writeText(secret).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
     once.appendChild(copy); box.appendChild(once);
   }
-  (mine.tokens || []).forEach(function (token) {
+  tokens.forEach(function (token) {
     var line = el("div", "fact"), revoke = el("button", "act", t("ui.next.mine.revoke"));
     line.appendChild(el("span", "", (token.label || "") + " · " + new Date(token.createdAt).toLocaleDateString()));
     revoke.addEventListener("click", function () { postJson("/api/mcp/tokens/revoke", { createdAt: token.createdAt }).then(function () { mine.issued = ""; loadMine(); }, failed); });
@@ -95,10 +112,14 @@ function tokensBlock() {
 
 function standingBlock() {
   var policy = mine.policy || {}, standing = policy.standing || [], shadow = policy.tierShadow || {};
-  if (!standing.length && !(shadow.mode === "shadow" && shadow.total > 0)) return null;
-  var box = el("section", "setting");
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  left.appendChild(el("h2", "group", t("ui.next.mine.standing")));
+  head.appendChild(left); box.appendChild(head);
+  if (!standing.length && !(shadow.mode === "shadow" && shadow.total > 0)) {
+    box.appendChild(el("p", "empty", t("ui.next.mine.noStanding")));
+    return box;
+  }
   if (standing.length) {
-    box.appendChild(el("h2", "group", t("ui.next.mine.standing")));
     box.appendChild(el("p", "why", t("ui.next.mine.standingNote")));
     standing.forEach(function (grant) {
       var line = el("div", "fact"), revoke = el("button", "act", t("ui.next.mine.revoke"));
@@ -108,7 +129,7 @@ function standingBlock() {
     });
   }
   if (shadow.mode === "shadow" && shadow.total > 0) {
-    box.appendChild(el("h2", "group", t("ui.next.mine.wouldAsk", { n: shadow.total })));
+    box.appendChild(el("h3", "group", t("ui.next.mine.wouldAsk", { n: shadow.total })));
     (shadow.tools || []).slice(0, 12).forEach(function (row) { box.appendChild(fact(row.tool, String(row.count))); });
   }
   return box;
@@ -116,7 +137,36 @@ function standingBlock() {
 
 function renderMinePane(view) {
   if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMine(); return; }
-  if (mine.error) view.appendChild(el("p", "why", mine.error));
-  [skillLinkBlock(), aboutMeBlock(), recapSetting(), phonesBlock(), personalTokensBlock(), tokensBlock(), standingBlock(), consentBlock(), offerSkillBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
+  var linked = typeof skillLinkBlock === "function" ? skillLinkBlock() : null;
+  if (linked) view.appendChild(linked);
+  var active = mine.tab || "profile";
+  var waitingConsent = 0;
+  if (typeof myConsents !== "undefined" && myConsents.data && Array.isArray(myConsents.data.boxes)) {
+    myConsents.data.boxes.forEach(function (b) {
+      (b.skills || []).forEach(function (s) { if (s.state === "waiting") waitingConsent++; });
+    });
+  }
+  var tabs = el("div", "settings-subtabs");
+  [
+    ["profile", t("ui.next.mine.tab.profile"), 0],
+    ["devices", t("ui.next.mine.tab.devices"), 0],
+    ["tokens", t("ui.next.mine.tab.tokens"), 0],
+    ["approvals", t("ui.next.mine.tab.approvals"), waitingConsent],
+  ].forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.mineTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () { mine.tab = entry[0]; render(); });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+  var blocks = [];
+  if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
+  else if (active === "devices") blocks = [phonesBlock()];
+  else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
+  else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];
+  blocks.forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

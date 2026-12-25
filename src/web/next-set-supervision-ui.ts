@@ -4,24 +4,27 @@
  * here. Reading is a driver's; changing the settings is an admin's. A key is saved and never shown.
  */
 export const NEXT_SET_SUPERVISION_JS = `
-var supervision = { data: null, error: "", runs: null, open: "", detail: null, test: "", timer: 0 };
+var supervision = { data: null, error: "", runs: null, runsError: "", runsLimit: 20, open: "", detail: null, test: "", timer: 0, tab: "permissions" };
 
 function loadSupervision() {
   clearTimeout(supervision.timer);
-  getJson("/api/supervision").then(function (got) { supervision.data = got; supervision.error = ""; }, function (error) { supervision.data = {}; supervision.error = error.message; })
+  getJson("/api/supervision").then(function (got) { supervision.data = got; supervision.error = ""; }, function (error) { supervision.data = {}; supervision.error = (error && error.message) || String(error); })
     .then(function () { if (next.view === "settings") render(); });
   loadSupervisionRuns();
 }
 function loadSupervisionRuns() {
   clearTimeout(supervision.timer);
   getJson("/api/supervision/runs").then(function (got) {
-    supervision.runs = got.runs || [];
+    supervision.runs = got.runs || []; supervision.runsError = "";
     if (next.view === "settings" && settings.pane === "supervision") {
       render();
       // A run in flight is watched; nothing is polled once they have all ended or the pane is left.
       if (supervision.runs.some(function (run) { return run.state === "queued" || run.state === "running"; })) supervision.timer = setTimeout(loadSupervisionRuns, 5000);
     }
-  }, function () {});
+  }, function (error) {
+    supervision.runsError = (error && error.message) || String(error);
+    if (next.view === "settings" && settings.pane === "supervision") render();
+  });
 }
 
 /** The numbers a supervision form holds, read strictly: minutes 1–1440, calls a whole number 1–500, a budget above zero or nothing. */
@@ -33,25 +36,35 @@ function supervisionNumbers(form) {
   return { maxMinutes: minutes, maxModelCalls: calls, budget: budget };
 }
 
-function supervisionForm() {
+function supervisionFormCards() {
   var data = supervision.data, saved = data.settings || {}, dog = saved.watchdog || {}, sup = saved.supervisor || {}, admin = settings.me && settings.me.role === "admin";
-  var box = el("section", "setting"), on = el("input"), onLabel = el("label", "tool"), stall = el("input"), paused = el("input");
-  box.appendChild(el("h2", "group", t("ui.next.sup.watchdog")));
+  var dogBox = el("section", "setting"), dogHead = el("div", "setting-head"), dogLeft = el("div", "setting-head-left");
+  var on = el("input"), onLabel = el("label", "tool"), stall = el("input"), paused = el("input"), dogFields = el("div", "fields");
+  dogLeft.appendChild(el("h2", "group", t("ui.next.sup.watchdog")));
+  var dogChip = el("span", "chip", t(dog.enabled ? "ui.next.sup.watchdogOnChip" : "ui.next.sup.watchdogOffChip"));
+  if (dog.enabled) dogChip.classList.add("done");
+  dogLeft.appendChild(dogChip); dogHead.appendChild(dogLeft); dogBox.appendChild(dogHead);
   on.type = "checkbox"; on.checked = !!dog.enabled; onLabel.appendChild(on); onLabel.appendChild(document.createTextNode(" " + t("ui.next.sup.watchdogOn")));
   stall.value = String(dog.stallMinutes === undefined ? "" : dog.stallMinutes); paused.value = String(dog.pausedMinutes === undefined ? "" : dog.pausedMinutes);
-  box.appendChild(onLabel); box.appendChild(labelled(t("ui.next.sup.stall"), stall)); box.appendChild(labelled(t("ui.next.sup.paused"), paused));
-  if (data.lastFlag) box.appendChild(el("p", "why", t("ui.next.sup.lastFlag", { what: data.lastFlag })));
-  box.appendChild(el("h2", "group", t("ui.next.sup.model")));
+  dogBox.appendChild(onLabel);
+  dogFields.appendChild(labelled(t("ui.next.sup.stall"), stall)); dogFields.appendChild(labelled(t("ui.next.sup.paused"), paused));
+  dogBox.appendChild(dogFields);
+  if (data.lastFlag) dogBox.appendChild(el("p", "why", t("ui.next.sup.lastFlag", { what: data.lastFlag })));
+
+  var supBox = el("section", "setting"), supHead = el("div", "setting-head");
+  supHead.appendChild(el("h2", "group", t("ui.next.sup.model"))); supBox.appendChild(supHead);
   var providers = data.providers || [], provider = selectOf(providers.map(function (row) { return [row.name, row.label + (row.hasKey ? "" : " · " + t("ui.next.config.noKey"))]; }), sup.provider || "");
   var name = el("input"), who = selectOf([["", t("ui.next.sup.coordinator")]].concat((data.agents || []).map(function (agent) { return [agent, agent]; })), sup.agent || "");
   var minutes = el("input"), calls = el("input"), budget = el("input"), key = el("input"), note = el("p", "why", supervision.test);
+  var supFields = el("div", "fields");
   name.value = sup.model || ""; minutes.value = String(sup.maxMinutes || ""); calls.value = String(sup.maxModelCalls || ""); budget.value = sup.budget === undefined || sup.budget === null ? "" : String(sup.budget);
   key.type = "password"; key.autocomplete = "off"; key.placeholder = t("ui.next.model.key");
   var follow = function () { var chosen = providers.filter(function (row) { return row.name === provider.value; })[0] || {}; name.placeholder = chosen.defaultModel || ""; };
   provider.addEventListener("change", follow); follow();
   [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), labelled(t("ui.next.sup.agent"), who), labelled(t("ui.next.sup.maxMinutes"), minutes),
-    labelled(t("ui.next.sup.maxCalls"), calls), labelled(t("ui.next.sup.budget"), budget)].forEach(function (node) { box.appendChild(node); });
-  if (!admin) { box.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return box; }
+    labelled(t("ui.next.sup.maxCalls"), calls), labelled(t("ui.next.sup.budget"), budget)].forEach(function (node) { supFields.appendChild(node); });
+  supBox.appendChild(supFields);
+  if (!admin) { supBox.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return [dogBox, supBox]; }
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test")), keep = el("button", "act", t("ui.next.sup.saveKey")), keyRow = el("div", "acts");
   save.addEventListener("click", function () {
     var numbers = supervisionNumbers({ maxMinutes: minutes.value, maxModelCalls: calls.value, budget: budget.value });
@@ -70,14 +83,21 @@ function supervisionForm() {
     if (!key.value.trim()) { key.focus(); return; }
     postJson("/api/supervision/key", { provider: provider.value, key: key.value.trim() }).then(function () { key.value = ""; toast(t("ui.next.settings.saved2")); loadSupervision(); }, failed);
   });
-  acts.appendChild(save); acts.appendChild(test); box.appendChild(acts); box.appendChild(note);
-  keyRow.appendChild(key); keyRow.appendChild(keep); box.appendChild(keyRow);
-  return box;
+  acts.appendChild(save); acts.appendChild(test); supBox.appendChild(acts); supBox.appendChild(note);
+  var keyPanel = el("div", "invite-panel");
+  keyRow.appendChild(key); keyRow.appendChild(keep); keyPanel.appendChild(keyRow); supBox.appendChild(keyPanel);
+  return [dogBox, supBox];
 }
 
 function supervisionRuns() {
-  var box = el("section", "setting"), objective = el("textarea"), start = el("button", "act", t("ui.next.sup.start")), runs = supervision.runs || [];
-  box.appendChild(el("h2", "group", t("ui.next.sup.runs")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var objective = el("textarea"), start = el("button", "act-primary", t("ui.next.sup.start")), startActs = el("div", "acts");
+  var runs = supervision.runs || [], limit = supervision.runsLimit || 20;
+  left.appendChild(el("h2", "group", t("ui.next.sup.runs")));
+  if (supervision.runs !== null && !supervision.runsError) {
+    left.appendChild(el("span", "chip", runs.length > limit ? t("ui.next.sup.runsShown", { shown: limit, total: runs.length }) : t("ui.next.sup.runsAll", { n: runs.length })));
+  }
+  head.appendChild(left); box.appendChild(head);
   objective.rows = 3; objective.placeholder = t("ui.next.sup.objective");
   start.addEventListener("click", function () {
     if (!objective.value.trim()) { objective.focus(); return; }
@@ -89,42 +109,81 @@ function supervisionRuns() {
     });
     start.replaceWith(sure);
   });
-  box.appendChild(objective); box.appendChild(start);
-  runs.slice(0, 20).forEach(function (run) {
-    var line = el("button", "fact"), state = MSG["ui.next.sup.state." + run.state] ? t("ui.next.sup.state." + run.state) : run.state;
-    line.appendChild(el("span", "", clip(run.objective, 80)));
-    line.appendChild(el("span", run.state === "failed" ? "bad" : "why", state + (run.modelCalls ? " · " + t("ui.next.sup.calls", { n: run.modelCalls }) : "")));
+  box.appendChild(objective); startActs.appendChild(start); box.appendChild(startActs);
+  if (supervision.runsError) { box.appendChild(el("p", "setting-error", t("ui.next.sup.runsFailed", { error: supervision.runsError }))); return box; }
+  if (supervision.runs === null) { box.appendChild(el("p", "empty", t("ui.next.auto.reading"))); return box; }
+  if (!runs.length) { box.appendChild(el("p", "empty", t("ui.next.sup.noRuns"))); return box; }
+  var list = el("div", "setting-list");
+  runs.slice(0, limit).forEach(function (run) {
+    var card = el("div", "sup-run-card"), line = el("button", "sup-run-head"), state = MSG["ui.next.sup.state." + run.state] ? t("ui.next.sup.state." + run.state) : run.state;
+    var badge = el("span", "chip", state + (run.modelCalls ? " · " + t("ui.next.sup.calls", { n: run.modelCalls }) : ""));
+    if (run.state === "failed") badge.classList.add("stuck");
+    else if (run.state === "running" || run.state === "queued") badge.classList.add("need");
+    else badge.classList.add("done");
+    line.appendChild(el("span", "", clip(run.objective, 100)));
+    line.appendChild(badge);
     line.addEventListener("click", function () {
       supervision.open = supervision.open === run.id ? "" : run.id; supervision.detail = null; render();
       if (supervision.open) getJson("/api/supervision/runs/" + encodeURIComponent(run.id)).then(function (got) { if (supervision.open === run.id) { supervision.detail = got; render(); } }, failed);
     });
-    box.appendChild(line);
-    if (supervision.open !== run.id) return;
-    var body = el("div", "fold-body");
-    if (run.error) body.appendChild(el("p", "why", run.error));
-    if (run.outcome) body.appendChild(el("p", "", run.outcome));
-    if (supervision.detail && supervision.detail.summary) { var text = el("pre", "raw"); text.textContent = supervision.detail.summary; body.appendChild(text); }
-    if (run.state === "queued" || run.state === "running") {
-      var stop = el("button", "act-danger", t("ui.next.manage.act.stop"));
-      stop.addEventListener("click", function () { postJson("/api/supervision/runs/" + encodeURIComponent(run.id) + "/stop", {}).then(loadSupervisionRuns, failed); });
-      body.appendChild(stop);
+    card.appendChild(line);
+    if (supervision.open === run.id) {
+      var body = el("div", "fold-body");
+      if (run.error) body.appendChild(el("p", "why", run.error));
+      if (run.outcome) body.appendChild(el("p", "", run.outcome));
+      if (supervision.detail && supervision.detail.summary) { var text = el("pre", "raw"); text.textContent = supervision.detail.summary; body.appendChild(text); }
+      if (run.state === "queued" || run.state === "running") {
+        var stop = el("button", "act-danger", t("ui.next.manage.act.stop"));
+        stop.addEventListener("click", function () { postJson("/api/supervision/runs/" + encodeURIComponent(run.id) + "/stop", {}).then(loadSupervisionRuns, failed); });
+        body.appendChild(stop);
+      }
+      card.appendChild(body);
     }
-    box.appendChild(body);
+    list.appendChild(card);
   });
+  box.appendChild(list);
+  if (runs.length > limit) {
+    var moreActs = el("div", "acts"), moreBtn = el("button", "act", t("ui.next.sup.showMore", { n: Math.min(20, runs.length - limit) }));
+    moreBtn.addEventListener("click", function () { supervision.runsLimit += 20; render(); });
+    moreActs.appendChild(moreBtn); box.appendChild(moreActs);
+  }
   return box;
 }
 
 function renderSupervisionPane(view) {
-  if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
-  if (!canOperateInstallation()) return;
-  if (supervision.data === null) { loadSupervision(); return; }
-  if (supervision.error) { view.appendChild(el("p", "why", supervision.error)); return; }
-  var adv = el("details", "fold");
-  adv.appendChild(el("summary", "", t("ui.next.perm.advancedSupervision")));
-  var body = el("div", "fold-body");
-  body.appendChild(supervisionForm());
-  body.appendChild(supervisionRuns());
-  adv.appendChild(body);
-  view.appendChild(adv);
+  if (!canOperateInstallation()) {
+    if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
+    return;
+  }
+  var active = supervision.tab || "permissions";
+  var toLabel = typeof calib !== "undefined" && calib.data && calib.data.sheet && Array.isArray(calib.data.sheet.items) ? calib.data.sheet.items.length : 0;
+  var tabs = el("div", "settings-subtabs");
+  [
+    ["permissions", t("ui.next.sup.tab.permissions"), 0],
+    ["watchdog", t("ui.next.sup.tab.watchdog"), 0],
+    ["calibration", t("ui.next.sup.tab.calibration"), toLabel],
+  ].forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.supervisionTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () {
+      supervision.tab = entry[0];
+      if (active === "watchdog" && supervision.tab !== "watchdog") clearTimeout(supervision.timer);
+      render();
+    });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+  if (active === "permissions") {
+    if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
+    return;
+  }
+  if (active === "watchdog") {
+    if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadSupervision(); return; }
+    if (supervision.error) { view.appendChild(el("p", "setting-error", supervision.error)); return; }
+    supervisionFormCards().forEach(function (card) { view.appendChild(card); });
+    view.appendChild(supervisionRuns());
+  }
 }
 `;

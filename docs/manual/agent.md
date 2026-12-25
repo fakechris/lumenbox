@@ -33,6 +33,9 @@ Configure.
   press *Go back to this version*.
 - **Pause it:** Settings → Team → Agents → *Pause*. *Resume* lets it work again.
 - **Send now:** Press *Send now* on one of your unread messages, or type and press ⌘/Ctrl+Enter while the agent is busy; it reads the queue in order, cutting the current step short if possible and discarding any unfinished reply, just as Stop does.
+- **Write:** words you have not sent are still in the message field after a reload, for you only and in
+  this browser, for up to thirty days; attached files are not kept. In an empty field, ↑ brings back
+  your last message. A letter typed with the cursor nowhere goes there.
 
 ### In a chat
 

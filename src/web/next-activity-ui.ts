@@ -1,7 +1,8 @@
 /**
- * What has been happening, on the rebuilt page (INV-1825): the recent activity of the agents, and —
- * for an admin — the audit record of commands and windows on a computer. Both are folds in the
- * system view, read when opened; the audit record keeps reading while it is open.
+ * Recent UI activity feed and sandbox command/window audit stream (`GET /api/xwatchdog/events`, docs/138).
+ *
+ * The sandbox command/window audit lives under Settings → Audit ("Sandbox commands & windows" sub-tab) beside the
+ * administration ledger; the rolling 80-event live UI feed is a quiet collapsible disclosure under Events.
  */
 import { AUDIT_CURSOR_JS } from "./audit-cursor-ui.ts";
 
@@ -45,12 +46,17 @@ function systemFold(title, key, draw) {
   return fold;
 }
 
+function sandboxAuditActive() {
+  return (next.view === "settings" && settings.pane === "audit" && typeof auditView !== "undefined" && auditView.tab === "sandbox") ||
+    (activity.open === "audit" && next.view === "system");
+}
+
 function readAudit() {
   clearTimeout(activity.timer);
-  if (activity.open !== "audit" || next.view !== "system" || !activity.box) return;
+  if (!sandboxAuditActive() || !activity.box) return;
   var first = activity.next === 0 && !activity.epoch, query = "boxId=" + encodeURIComponent(activity.box) + "&" + auditQuery(activity, 200);
   getJson("/api/xwatchdog/events?" + query).then(function (got) {
-    var reset = auditAdvance(activity, got); // another sequence space: its tail replaces the list (INV-2952)
+    var reset = auditAdvance(activity, got);
     if (reset) activity.audit = [];
     activity.audit = activity.audit.concat(got.events || []).slice(-400);
     activity.risk = !!got.at_risk; activity.auditError = "";
@@ -59,9 +65,62 @@ function readAudit() {
   }, function (error) { activity.auditError = error.message; render(); });
 }
 
-function activityBlock() {
-  var box = el("section", "setting");
-  box.appendChild(systemFold(t("ui.next.activity.title"), "activity", function (body) {
+function drawSandboxAuditBody(body) {
+  var places = boxes.list || [];
+  if (!places.some(function (place) { return place.id === activity.box; })) {
+    var selected = places.find(function (place) { return place.id === chat.box; }) || places.find(function (place) { return place.id === boxes.own; });
+    activity.box = selected?.id || (places.length === 1 ? places[0].id : "");
+    activity.audit = []; activity.next = 0; activity.epoch = "";
+  }
+  var bar = el("div", "acts");
+  if (places.length > 1) {
+    var pick = el("select");
+    if (!activity.box) { var empty = el("option", "", t("ui.next.files.box")); empty.disabled = empty.selected = true; pick.appendChild(empty); }
+    places.forEach(function (place) { var node = el("option", "", place.name); node.value = place.id; node.selected = place.id === activity.box; pick.appendChild(node); });
+    pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; activity.epoch = ""; readAudit(); });
+    bar.appendChild(pick);
+  }
+  if (bar.childNodes.length) body.appendChild(bar);
+  if (activity.next === 0 && !activity.auditError && !activity.timer) readAudit();
+  if (activity.auditError) { body.appendChild(el("p", "setting-error", activity.auditError)); return; }
+  if (activity.risk) body.appendChild(el("div", "needbox", t("ui.next.audit.risk")));
+  var shown = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).slice(-120).reverse();
+  if (!shown.length) {
+    body.appendChild(el("p", "empty", t(activity.next === 0 && activity.box ? "ui.next.audit.sandboxLoading" : "ui.next.audit.none")));
+    return;
+  }
+  var list = el("div", "setting-list");
+  shown.forEach(function (event) {
+    var item = el("div", "audit-cmd-row");
+    item.appendChild(el("span", "why", clock(event.time) + " · " + (event.source || event.type)));
+    item.appendChild(el("code", "", clip(auditLine(event), 200)));
+    list.appendChild(item);
+  });
+  body.appendChild(list);
+}
+
+function renderSandboxAuditBlock() {
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var shownCount = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).length;
+  left.appendChild(el("h2", "group", t("ui.next.audit.tab.sandbox")));
+  if (!activity.auditError) left.appendChild(el("span", "chip", t("ui.next.audit.sandboxCount", { n: shownCount })));
+  if (activity.risk) {
+    var risk = el("span", "chip", t("ui.next.audit.risk"));
+    risk.classList.add("stuck"); left.appendChild(risk);
+  }
+  head.appendChild(left);
+  var probes = el("button", "act", t(activity.probes ? "ui.next.audit.hideProbes" : "ui.next.audit.showProbes"));
+  probes.addEventListener("click", function () { activity.probes = !activity.probes; render(); });
+  head.appendChild(probes);
+  box.appendChild(head);
+  box.appendChild(el("p", "guidance", t("ui.next.audit.sandboxAbout")));
+  drawSandboxAuditBody(box);
+  return box;
+}
+
+function renderLiveActivityFold() {
+  return systemFold(t("ui.next.events.liveFeedToggle"), "activity", function (body) {
+    body.appendChild(el("p", "why", t("ui.next.events.liveFeedNote")));
     if (activity.events === null && !activity.error) {
       body.appendChild(el("p", "why", t("ui.next.auto.reading")));
       getJson("/api/activity").then(function (got) { activity.events = got || []; }, function (error) { activity.error = error.message; })
@@ -81,37 +140,6 @@ function activityBlock() {
       item.appendChild(el("span", row.line.tone, row.line.text));
       body.appendChild(item);
     });
-  }));
-  box.appendChild(systemFold(t("ui.next.audit.title"), "audit", function (body) {
-    var places = boxes.list || [];
-    if (!places.some(function (place) { return place.id === activity.box; })) {
-      var selected = places.find(function (place) { return place.id === chat.box; }) || places.find(function (place) { return place.id === boxes.own; });
-      activity.box = selected?.id || (places.length === 1 ? places[0].id : "");
-      activity.audit = []; activity.next = 0; activity.epoch = "";
-    }
-    if (places.length > 1) {
-      var pick = el("select");
-      if (!activity.box) { var empty = el("option", "", t("ui.next.files.box")); empty.disabled = empty.selected = true; pick.appendChild(empty); }
-      places.forEach(function (place) { var node = el("option", "", place.name); node.value = place.id; node.selected = place.id === activity.box; pick.appendChild(node); });
-      pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; activity.epoch = ""; readAudit(); });
-      body.appendChild(pick);
-    }
-    if (activity.next === 0 && !activity.auditError && !activity.timer) readAudit();
-    if (activity.auditError) { body.appendChild(el("p", "why", activity.auditError)); return; }
-    if (activity.risk) body.appendChild(el("div", "needbox", t("ui.next.audit.risk")));
-    var probes = el("button", "act", t(activity.probes ? "ui.next.audit.hideProbes" : "ui.next.audit.showProbes"));
-    probes.addEventListener("click", function () { activity.probes = !activity.probes; render(); });
-    body.appendChild(probes);
-    var shown = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).slice(-120).reverse();
-    if (!shown.length) body.appendChild(el("p", "why", t("ui.next.audit.none")));
-    shown.forEach(function (event) {
-      var item = el("div", "fact");
-      item.appendChild(el("span", "why", clock(event.time) + " · " + (event.source || event.type)));
-      item.appendChild(el("code", "", clip(auditLine(event), 200)));
-      body.appendChild(item);
-    });
-  }));
-  box.appendChild(historySearchFold()); // next-history-search-ui.ts (INV-1751)
-  return box;
+  });
 }
 `;

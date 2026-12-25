@@ -218,7 +218,8 @@ test("a data-only or patch call moves an existing card without resending compone
   const moved = compileSurface({ surface: "p", patch: [{ path: "/steps/0/status", value: "done" }] }, existing);
   assert.ok(moved.ok, moved.ok ? "" : moved.reason);
   assert.deepEqual(moved.send, [{ version: "v0.9", updateDataModel: { surfaceId: "p", path: "/steps/0/status", value: "done" } }]);
-  assert.equal(moved.full.length, first.full.length + 1, "the full list grows by the edit");
+  assert.equal(moved.full.length, first.full.length, "a card moved many times is still one card to keep");
+  assert.deepEqual(moved.full.at(-1), { version: "v0.9", updateDataModel: { surfaceId: "p", path: "/", value: { steps: [{ label: "build", status: "done" }] } } });
   const whole = compileSurface({ surface: "p", data: { steps: [] } }, existing);
   assert.ok(whole.ok && whole.send.length === 1 && "updateDataModel" in whole.send[0]!);
   const badPatch = compileSurface({ surface: "p", patch: [{ path: "steps", value: 1 }] }, existing);

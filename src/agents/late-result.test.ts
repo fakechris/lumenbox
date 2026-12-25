@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { WorkAttention } from "./work-attention.ts";
-import { lateResult } from "./late-result.ts";
+import { lateResult, NOTICE_KEPT, noticeKept } from "./late-result.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -221,4 +221,39 @@ test("an unbound reply must not guess between two open delegations", () => {
   assert.equal(ids.length,2);
   bus.send({fromId:"bo",toId:"ada",work,text:"progress only",expectResult:false});
   assert.deepEqual(ids.map(id=>focus.asked(work,id,"bo")),[true,true]);
+});
+
+test("a host note is its request's as the request is now: set aside, with the focus again a generation later, or no longer that request (INV-3529)", () => {
+  const at = paths(), { focus, first, second } = setAside(at.work), { bus, inbox } = busOver(focus, at.inbox);
+  assert.deepEqual(focus.noteOf(first, "ada", "main"), { work: first, aside: true });
+  assert.equal(focus.noteOf(first, "bo", "main"), undefined, "only its owner's, in its own conversation");
+  // The other request is over and the first is taken up again: the same request, a generation on. A note stamped before that is still its own.
+  focus.settle(second, "answered");
+  assert.ok(focus.resumePlan(first));
+  const now = focus.noteOf(first, "ada", "main")!;
+  assert.deepEqual([now.aside, now.work.id, now.work.generation > first.generation], [false, first.id, true]);
+  assert.equal(bus.deliverSystem("ada", "report", "main", first, undefined, undefined, undefined, { forkReceipt: "f1" }).how, "queued", "not dropped for carrying the stamp it was started with");
+  assert.deepEqual(inbox.pending().map(row => [row.message.work?.id, row.message.work?.generation, row.message.noticeOf]), [[first.id, now.work.generation, undefined]], "under the request at its generation now, with what it may act with");
+  // Set aside once more, at the later generation: kept under it again, the stamp from before notwithstanding.
+  focus.settle(now.work, "waiting", "waiting for related work", "dependency");
+  focus.begin("ada", "main", [person("m3", { workRelation: "new", steerable: false })]);
+  assert.equal(focus.noteOf(first, "ada", "main")?.aside, true);
+  focus.cancel(focus.noteOf(first, "ada", "main")!.work, "p", "not needed");
+  assert.equal(focus.noteOf(first, "ada", "main"), undefined, "cancelled, it is nobody's to keep");
+  assert.equal(bus.deliverSystem("ada", "late", "main", first, undefined, undefined, undefined, { forkReceipt: "f2" }).how, "superseded");
+});
+
+test("a turn opened only by notices of requests set aside ends before anybody is run, and its record says the notice was kept (INV-3529)", () => {
+  const { focus, first, second } = setAside(), written: unknown[] = [];
+  // A registry that keeps what is appended and has nothing on record: the request's own history is read before it is written to.
+  const registry = new Proxy({}, { get: (_target, name) => name === "appendTranscript" ? (_agent: string, entry: unknown) => { written.push(entry); } : () => [] }) as never;
+  const notice = { ...person("n1"), admissionKind: "host" as const, fromId: "system", noticeOf: first.id };
+  assert.equal(noticeKept(registry, focus, "ada", "main", [notice], { turnId: "t1" }), true);
+  const line = written.at(-1) as { role: string; text: string; host?: boolean; turnId?: string };
+  assert.deepEqual([line.role, line.text, line.host, line.turnId], ["assistant", NOTICE_KEPT, true, "t1"], "the host's line, marked as the host's");
+  const kept = written.length;
+  assert.equal(noticeKept(registry, focus, "ada", "main", [notice, person("m4")], {}), false, "a person's word in the same turn is answered");
+  assert.equal(noticeKept(registry, focus, "ada", "main", [{ ...notice, noticeOf: second.id }], {}), false, "a notice of the request that has the focus is read by a turn");
+  assert.equal(noticeKept(registry, focus, "ada", "main", [], {}), false);
+  assert.equal(written.length, kept, "and nothing is written for a turn that goes on");
 });

@@ -6,7 +6,7 @@ import { Orchestrator } from "./orchestrator.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   GovernanceLedger,
@@ -376,4 +376,33 @@ test("a crash after journal commit but before writing pause files restores the r
     host.bus.sendFromUser(agent.id,"New request remains held", fixtureAdmission());await host.bus.wake(agent.id);assert.equal(calls,0);assert.equal(host.bus.queuedCount(agent.id, "main"),1);
     const current = new GovernanceLedger(f.path); assert.equal(current.pendingPause(agent.id),undefined,"the real pause file now owns the hold"); assert.equal(current.pendingOperations().length,1,"cleanup still requires an operator-visible confirmation");
   } finally { if(previous===undefined)delete process.env.AGENTBOX_HOME;else process.env.AGENTBOX_HOME=previous;f.cleanup(); }
+});
+
+test("a stop in the middle of an append does not keep the host from starting; any other unreadable line still does (INV-3506)", () => {
+  const dir = tempDir("work-governance-tail-"), path = join(dir, "work-governance.jsonl");
+  const row = (id: string) => JSON.stringify({ schema: "work-governance/v1", id, at: "2026-12-23T00:00:00.000Z", selections: [], results: [] });
+  const ids = () => new GovernanceLedger(path).newestFirst().map(operation => operation.id).sort();
+  try {
+    // Two completed records, then half of a third: the append that wrote it never returned.
+    writeFileSync(path, `${row("op-1")}\n${row("op-2")}\n${row("op-3").slice(0, 31)}`);
+    assert.deepEqual(ids(), ["op-1", "op-2"], "every completed record is kept");
+    assert.equal(readFileSync(path, "utf8"), `${row("op-1")}\n${row("op-2")}\n`, "and the unfinished line is cut, so the next append cannot close it into a line in the middle");
+    const ledger = new GovernanceLedger(path);
+    ledger.save(JSON.parse(row("op-4")));
+    assert.deepEqual(ids(), ["op-1", "op-2", "op-4"], "the ledger goes on being written and read");
+
+    // A last line that is whole but for its newline is a record.
+    writeFileSync(path, `${row("op-1")}\n${row("op-2")}`);
+    assert.deepEqual(ids(), ["op-1", "op-2"]);
+    assert.equal(readFileSync(path, "utf8"), `${row("op-1")}\n${row("op-2")}`, "nothing is cut from it");
+
+    // Forgetting a revocation is worse than not starting: an unreadable line anywhere else refuses, in the ledger's own words.
+    for (const damaged of [`${row("op-1")}\n{"schema":"work-gov\n${row("op-2")}\n`, `${row("op-1")}\n{"schema":"work-gov\n`, `${row("op-1")}\n{"schema":"work-governance/v1","id":"op-2"}\n`]) {
+      writeFileSync(path, damaged);
+      assert.throws(() => new GovernanceLedger(path), /Invalid resource revocation ledger; restore it before running work/);
+      assert.equal(readFileSync(path, "utf8"), damaged, "and the file is left as it was found");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

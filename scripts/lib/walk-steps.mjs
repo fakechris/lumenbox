@@ -5,7 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
-import { DRAWN, FILE, SETUP } from "./walk-script.mjs";
+import { CARD, DRAWN, FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -708,6 +708,31 @@ export const STEPS = [
       ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
       ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
       ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "typing with the cursor nowhere lands in the box, words not sent are there after a reload, and Up brings back the last message",
+    act: async c => {
+      const box = c.page.locator("#composer-text"), words = "abc 42";
+      await box.fill("");
+      await c.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+      await c.page.keyboard.type(words); // keys, not text put in: the first has to reach the box with the rest
+      c.typedAnywhere = await box.inputValue();
+      const back = async () => { await c.page.reload(); await c.idle(); await until(c.page, () => c.page.evaluate(() => !!chatComposer.restored && chat.loadedFor === chat.agentId), 15000, 50); };
+      await back();
+      c.draftAfterReload = await until(c.page, async () => await box.inputValue() === words, 5000, 50);
+      await box.fill(""); await box.press("ArrowUp");
+      c.broughtBack = await box.inputValue();
+      await box.fill("");
+      await back();
+      c.emptiedStaysEmpty = await box.inputValue() === "";
+    },
+    expect: async c => [
+      ...want(c.typedAnywhere === "abc 42", `typed with the cursor nowhere, the box holds "${c.typedAnywhere}"`),
+      ...want(c.draftAfterReload, "a reload lost the words that were not sent"),
+      ...want(c.broughtBack === c.said.at(-1), `Up brought back "${c.broughtBack}", not the last message "${c.said.at(-1)}"`),
+      ...want(c.emptiedStaysEmpty, "a box that was emptied is filled again by a reload"),
     ],
     needs: 0,
   },
@@ -1835,6 +1860,37 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the multi-step turn",
+  },
+  {
+    // Only the call that drew a card was read back, so a reload showed the card as first drawn, and a read after the turn emptied it.
+    name: "a card the agent drew and then moved shows its latest step after a reload, with what the person typed on it",
+    act: async c => {
+      const { build } = await import("esbuild"), words = CARD[c.lang], pattern = "**/vendor/a2ui.js";
+      // The cards' script is built, not committed, and a walk runs on a tree nobody built.
+      const made = await build({ entryPoints: [new URL("../../src/web/a2ui-entry.ts", import.meta.url).pathname], bundle: true, format: "iife", platform: "browser", target: "es2022", write: false, logLevel: "warning" });
+      const serve = route => route.fulfill({ contentType: "text/javascript", body: made.outputFiles[0].text });
+      const card = c.page.locator(".thread .card-plain", { has: c.page.locator(".card-ui") }).last(), field = card.locator("input").first();
+      const look = async () => ({ entered: await field.inputValue({ timeout: 8000 }).catch(() => "(no field)"), done: await card.locator(".lb-step-done").count(), text: await card.innerText().catch(() => "") });
+      await c.page.route(pattern, serve);
+      try {
+        await c.send(c.w.card); await c.idle();
+        await field.fill(words.entered, { timeout: 8000 });
+        // The answer has to be in and drawn before the look, or the look is at the card from before it.
+        const read = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/transcript");
+        await c.page.evaluate(() => loadThread());
+        await (await read).finished();
+        await c.page.waitForFunction(() => chat.loading === "", undefined, { timeout: 8000 });
+        await c.page.waitForTimeout(100);
+        c.cardRead = await look();
+        await c.page.reload(); await c.idle();
+        c.cardReloaded = await look();
+      } finally { await c.page.unroute(pattern, serve); }
+    },
+    expect: async c => [["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
+      ...want(seen.entered === CARD[c.lang].entered, `${when} the field holds "${seen.entered}", not what was typed`),
+      ...want(seen.done === 1, `${when} ${seen.done} steps are done, not the one the agent finished: ${JSON.stringify(seen.text)}`),
+    ]),
+    needs: 0,
   },
   {
     name: "a private organisation skill draft has a clickable preview in the conversation",
@@ -3593,6 +3649,9 @@ export const STEPS = [
         const unkept = { "SKILL.md": files["SKILL.md"].replace(/^name: .*$/m, "name: Opaque tool").replace(/^installed: .*$/m, "installed: command -v hello") };
         c.opaqueSkill = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept });
         await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
+        const intTab = c.page.locator('[data-team-tab="integrations"]');
+        await intTab.waitFor({ state: "visible", timeout: 15000 });
+        await intTab.click();
         const row = c.page.locator('[data-org-skill="hello-tool"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.locator("summary").first().click();

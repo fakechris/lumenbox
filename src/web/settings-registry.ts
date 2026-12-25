@@ -72,12 +72,10 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "audit",
     title: "Audit",
     titleZh: "审计",
-    about: "For an Admin: who did what to whom, when and from where, across the audit ledgers, by person, sandbox, kind and time — a bulk disposal of work with every item in it;"
-      + " and a window's whole audit exported as one package checked offline.",
-    aboutZh: "给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么（包括一次批量处置涉及的每一项工作），可按人、沙盒、操作类型和时间筛选；"
-      + "以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。",
+    about: "For an Admin: two audit ledgers under one roof — the administration timeline across ledgers (with offline-verifiable window export) and the live sandbox command and window stream (xwatchdog).",
+    aboutZh: "给管理员：在同一处查看两类审计账本——跨账本的管理与权限操作时间线（支持按窗口导出可离线校验的审计包），以及沙盒内命令与焦点窗口的实时记录（xwatchdog）。",
     config: [],
-    apis: ["/api/audit", "/api/audit/export"],
+    apis: ["/api/audit", "/api/audit/export", "/api/xwatchdog/events"],
     mounted: "rebuilt",
   },
   {
@@ -127,8 +125,8 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "guests",
     title: "Guests",
     titleZh: "访客",
-    about: "On an organisation only: every answer an agent gave a guest in a group chat, by group chat, agent and time, with the review's verdict — answers that promise something on the organisation's behalf or say what the knowledge does not are flagged red — the answers held for an Admin to approve, and which group chats review before sending. Who answers guests and the knowledge collections are in Team.",
-    aboutZh: "只在组织里有：agent 在群里给访客的每一条回答，可按群、agent、时间查看，附审查结论——替组织许诺或说了知识里没有的内容会标红；等管理员批准的回答；以及哪些群先审后发。谁回答访客和知识集在「团队」里设置。",
+    about: "On an organisation only: which agents answer guests and from which knowledge collections, the knowledge base itself, rate limits, held answers waiting for review, and the guest Q&A audit log.",
+    aboutZh: "只在组织里有：决定哪些智能体接待群聊访客、使用哪些知识集与频次限制，维护访客知识库，并审查待放行回答与历史问答记录。",
     config: [],
     apis: ["/api/guests", "/api/guests/audit"],
     mounted: "script",
@@ -181,6 +179,16 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图与自身沙盒状态，管理员管理资源与交接。",
     config: [],
     apis: ["/api/boxes"],
+    mounted: "rebuilt",
+  },
+  {
+    key: "system",
+    title: "System",
+    titleZh: "系统",
+    about: "Runtime and component versions, Usage and Health report gateways, open runtime exceptions, the external event intake ledger, and global execution and archive governance.",
+    aboutZh: "运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本，以及全局运行与内部记录归档治理。",
+    config: [],
+    apis: ["/api/state", "/api/exceptions", "/api/event-ledger", "/api/usage-report", "/api/health-report", "/api/work-management", "/api/tasks/archive"],
     mounted: "rebuilt",
   },
 ];

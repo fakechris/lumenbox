@@ -645,8 +645,7 @@ body.electron-mac .side { padding-top: 40px; }
 }
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
-${NEXT_RUN_CSS}
-${NEXT_SESSION_CSS}
+${NEXT_RUN_CSS}${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_WORK_TIMELINE_CSS}
@@ -746,6 +745,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
   <div class="teams" id="teams" hidden></div>
   <div class="agents" id="agents"></div>
   <div class="side-links">
+    <button data-nav="search">{{ui.next.side.search}}</button>
     <button data-nav="work">{{ui.next.side.work}}</button>
     <button data-nav="files">{{ui.next.nav.files}}</button>
     <button data-nav="auto">{{ui.next.side.auto}}</button>

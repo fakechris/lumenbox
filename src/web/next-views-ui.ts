@@ -166,11 +166,7 @@ function findWork(text) {
   }, 250);
 }
 
-/**
- * What LumenBox and the agents opened themselves (INV-2676). Nobody asked for these, so they are not on the list a person
- * reads first; but one of them waiting can hold a conversation and every routine in it, and what can do that has to be
- * somewhere it can be opened and stopped. The unfinished ones, unless the finished are asked for too.
- */
+/* What LumenBox and the agents opened themselves (INV-2676): unfinished by default, so one holding a conversation can be stopped. */
 function loadSystemWork() {
   var ended = next.systemEnded;
   getJson("/api/tasks/list?records=internal&limit=100" + (ended ? "" : "&open=1")).then(function (got) {
@@ -189,6 +185,7 @@ function systemWorkFoot() {
   more.dataset.systemEnded = "1";
   more.addEventListener("click", function () { next.systemEnded = !next.systemEnded; loadSystemWork(); });
   acts.appendChild(more);
+  if (canOperateInstallation()) { var arch = el("button", "act", t("ui.next.work.openArchive")); arch.addEventListener("click", function () { system.state = null; navigateView("system"); }); acts.appendChild(arch); }
   return acts;
 }
 
@@ -699,17 +696,19 @@ function renderView(view) {
   $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; if ($("jump-bar")) $("jump-bar").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
-    button.setAttribute("aria-current", String(button.dataset.nav === next.view));
+    button.setAttribute("aria-current", String(button.dataset.nav === next.view || (button.dataset.nav === "settings" && next.view === "system")));
   });
   document.querySelectorAll("[data-layout]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.layout === next.layout)); });
-  renderScreen();
-  renderThreadTools(0);
+  renderScreen(); renderThreadTools(0);
   if (next.view === "chat") { renderChat(view); return; }
   if ($("chat-agent-avatar")) $("chat-agent-avatar").hidden = true;
   $("view-title").title = "";
-  $("view-title").textContent = t(next.view === "system" ? "ui.next.side.system" : next.view === "boxes" ? "ui.next.side.boxes2" : next.view === "settings" || next.view === "auto" ? "ui.next.side." + next.view : "ui.next.nav." + next.view);
-  $("view-hint").textContent = next.view === "settings" && !canOperateInstallation() ? "" : t("ui.next." + next.view + ".hint");
+  var titleKey = next.view === "system" ? "ui.next.side.settings" : next.view === "boxes" ? "ui.next.side.boxes2"
+    : next.view === "settings" || next.view === "auto" ? "ui.next.side." + next.view : "ui.next.nav." + next.view;
+  $("view-title").textContent = t(titleKey);
+  $("view-hint").textContent = next.view === "search" ? t("ui.next.search.pageHint") : (next.view === "settings" && !canOperateInstallation()) || next.view === "system" ? "" : t("ui.next." + next.view + ".hint");
   if (next.view === "inbox") renderInbox(view);
+  else if (next.view === "search") renderSearch(view);
   else if (next.view === "settings") renderSettings(view);
   else if (next.view === "auto") renderAuto(view);
   else if (next.view === "files") renderFiles(view);
@@ -718,13 +717,7 @@ function renderView(view) {
   else renderWork(view);
 }
 
-/**
- * The page's lists, each read on its own (INV-2853). An event used to be a hint to read six endpoints again; now it
- * names the lists it can have changed (pageEventSlices) and only those are read, once however many events ask, one
- * read at a time for each. Every read takes a number when it is asked, and an answer is installed only if it is newer
- * than what its list already holds (page-store.ts storeAsk, storeTake), so an event's read and a whole refresh cannot
- * overwrite each other out of order.
- */
+/* The page's lists, each read on its own (INV-2853): an event names the slices it changed (pageEventSlices), ordered by storeAsk/storeTake. */
 
 /** Who is here and what each is doing: the agents, this computer's sandbox, and the turns in flight as of the stream position they were read at. */
 function installState(got) {
@@ -842,7 +835,7 @@ function writeViewAddress(view, pane, href) {
 
 function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
-  selectView(["work", "inbox", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
+  selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }
@@ -856,7 +849,7 @@ function selectView(view, pane) {
   if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 function navigateView(view, pane, href) {
-  if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
+  if ((view === "settings" || view === "system") && typeof next !== "undefined" && !["settings", "system", "usage", "health"].includes(next.view)) settings.returnView = next.view || "chat";
   if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";
   selectView(view, pane);
   document.body.dataset.open = "1"; writeViewAddress(view, settings.pane, ...(href ? [href] : [])); renderOpenedView();
@@ -870,7 +863,7 @@ function renderOpenedView() {
 
 function nextStart() {
   getJson("/api/me").then(function (got) {
-    settings.me = got || {}; render();
+    settings.me = got || {}; draftsRestore(); render();
     if (panel.taskId && panel.task) renderPanel();
     if (canDriveAgents()) landSharedTemplate();
   }, function () {});
@@ -904,7 +897,7 @@ function nextStart() {
   editsStart();
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
-  chatStart();
+  chatStart(); draftsStart(); typingStart();
   threadStart();
   screenStart();
   memberStart();

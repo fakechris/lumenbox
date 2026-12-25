@@ -743,10 +743,15 @@ function orgSkillsBlock() {
   if ((team.installation || {}).mode === "single-machine" || !canOperateInstallation()) return null;
   if (orgSkills.data === null) { loadOrgSkills(); return null; }
   if (orgSkills.data === false) return orgSkillsRetry();
-  var box = el("section", "setting"), skills = orgSkills.data.skills || [], add = el("details", "fold");
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), skills = orgSkills.data.skills || [], add = el("details", "fold");
   box.id = "org-admin-skills"; box.setAttribute("tabindex", "-1");
   box.setAttribute("data-org-skills", "library");
-  box.appendChild(el("h2", "group", t("ui.next.orgSkills.title")));
+  left.appendChild(el("h2", "group", t("ui.next.orgSkills.title")));
+  if (orgSkills.offers && orgSkills.offers.length) {
+    var badge = el("span", "chip", t("ui.next.team.pendingCount", { n: orgSkills.offers.length }));
+    badge.classList.add("need"); left.appendChild(badge);
+  }
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.orgSkills.note")));
   if (orgSkills.offers === false) box.appendChild(orgSkillsRetry());
   var waiting = orgSkills.offers || [], params = new URLSearchParams(location.search);

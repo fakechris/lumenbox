@@ -1,0 +1,2 @@
+section: Work management
+Settings → Team, Audit, Guests, Supervision, Mine, Model and Memory now follow the unified Settings workspace specification (`docs/138`): Team, Guests, Supervision, Mine, Model and Memory organise dense settings into clear sub-tabs with pending badges, explicit load errors and honest paging instead of stacked dumps or buried folds; Audit moves the export strip above the timeline with clear filters and wrapped sandbox command rows; and disk, checkbox and form-grid layout inconsistencies across Settings panes are cleaned up.

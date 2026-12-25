@@ -617,11 +617,11 @@ export class AgentBus {
    * as what it is: a late report, not an instruction.
    */
   deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string, options?: SystemOptions): Delivery {
-    // Set aside and still that request: the note is kept under it, a notice with nothing to act with (INV-3482).
-    const aside = related ? this.workAttention?.asideOf(related, agentId, conversation) : undefined;
-    // It keeps the identity a restart finds it by (`forkReceipt`), and nothing that would let it act.
+    // Whose the note is, asked once: its request's, as that is now (INV-3482, INV-3529). Set aside, it is kept under it as a notice nobody is run for: it keeps what a restart finds it by (`forkReceipt`), nothing to act with.
+    const own = related ? this.workAttention?.noteOf(related, agentId, conversation) : undefined, aside = own?.aside ? own.work : undefined;
     if (aside) { related = undefined; asked = undefined; options = noticeOptions(aside.id, options); }
-    const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
+    else if (own && options?.childScope) options = { ...options, childScope: atRequest(options.childScope, own.work) }; // with the focus: read at the request's generation now, its chain too, as a member's result is
+    const work = own && !aside ? own.work : typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // A late result for work that ended, was stopped or was replaced: retained for diagnosis, dropped at once, never reinterpreted as new work. Said as what it is: no sequence (INV-2850).
       const seq = this.inbox?.admit(agentId, {id: randomUUID(), fromId: SYSTEM_SENDER, fromName: SYSTEM_SENDER, text: clampMessage(text, AGENT_MESSAGE_MAX_LENGTH), priority: false, receivedAt: new Date().toISOString(), conversation, origin: "host:superseded-result", ...(work ? {work} : {})});

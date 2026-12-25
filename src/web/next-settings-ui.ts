@@ -49,10 +49,10 @@ function renderSettingsPaneContent(stage, key, admin) {
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
 
-function renderSettings(view) {
-  var panes = settingsPanes(), admin = canOperateInstallation();
-  if (!panes.length) return;
-  var active = panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0];
+function renderSettings(view, sysStage) {
+  var panes = settingsPanes(), admin = canOperateInstallation(), isSys = typeof sysStage === "function";
+  if (!panes.length && !isSys) return;
+  var active = isSys ? "system" : panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0];
   var shell = el("div", "settings-shell"), nav = el("nav", "settings-nav"), stage = el("div", "settings-stage");
   nav.setAttribute("aria-label", t("ui.next.side.settings"));
   var groups = typeof settingsGroupsFor === "function" ? settingsGroupsFor(panes) : [{ key: "general", panes: panes }];
@@ -72,7 +72,10 @@ function renderSettings(view) {
   });
   if (admin) {
     var sysGroup = el("div", "settings-group"), status = el("button", "settings-item");
+    sysGroup.dataset.settingsGroup = "system";
+    sysGroup.appendChild(el("div", "settings-group-title", t("ui.next.settings.group.system")));
     status.dataset.settingsPane = "system";
+    if (active === "system") status.setAttribute("aria-current", "page");
     status.appendChild(el("span", "", t("ui.next.side.system")));
     status.addEventListener("click", function () { system.state = null; navigateView("system"); });
     sysGroup.appendChild(status);
@@ -88,14 +91,18 @@ function renderSettings(view) {
     head.appendChild(back);
   }
   stage.appendChild(head);
-  if (!admin && new URLSearchParams(location.search).has("orgOffer")) {
-    var permission = el("p", "note", t("ui.next.orgSkills.reviewPermission"));
-    permission.setAttribute("role", "status");
-    stage.appendChild(permission);
+  if (isSys) {
+    sysStage(stage);
+  } else {
+    if (!admin && new URLSearchParams(location.search).has("orgOffer")) {
+      var permission = el("p", "note", t("ui.next.orgSkills.reviewPermission"));
+      permission.setAttribute("role", "status");
+      stage.appendChild(permission);
+    }
+    if (active !== "model" && typeof model !== "undefined") { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; }
+    if (admin && !settings.pane) renderLongWork(stage);
+    renderSettingsPaneContent(stage, active, admin);
   }
-  if (active !== "model" && typeof model !== "undefined") { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; }
-  if (admin && !settings.pane) renderLongWork(stage);
-  renderSettingsPaneContent(stage, active, admin);
   shell.appendChild(nav);
   shell.appendChild(stage);
   view.appendChild(shell);

@@ -7,8 +7,9 @@ export const NEXT_SET_HELP_HOOK_JS = `
 function helpHookBlock() {
   var hook = limits.hook;
   if (!hook) return null;
-  var box = el("section", "setting"), org = (hook.targets || []).filter(function (target) { return target.scope === "org"; })[0];
-  box.appendChild(el("h2", "group", t("ui.next.hook.title")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), org = (hook.targets || []).filter(function (target) { return target.scope === "org"; })[0];
+  left.appendChild(el("h2", "group", t("ui.next.hook.title")));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.hook.note")));
   var url = el("input"), acts = el("div", "acts");
   url.value = org ? org.url : "";

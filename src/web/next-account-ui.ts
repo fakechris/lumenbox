@@ -101,7 +101,9 @@ function accountSwitch(principalId) {
 
 function accountLogout(payload) {
   closeAccountMenu();
+  var me = settings.me || {}, leaving = !payload || payload.scope === "current" ? me.principalId || me.identity || "operator" : payload.principalId || "";
   postJson("/api/logout", payload || { scope: "current" }).then(function (res) {
+    if (typeof draftsForget === "function") draftsForget(leaving);
     if (res && res.signedOut) {
       notifyAccountChange();
       location.href = res.redirect && res.redirect.indexOf("/gateway/") === 0 ? res.redirect : accountLoginUrl("");

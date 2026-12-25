@@ -46,6 +46,8 @@ import { UI_NEXT_PLAIN } from "./ui-next-plain.ts";
 import { UI_NEXT_ROUTINE_OUTBOUND } from "./ui-next-routine-outbound.ts";
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
 import { UI_HEALTH } from "./ui-health.ts";
+import { UI_SETTINGS_SYSTEM } from "./ui-settings-system.ts";
+import { UI_SETTINGS_PANES } from "./ui-settings-panes.ts";
 import { UI_USAGE_REPORT } from "./ui-usage-report.ts";
 import { UI_CLIENT_TOKENS } from "./ui-client-tokens.ts";
 import { UI_AUTO_HOOKS } from "./ui-auto-hooks.ts";
@@ -80,6 +82,8 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)
   ...UI_USAGE_REPORT, // the usage page (INV-3563)
   ...UI_HEALTH, // the health page (docs/136)
+  ...UI_SETTINGS_SYSTEM, // unified Settings workspace & redesigned System/Audit/Skills/Search (docs/138)
+  ...UI_SETTINGS_PANES, // Team, Audit, Guests & Supervision panes migrated onto docs/138
   ...UI_PHONES, // a person's phones in Settings → Mine (INV-2214)
   ...UI_AUTO_HOOKS, // a routine's mode and a webhook routine's address and secret on the Automation tab (INV-2352)
   ...UI_SIGN_INS, // revoking one of a person's sign-ins in Settings → Team (INV-2352)
@@ -202,6 +206,8 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "reply.unsent.blocker": "有一条回复没有送达聊天（{id}：{fate}）——请先在应用的“需要你”里重新发送或放弃它",
     "reply.owed.blocker": "回复{id}还在发送，尚未确认送达",
     "wait.unowned.card": "没有记录是谁要的这件事（定时任务或升级前的记录），所以由管理员作为运营者来答。",
+    "card.press.superseded": "这张卡片已经更新过，刚才按的是旧的那张，没有生效。请在最新的卡片上按（也可以在应用里打开），或者直接在这里说。",
+    "card.press.over": "这张卡片对应的工作已经结束或变了，刚才的按钮没有生效。需要的话，直接在这里说要做什么。",
     "card.notYours": "这条审批只能由{who}回答，不是你。",
     "card.addressee": "收到这张卡的人",
     "card.onlyAddressee": "这张审批卡只能由{who}回答，别人按下不会生效。",
@@ -402,6 +408,8 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "reply.unsent.blocker": "a reply did not reach the chat ({id}: {fate}) — send it again or discard it under Needs you in the app first",
     "reply.owed.blocker": "reply {id} is still being sent and is not confirmed delivered yet",
     "wait.unowned.card": "Nobody is recorded as asking for this (a routine, or a record from before owners were kept), so an Admin answers it as the operator.",
+    "card.press.superseded": "This card has been drawn again since; the one you pressed is the older one, so nothing was done. Press the newest card (it is in the app too), or say here what you want.",
+    "card.press.over": "The work this card was for has ended or changed, so the button did nothing. If you still want it, say here what to do.",
     "card.notYours": "Only {who} can answer this approval, not you.",
     "card.addressee": "the person it was sent to",
     "card.onlyAddressee": "Only {who} can answer this approval card; a press by anybody else does nothing.",

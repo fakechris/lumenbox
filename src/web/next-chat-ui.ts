@@ -4,6 +4,8 @@ import { MODEL_CALLS_JS } from "./next-model-calls-ui.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
+import { NEXT_DRAFT_JS } from "./next-draft-ui.ts";
+import { NEXT_TYPING_JS } from "./next-typing-ui.ts";
 /**
  * The conversation with one agent — the page's main line (INV-1825).
  *
@@ -17,12 +19,15 @@ ${MODEL_CALLS_JS}
 ${NEXT_STORE_JS}
 ${CHAT_SYNC_JS}
 ${NEXT_CHAT_LIVE_JS}
+${NEXT_DRAFT_JS}
+${NEXT_TYPING_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
   loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "", session: null }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
-var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
+// sending: drafts that came back with the id they were being sent under; restored: whose are back (next-draft-ui.ts). lent: the box holds the cursor without having been given it (next-typing-ui.ts).
+var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map(), sending: new Map(), restored: "", lent: "" };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
@@ -249,12 +254,13 @@ function selectMessageQuote(entry) {
     author: entry.role === "user" ? t("ui.next.chat.you") : agent.name || t("ui.next.msg.agent"),
     text: text.split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10))
   });
-  renderMessageQuote(chatComposer.key); renderChatSend();
+  draftKeep(chatTarget()); renderMessageQuote(chatComposer.key); renderChatSend();
 }
 
 function clearMessageQuote(key) {
   var target = key || chatComposer.key;
   if (!target || !chatComposer.quotes.delete(target)) return false;
+  draftKeep(target);
   if (target === chatComposer.key) {
     renderMessageQuote(target); renderChatSend(); $("composer-text").focus();
   }
@@ -530,11 +536,11 @@ function drawEntries(target, entries, between, conversation, beside) {
       });
       (entry.tools || []).forEach(function (tool) {
         if (!tool.surface || tool.isError) return;
-        flush();
-        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId, beside && who));
-        drawn[tool.surface.surfaceId] = true;
+        var card = recordedSurface(tool.surface, conversation, beside && who);
+        if (tool.surface.still && drawn[tool.surface.surfaceId]) return; // only its data moved: it stays where it was drawn
+        flush(); target.appendChild(card); drawn[tool.surface.surfaceId] = true;
       });
-      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !(((tool.surface && !tool.surface.still) || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
       if (added.length && !stepOrigin) stepOrigin = stepsOrigin(entry, index);
       steps = steps.concat(stepsAt(added, entry.at));
       return;
@@ -629,7 +635,7 @@ function renderThread(view) {
   topics.rest().concat(settled.rest(), made.rest()).forEach(function (node) { thread.appendChild(node); });
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
-  Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
+  Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(surfaceItem(id).node); });
   if (lastAsk && storeExpired(store, chat.agentId, chat.conversation, lastAsk.question)) {
     thread.appendChild(fold(t("ui.next.chat.expired"), [{ text: lastAsk.question.question }], "expired:" + lastAsk.question.questionId));
   }
@@ -791,7 +797,7 @@ function loadThread() {
     // Whether a turn is in flight is asked of this conversation, not of the agent: a turn in one of its topics is not one here (INV-2853).
     var busy = !!storeRunningIn(store, id, chat.conversation);
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = busy && next.agents[id] ? { text: "", doing: doingNow(next.agents[id]), step: true } : null; }
-    var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; // INV-2367
+    var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; draftHeard(entries); // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
     chat.loadedFor = id; chat.loading = ""; chat.anchorRead = carried;
@@ -823,32 +829,6 @@ function sizeChatComposer(input) {
   }
 }
 
-function chatDraft(key) {
-  return key === chatComposer.key ? $("composer-text").value : chatComposer.drafts.get(key) || "";
-}
-
-function setChatDraft(key, value) {
-  if (key === chatComposer.key) {
-    var input = $("composer-text");
-    input.value = value; sizeChatComposer(input);
-    if (typeof resetComposerMenu === "function") resetComposerMenu();
-    else $("composer-menu").hidden = true; // No input event closes it after a programmatic draft change.
-  } else if (value) chatComposer.drafts.set(key, value);
-  else chatComposer.drafts.delete(key);
-}
-
-function syncChatComposer(key) {
-  if (chatComposer.key !== key) {
-    var previous = chatComposer.key, value = chatDraft(previous), draft = chatDraft(key);
-    chatComposer.capture = false; chatComposer.key = key; chatComposer.drafts.delete(key);
-    if (previous) setChatDraft(previous, value);
-    setChatDraft(key, draft);
-    $("composer-menu").hidden = true;
-  }
-  renderMessageQuote(key);
-  renderChatSend();
-}
-
 function renderChatSend() {
   var key = chatComposer.key, pending = chatComposer.pending.has(key), status = $("composer-send-status");
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || (chatComposer.capture ? t("ui.next.calls.enabled") : "");
@@ -878,6 +858,7 @@ async function sendMessage(now) {
     var replying = need.replying;
     try {
       var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
+      if (!reply) draftKeep(key, { id: messageId, to: JSON.stringify([agent, conversation]) });
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       if (pick) body.chatModel = pick;
       if (chatComposer.capture && !reply && !to) body.capture = true;
@@ -985,7 +966,8 @@ function chatStart() {
   input.addEventListener("compositionend", function () { chatComposing = false; chatCompositionEndedAt = Date.now(); });
   input.addEventListener("keydown", function (event) {
     if (chatImeActive(event)) return;
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(event.metaKey || event.ctrlKey); }
+    if (event.key === "Enter" && chatComposer.lent) event.preventDefault(); // pressed at the conversation: nothing goes out until the person has been in the box
+    else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(event.metaKey || event.ctrlKey); }
     else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // the skill menu, a reply to a card, then Stop (next-stop-ui.ts)
   });
   input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });

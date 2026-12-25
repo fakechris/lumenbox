@@ -8,7 +8,10 @@
 import { NEXT_SET_SIGN_INS_JS } from "./next-set-sign-ins-ui.ts";
 
 export const NEXT_SET_TEAM_JS = `
-var team = { people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, waits: [], loadedAt: 0, timer: 0 };
+var team = {
+  people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [],
+  scopes: null, allTools: [], vault: null, mcp: null, merge: null, waits: [], loadedAt: 0, timer: 0, tab: "people", readErrors: {},
+};
 var ROLES = ["admin", "driver", "viewer"];
 var INVITE_MINUTES = ["15", "60", "1440", "10080"];
 var invitePick = { role: "driver", minutes: "15" }, removing = { id: "" };
@@ -33,11 +36,20 @@ function loadPeople() {
 
 function loadTeam() {
   loadPeople();
-  var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
-  also("/api/scopes", function (got) { team.scopes = got.scopes || []; team.allTools = got.allTools || []; });
-  also("/api/vault", function (got) { team.vault = got; });
-  also("/api/mcp", function (got) { team.mcp = got; });
-  also("/api/installation/merge", function (got) { team.merge = got; });
+  var also = function (key, path, keep) {
+    getJson(path).then(function (got) {
+      delete team.readErrors[key];
+      keep(got);
+      if (next.view === "settings") render();
+    }, function (error) {
+      if (key !== "merge") team.readErrors[key] = (error && error.message) || String(error);
+      if (next.view === "settings") render();
+    });
+  };
+  also("scopes", "/api/scopes", function (got) { team.scopes = got.scopes || []; team.allTools = got.allTools || []; });
+  also("vault", "/api/vault", function (got) { team.vault = got; });
+  also("mcp", "/api/mcp", function (got) { team.mcp = got; });
+  also("merge", "/api/installation/merge", function (got) { team.merge = got; });
   loadLimits();
 }
 
@@ -146,9 +158,10 @@ function personActs(person) {
 }
 
 function personLine(person, personal) {
-  var line = el("div", "person-row"), head = el("div", "fact"), owner = personal && person.id === team.installation.ownerId;
-  head.appendChild(el("strong", "", person.name));
-  if (person.self) head.appendChild(el("span", "chip", t("ui.next.team.you")));
+  var line = el("div", "person-row"), head = el("div", "fact"), nameGroup = el("span", "setting-head-left"), owner = personal && person.id === team.installation.ownerId;
+  nameGroup.appendChild(el("strong", "", person.name));
+  if (person.self) nameGroup.appendChild(el("span", "chip", t("ui.next.team.you")));
+  head.appendChild(nameGroup);
   if (owner) head.appendChild(el("span", "chip", t("ui.next.team.owner")));
   else {
     var role = selectOf(ROLES.map(function (name) { return [name, t("ui.next.team.role." + name)]; }), person.role);
@@ -205,21 +218,28 @@ function inviteForm(personal) {
 }
 
 function peopleBlock() {
-  var box = el("section", "setting"), personal = (team.installation || {}).mode === "single-machine";
+  var box = el("section", "setting"), personal = (team.installation || {}).mode === "single-machine", list = el("div", "setting-list");
+  var head = el("div", "setting-head"), left = el("div", "setting-head-left"), people = team.people || [];
   box.id = "org-admin-people"; box.setAttribute("tabindex", "-1");
-  box.appendChild(el("h2", "group", t("ui.next.team.people")));
+  left.appendChild(el("h2", "group", t("ui.next.team.people")));
+  left.appendChild(el("span", "chip", t("ui.next.team.peopleCount", { n: people.length })));
+  head.appendChild(left); box.appendChild(head);
   var edition = team.merge && team.merge.edition; // which edition this is and why (INV-2423)
   if (edition) box.appendChild(el("p", "guidance", t("ui.next.team.edition." + (edition.why === "recorded" ? edition.mode : edition.why))));
-  (team.people || []).forEach(function (person) { box.appendChild(personLine(person, personal)); });
-  box.appendChild(inviteForm(personal));
-  if (team.invite) box.appendChild(inviteCard(team.invite));
+  people.forEach(function (person) { list.appendChild(personLine(person, personal)); });
+  box.appendChild(list);
+  var panel = el("div", "invite-panel");
+  panel.appendChild(el("h3", "group", t("ui.next.team.inviteTitle")));
+  panel.appendChild(inviteForm(personal));
+  if (team.invite) panel.appendChild(inviteCard(team.invite));
   var waiting = team.invites || [];
   if (waiting.length > 0) {
-    box.appendChild(el("h3", "group", t("ui.next.team.pending")));
+    panel.appendChild(el("h3", "group", t("ui.next.team.pendingTitle")));
     waiting.forEach(function (invite) {
-      box.appendChild(el("div", "fact", t("ui.next.team.pendingLine", { code: invite.code || "••••••", who: inviteWho(invite), when: untilText(invite.expiresAt) })));
+      panel.appendChild(el("div", "fact", t("ui.next.team.pendingLine", { code: invite.code || "••••••", who: inviteWho(invite), when: untilText(invite.expiresAt) })));
     });
   }
+  box.appendChild(panel);
   return box;
 }
 
@@ -228,10 +248,10 @@ function diskSize(size) { return size >= 1073741824 ? (size / 1073741824).toFixe
 function diskBlock() {
   var disk = team.disk;
   if (!disk || (disk.level !== "warn" && disk.level !== "critical")) return null;
-  var tone = disk.level === "critical" ? "var(--bad)" : "var(--warn)";
   var box = el("section", "setting"); box.setAttribute("data-disk", disk.level);
-  box.style.borderLeft = "3px solid " + tone; box.style.paddingLeft = "12px";
-  var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level)); title.style.color = tone;
+  if (box.classList) box.classList.add("setting-alert");
+  var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level));
+  if (title.classList) title.classList.add("alert-title");
   box.appendChild(title);
   box.appendChild(el("p", "guidance", t("ui.next.team.disk.use", { percent: disk.percent, used: diskSize(disk.usedBytes), free: diskSize(disk.freeBytes), total: diskSize(disk.totalBytes) })));
   if (disk.level === "critical") box.appendChild(el("p", "guidance", t("ui.next.team.disk.critical", { free: diskSize(disk.freeBytes) })));
@@ -278,8 +298,11 @@ function mergeBlock() {
 /** Scopes: named limits on tools, secrets and sites that an agent can be put under. The whole list is saved together. */
 function scopesBlock() {
   if (team.scopes === null) return null;
-  var box = el("section", "setting"), rows = [], add = el("button", "act", t("ui.next.team.addScope")), save = el("button", "act-primary", t("ui.next.settings.save")), acts = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.team.scopes")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), rows = [];
+  var add = el("button", "act", t("ui.next.team.addScope")), save = el("button", "act-primary", t("ui.next.settings.save")), acts = el("div", "acts");
+  left.appendChild(el("h2", "group", t("ui.next.team.scopes")));
+  left.appendChild(el("span", "chip", t("ui.next.team.scopeCount", { n: team.scopes.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.team.scopesNote")));
   team.scopes.forEach(function (scope, index) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), name = el("input"), tools = el("input"), secrets = el("input"), hosts = el("input"), gone = el("button", "act", t("ui.next.doors.remove"));
@@ -351,12 +374,21 @@ function secretHoldersTyped(text, held) {
 /** Secrets lent to agents. What is listed is that one exists, who holds it, where each may use it and its last use — never its value. */
 function secretsBlock() {
   if (!team.vault) return null;
-  var box = el("section", "setting"), needed = team.vault.neededBy || {};
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), needed = team.vault.neededBy || {};
   // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
   var fresh = function (id, then) { getJson("/api/vault").then(function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
   var put = function (body, after) { postJson("/api/vault", body).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); after(); render(); }, failed); };
   box.classList.add("secrets");
-  box.appendChild(el("h2", "group", t("ui.next.team.secrets")));
+  left.appendChild(el("h2", "group", t("ui.next.team.secrets")));
+  left.appendChild(el("span", "chip", t("ui.next.team.secretCount", { n: (team.vault.secrets || []).length })));
+  head.appendChild(left);
+  if (typeof openSettingsPane === "function") {
+    var goVault = el("button", "act", t("ui.next.team.openVault"));
+    goVault.addEventListener("click", function () { openSettingsPane("vault"); });
+    head.appendChild(goVault);
+  }
+  box.appendChild(head);
+  box.appendChild(el("p", "guidance", t("ui.next.team.secretsLegacyNote")));
   box.appendChild(el("p", "why", t("ui.next.team.secretsNote")));
   (team.vault.secrets || []).forEach(function (secret) {
     var line = el("div", "fact"), remove = el("button", "act", t("ui.next.doors.remove")), used = (team.vault.lastUsed || {})[secret.id];
@@ -409,8 +441,10 @@ function secretsBlock() {
 
 function toolServersBlock() {
   if (!team.mcp) return null;
-  var box = el("section", "setting"), servers = team.mcp.servers || [], extensions = team.mcp.extensions, acts = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.team.servers")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), servers = team.mcp.servers || [], extensions = team.mcp.extensions, acts = el("div", "acts");
+  left.appendChild(el("h2", "group", t("ui.next.team.servers")));
+  left.appendChild(el("span", "chip", t("ui.next.team.serverCount", { n: servers.length })));
+  head.appendChild(left); box.appendChild(head);
   servers.forEach(function (server) {
     var over = server.toolCount > (team.mcp.budget || Infinity);
     box.appendChild(fact(server.name, t(server.running ? "ui.next.doors.on" : "ui.next.doors.off") + " · " + t("ui.next.team.toolCount", { n: server.toolCount || 0 }) + (over ? " · " + t("ui.next.team.overBudget") : "")
@@ -430,14 +464,76 @@ function toolServersBlock() {
   return box;
 }
 
+function teamErrorNote(partLabel, error) {
+  if (!error) return null;
+  return el("p", "setting-error", t("ui.next.team.readFailed", { part: partLabel, error: error }));
+}
+
+function teamAutoTab() {
+  if (typeof organisationPendingTarget !== "undefined" && organisationPendingTarget) {
+    if (organisationPendingTarget === "org-admin-skills" || organisationPendingTarget === "org-skill-review") team.tab = "integrations";
+    else if (organisationPendingTarget === "org-admin-tokens") team.tab = "access";
+    else if (organisationPendingTarget === "org-admin-people") team.tab = "people";
+  } else if (typeof location !== "undefined" && new URLSearchParams(location.search).has("orgOffer")) {
+    team.tab = "integrations";
+  }
+}
+
 /** Activating members from the directory is in Settings → Organisation (next-set-organisation-ui.ts, INV-2311). */
 function renderTeamPane(view) {
   if (team.people === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadTeam(); return; }
   if (Date.now() - team.loadedAt > 15000) loadPeople();
-  if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
+  if (team.error) { view.appendChild(el("p", "setting-error", team.error)); return; }
   watchTeamInvite();
-  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), helpHookBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), operationalWaitsBlock()];
-  blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
+  teamAutoTab();
+  var active = team.tab || "people";
+  var pendingOffers = typeof orgSkills !== "undefined" && Array.isArray(orgSkills.offers) ? orgSkills.offers.length : 0;
+  var pendingMem = typeof limits !== "undefined" && limits.review && Array.isArray(limits.review.pending) ? limits.review.pending.length : 0;
+  [diskBlock(), ledgerBlock(), mergeBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  var tabs = el("div", "settings-subtabs");
+  [
+    ["people", t("ui.next.team.tab.people"), 0],
+    ["access", t("ui.next.team.tab.access"), 0],
+    ["limits", t("ui.next.team.tab.limits"), pendingMem],
+    ["integrations", t("ui.next.team.tab.integrations"), pendingOffers],
+  ].forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.teamTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () {
+      if (typeof organisationPendingTarget !== "undefined") organisationPendingTarget = "";
+      team.tab = entry[0]; render();
+    });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+  var blocks = [];
+  if (active === "people") {
+    blocks = [peopleBlock(), operationalWaitsBlock()];
+  } else if (active === "access") {
+    blocks = [
+      teamErrorNote(t("ui.next.team.part.scopes"), team.readErrors.scopes),
+      scopesBlock(),
+      serviceTokensBlock(),
+      teamErrorNote(t("ui.next.team.part.vault"), team.readErrors.vault),
+      secretsBlock(),
+    ];
+  } else if (active === "limits") {
+    blocks = [
+      teamErrorNote(t("ui.next.team.part.limits"), typeof limits !== "undefined" ? limits.error : ""),
+      limitsBlock(),
+      memoryReviewBlock(),
+    ];
+  } else {
+    blocks = [
+      orgSkillsBlock(),
+      teamErrorNote(t("ui.next.team.part.mcp"), team.readErrors.mcp),
+      toolServersBlock(),
+      helpHookBlock(),
+    ];
+  }
+  blocks.forEach(function (block) { if (block) view.appendChild(block); });
   if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 ${NEXT_SET_SIGN_INS_JS}`;

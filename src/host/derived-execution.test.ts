@@ -7,7 +7,7 @@ import { TestBus } from "../agents/testing/bus.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit } from "./goal-mode.ts";
-import { bindExecution, currentExecution, followScope, parentCurrent, resultScope, scheduleScope } from "./derived-execution.ts";
+import { bindExecution, currentExecution, followScope, mayAct, parentCurrent, resultScope, scheduleScope } from "./derived-execution.ts";
 import { workBox } from "./work-executor.ts";
 import { PendingWork } from "./pending-work.ts";
 import { Effects } from "./effects.ts";
@@ -155,4 +155,53 @@ test("a task counted done does not end the execution already let in under it, an
   const never = card(); host.tasks.update(never.id, { status: "done" }, "principal-user");
   const late = bind(never.id);
   assert.equal(late.current(), false); assert.equal(late.current(), false, "asking twice does not admit it");
+});
+
+test("a request set aside: only a fork it started, found by its own open record, may go on under it (INV-3529)", () => {
+  const { home, host, owner, attention, work, request } = fixture();
+  const pendingWork = new PendingWork(join(home, "pending-work.jsonl")), world = { ...host, pendingWork };
+  const east = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: work.id, parent: "main", child: "fork/east", brief: "east" });
+  const stray = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: "another-request", parent: "main", child: "fork/stray", brief: "stray" });
+  attention.settle(work, "waiting", "waiting for related work", "dependency");
+  attention.begin(owner.id, "main", [{ ...request, id: "second", workRelation: "new" as const, steerable: false }]);
+  assert.notEqual(attention.get(owner.id, "main")?.id, work.id, "the conversation is on another request");
+
+  assert.equal(mayAct(world, work, owner.id), false, "the owner starts nothing new under it");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "main" }), false, "nor in the conversation that moved on");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), true, "the fork goes on: a turn started in this process names it, and the record agrees");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east" }), true, "and so does one picked up after a restart, which names the interrupted turn: the conversation is what both have");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: stray }), false, "a turn that names another fork than the one its conversation is recorded for is refused");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/west" }), false, "no record, nothing allowed: not guessed from the name of a conversation");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/stray", fork: stray }), false, "a fork kept for another request does not act under this one");
+  assert.equal(mayAct({ bus: host.bus }, work, owner.id, { conversation: "fork/east", fork: east }), false, "without the ledger there is nothing to stand on");
+
+  const check = bindExecution(world, owner.id, "fork/east", [{ ...request, id: "open", work, execution: { kind: "derived", source: "child", id: east } }], "turn-1", work);
+  assert.equal(check.current(), true, "the fork's own execution check reads the same");
+  assert.equal(bindExecution(world, owner.id, "fork/east", [{ ...request, id: "open", work, execution: { kind: "derived", source: "child", id: stray } }], "turn-2", work).current(), false);
+
+  pendingWork.commit([{ id: east, how: "aborted", why: "stopped" }]);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), false, "stopped or reported, its record is closed and it runs nothing more");
+  assert.equal(check.current(), false);
+});
+
+test("a request with the focus: a fork still acts by its own open record, never as the owner; cancelled, the record gives it nothing (INV-3529)", () => {
+  const { home, host, owner, attention, work, request } = fixture();
+  const pendingWork = new PendingWork(join(home, "pending-work.jsonl")), world = { ...host, pendingWork };
+  const east = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: work.id, parent: "main", child: "fork/east", brief: "east" });
+  const stray = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: "another-request", parent: "main", child: "fork/stray", brief: "stray" });
+  // The request has the focus and its owner may act. A fork is that same agent, and still stands on its own record only.
+  const bound = (conversation: string, fork: string) => bindExecution(world, owner.id, conversation, [{ ...request, id: "open", work, execution: { kind: "derived", source: "child", id: fork } }], "turn", work).current();
+  assert.equal(mayAct(world, work, owner.id, { conversation: "main" }), true, "the owner, in its own conversation");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), true, "the fork its record names");
+  assert.equal(bound("fork/east", east), true);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: stray }), false, "a turn naming another fork does not pass as the owner");
+  assert.equal(bound("fork/east", stray), false);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/west" }), false, "a fork with no record does not pass as the owner");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/stray", fork: stray }), false, "nor one kept for another request");
+  const closed = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: work.id, parent: "main", child: "fork/done", brief: "done" });
+  pendingWork.commit([{ id: closed, how: "done" }]);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/done", fork: closed }), false, "nor one whose record is closed");
+  assert.equal(bound("fork/done", closed), false);
+  attention.cancel(work, "owner", "not needed");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), false);
 });

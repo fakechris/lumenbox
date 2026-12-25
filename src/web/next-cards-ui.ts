@@ -217,42 +217,11 @@ function pressSurface(item, action) {
   postJson("/api/prompt", { agent: item.agentId, conversation: item.conversation, text: text, surfaceAction: { surface: item.id, name: action.name } }).catch(failed);
 }
 
-function mountSurface(item) {
-  if (!window.A2UI || item.closed) return;
-  if (!item.processor) {
-    item.processor = new window.A2UI.MessageProcessor([window.A2UI.catalog], function (action) { pressSurface(item, action); }, { validationConfig: window.A2UI.validation });
-    item.processor.onSurfaceDeleted(function () { item.closed = true; item.body.textContent = ""; });
-  }
-  var broke = null;
-  while (item.applied < item.messages.length) {
-    try { item.processor.processMessages([item.messages[item.applied]]); } catch (error) { broke = broke || error; }
-    item.applied++;
-  }
-  // A redraw that does not hold is not allowed to replace a card that did (INV-3357): the person keeps what they saw.
-  var kept = item.kept;
-  item.kept = null;
-  if (broke && kept) {
-    console.warn("card " + item.id + " kept as drawn: its record does not draw (" + broke.message + ")");
-    item.refused = JSON.stringify(item.messages);
-    item.processor = kept.processor; item.surface = kept.surface; item.messages = kept.messages; item.applied = kept.applied;
-  } else if (broke) item.done.textContent = broke.message;
-  if (!item.surface) {
-    var surface = item.processor.getSurface(item.id);
-    if (!surface) return;
-    item.surface = document.createElement("a2ui-surface");
-    item.surface.surface = surface;
-    item.body.replaceChildren(item.surface);
-  }
-  // Comments on the card's parts (INV-3346): marked again once the redraw has landed, by component id and row key.
-  var notes = cardComments(item, item.agentId);
-  setTimeout(function () { if (notes.marks) notes.marks(); }, 60);
-}
-
 /** The card for a surface id, made once and kept: redrawing the thread moves the same node, it does not rebuild the card. */
 function surfaceItem(id, title, conversation, agentId) {
   var where = conversation || chat.conversation, who = agentId || chat.agentId, key = who + "/" + where + "/" + id, item = cards.surfaces[key];
   if (!item) {
-    item = cards.surfaces[key] = { id: id, agentId: who, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {},
+    item = cards.surfaces[key] = { id: id, agentId: who, conversation: where, calls: [], live: [], known: {}, taken: [], refused: "",
       node: el("div", "card-plain"), body: el("div", "card-ui", t("ui.next.card.drawing")), done: el("div", "why") };
     item.head = el("div", "card-head", title || "");
     item.node.appendChild(item.head); item.node.appendChild(item.body); item.node.appendChild(item.done);
@@ -261,36 +230,167 @@ function surfaceItem(id, title, conversation, agentId) {
 }
 
 /**
- * Messages for a surface, by the ShowUI call that sent them (04-F19). The record gives each call's whole draw, in the
- * order the calls were made; a live event gives one call's new part. The card is the newest draw the page has from the
- * record, with the live parts of the calls made after it: each call is taken once from either source, and a draw the
- * page had not seen rebuilds the card from it. It was judged by the length of its list: a second call with as many
- * messages as the first was dropped after a reload, and a longer one skipped the messages the first had already counted.
+ * A card is the ShowUI calls that made it, each known by its id (04-F19). A read of the conversation gives the calls the
+ * record holds, in order: the first begins the card, each later one is what it changed (surface-calls.ts). A live event
+ * gives one call as it is made. A card takes each call once, whichever told it first, so a read that says nothing new
+ * leaves it, and what the person entered on it, as it is.
  */
-function feedSurface(id, title, messages, whole, conversation, callId, agentId) {
-  var item = surfaceItem(id, title, conversation, agentId), got = (messages || []).slice();
-  var call = callId || (whole ? "draw:" + JSON.stringify(got) : "live:" + item.live.length); // a record from before calls were named: its words name it
-  var seen = item.recorded[call] || item.live.some(function (row) { return row.call === call; });
-  if (whole && !item.recorded[call]) { item.recorded[call] = true; item.base = { call: call, messages: got }; }
-  else if (!whole && !seen) item.live.push({ call: call, messages: got });
-  surfaceSync(item);
-  if (cards.vendor === "failed") item.body.textContent = t("ui.next.card.noVendor");
-  else vendorReady(function () { mountSurface(item); });
+function recordedSurface(surface, conversation, agentId) {
+  var item = surfaceItem(surface.surfaceId, surface.title, conversation, agentId);
+  if (surface.calls) {
+    item.calls = surface.calls;
+    var told = -1; // up to the newest the record holds, the record is what happened
+    item.live.forEach(function (row, at) { if (surface.calls.some(function (known) { return known.call === row.call; })) told = at; });
+    item.live = item.live.slice(told + 1);
+    surface.calls.forEach(function (row) { item.known[row.call] = true; });
+  }
+  showSurface(item);
   return item.node;
 }
 
-/** What the card should have processed: the newest draw from the record, then the live parts of the calls since. Started again when that is not what it has. */
-function surfaceSync(item) {
-  var base = item.base, after = base ? item.live.map(function (row) { return row.call; }).indexOf(base.call) + 1 : 0, want = base ? base.messages.slice() : [];
-  item.live.slice(after).forEach(function (row) { if (!item.recorded[row.call]) want = want.concat(row.messages); });
-  if (item.refused === JSON.stringify(want)) return; // tried, and it does not draw: the card stays as it is
-  if (JSON.stringify(want.slice(0, item.messages.length)) !== JSON.stringify(item.messages)) {
-    // What is showing is kept until the rebuild holds (mountSurface).
-    if (item.surface && !item.closed) item.kept = { processor: item.processor, surface: item.surface, messages: item.messages, applied: item.applied };
-    item.processor = null; item.surface = null; item.closed = false; item.applied = 0;
-    if (!item.kept) item.body.textContent = t("ui.next.card.drawing");
+function liveSurface(event) {
+  var item = surfaceItem(event.surfaceId, event.title, event.conversation), call = event.toolUseId || "live:" + Object.keys(item.known).length;
+  if (!item.known[call]) item.live.push({ call: call, messages: event.messages || [] });
+  item.known[call] = true;
+  showSurface(item);
+}
+
+function showSurface(item) {
+  if (cards.vendor === "failed") item.body.textContent = t("ui.next.card.noVendor");
+  else vendorReady(function () { mountSurface(item); });
+}
+
+/** Whether a call begins the card: what came before it is over. */
+function surfaceBegins(row) { return !!(row.messages[0] && row.messages[0].createSurface); }
+
+/** Which card this is, among those that had its id: the call that began it, also where the record gives only its last calls. */
+function surfaceBegan(row) { return row.began || row.call; }
+
+/** The calls that make the card what it is now: what the record holds, then what happened since, from where it last began. */
+function surfaceCalls(item) {
+  var calls = item.calls.concat(item.live), from = 0;
+  calls.forEach(function (row, at) { if (surfaceBegins(row)) from = at; });
+  return calls.slice(from);
+}
+
+/**
+ * Brings a card to its calls. Usually the ones it has not taken come after those it has, and are given to it. When it
+ * missed one in between, or the page was loaded again, it is built from the start, and what the person entered goes back
+ * in where it was: after the last call they had seen, so a value the agent has changed since is the agent's (INV-3340).
+ * A call they had not seen may stand before that one, or the record may no longer reach back to it: an entry then goes in
+ * only where the agent's value is still the one it was entered over.
+ */
+function mountSurface(item) {
+  if (!window.A2UI) return;
+  var want = surfaceCalls(item), seen = item.taken, fresh = function (row) { return seen.indexOf(row.call) < 0; };
+  var missing = want.filter(fresh), after = missing.length ? want.indexOf(missing[0]) : want.length, broke = null;
+  var tried = JSON.stringify(want.map(function (row) { return row.call; }));
+  // Built before the page knew who is here: once it does, what that person had entered goes in, unless they began anew.
+  var again = item.early && settings.me && !surfaceEntries(item).length && keptEntries(item).entries.length > 0;
+  if (settings.me) item.early = false;
+  if ((missing.length || again) && item.refused !== tried) {
+    if (item.processor && !again && !missing.some(surfaceBegins) && want.slice(after).every(fresh)) broke = takeSurfaceCalls(item, missing);
+    else if (surfaceBegins(want[0])) {
+      var was = { processor: item.processor, agent: item.agent, surface: item.surface, taken: seen, closed: item.closed, began: item.began };
+      var entered = item.processor && !again ? { began: item.began, call: seen[seen.length - 1], entries: surfaceEntries(item) } : keptEntries(item);
+      // The newest call the entries were made after; none when the card has begun again since: they were for another card.
+      var at = entered.began === surfaceBegan(want[0]) ? 0 : -1;
+      want.forEach(function (row, index) { if (row.call === entered.call || (!again && !fresh(row))) at = index; });
+      startSurface(item); item.began = surfaceBegan(want[0]); item.early = !settings.me;
+      broke = takeSurfaceCalls(item, want.slice(0, at + 1));
+      if (at >= 0) enterSurface(item, entered.entries);
+      broke = takeSurfaceCalls(item, want.slice(at + 1)) || broke;
+      // A redraw that does not hold is not allowed to replace a card that did (INV-3357): the person keeps what they saw.
+      if (broke && was.surface && !was.closed) {
+        console.warn("card " + item.id + " kept as drawn: its record does not draw (" + broke.message + ")");
+        item.refused = tried; broke = null; missing = [];
+        item.processor = was.processor; item.agent = was.agent; item.surface = was.surface; item.taken = was.taken; item.closed = was.closed; item.began = was.began;
+      }
+    }
   }
-  item.messages = want;
+  // What does not draw says why under the card, until it does; what the person pressed stays said there.
+  if (broke) item.done.textContent = item.broken = broke.message;
+  else if (item.broken && missing.length) { if (item.done.textContent === item.broken) item.done.textContent = ""; item.broken = ""; }
+  if (item.closed) { item.body.textContent = ""; return; }
+  if (!item.surface) {
+    var surface = item.processor && item.processor.getSurface(item.id);
+    if (!surface) return; // its beginning is not here yet: the read after the turn brings it
+    item.surface = document.createElement("a2ui-surface");
+    item.surface.surface = surface;
+  }
+  if (item.shown !== item.surface) { item.shown = item.surface; item.body.replaceChildren(item.surface); }
+  // Comments on the card's parts (INV-3346): marked again once the redraw has landed, by component id and row key.
+  var notes = cardComments(item, item.agentId);
+  setTimeout(function () { if (notes.marks) notes.marks(); }, 60);
+}
+
+/** Two processors: the one the person sees and works on, and one given only the agent's data, to tell theirs from the agent's. */
+function startSurface(item) {
+  item.processor = new window.A2UI.MessageProcessor([window.A2UI.catalog], function (action) { pressSurface(item, action); }, { validationConfig: window.A2UI.validation });
+  item.agent = new window.A2UI.MessageProcessor([window.A2UI.catalog], function () {}, { validationConfig: window.A2UI.validation });
+  item.processor.onSurfaceDeleted(function () { item.closed = true; });
+  item.surface = null; item.taken = []; item.closed = false;
+}
+
+function takeSurfaceCalls(item, calls) {
+  var broke = null;
+  calls.forEach(function (row) {
+    row.messages.forEach(function (message) {
+      try { item.processor.processMessages([message]); if (!message.updateComponents) item.agent.processMessages([message]); } catch (error) { broke = broke || error; }
+    });
+    item.taken.push(row.call);
+  });
+  return broke;
+}
+
+/** What a card's data holds at a path, as one of its two processors has it. */
+function surfaceData(item, processor, path) { var surface = processor.getSurface(item.id); return surface && surface.dataModel ? surface.dataModel.get(path) : undefined; }
+
+/** What the person has entered on a card, where its data is not what the agent's calls left, and the agent's value it was entered over. */
+function surfaceEntries(item) {
+  var out = [];
+  (function walk(agents, now, path) {
+    var both = agents && now && typeof agents === "object" && typeof now === "object" && Array.isArray(agents) === Array.isArray(now) && (!Array.isArray(now) || now.length === agents.length);
+    if (both) Object.keys(now).forEach(function (key) { if (key !== "") walk(agents[key], now[key], path + "/" + key.replace(/~/g, "~0").replace(/\\//g, "~1")); });
+    else if (path && now !== undefined && JSON.stringify(agents) !== JSON.stringify(now)) out.push({ path: path, value: now, over: agents });
+  })(surfaceData(item, item.agent, "/"), surfaceData(item, item.processor, "/"), "");
+  return out;
+}
+
+function enterSurface(item, entries) {
+  entries.forEach(function (entry) {
+    if (JSON.stringify(surfaceData(item, item.agent, entry.path)) !== JSON.stringify(entry.over)) return;
+    try { item.processor.processMessages([{ version: "v0.9", updateDataModel: { surfaceId: item.id, path: entry.path, value: entry.value } }]); }
+    catch (error) { console.warn("card " + item.id + ": an entry has no place on it now (" + error.message + ")"); }
+  });
+}
+
+/** Where a card's entries wait while this tab loads the page again. */
+function entriesKey(item) { return "lumen-card:" + JSON.stringify([item.agentId, item.conversation, item.id]); }
+
+/** Whether a card hides what is typed on it: such a card's entries are not kept, nor put on one that came to hide them. */
+function surfaceHides(item) {
+  return surfaceCalls(item).some(function (row) {
+    return row.messages.some(function (message) { return !!message.updateComponents && message.updateComponents.components.some(function (part) { return part.variant === "obscured"; }); });
+  });
+}
+
+function keptEntries(item) {
+  try { var kept = JSON.parse(sessionStorage.getItem(entriesKey(item))); if (kept && Array.isArray(kept.entries) && settings.me && kept.who === (settings.me.principalId || "") && !surfaceHides(item)) return kept; } catch (error) {}
+  return { call: "", entries: [] };
+}
+
+/** The page is going away: what is entered is kept for this tab and this person, as somebody else may sign in here next. Never what was typed where the card hides it. */
+function keepEntries() {
+  Object.keys(cards.surfaces).forEach(function (key) {
+    var item = cards.surfaces[key];
+    if (!item.processor || item.early) return;
+    var entries = item.closed || surfaceHides(item) ? [] : surfaceEntries(item);
+    try {
+      if (entries.length) sessionStorage.setItem(entriesKey(item), JSON.stringify({ who: (settings.me && settings.me.principalId) || "", began: item.began, call: item.taken[item.taken.length - 1], entries: entries }));
+      else sessionStorage.removeItem(entriesKey(item));
+    } catch (error) {}
+  });
 }
 
 function cardsEvent(event) {
@@ -306,7 +406,7 @@ function cardsEvent(event) {
     if (next.view === "chat") render();
   }
   else if (kind === "surface" && event.agentId === chat.agentId && (event.conversation || "main") === chat.conversation) {
-    feedSurface(event.surfaceId, event.title, event.messages || [], false, event.conversation, event.toolUseId);
+    liveSurface(event);
     chat.liveSurfaces[event.surfaceId] = true;
     if (next.view === "chat") render();
   }
@@ -314,6 +414,7 @@ function cardsEvent(event) {
 
 function cardsStart() {
   loadCards();
+  window.addEventListener("pagehide", keepEntries);
   document.addEventListener("click", closeSplitMenus);
   document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeSplitMenus(); });
   // The folders of this computer send no event when one connects or goes offline: their chips are read while they are on screen.

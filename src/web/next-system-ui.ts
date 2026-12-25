@@ -1,28 +1,41 @@
 /**
- * The system page of the rebuilt view (INV-1825, docs/99 §6): what is running this installation and
- * what went wrong in it. Nothing here asks for attention — what needs a person is in their inbox —
- * so it is one click into Settings and never on a default surface.
+ * Settings → System (INV-1825, docs/99 §6, docs/138): runtime & component versions, paired same-definition
+ * Usage & Health report gateways, open runtime exceptions, the external event intake ledger, and global
+ * execution & archive governance — rendered inside the unified two-column Settings workspace shell.
  */
 export const NEXT_SYSTEM_JS = `
-var system = { state: null, exceptions: null, history: null, archive: null, archived: null, failed: false, loading: false };
+var system = { state: null, exceptions: null, history: null, archive: null, archived: null, usageToday: null, usageWeek: null, healthWeek: null, wrongLimit: 30, failed: false, loading: false };
+
+function systemWindowQuery(daysBack) {
+  var tz = "UTC";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (error) {}
+  var from = new Date();
+  from.setHours(0, 0, 0, 0);
+  from.setDate(from.getDate() - daysBack);
+  return "tz=" + encodeURIComponent(tz) + "&from=" + from.getTime();
+}
 
 function loadSystem() {
   if (system.loading) return;
   system.loading = true;
-  var none = function () { return null; };
+  var none = function () { return null; }, todayQ = systemWindowQuery(0), weekQ = systemWindowQuery(6);
   Promise.all([
     getJson("/api/state").catch(none),
     getJson("/api/exceptions").catch(none),
     getJson("/api/tasks/list?records=internal&limit=1").catch(none),
     getJson("/api/tasks/archive").catch(none),
     getJson("/api/v1/meta").catch(none),
+    getJson("/api/usage-report?" + todayQ + "&by=when&group=origin").catch(none),
+    getJson("/api/usage-report?" + weekQ + "&by=when&group=origin").catch(none),
+    getJson("/api/health-report?" + weekQ).catch(none),
   ]).then(function (got) {
     system.loading = false;
     // A read that failed is kept as "not known", never shown as an empty, healthy answer.
     system.failed = got[0] === null;
     if (got[0] !== null) system.state = got[0];
-    system.meta = got[4];
-    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3]; eventsUi.list = null; eventsUi.failed = false;
+    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3]; system.meta = got[4];
+    system.usageToday = got[5]; system.usageWeek = got[6]; system.healthWeek = got[7];
+    eventsUi.list = null; eventsUi.more = false; eventsUi.failed = false;
     if (next.view === "system") render();
   });
 }
@@ -56,7 +69,7 @@ function unreadTitle(id) {
 }
 
 function exceptionRow(entry) {
-  var row = el("div", "row"), body = el("span", "body"), acts = el("span", "acts");
+  var row = el("div", "row exception-row"), body = el("span", "body"), acts = el("span", "acts");
   // A routine's skipped windows say how many in their own sentence (INV-2646); a failure says its reason and how many times.
   var said = entry.skip ? { words: "" } : exceptionWhy(entry);
   var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : said.words + (entry.attempt > 1 ? " ×" + entry.attempt : "");
@@ -105,53 +118,145 @@ function exceptionRow(entry) {
   return row;
 }
 
-function renderSystem(view) {
-  if (!system.state) {
-    // Asked for once; a failure is said, with the way to ask again, rather than asked for on every redraw.
-    if (!system.failed) { loadSystem(); return; }
-    var again = el("button", "act", t("ui.next.system.retry"));
-    again.addEventListener("click", function () { system.failed = false; loadSystem(); });
-    view.appendChild(el("p", "empty", t("ui.next.system.unreadable"))); view.appendChild(again);
-    return;
+function reportsGatewayBlock() {
+  var section = el("section", "setting"), grid = el("div", "settings-grid-2");
+  section.appendChild(el("h2", "group", t("ui.next.system.reportsTitle")));
+
+  var uCard = el("div", "gateway-card"), uHead = el("div", "gateway-head");
+  uHead.appendChild(el("h3", "", t("ui.next.nav.usage")));
+  uHead.appendChild(el("span", "chip", t("ui.usage.range.week")));
+  uCard.appendChild(uHead);
+  var uWeek = system.usageWeek && system.usageWeek.totals, uToday = system.usageToday && system.usageToday.totals;
+  var fmtTok = typeof usageShort === "function" ? usageShort : function (n) { return (n || 0).toLocaleString(); };
+  if (uWeek) {
+    var uKpi = el("div", "gateway-kpi", fmtTok(uWeek.tokens));
+    uKpi.title = (uWeek.tokens || 0).toLocaleString();
+    uCard.appendChild(uKpi);
+    uCard.appendChild(el("div", "gateway-meta", t("ui.next.system.usageMeta", {
+      input: fmtTok(uWeek.input), output: fmtTok(uWeek.output),
+      hit: typeof cachePercent === "function" ? cachePercent(uWeek.hit) : "–", calls: (uWeek.calls || 0).toLocaleString(),
+    })));
+    if (uToday) {
+      uCard.appendChild(el("div", "gateway-meta", t("ui.next.system.usageTodaySame", {
+        tokens: fmtTok(uToday.tokens), input: fmtTok(uToday.input), output: fmtTok(uToday.output),
+      })));
+    }
+  } else if (system.usageWeek === null) {
+    uCard.appendChild(el("div", "gateway-meta", t("ui.next.system.unreadable")));
   }
-  var state = system.state, health = el("section", "setting"), usage = state.usageToday || {};
-  health.appendChild(el("h2", "group", t("ui.next.system.health")));
-  health.appendChild(fact(t("ui.next.system.model"), String(state.provider || "")));
-  boxes.list.forEach(function (box) { health.appendChild(fact(box.name, sandboxVersion(box) + " · " + t(box.connected ? "ui.next.box.on" : "ui.next.box.off"))); });
-  health.appendChild(fact(t("ui.next.system.today"), t("ui.next.diag.tokens", { input: usage.inputTokens || 0, output: usage.outputTokens || 0, cache: usage.cacheReadTokens || 0 })));
-  if (state.build) health.appendChild(fact(t("ui.next.system.version"), [state.build.version, state.build.commit].filter(Boolean).join(" · ")));
-  view.appendChild(health);
-  view.appendChild(componentVersions(state, boxes.list, system.meta));
+  uCard.appendChild(el("p", "gateway-scope", t("ui.next.system.usageScope")));
+  var uFoot = el("div", "gateway-foot"), uOpen = el("button", "act", t("ui.usage.open"));
+  uOpen.addEventListener("click", function () { spend.top = 0; loadUsage(); navigateView("usage"); });
+  uFoot.appendChild(uOpen);
+  uCard.appendChild(uFoot);
 
-  view.appendChild(spendBlock());
-  view.appendChild(healthBlock());
+  var hCard = el("div", "gateway-card"), hHead = el("div", "gateway-head");
+  hHead.appendChild(el("h3", "", t("ui.next.nav.health")));
+  hHead.appendChild(el("span", "chip", t("ui.usage.range.week")));
+  hCard.appendChild(hHead);
+  var hData = system.healthWeek;
+  if (hData && hData.turns && typeof usageShare === "function") {
+    var turns = hData.turns, ended = turns.finished + turns.stopped + turns.failed;
+    hCard.appendChild(el("div", "gateway-kpi", ended ? usageShare(turns.finished, ended) : "–"));
+    hCard.appendChild(el("div", "gateway-meta", ended ? t("ui.next.system.healthMeta", {
+      ended: ended.toLocaleString(), failed: turns.failed, stopped: turns.stopped,
+      time: typeof healthTime === "function" ? healthTime(turns.time && turns.time.typical) : "–",
+    }) : t("ui.health.nothing")));
+    var toolsAll = (hData.tools && hData.tools.all) || {}, runsAll = (hData.routines && hData.routines.all) || {};
+    hCard.appendChild(el("div", "gateway-meta", t("ui.next.system.healthToolsRoutines", {
+      toolRate: typeof healthRate === "function" ? healthRate(toolsAll.rate) : "–",
+      routineDone: runsAll.done || 0, routineRuns: runsAll.runs || 0,
+    })));
+  } else if (system.healthWeek === null) {
+    hCard.appendChild(el("div", "gateway-meta", t("ui.next.system.unreadable")));
+  }
+  hCard.appendChild(el("p", "gateway-scope", t("ui.next.system.healthScope")));
+  var hFoot = el("div", "gateway-foot"), hOpen = el("button", "act", t("ui.health.open"));
+  hOpen.addEventListener("click", function () { healthState().top = 0; loadHealth(); navigateView("health"); });
+  hFoot.appendChild(hOpen);
+  hCard.appendChild(hFoot);
 
+  grid.appendChild(uCard);
+  grid.appendChild(hCard);
+  section.appendChild(grid);
+  return section;
+}
+
+function exceptionsBlock() {
   var open = [];
   ((system.exceptions && system.exceptions.groups) || []).forEach(function (group) {
     group.entries.forEach(function (entry) { if (!entry.resolvedAt) open.push(entry); });
   });
-  var wrong = el("div", "list");
-  wrong.appendChild(el("h2", "group", t("ui.next.system.wrong", { n: open.length })));
-  if (system.exceptions === null) wrong.appendChild(el("p", "why", t("ui.next.system.unreadable")));
-  else if (open.length === 0) wrong.appendChild(el("p", "why", t("ui.next.system.nothingWrong")));
-  open.slice(0, 30).forEach(function (entry) { wrong.appendChild(exceptionRow(entry)); });
-  view.appendChild(wrong);
-  view.appendChild(eventsBlock()); // what happened and how each was handled (INV-2695)
+  var wrong = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  left.appendChild(el("h2", "group", t("ui.next.system.wrongTitle")));
+  if (system.exceptions !== null) {
+    var countChip = el("span", "chip", String(open.length));
+    countChip.classList.add(open.length ? "stuck" : "done");
+    left.appendChild(countChip);
+  }
+  head.appendChild(left);
+  wrong.appendChild(head);
+  wrong.appendChild(el("p", "guidance", t("ui.next.system.wrongAbout")));
+  if (system.exceptions === null) {
+    wrong.appendChild(el("p", "why", t("ui.next.system.unreadable")));
+    return wrong;
+  }
+  if (open.length === 0) {
+    wrong.appendChild(el("p", "why", t("ui.next.system.nothingWrong")));
+    return wrong;
+  }
+  var limit = system.wrongLimit || 30, shown = open.slice(0, limit), holder = el("div", "setting-list");
+  shown.forEach(function (entry) { holder.appendChild(exceptionRow(entry)); });
+  wrong.appendChild(holder);
+  if (open.length > shown.length) {
+    wrong.appendChild(el("p", "why", t("ui.next.system.wrongShown", { shown: shown.length, total: open.length })));
+    var acts = el("div", "acts"), more = el("button", "act", t("ui.next.system.showMore", { n: Math.min(30, open.length - shown.length) }));
+    more.addEventListener("click", function () { system.wrongLimit = limit + 30; render(); });
+    acts.appendChild(more);
+    wrong.appendChild(acts);
+  }
+  return wrong;
+}
 
-  view.appendChild(activityBlock());
-  view.appendChild(manageBlock2());
-  view.appendChild(teachBlock());
+function drawSystemStage(stage) {
+  if (!system.state) {
+    if (!system.failed) { loadSystem(); return; }
+    var again = el("button", "act", t("ui.next.system.retry"));
+    again.addEventListener("click", function () { system.failed = false; loadSystem(); });
+    stage.appendChild(el("p", "empty", t("ui.next.system.unreadable"))); stage.appendChild(again);
+    return;
+  }
+  stage.appendChild(componentVersions(system.state, boxes.list, system.meta));
+  stage.appendChild(reportsGatewayBlock());
+  stage.appendChild(exceptionsBlock());
+  stage.appendChild(eventsBlock());
+  stage.appendChild(systemGovernanceBlock());
+}
 
-  var kept = el("section", "setting"), total = (system.history && system.history.total) || 0;
-  kept.appendChild(el("h2", "group", t("ui.next.system.history")));
-  kept.appendChild(el("p", "", system.history === null ? t("ui.next.system.unreadable") : t("ui.next.system.historyNote", { n: total })));
-  // The ones not finished can be opened and stopped: they are a filter of "All work" (INV-2676).
-  var unfinished = el("button", "act", t("ui.next.work.system"));
+function renderSystem(view) {
+  if (typeof renderSettings === "function") {
+    renderSettings(view, drawSystemStage);
+    return;
+  }
+  drawSystemStage(view);
+}
+
+function systemArchivePanel() {
+  var panel = el("div", "gov-subcard"), total = (system.history && system.history.total) || 0;
+  var ended = (system.archive && system.archive.ended) || 0, live = (system.archive && system.archive.live) || 0;
+  panel.appendChild(el("b", "", t("ui.next.system.archiveTitle")));
+  if (system.history === null || system.archive === null) {
+    panel.appendChild(el("p", "why", t("ui.next.system.unreadable")));
+  } else {
+    panel.appendChild(el("div", "gateway-meta", t("ui.next.system.archiveCounts", { total: total, live: live, ended: ended })));
+  }
+  panel.appendChild(el("p", "why", t("ui.next.system.archiveExplain")));
+  var acts = archiveActs(ended);
+  var unfinished = el("button", "act", t("ui.next.system.openSystemWork"));
   unfinished.addEventListener("click", function () { showSystemWork(true); });
-  kept.appendChild(unfinished);
-  var ended = (system.archive && system.archive.ended) || 0;
-  if (ended > 0 || system.archived) kept.appendChild(archiveActs(ended));
-  view.appendChild(kept);
+  acts.insertBefore(unfinished, acts.firstChild);
+  panel.appendChild(acts);
+  return panel;
 }
 
 /** Ended internal records go to an archive file, not away: asked twice, and undone with one press. */
@@ -165,7 +270,7 @@ function archiveActs(ended) {
     ask.addEventListener("click", function () {
       var sure = el("button", "act-danger", t("ui.next.system.archiveSure", { n: ended }));
       sure.addEventListener("click", function () { move("archive", function (got) { return t("ui.next.system.archived", { n: got.archived, file: got.file || "" }); }); });
-      acts.replaceChildren(sure);
+      ask.replaceWith(sure);
     });
     acts.appendChild(ask);
   }

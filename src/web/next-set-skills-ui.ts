@@ -59,7 +59,7 @@ function sendPromptToChat(text) {
   setTimeout(function () {
     var input = $("composer-text");
     if (!input) return;
-    input.value = text;
+    input.value = text; draftKeep(chatComposer.key);
     input.focus();
     if (typeof sizeChatComposer === "function") sizeChatComposer();
     if (typeof renderStopSend === "function") renderStopSend();
@@ -409,6 +409,9 @@ function renderSkillsPane(view) {
     return;
   }
   var admin = canOperateInstallation();
+  if (admin && typeof renderSkillsTeachingSection === "function" && typeof teachPendingCount === "function" && teachPendingCount() > 0) {
+    renderSkillsTeachingSection(view);
+  }
   var data = skillsUi.data || { skills: [], problems: [] };
   var q = skillsUi.query.trim().toLowerCase();
   var list = (data.skills || []).filter(function (s) {
@@ -463,6 +466,9 @@ function renderSkillsPane(view) {
   view.appendChild(sec);
   renderOrgSharedCatalogSection(view, data);
   if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
+  if (admin && typeof renderSkillsTeachingSection === "function" && (typeof teachPendingCount !== "function" || teachPendingCount() === 0)) {
+    renderSkillsTeachingSection(view);
+  }
 
   if (admin && typeof orgSkillsBlock === "function") {
     var adv = el("details", "fold");

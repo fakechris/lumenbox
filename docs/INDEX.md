@@ -41,11 +41,12 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [134-work-causality](134-work-causality.md) | Work causality: whose a result is, and what may run because of it | current | 2026-12-23 |
 | [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-25 |
 | [136-health-figures](136-health-figures.md) | Health figures: how the work went, what each number means and what it may not claim | current | 2026-12-25 |
+| [138-settings-workspace](138-settings-workspace.md) | The Settings workspace: shell, pane anatomy, placement and figure honesty | current | 2026-12-25 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-22 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
-| [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
+| [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-12-25 |
 | [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-22 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
 | [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-14 |
@@ -185,7 +186,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [75-cost-per-accepted-task](75-cost-per-accepted-task.md) | Cost per accepted task requires an auditable denominator | current | 2026-09-29 |
 | [77-agent-state-drift](77-agent-state-drift.md) | 状态漂移：同样的代码和模型，agent 为什么会滚成仪式——根因、归因实验与方案 | current | 2026-10-09 |
 | [78-context-handoff](78-context-handoff.md) | 建议换代：空闲时备好交接，人发 /new 时装入 | current | 2026-10-15 |
-| [79-genui](79-genui.md) | ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级 | current | 2026-12-24 |
+| [79-genui](79-genui.md) | ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级 | current | 2026-12-25 |
 | [80-mcp-apps-host](80-mcp-apps-host.md) | MCP Apps 宿主：网页把 MCP 工具自带的 ui:// 界面装进第二 origin 的沙箱（spike 结论） | current | 2026-12-24 |
 | [81-delegate-session-acp](81-delegate-session-acp.md) | Delegate as a session: what mcode's ACP actually does, and what enters the host | current | 2026-10-21 |
 | [82-tailmsg-door](82-tailmsg-door.md) | The tailmsg door: another machine's agent writes to ours over the tailnet | current | 2026-10-20 |

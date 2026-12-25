@@ -31,7 +31,7 @@ export const WORDS = {
     modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
     skillPreview: "准备组织技能分享草稿",
-    draw: "画一下订单是怎么流转的",
+    draw: "画一下订单是怎么流转的", card: "做一张报名卡片",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary", stopPeer: "Carry on the work in the other topic",
@@ -56,7 +56,7 @@ export const WORDS = {
     modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
     skillPreview: "Prepare a draft to share a skill with the organisation",
-    draw: "Draw how an order moves",
+    draw: "Draw how an order moves", card: "Make a sign-up card",
   },
 };
 
@@ -73,6 +73,16 @@ export const DRAWN = {
   zh: { before: "一共两步。", tooLong: "订单接口检查订单并保存到数据库再发消息", fits: "订单接口" },
   en: { before: "There are two steps.", tooLong: "Order API checks the order and saves it", fits: "Order API" },
 };
+/** A card the agent draws and then moves (docs/79 §6): its one field is the person's, its first step is done by the second call. */
+export const CARD = {
+  zh: { name: "姓名", steps: ["查名单", "留座位"], entered: "米娅", made: "卡片做好了。" },
+  en: { name: "Name", steps: ["Check the list", "Hold a seat"], entered: "Mia", made: "The card is ready." },
+};
+const cardDrawn = words => ({
+  surface: "walk-sign-up", data: { name: "", steps: words.steps.map((label, at) => ({ label, status: at === 0 ? "doing" : "todo" })) },
+  components: [{ id: "root", component: "Column", children: ["name", "steps"] }, { id: "name", component: "TextField", label: words.name, value: { path: "/name" } },
+    { id: "steps", component: "Progress", steps: { path: "/steps" } }],
+});
 const drawn = box => `\`\`\`svg\n${drawing(box)}\n\`\`\``;
 
 /** What the agent says, by language: the replies whose words the walk looks for in the thread. */
@@ -148,6 +158,8 @@ export function reply(lang, said, turn) {
   // Asked beside the turn for the drawing alone (host/diagram-repair.ts): late enough for the walk to see the first one stand by itself.
   if (has("<answer>") && has(DRAWN[lang].tooLong)) return [text(drawn(DRAWN[lang].fits), { wait: 2000 })];
   if (has(w.draw)) return [text(`${DRAWN[lang].before}\n\n${drawn(DRAWN[lang].tooLong)}`)];
+  if (has(w.card)) return rounds === 0 ? [call("ShowUI", cardDrawn(CARD[lang]))]
+    : rounds === 1 ? [call("ShowUI", { surface: "walk-sign-up", patch: [{ path: "/steps/0/status", value: "done" }] }, "cardMoved")] : [text(CARD[lang].made)];
   if (has(w.skillPreview)) {
     const draft = { format: "skill-share/1", slug: "walk-notes", description: "Check notes", setup: "Choose a local folder.", instructions: "Check the notes." };
     if (rounds === 0) return [call("write_file", { path: "/home/box/work/skill-drafts/walk-notes.json", content: JSON.stringify(draft), overwrite: true })];
