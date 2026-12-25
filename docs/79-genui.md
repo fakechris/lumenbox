@@ -76,6 +76,18 @@ agent 可以接着说话；人的点击会以新消息到达。连问两次的�
 `TEMPLATE_SETUP_TOOLS`，`side-effects` 为 `self`，活动短语 "showing you a card / 给你看一张卡"。
 fork 的子 agent 不拿这个工具，和另外三个一样。
 
+**给模型的说明从目录生成**（`src/host/show-ui-guide.ts`，2026-12-24）。原来是手写的一整段，和目录对不上了：
+`ChoicePicker`、`CheckBox`、`Slider`、`DateTimeInput`、`Tabs`、`Modal`、`Icon` 都没写必填的属性，照着写会被拒绝一次；
+`patch` 写在说明里，工具却没有把它交给宿主。现在组件名、属性、哪些可以省、枚举的取值、函数和它的参数与返回类型，
+都从 `showUiCatalog()` 读，就是 `compileSurface` 校验用的那一份；schema 说不出的（一个属性是做什么用的）才手写一小句。
+
+- 说明每一轮都要付费，所以不是目录里有的都写。不写的按名字列在 `LEFT_OUT` 里，附原因。目录里多出来的东西，
+  两边都没有列，`show-ui-guide.test.ts` 就失败：写进去还是不写，由加它的人决定。
+- 绑定的列表（`Progress.steps`、`Chart.points`、`KeyValue.items`）校验时只看到路径，它们每一项的形状定义在
+  `show-ui-components.ts` 的 `SHOW_UI_ITEMS`，网页元素和说明用同一份。
+- 测试读的是模型读到的文字：只按必填项写，能画；少一项，被拒绝；每个可选属性、每个枚举值、每个函数、每个例子都过一遍校验。
+- `TaskProgress` 组件没有写进说明：它从加进来（INV-1787）起就没有告诉过模型。要不要用它，另外决定。
+
 ## 5. 回路
 
 A2UI 的 `action` 载荷是 `{name, surfaceId, sourceComponentId, timestamp, context}`。
