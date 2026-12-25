@@ -24,6 +24,8 @@ export interface ManagedWorktree {
   repoRoot: string;
   baseRef: string;
   worktreeDir: string;
+  /** Note about the parent's uncommitted changes carried into (or kept out of) this worktree (INV-3582). */
+  projectionNotice?: string;
 }
 
 export interface SiblingForkSummary {
@@ -270,11 +272,123 @@ export async function provisionForkWorktree(
     baseRef,
     worktreeDir: target.worktreeDir,
   };
+  const projection = await projectParentChanges(box, worktree, timeoutMs);
+  if (projection.notice !== undefined) worktree.projectionNotice = projection.notice;
   return {
     worktree,
     occupancy,
     occupancyNotice: formatOccupancyNotice(occupancy, worktree.path, worktree.branch),
   };
+}
+
+export const PROJECTION_FILE_LIMIT_BYTES = 16 * 1024 * 1024;
+export const PROJECTION_TOTAL_LIMIT_BYTES = 64 * 1024 * 1024;
+
+export interface ParentProjection {
+  /** Whether the parent's uncommitted tracked changes were applied to the child worktree. */
+  projected: boolean;
+  /** Text for the child prompt and the parent's handoff, when there is something to say. */
+  notice?: string;
+}
+
+const HEAD_FALLBACK = "子任务基于 HEAD，父目录的未提交改动未带入";
+
+function mib(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+/**
+ * Carries the parent checkout's uncommitted tracked changes (staged and unstaged) into a freshly
+ * created fork worktree, so the child does not start from a stale HEAD (INV-3582). Read-only on the
+ * parent: it only runs `git diff`/`ls-files`/`status` there and never commits. Untracked files are
+ * not carried. Over the size caps, when a changed path is a symlink, or when the patch does not
+ * apply cleanly, the child stays at HEAD and the notice says so and why.
+ */
+export async function projectParentChanges(
+  box: Pick<BoxClient, "exec">,
+  worktree: Pick<ManagedWorktree, "path" | "repoRoot">,
+  timeoutMs = WORKTREE_TIMEOUT_MS
+): Promise<ParentProjection> {
+  const root = quoteForShell(worktree.repoRoot);
+  const child = quoteForShell(worktree.path);
+  const patch = quoteForShell(`${worktree.path}.parent.patch`);
+  const inspect =
+    `cd ${root} || exit 3; ` +
+    `git diff --binary --full-index HEAD > ${patch} || { echo "__DIFF_FAILED__"; exit 0; }; ` +
+    `echo "__PATCH_BYTES__$(wc -c < ${patch})"; ` +
+    `echo "__UNTRACKED__$(git ls-files --others --exclude-standard | wc -l)"; ` +
+    `echo "__CHANGED__"; git diff --name-only --no-renames -z HEAD | tr '\\0' '\\n'; ` +
+    `echo "__MODES__"; git diff --raw --no-renames --no-abbrev HEAD; ` +
+    `echo "__SYMLINKS__"; git diff --name-only --no-renames -z HEAD | xargs -0 -r -I{} sh -c 'if [ -L "$1" ]; then printf "%s\\n" "$1"; fi' _ {}; ` +
+
+    `echo "__SIZES__"; git diff --name-only --no-renames -z HEAD | xargs -0 -r -I{} sh -c 'if [ -f "$1" ] && [ ! -L "$1" ]; then wc -c < "$1"; fi' _ {}; ` +
+
+    `echo "__END__"`;
+  const drop = async () => { await box.exec(`rm -f ${patch}`, { timeoutMs }).catch(() => undefined); };
+  const untrackedNote = (count: number) =>
+    count > 0 ? `父目录有 ${count} 个未跟踪文件，未带入子 worktree。` : "";
+  let out = "";
+  try {
+    const res = await box.exec(inspect, { timeoutMs });
+    if (res.timed_out || res.exit_code !== 0) {
+      await drop();
+      return { projected: false, notice: `${HEAD_FALLBACK}（无法读取父目录的未提交改动）。` };
+    }
+    out = res.stdout;
+  } catch (error) {
+    await drop();
+    return { projected: false, notice: `${HEAD_FALLBACK}（无法读取父目录的未提交改动：${error instanceof Error ? error.message : String(error)}）。` };
+  }
+  const section = (from: string, to: string) => {
+    const a = out.indexOf(from);
+    const b = out.indexOf(to);
+    return a < 0 || b < 0 ? [] : out.slice(a + from.length, b).split("\n").map(line => line.trim()).filter(Boolean);
+  };
+  const fallback = async (reason: string, untracked: number): Promise<ParentProjection> => {
+    await drop();
+    return { projected: false, notice: [`${HEAD_FALLBACK}（${reason}）。`, untrackedNote(untracked)].filter(Boolean).join(" ") };
+  };
+  if (out.includes("__DIFF_FAILED__") || !out.includes("__END__")) return fallback("无法读取父目录的未提交改动", 0);
+  const patchBytes = Number(/__PATCH_BYTES__(\d+)/.exec(out)?.[1] ?? "0");
+  const untracked = Number(/__UNTRACKED__(\d+)/.exec(out)?.[1] ?? "0");
+  const changed = section("__CHANGED__", "__MODES__");
+  if (changed.length === 0 || patchBytes === 0) {
+    await drop();
+    const note = untrackedNote(untracked);
+    return { projected: false, ...(note !== "" ? { notice: note } : {}) };
+  }
+  const modes = section("__MODES__", "__SYMLINKS__");
+  const symlinks = section("__SYMLINKS__", "__SIZES__");
+  const symlinkMode = modes.some(line => /^:\d{6} \d{6} /.test(line) && (line.startsWith(":120000") || /^:\d{6} 120000 /.test(line)));
+  if (symlinks.length > 0 || symlinkMode) {
+    return fallback(`涉及符号链接${symlinks.length > 0 ? `：${symlinks.slice(0, 3).join("、")}` : ""}`, untracked);
+  }
+  const sizes = section("__SIZES__", "__END__").map(Number).filter(n => Number.isFinite(n));
+  const largest = Math.max(0, ...sizes);
+  const total = sizes.reduce((sum, n) => sum + n, 0);
+  if (largest > PROJECTION_FILE_LIMIT_BYTES) {
+    return fallback(`单个改动文件 ${mib(largest)} 超过单文件上限 ${mib(PROJECTION_FILE_LIMIT_BYTES)}`, untracked);
+  }
+  if (total > PROJECTION_TOTAL_LIMIT_BYTES || patchBytes > PROJECTION_TOTAL_LIMIT_BYTES) {
+    return fallback(`改动文件共 ${mib(Math.max(total, patchBytes))} 超过总量上限 ${mib(PROJECTION_TOTAL_LIMIT_BYTES)}`, untracked);
+  }
+  try {
+    const applied = await box.exec(`git -C ${child} apply --binary --whitespace=nowarn ${patch}`, { timeoutMs });
+    if (applied.timed_out || applied.exit_code !== 0) {
+      const detail = applied.timed_out ? "timed out" : (applied.stderr || applied.stdout).trim().slice(0, 200);
+      // `git apply` is atomic on failure, but reset the fresh child to HEAD anyway so nothing partial remains.
+      await box.exec(`git -C ${child} reset -q --hard HEAD && git -C ${child} clean -q -fd`, { timeoutMs }).catch(() => undefined);
+      return fallback(`补丁未能干净应用：${detail}`, untracked);
+    }
+  } catch (error) {
+    return fallback(`补丁未能应用：${error instanceof Error ? error.message : String(error)}`, untracked);
+  }
+  await drop();
+  const note = [
+    `已带入父目录 ${changed.length} 个已跟踪文件的未提交改动（含已暂存改动）。`,
+    untrackedNote(untracked),
+  ].filter(Boolean).join(" ");
+  return { projected: true, notice: note };
 }
 
 /**
