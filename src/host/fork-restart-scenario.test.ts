@@ -471,3 +471,27 @@ test("a fork picked up after a restart reports to its request after that request
     f.cleanup();
   }
 });
+
+test("a fork picked up after a restart runs in its own conversation, and its record is found by that conversation", async () => {
+  // Which fork a turn is: started in this process its opening message carries the fork's id; picked up after a restart it
+  // carries the id of the turn it goes on from. The conversation it runs in is the fork's own on both paths.
+  const f = home();
+  try {
+    let forkRounds = 0;
+    const first = await f.start(request => {
+      if (isFork(request)) { forkRounds += 1; return forkRounds === 1 ? call("bash", { command: "grep -r alpha ." }, "Reading.") : never(); }
+      return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up alpha"], background: true });
+    });
+    void first.prompt(f.ada.id, "Look up alpha.", undefined, fixturePrompt(undefined, {}));
+    await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
+    const [fork] = forksOf(first, f.ada.id);
+    assert.ok(fork, "the fork is on record");
+    let forkBack = false;
+    const second = await f.start(request => { if (isFork(request)) { forkBack = true; return never(); } return say("Noted."); });
+    await settled(() => forkBack, "the fork is running again");
+    assert.equal(second.bus.isActive(f.ada.id, fork.child), true, "in the conversation its record names");
+    assert.equal(second.pendingWork!.forks!.byChildConversation(f.ada.id, fork.child)?.id, fork.id, "and that conversation finds this fork, no other");
+  } finally {
+    f.cleanup();
+  }
+});
