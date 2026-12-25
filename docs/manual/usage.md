@@ -4,7 +4,7 @@
      status: current
      covers: usage
      audience: user
-     updated: 2026-12-24
+     updated: 2026-12-25
 -->
 # Usage
 
@@ -26,6 +26,10 @@ somebody made, one run of a routine, an outside event, or something an agent did
 - **Find what costs most:** *Heaviest work* lists routines with all their runs, and requests one by one. Press one and it opens on the right.
 - **See how it ran:** a routine shows its runs; a run shows who did what. *Own* is one agent's or engine's own use, *With below*
   adds what it handed out. Press a name for its model calls, and use the link at the top to go back.
+- **See it over time:** under how a piece of work ran, *This work on a time axis* draws one row per run with every model call
+  and tool call where it began and for as long as it took, so who was running and who was waiting shows at a glance. Drag
+  across the axis to see only what was active in that stretch; press a call for its details. A reply's *Call details* in a
+  conversation open the same picture.
 - **Read the chart as numbers:** *As a table*.
 
 ### In a chat
