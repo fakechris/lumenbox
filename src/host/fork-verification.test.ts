@@ -141,12 +141,14 @@ test("INV-3583: the starting tree is kept in host memory, not in a file beside t
 });
 
 test("INV-3583: remembered fork baselines are capped", async () => {
-  const root = tempDir("inv3583-cap-");
-  const repo = await initRepo(root);
-  const wt = await provision(root, repo, "cap");
-  const box = localBox(root);
-  for (let i = 0; i < FORK_BASELINE_CAP + 5; i++) await recordForkBaseline(box, { path: `${wt.path}-cap-${i}` });
-  assert.ok(forkBaselineCount() <= FORK_BASELINE_CAP, String(forkBaselineCount()));
+  // A computer that answers with a tree for every path: the cap is about what the host remembers, and a real git
+  // run per path (over a thousand shells) took this file past its time limit on a loaded runner. Paths that do not
+  // exist, as before, would record nothing and leave the cap untested.
+  const box = { exec: async () => ({ exit_code: 0, stdout: `__TREE__${"a".repeat(40)}\n`, stderr: "", timed_out: false }) } as unknown as BoxClient;
+  for (let i = 0; i < FORK_BASELINE_CAP + 5; i++) await recordForkBaseline(box, { path: `/work/cap-${i}` });
+  assert.equal(forkBaselineCount(), FORK_BASELINE_CAP, "every one was recorded, and the oldest were let go");
+  for (let i = 0; i < FORK_BASELINE_CAP + 5; i++) forgetForkBaseline({ path: `/work/cap-${i}` }); // the memory is the module's: leave it as the next test expects it
+  assert.equal(forkBaselineCount(), 0);
 });
 
 test("INV-3583: verifier failure, timeout, unparsable or missing verifier never passes", async () => {
