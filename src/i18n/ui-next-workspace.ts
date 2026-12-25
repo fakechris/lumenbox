@@ -196,7 +196,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.calls.round": ["第{round}轮", "Round {round}"],
   "ui.next.calls.roundSteps": ["{first}等{count}步", "{first} ({count} steps)"],
   "ui.next.calls.activity": ["本轮动作与输出（按时间对应对话记录）", "Round output and steps (matched by time from thread)"],
-  "ui.next.calls.otherActivity": ["本回合其他对话记录（{count}）", "Other thread activity in this turn ({count})"],
+  "ui.next.calls.otherActivity": ["未关联到某次调用的记录（{count}）", "Not linked to a call ({count})"],
   "ui.next.calls.note": ["过程说明", "Note"],
   "ui.next.calls.reply": ["回复内容", "Reply"],
   "ui.next.calls.ordinal": ["第{round}轮 · 第{attempt}次尝试", "Round {round} · attempt {attempt}"],

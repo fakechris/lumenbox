@@ -39,7 +39,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-23 |
 | [134-work-causality](134-work-causality.md) | Work causality: whose a result is, and what may run because of it | current | 2026-12-23 |
-| [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-24 |
+| [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-25 |
 | [136-health-figures](136-health-figures.md) | Health figures: how the work went, what each number means and what it may not claim | current | 2026-12-25 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-22 |

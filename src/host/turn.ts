@@ -537,6 +537,8 @@ export type TranscriptEntry =
       turnId?: string;
       executionId?: string;
       attempt?: number;
+      /** The model call whose output this is (model-calls.ts). Absent on what the host wrote, and on entries from before it was kept. */
+      callId?: string;
       textThrough?: number; answeredBy?: string; fallbackFrom?: string;
       /**
        * Written by the host, not said by the model (INV-775): the note a turn leaves when the
@@ -554,7 +556,7 @@ export type TranscriptEntry =
       messageAt?: string;
       turnId?: string;
       executionId?: string;
-      attempt?: number;
+      attempt?: number; callId?: string;
       textThrough?: number; /** Its text went to the person while the tools ran: the opening line (INV-1841). */ told?: true;
       /** The turn ended in deliberate silence — `NothingToSay` was called — and why (INV-775). */
       silent?: { reason: string };
@@ -1288,8 +1290,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // What this turn has read, for the one host note that says "this is getting heavy" (INV-1222).
   const readLoad = { chars: 0, toolRounds: 0, nudged: false };
   const callsThisTurn: string[] = [];
-  /** Who this turn addressed with SendToAgent, by the name or id it used, lowercased. */
-  const messagedThisTurn = new Set<string>();
   // The turn is the attempt; the work is what the attempts are attempts at. A resumption inherits rather than
   // mints, which is the whole point of the field: without it a turn that resumed twice appears in every report
   // as three unrelated short turns. A goal continuation inherits the pursuit's id the same way a resumption
@@ -1498,8 +1498,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Whose work this turn's calls are, on every ledger row it writes (usage-source.ts).
   deps.usage?.sources.open(turnId, turnSource({
     agentId: agent.id, conversation, inbound, requested: work !== undefined, lineage: executionCheck.lineage,
-    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), ...(activeFork ? { fork: activeFork } : {}),
-    ...(rootRun ? { run: { ...openingRun, id: rootRun } } : {}),
+    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), fork: activeFork,
+    run: rootRun ? { ...openingRun, id: rootRun } : undefined, delegations: work && bus.workAttention?.byId(work.id)?.delegations, resumed: deps.resumeOf?.asked,
   }));
   const currentTools = () => buildTools(
     box !== undefined,
@@ -1822,11 +1822,12 @@ ${outcome.text}`;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
-   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0.
+   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0, unless it is the host's
+   * word of how a colleague's turn ended, which carries that exchange's depth.
    */
   const chainHops = personOpened
     ? 0
-    : inbound.reduce((deepest, message) => (registry.tryGet(message.fromId) === undefined ? deepest : Math.max(deepest, (message.hops ?? 0) + 1)), 0);
+    : inbound.reduce((deepest, message) => Math.max(deepest, registry.tryGet(message.fromId) === undefined ? message.hops ?? 0 : (message.hops ?? 0) + 1), 0);
   /**
    * Whether this is a turn nobody is waiting on (INV-775): a teammate's wake, a fork landing,
    * a schedule, a webhook, a listener, or a room message that named nobody. Only then is
@@ -2009,8 +2010,8 @@ ${outcome.text}`;
    * SendToAgent, so the questions went nowhere and the handoff stalled (2026-09-08). Nobody reads
    * a peer-woken agent's prose but the peer, so the host carries it. One hop: a turn woken by a
    * relayed message does not relay back, which is what keeps two agents from bouncing
-   * acknowledgements at each other. A turn that already messaged the sender itself said what it
-   * meant to say.
+   * acknowledgements at each other. A turn that messaged the sender itself is carried too (INV-3574):
+   * it was told its closing words are its reply, and what it sent before may have been word of progress.
    */
   const relayProseToPeer = (text: string): void => {
     if (personOpened || text.trim() === "") return;
@@ -2022,8 +2023,6 @@ ${outcome.text}`;
     const peerRecord = registry.tryGet(peer.fromId);
     // A system note (a fork landing, a saved secret) is not a peer; prose after it is for the record.
     if (peerRecord === undefined) return;
-    const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
-    if (names.some(name => messagedThisTurn.has(name))) return;
     const origin = inbound[0]?.childScope;
     const childScope = origin && { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId, lineage: origin.lineage };
     const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, answering: inbound.filter(message => message.fromId === peer.fromId).map(message => message.id), asked: !unrequestedTurn(inbound, work, personOpened, registry) });
@@ -2380,6 +2379,8 @@ ${outcome.text}`;
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
       { agentId: agent.id, turnId, conversation, workId, context, links, cause }, agent.profile.name, promptFingerprint, promptChanged);
+    // What the model says and asks for in this call is filed under it (INV-3587): read back by id, never matched by time.
+    const called = call ? { callId: call.id } : {}, made = () => ({ turnId, executionId, attempt, textThrough, ...called });
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -2783,7 +2784,7 @@ ${outcome.text}`;
           (block): block is Anthropic.TextBlock | Anthropic.ToolUseBlock => block.type === "text" || block.type === "tool_use"
         ),
         at,
-        turnId, executionId, attempt, textThrough,
+        ...made(),
         silent: { reason },
       } satisfies TranscriptEntry, conversation);
       registry.appendTranscript(agent.id, {
@@ -2812,7 +2813,7 @@ ${outcome.text}`;
         kind: "blocks",
         blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
         at: new Date().toISOString(),
-        turnId, executionId, attempt, textThrough,
+        ...made(),
       } satisfies TranscriptEntry, conversation);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
@@ -2920,14 +2921,14 @@ ${outcome.text}`;
             kind: "blocks",
             blocks: [{ type: "text", text: finalText }],
             at: writtenAt,
-            turnId, executionId, attempt, textThrough,
+            ...made(),
             silent: { reason: "goal continuation: kept on the record, not delivered" },
           } satisfies TranscriptEntry, conversation);
         } else registry.appendTranscript(agent.id, {
           role: "assistant",
           text: answer, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}),
           at: writtenAt,
-          turnId, executionId, attempt, textThrough,
+          ...made(),
         } satisfies TranscriptEntry, conversation);
         // A Stop hook may send the model back once: its reason becomes the next user message,
         // and `stop_hook_active` tells the hook it already did so, which is how a hook avoids
@@ -3009,11 +3010,11 @@ ${outcome.text}`;
       const writtenAt = new Date().toISOString();
       if (!quietGoal) say(roundText, "reply");
       registry.appendTranscript(agent.id, quietGoal
-        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, silent: { reason: "goal continuation: kept on the record, not delivered" } }
+        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, ...called, silent: { reason: "goal continuation: kept on the record, not delivered" } }
         // Stamped with the turn (INV-1264): the channel reply is selected by turn id, and an
         // unstamped answer was the one entry it skipped — a 15K analysis filed here was never
         // delivered, and the person saw only the closing line.
-        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, ...made() } satisfies TranscriptEntry, conversation);
     }
 
     // The opening line reaches the person while the tools run (docs/31 layer 1a). Grok Bot needs a SendToUser
@@ -3051,7 +3052,7 @@ ${outcome.text}`;
           (block.type === "text" && !filedAnswer) || block.type === "tool_use"
       ),
       at: requestedAt, messageAt: textAt,
-      turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
+      ...made(), ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const repeated: string[] = [], unavailable: string[] = [];
     const results: Anthropic.ToolResultBlockParam[] = [];
@@ -3081,11 +3082,6 @@ ${outcome.text}`;
       call?.tool({ use: toolUse.id, name: namedTool(toolUse), at: startedAt });
       toolsUsedThisTurn.add(toolUse.name);
       callsThisTurn.push(describeCall(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>));
-      if (toolUse.name === "SendToAgent") {
-        const shaped = (toolUse.input ?? {}) as { target_id?: unknown; target?: unknown };
-        const raw = String(shaped.target_id ?? shaped.target ?? "").trim().replace(/^@/, "");
-        if (raw !== "") messagedThisTurn.add(raw.toLowerCase());
-      }
 
       // Auto-review, for the binding class only. Shadow mode classifies beside the call and
       // records the verdict; enforce mode waits for it and hands a BLOCK back to the model as the

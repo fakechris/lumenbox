@@ -6,7 +6,8 @@
  * a report counts it as that. Two facts are kept apart: `root` is the work, `parent` is who in it asked for this part.
  */
 
-import type { InboundMessage } from "../agents/admitted-message.ts";
+import type { InboundMessage, SpawnPoint } from "../agents/admitted-message.ts";
+import type { Delegation } from "../agents/delegations.ts";
 import { messageWorkId } from "../agents/work-attention.ts";
 
 /** What set the work off. `shared`: one turn took up several pieces of work, and its cost cannot be split between them. */
@@ -25,12 +26,22 @@ export interface UsageSource {
   role: UsageRole;
   /** Who asked for this part. Absent on the main execution, or when nobody recorded it. */
   parent?: UsagePlace;
+  /**
+   * Which execution of its kind this is (INV-3586): the fork's id, or the id of the delegation a colleague is answering, which
+   * is the id of the message that asked. An id that already exists and outlives a restart, so two delegations to one colleague
+   * in one request are two. Absent on the main execution, on an engine (its `job` is that id), and when nobody recorded which.
+   */
+  execution?: string;
   /** A delegated engine's job: one start, however many model calls it makes. */
   job?: string;
-  /** The turn and the tool step that started the job. */
+  /** The parent's turn and the tool call in it that started this execution: a fork, a colleague's delegation, an engine's job. */
   turn?: string;
   step?: string;
 }
+
+/** The turn a tool is running in and its own call, as whatever it starts keeps them. */
+export const spawnPoint = (context: { turnId?: string; toolUseId?: string }): SpawnPoint =>
+  ({ ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { step: context.toolUseId } : {}) });
 
 export interface TurnSourceInput {
   agentId: string;
@@ -40,11 +51,24 @@ export interface TurnSourceInput {
   requested: boolean;
   /** Nobody asked for this turn (turn-standing.ts). */
   unrequested: boolean;
-  run?: { id: string; key?: string; trigger?: string };
+  run?: { id: string; key?: string; trigger?: string } | undefined;
   /** The work's identity and those it came through, first to last: the parent's own, handed down (derived-execution.ts). */
   lineage: { id: string; participants: readonly { agent: string; conversation: string }[] };
-  fork?: { parent: string };
+  fork?: { parent: string; id?: string; by?: SpawnPoint } | undefined;
   isFork: boolean;
+  /** The delegations of the turn's request, and the messages this turn — or the one it goes on from after a restart — was opened by. */
+  delegations?: readonly Delegation[] | undefined;
+  resumed?: readonly string[] | undefined;
+}
+
+/**
+ * The delegation a colleague's turn is answering: the one its opening messages are, by id (delegations.ts). Never the only one
+ * open, never the latest: a turn opened by two, or by none on record, names neither.
+ */
+function answering(input: TurnSourceInput): Delegation | undefined {
+  const named = new Set([...input.inbound.map(message => message.id), ...(input.resumed ?? [])]);
+  const own = (input.delegations ?? []).filter(item => item.to === input.agentId && named.has(item.id));
+  return own.length === 1 ? own[0] : undefined;
 }
 
 /** The work a message belongs to by the ids it carries. A result kept for a request set aside is that request's, whatever the conversation is on now. */
@@ -70,12 +94,15 @@ export function turnSource(input: TurnSourceInput): UsageSource {
   const origin = originOf(input);
   const at = participants.findIndex(one => one.agent === agentId && one.conversation === conversation), before = participants[at - 1];
   const parent = fork ? { agentId, conversation: fork.parent } : before && { agentId: before.agent, conversation: before.conversation };
+  const started = fork ?? (parent && !input.isFork ? answering(input) : undefined);
   return {
     ...(origin ? { origin } : {}),
     root: run?.id ?? input.inbound.find(message => message.noticeOf !== undefined)?.noticeOf ?? lineage.id,
     ...(run?.key ? { routine: run.key } : {}),
     role: input.isFork ? "fork" : parent ? "colleague" : "main",
     ...(parent ? { parent } : {}),
+    ...(started?.id !== undefined ? { execution: started.id } : {}),
+    ...(started?.by?.turnId !== undefined ? { turn: started.by.turnId } : {}), ...(started?.by?.step !== undefined ? { step: started.by.step } : {}),
   };
 }
 

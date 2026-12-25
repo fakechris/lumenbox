@@ -12,11 +12,10 @@
  * covered where that entry is built (work-control.test.ts).
  *
  * Kept elsewhere and not repeated here: a turn cut off by restarts, more than once, and what it may run again
- * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a job the
- * computer says it does not have, and one end told once across a restart (job-watch.test.ts).
- *
- * Not kept anywhere yet: a member whose turn fails to start the very first time, and whether whoever asked is told
- * (to come with INV-3572).
+ * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a member
+ * whose turn fails to begin: tried again at the next start, and after three whoever asked is told once
+ * (agents/turn-exit.test.ts); a job the computer says it does not have, and one end told once across a restart
+ * (job-watch.test.ts).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -50,14 +49,16 @@ async function until(what: () => boolean, ms = 3_000): Promise<void> {
 const gate = () => new PolicyGate({ path: join(tempDir("lifecycle-policy-"), "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
 interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; files: Map<string, unknown>; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void }
 /** The person asks Mia; `mia` and `zed` say what each does at its nth model call, given what it can read. */
-async function episode(mia: (n: number, read: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: Kit) => Promise<void>): Promise<void> {
+/** Resolves to what Mia told the person, in order, as the conversation has it. `mia` is also given the message that opened this call, alone. */
+async function episode(mia: (n: number, read: string, last: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: Kit) => Promise<void>): Promise<string[]> {
   const focus = new WorkAttention(), calls = { mia: 0, zed: 0 }, policy = gate();
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia" }, { name: "Zed" }], says: [], policy,
-    script: ({ agent, messages }: ScriptContext) => agent === "Zed" ? zed(++calls.zed) : mia(++calls.mia, JSON.stringify(messages)),
+    script: ({ agent, messages }: ScriptContext) => agent === "Zed" ? zed(++calls.zed) : mia(++calls.mia, JSON.stringify(messages), JSON.stringify(messages.at(-1))),
     drive: ({ bus, frontId, files }) => drive({ bus, mia: frontId, focus, files, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); } }),
   });
   run.cleanup();
+  return run.score.said.filter(line => line.agent === "Mia").map(line => line.text);
 }
 const asks = (bus: AgentBus, mia: string) => { bus.sendFromUser(mia, "Have Zed verify this package", fixtureAdmission()); return bus.wake(mia); };
 
@@ -68,29 +69,50 @@ test("what a member was asked ends as returned once it has answered, and the req
   });
 });
 
-test("a word of progress from a member does not end what it was asked; its turn's end does, and the owner reads the result", { todo: "INV-3574" }, async () => {
-  let release!: () => void, heard = ""; const zedHeld = new Promise<void>(resolve => { release = resolve; });
-  const zed = async (n: number): Promise<Step> => { if (n === 1) return { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } }; await zedHeld; return { say: "FINAL: the package is verified" }; };
-  await episode((n, seen) => { heard += seen; return n === 1 ? ASK : { say: seen.includes("FINAL") ? "Verified." : "Waiting." }; }, zed, async ({ bus, mia, state, calls }) => {
-    // The member is held in its second call: its word of progress is out and has been read, its turn has not ended.
-    void asks(bus, mia); await until(() => calls.zed === 2 && /PROGRESS/.test(heard));
-    const midway = state();
-    release(); await bus.idle();
-    assert.deepEqual(midway.asked, ["open"], "still the member's while its turn runs");
-    assert.deepEqual(state().asked, ["returned"]);
-    assert.match(heard, /FINAL/, "the owner read the result, not only the word of progress");
+// The order a person meets: the member says it has started; the owner reads that, tells the person it is waiting and
+// ends its turn; only then does the member's turn end. However it ends, the owner hears, once, and the person is told.
+const PROGRESS: ScriptedReply = { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } };
+const ENDS: [string, () => Step, RegExp, string][] = [
+  ["gives its result", () => ({ say: "FINAL: the package is verified" }), /FINAL: the package is verified/, "Verified."],
+  ["fails", () => { throw new Error("model unavailable"); }, /reached a turn that then failed: model unavailable/, "Zed failed."],
+  ["ends without another word", () => undefined, /reached a turn that has ended/, "Zed said nothing more."],
+];
+for (const [how, end, word, tells] of ENDS) {
+  test(`a member sends word of progress, the owner reads it and tells the person it is waiting, and then the member ${how}: the owner hears once and the person is told`, async () => {
+    let release!: () => void, heard = 0; const zedHeld = new Promise<void>(resolve => { release = resolve; });
+    const mia = (n: number, _seen: string, last: string): Step => {
+      if (n === 1) return ASK;
+      if (word.test(last)) { heard++; return { say: tells }; }
+      return { say: "Still waiting on Zed." };
+    };
+    const said = await episode(mia, async n => { if (n === 1) return PROGRESS; await zedHeld; return end(); }, async ({ bus, mia: id, state, calls }) => {
+      void asks(bus, id);
+      // The owner has read the progress, answered and ended its turn; the member is still in its own.
+      await until(() => calls.zed === 2 && calls.mia === 3 && !bus.isActive(id, "main"));
+      release(); await bus.idle();
+      assert.equal(heard, 1, "the owner heard how it ended, once");
+      assert.equal(state().awaiting, 0, "and waits on nothing");
+    });
+    assert.deepEqual(said.slice(-2), ["Still waiting on Zed.", tells], "what the person was told, in order");
   });
-});
+}
 
-test("a member that ends without a word leaves nothing open: whoever asked is told about that very message, and the request waits on nothing", { todo: "INV-3572" }, async () => {
-  let told = "";
-  await episode((n, seen) => { if (n > 2) told += seen.slice(seen.lastIndexOf("Recorded and queued for Zed")); return n === 1 ? ASK : { say: "Zed did not answer." }; }, () => undefined, async ({ bus, mia, focus, state }) => {
+test("a member that ends without a word leaves nothing open: whoever asked is told so once, and the request waits on nothing", async () => {
+  let notes = 0;
+  const said = await episode((n, _seen, last) => { if (n === 1) return ASK; if (/Your message to Zed \([^)]+\) reached a turn that has ended/.test(last)) { notes++; return { say: "Zed did not answer." }; } return { say: "Waiting on Zed." }; }, () => undefined, async ({ bus, mia, state }) => {
     await asks(bus, mia); await bus.idle();
-    const asked = focus.get(mia, "main")?.delegations?.[0]?.id;
-    assert.ok(asked, "the request has what was asked on record");
+    assert.equal(notes, 1, "the owner was told, once, that the turn ended with nothing said");
     assert.equal(state().asked.includes("open"), false, "what was asked has an end");
     assert.equal(state().awaiting, 0);
-    assert.ok(told.includes(asked), "after asking, the owner read word from the host naming the message it had sent");
+  });
+  assert.equal(said.at(-1), "Zed did not answer.", "and the person is told");
+});
+
+test("word sent to a member with no reply expected is not something owed: its silence wakes nobody", async () => {
+  await episode(n => n === 1 ? { call: "SendToAgent", input: { target_id: "Zed", message: "FYI: the package moved", expect_result: false } } : { say: "Told Zed." }, () => undefined, async ({ bus, mia, calls, state }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.equal(calls.mia, 2, "the owner was not woken again");
+    assert.deepEqual(state(), { status: "answered", wait: undefined, asked: [], awaiting: 0 });
   });
 });
 

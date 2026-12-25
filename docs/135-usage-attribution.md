@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: usage-attribution
-     updated: 2026-12-24
+     updated: 2026-12-25
 -->
 # Usage attribution: whose work a model call was, and what the usage page may say
 
@@ -24,7 +24,9 @@ request, a turn or a receipt for the sake of counting.
 | `source.routine` | The scheduler's key, so two routines with one name are two |
 | `source.role` | `main`, `colleague`, `fork` or `delegate` |
 | `source.parent` | The agent and conversation that asked for this part |
-| `source.job`, `.turn`, `.step` | For an engine: the job, and the turn and tool call that started it. One start, however many calls |
+| `source.job` | For an engine: the job. One start, however many calls |
+| `source.execution` | For a fork, its id; for a colleague, the delegation it is answering, which is the id of the message that asked. Absent on the main execution, on an engine (its job is that id), and when nobody recorded which |
+| `source.turn`, `.step` | For a fork, a colleague's delegation or an engine: the parent's turn and the tool call in it that started this execution |
 | `labels` | `env`, `experiment`, `arm`, from `AGENTBOX_USAGE_ENV`, `AGENTBOX_USAGE_EXPERIMENT`, `AGENTBOX_USAGE_ARM`. They are set for the whole process |
 
 **Origin is read off what a message belongs to, never off who it is signed as.** The host speaks in the person's place
@@ -48,7 +50,18 @@ tree, run or list of calls. It is not split, because no record says how much of 
 - **No rate**: money covers what is priced and names the models and tokens that are not.
 - **Not here at all**: development scripts and evaluations that run in another home, and the separate decision model's own log.
 
-Two delegations to the same colleague in one request share that colleague's conversation, and so one node of the tree.
+Two delegations to the same colleague in one request share that colleague's conversation, and so one node of the tree. Their
+rows are told apart all the same: each carries its own `source.execution`.
+
+### Which execution, and what started it
+
+An execution is named by an id that already exists and outlives a restart: a fork's ledger id, the id of the message that asked
+a colleague (its delegation, `src/agents/delegations.ts`), an engine's job. The host writes the parent's turn and tool call as it
+starts each of them: on the fork's `spawned` record, on the asking message and the delegation recorded from it, on the engine's
+route. A colleague's turn is the delegation its opening messages are, by id; the turn that goes on after a restart names the
+messages the cut one was opened by, and so is the same execution. A turn opened by two delegations, or by none on record, names
+neither, and a row from before this was recorded has no execution and no tool call: both read as not recorded, and nothing is
+filled in from a clock, a name or a text. These are records only. Nothing is admitted, refused or resumed by them.
 
 ## The record outlives compaction
 

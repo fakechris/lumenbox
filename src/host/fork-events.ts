@@ -42,6 +42,8 @@ export type ForkEventKind =
 export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
+  /** On `fork.spawned`, the parent's turn and its tool call that forked (INV-3586). A record only. */
+  by?: import("../agents/admitted-message.ts").SpawnPoint;
   causes?: readonly { id: string; forkReceipt?: string }[];
   report?: string;
   event: ForkEventKind;
@@ -80,6 +82,7 @@ export interface ForkEvent {
 /** One child of a conversation, as the thread picker, the task card and the record show it. */
 export interface ForkChild {
   id: string;
+  by?: ForkEvent["by"];
   agentId: string;
   parent: string;
   child: string;
@@ -220,7 +223,7 @@ export class ForkEvents {
       scope?: string;
       doNotTouch?: string[];
       doneWhen?: string;
-      causes?: ForkEvent["causes"]; childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
+      causes?: ForkEvent["causes"]; by?: ForkEvent["by"]; childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
       routineRunId?: string;
       mode?: ForkMode;
       cwd?: string;
@@ -235,7 +238,7 @@ export class ForkEvents {
     const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
     const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
     this.record({
-      event: "fork.spawned", causes: input.causes,
+      event: "fork.spawned", causes: input.causes, ...(input.by?.turnId !== undefined ? { by: input.by } : {}),
       id: input.id,
       agentId: input.agentId,
       parent: input.parent,
@@ -399,7 +402,7 @@ export class ForkEvents {
     if (event.event === "fork.spawned") {
       if (fork !== undefined || event.agentId === undefined || event.child === undefined) return undefined;
       fork = {
-        id: event.id,
+        id: event.id, ...(event.by ? { by: event.by } : {}),
         agentId: event.agentId,
         parent: event.parent ?? "main",
         child: event.child,
@@ -469,7 +472,7 @@ export class ForkEvents {
         ? {
             agentId: fork.agentId,
             parent: fork.parent,
-            child: fork.child,
+            child: fork.child, ...(fork.by ? { by: fork.by } : {}),
             brief: fork.brief,
             ...(fork.title !== undefined ? { title: fork.title } : {}),
             ...(fork.scope !== undefined ? { scope: fork.scope } : {}),

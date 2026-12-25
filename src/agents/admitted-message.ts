@@ -14,7 +14,12 @@ export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
  */
 export const messagePerson = (message: { principalId?: string; personId?: string }): string | undefined => message.personId ?? message.principalId;
 
+/** Where in its sender's work something was started: the turn, and the tool call in it. Written by the host as it starts; never worked out afterwards. */
+export interface SpawnPoint { turnId?: string; step?: string }
+
 export interface InboundMessage {
+  /** The sending turn and its tool call, when a tool call sent this (INV-3586). A record only: nothing is admitted, refused or resumed by it. */
+  sentBy?: SpawnPoint;
   solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   execution?: import("./execution-ref.ts").ExecutionRef;
@@ -31,7 +36,7 @@ export interface InboundMessage {
   /** Cancellation lineage only; a receipt does not inherit the work's authority. */
   noticeOf?: string;
   /** The delegations of a request this message carries the end of — a result, or word that there is none — settled once it has been kept (delegations.ts, INV-3482). */
-  settles?: { request: string; delegations: string[]; why: "returned" | "failed" | "interrupted" };
+  settles?: { request: string; delegations: string[]; why: "returned" | "ended" | "failed" | "interrupted" };
   /** The turn whose approval this notice answers: the turn it opens keeps what that one read (INV-3435). */
   sourcesOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */

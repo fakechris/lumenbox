@@ -110,7 +110,7 @@ test("a no-reply final result retains lineage and releases its sender's dependen
     const registry=new AgentRegistry(dir), mia=registry.create({name:"Mia"}), zed=registry.create({name:"Zed"}), focus=new WorkAttention();
     const root=focus.begin(mia.id,"main",[user("install")])!, child=focus.link(root,mia.id,zed.id)!;focus.settle(root,"waiting");
     let consumed=0;const bus=new TestBus(registry,async()=>{consumed++;},()=>{},undefined,false,undefined,focus);
-    bus.send({fromId:zed.id,toId:mia.id,text:"Verified final result; no acknowledgement needed",work:child,expectResult:false,answering:focus.byId(root.id)!.delegations!.map(item=>item.id)});await bus.idle();
+    bus.send({fromId:zed.id,toId:mia.id,text:"Verified final result; no acknowledgement needed",work:child,expectResult:false,relayed:true,answering:focus.byId(root.id)!.delegations!.map(item=>item.id)});await bus.idle();
     assert.equal(consumed,1);assert.equal(bus.heldCount(mia.id, "main"),0);assert.equal(focus.get(mia.id,"main")!.awaiting.length,0);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });

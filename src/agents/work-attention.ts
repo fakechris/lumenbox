@@ -395,12 +395,12 @@ export class WorkAttention {
    * What a member of this request sends back under it, wherever the focus is and whatever the generation: to whoever asked it,
    * what answers delegations still open (`owedBy`, by name); to the owner, anything — a result that names no delegation is
    * still the request's to keep and read, and settles none. Asked before anything else of a member's message: giving back is
-   * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept.
+   * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept. `ends` false: word sent while the member's turn still runs, which ends nothing (INV-3574).
    */
-  returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = []): WorkReturning | undefined {
+  returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = [], ends = true): WorkReturning | undefined {
     const value = this.request(stamp), owed = value ? owedBy(value, from, to, named) : [];
     if (!value || (owed.length === 0 && !(to === value.owner && value.peers.includes(from)))) return undefined;
-    return { work: this.stamp(value), aside: !this.focused(value), settles: { request: value.id, delegations: owed.map(item => item.id), why: "returned" } };
+    return { work: this.stamp(value), aside: !this.focused(value), settles: { request: value.id, delegations: ends ? owed.map(item => item.id) : [], why: "returned" } };
   }
   /**
    * The message `ref` that carries what became of these delegations has been kept: each is settled, once. Called after that
@@ -577,7 +577,7 @@ export class WorkAttention {
   kept(message: InboundMessage, to: string): void {
     const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work) : undefined;
     if (message.settles) this.settled(message.settles, message.id);
-    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt); this.save(); }
+    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt, message.sentBy); this.save(); }
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. Asked directly, what it asks for is a delegation at once; the bus records it from the message, once kept (`kept`). */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true, id?: string): WorkStamp | undefined {
