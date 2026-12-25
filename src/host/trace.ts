@@ -1,4 +1,107 @@
 import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { agentboxHome } from "../config.ts";
+
+
+export const SPOOL_MAX_FILES = 256;
+export const SPOOL_MAX_BYTES = 16 * 1024 * 1024;
+const SPOOL_SUFFIX = ".otlp.json";
+
+interface SpoolEntry {
+  name: string;
+  bytes: number;
+}
+
+/**
+ * A bounded, disk-backed queue of OTLP request bodies the collector did not accept (INV-3584).
+ * Oldest batches are dropped first when a bound is reached, and every drop is counted.
+ */
+class TraceSpool {
+  dropped = 0;
+  private seq = 0;
+  constructor(
+    readonly dir: string,
+    private readonly maxFiles: number,
+    private readonly maxBytes: number
+  ) {}
+
+  private async entries(): Promise<SpoolEntry[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.dir);
+    } catch {
+      return [];
+    }
+    const out: SpoolEntry[] = [];
+    for (const name of names.filter(n => n.endsWith(SPOOL_SUFFIX)).sort()) {
+      try {
+        out.push({ name, bytes: (await stat(join(this.dir, name))).size });
+      } catch {
+        // Removed concurrently.
+      }
+    }
+    return out;
+  }
+
+  /** Stores one request body; false when it could not be stored (it is then dropped). */
+  async put(body: string): Promise<boolean> {
+    const bytes = Buffer.byteLength(body);
+    if (bytes > this.maxBytes) {
+      this.dropped += 1;
+      return false;
+    }
+    try {
+      await mkdir(this.dir, { recursive: true });
+      const name = `${String(Date.now()).padStart(15, "0")}-${String(this.seq++).padStart(8, "0")}-${randomBytes(3).toString("hex")}${SPOOL_SUFFIX}`;
+      const tmp = join(this.dir, `${name}.tmp`);
+      await writeFile(tmp, body);
+      await rename(tmp, join(this.dir, name));
+    } catch {
+      return false;
+    }
+    await this.enforce();
+    return true;
+  }
+
+  private async enforce(): Promise<void> {
+    const entries = await this.entries();
+    let total = entries.reduce((sum, e) => sum + e.bytes, 0);
+    let count = entries.length;
+    for (const entry of entries) {
+      if (count <= this.maxFiles && total <= this.maxBytes) break;
+      try {
+        await unlink(join(this.dir, entry.name));
+      } catch {
+        // Already gone.
+      }
+      count -= 1;
+      total -= entry.bytes;
+      this.dropped += 1;
+    }
+  }
+
+  /** The oldest stored batch, or undefined when the queue is empty. */
+  async oldest(): Promise<{ name: string; body: string } | undefined> {
+    for (const entry of await this.entries()) {
+      try {
+        return { name: entry.name, body: await readFile(join(this.dir, entry.name), "utf8") };
+      } catch {
+        // Removed concurrently.
+      }
+    }
+    return undefined;
+  }
+
+  async remove(name: string): Promise<void> {
+    await unlink(join(this.dir, name)).catch(() => undefined);
+  }
+
+  async size(): Promise<{ files: number; bytes: number }> {
+    const entries = await this.entries();
+    return { files: entries.length, bytes: entries.reduce((sum, e) => sum + e.bytes, 0) };
+  }
+}
 
 /**
  * Where LLM-call spans go: an OTLP/HTTP endpoint (an opik collector, a Jaeger
@@ -136,6 +239,16 @@ export interface OtlpTracerOptions {
   flushAt?: number;
   /** Feature flags; absent or partial fields default off. */
   features?: Partial<TraceFeatures>;
+  /**
+   * Directory of the bounded disk queue for batches the collector did not accept (INV-3584).
+   * Absent means no disk queue: a failed batch is dropped, as before.
+   */
+  spoolDir?: string;
+  /** Disk queue bounds; defaults 256 batches and 16 MiB. */
+  spoolMaxFiles?: number;
+  spoolMaxBytes?: number;
+  /** First retry delay after a failure; doubles up to 60 s. */
+  retryBaseMs?: number;
 }
 
 type OtlpValue =
@@ -220,47 +333,108 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   const queue: FinishedSpan[] = [];
   let sending = false;
   let lastFailureLog = 0;
+  const spool = options?.spoolDir !== undefined
+    ? new TraceSpool(options.spoolDir, options.spoolMaxFiles ?? SPOOL_MAX_FILES, options.spoolMaxBytes ?? SPOOL_MAX_BYTES)
+    : undefined;
+  const retryBaseMs = options?.retryBaseMs ?? 1_000;
+  let retryDelayMs = retryBaseMs;
+  let nextRetryAt = 0;
+  let reportedDrops = 0;
 
   const timer = setInterval(() => {
     if (queue.length > 0) void flush();
   }, options?.flushIntervalMs ?? 5_000);
   timer.unref?.();
 
+  const bodyOf = (batch: FinishedSpan[]): string =>
+    JSON.stringify({
+      resourceSpans: [
+        {
+          resource: { attributes: resource },
+          schemaUrl: GENAI_SEMCONV.schemaUrl,
+          scopeSpans: [{ scope: { name: "agentbox-host" }, spans: batch, schemaUrl: GENAI_SEMCONV.schemaUrl }],
+        },
+      ],
+    });
+
+  /** Posts one OTLP body; throws on any failure. */
+  async function post(body: string): Promise<void> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (auth) headers["authorization"] = auth;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) {
+      throw new Error(`collector returned ${response.status}`);
+    }
+  }
+
+  function noteFailure(count: number, error: unknown, stored: boolean): void {
+    const now = Date.now();
+    if (now - lastFailureLog <= 60_000) return;
+    lastFailureLog = now;
+    const drops = spool !== undefined && spool.dropped > reportedDrops ? `; ${spool.dropped - reportedDrops} queued batch(es) dropped by the disk queue bound` : "";
+    if (spool !== undefined) reportedDrops = spool.dropped;
+    log(
+      `${stored ? "queued on disk" : "dropped"} ${count} span(s): ${error instanceof Error ? error.message : String(error)}${drops}`
+    );
+  }
+
+  function backoff(): void {
+    nextRetryAt = Date.now() + retryDelayMs;
+    retryDelayMs = Math.min(retryDelayMs * 2, 60_000);
+  }
+
+  /** Sends stored batches oldest first, while the collector accepts them and the backoff allows. */
+  async function drainSpool(force: boolean): Promise<void> {
+    if (spool === undefined) return;
+    while (force || Date.now() >= nextRetryAt) {
+      const entry = await spool.oldest();
+      if (entry === undefined) return;
+      try {
+        await post(entry.body);
+      } catch {
+        backoff();
+        return;
+      }
+      await spool.remove(entry.name);
+      retryDelayMs = retryBaseMs;
+      nextRetryAt = 0;
+      force = true;
+    }
+  }
+
   async function flush(): Promise<void> {
     // A send already in flight owns the queue's contents; draining here too would post them twice.
-    if (sending || queue.length === 0) return;
+    if (sending) return;
+    if (queue.length === 0 && spool === undefined) return;
     sending = true;
-    const batch = queue.splice(0, queue.length);
     try {
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      if (auth) headers["authorization"] = auth;
-      const response = await fetchImpl(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          resourceSpans: [
-            {
-              resource: { attributes: resource },
-              schemaUrl: GENAI_SEMCONV.schemaUrl,
-              scopeSpans: [{ scope: { name: "agentbox-host" }, spans: batch, schemaUrl: GENAI_SEMCONV.schemaUrl }],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) {
-        throw new Error(`collector returned ${response.status}`);
+      if (queue.length > 0) {
+        const batch = queue.splice(0, queue.length);
+        const body = bodyOf(batch);
+        try {
+          await post(body);
+          retryDelayMs = retryBaseMs;
+          nextRetryAt = 0; // the collector answered: replay stored batches now
+        } catch (error) {
+          // With a disk queue the batch is kept, bounded, and retried with backoff (INV-3584);
+          // without one it is dropped, so a dead collector never piles spans up without bound.
+          let stored = false;
+          if (spool !== undefined) {
+            stored = await spool.put(body);
+            backoff();
+          }
+          noteFailure(batch.length, error, stored);
+          return;
+        }
       }
-    } catch (error) {
-      // The batch is dropped either way: retrying a dead collector would pile spans up
-      // without bound, which is how an observability feature becomes the outage.
-      const now = Date.now();
-      if (now - lastFailureLog > 60_000) {
-        lastFailureLog = now;
-        log(
-          `dropped ${batch.length} span(s): ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
+      await drainSpool(false);
+    } catch {
+      // Exporting never throws into the caller.
     } finally {
       sending = false;
     }
@@ -344,7 +518,18 @@ export function tracerFromEnv(env: NodeJS.ProcessEnv = process.env): Tracer | un
     messages: env.AGENTBOX_TRACE_MESSAGES === "1" || env.AGENTBOX_TRACE_MESSAGES === "true",
     agentVersion: env.AGENTBOX_TRACE_VERSION?.trim() || undefined,
   };
-  return otlpTracer(url, { auth, features, log: line => console.error(`[trace] ${line}`) });
+  let spoolDir: string | undefined;
+  try {
+    spoolDir = join(agentboxHome(), "trace-spool");
+  } catch {
+    spoolDir = undefined; // nowhere safe to keep a disk queue: failed batches are dropped as before
+  }
+  return otlpTracer(url, {
+    auth,
+    features,
+    log: line => console.error(`[trace] ${line}`),
+    ...(spoolDir !== undefined ? { spoolDir } : {}),
+  });
 }
 
 
