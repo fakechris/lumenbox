@@ -65,6 +65,7 @@ function spendBlock() {
     });
   }
   if (data.tasksHidden) box.appendChild(el("p", "why", t("ui.next.spend.hidden", { n: data.tasksHidden })));
+  if (data.tasksRestricted) box.appendChild(el("p", "why", t("ui.next.spend.restricted", { n: data.tasksRestricted.n, tokens: tokensOf(data.tasksRestricted.totals) })));
   return box;
 }
 `;
