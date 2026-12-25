@@ -360,7 +360,7 @@ function usageTree(level, path) {
   draw(tree, undefined);
   var parts = [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree], shared = level.got.shared || [];
   if (shared.length) { var also = el("section"); also.id = "usage-shared"; also.appendChild(el("h3", "", t("ui.usage.sharedTurns"))); also.appendChild(el("p", "", t("ui.usage.sharedHint")));
-    also.appendChild(usageTable(["time", "dim.agent", "sharedWith", "tokens"].map(function (key) { return t("ui.usage." + key); }), shared.map(function (one) {
+    also.appendChild(usageTable([t("ui.usage.time"), t("ui.usage.dim.agent"), t("ui.usage.sharedWith"), t("ui.usage.tokens")], shared.map(function (one) {
       return usageRow(el("span", "", usageAt(one.at)), [usageWord("agent", one.agent), t("ui.usage.sharedOthers", { n: one.others }), usageShort(one.tokens)]);
     }))); parts.push(also); }
   return parts;
