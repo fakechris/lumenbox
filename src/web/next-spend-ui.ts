@@ -195,6 +195,9 @@ function usageCoverage(data) {
   if (data.unpricedModels.length) say(t("ui.usage.unpriced", { models: data.unpricedModels.join(", ") }));
   if (record.from) say(t("ui.usage.from", { at: usageAt(record.from) }) + (record.cut ? " · " + t("ui.usage.cut") : ""));
   if (record.detailFrom) say(t("ui.usage.detailFrom", { at: usageAt(record.detailFrom) }));
+  if (data.beside.length) say(t("ui.usage.beside", { list: data.beside.map(function (one) {
+    return t("ui.usage.besideOne", { kind: usageWord("kind", one.value), calls: one.calls.toLocaleString(), tokens: usageShort(one.tokens) });
+  }).join("{{ui.usage.besideAnd}}") }));
   if (record.damaged) say(t("ui.usage.damaged"));
   say(t("ui.usage.elsewhere"));
   box.appendChild(list);
@@ -310,7 +313,7 @@ function usageRanking(data) {
   box.appendChild(usageTable(["dim.work", "tokens", "share", "runs", "each", "last"].map(function (key) { return t("ui.usage." + key); }), data.ranking.map(function (one) {
     var level = usageLevelOf(one), first = el("div"), name = usageWorkName(one), who = one.value.indexOf("origin:") === 0 || one.value === "(hidden)" ? "" : usageWord("origin", one.origin) + " · " + usageWord("agent", one.agent);
     first.appendChild(level ? usageButton(name, function () { usageOpen(level); }, "usage-name") : el("span", "usage-name", name));
-    if (who) first.appendChild(el("span", "usage-sub", who));
+    if (who) first.appendChild(el("span", "usage-sub", who + (one.sharedOnly ? " · " + t("ui.usage.sharedOnly") : "")));
     var row = usageRow(first, [usageShort(one.tokens), usageShare(one.tokens, data.totals.tokens), one.works ? one.works.toLocaleString() : "–",
       one.each && one.works > 1 ? usageShort(Math.round(one.each.median)) : "–", usageAt(one.last)]);
     if (level && one.value === open) row.dataset.on = "1";
@@ -355,7 +358,12 @@ function usageTree(level, path) {
     });
   }
   draw(tree, undefined);
-  return [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree];
+  var parts = [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree], shared = level.got.shared || [];
+  if (shared.length) { var also = el("section"); also.id = "usage-shared"; also.appendChild(el("h3", "", t("ui.usage.sharedTurns"))); also.appendChild(el("p", "", t("ui.usage.sharedHint")));
+    also.appendChild(usageTable([t("ui.usage.time"), t("ui.usage.dim.agent"), t("ui.usage.sharedWith"), t("ui.usage.tokens")], shared.map(function (one) {
+      return usageRow(el("span", "", usageAt(one.at)), [usageWord("agent", one.agent), t("ui.usage.sharedOthers", { n: one.others }), usageShort(one.tokens)]);
+    }))); parts.push(also); }
+  return parts;
 }
 function usageCalls(level) {
   var got = level.got, unknown = t("ui.usage.unknown"), node = level.node, parts = [usageFacts(got.totals)];
@@ -392,7 +400,7 @@ function usageDetail() {
   if (level.error) { box.appendChild(el("p", "", t("ui.usage.failed", { why: level.error }))); return box; }
   if (!level.got) { box.appendChild(el("p", "", t("ui.usage.reading"))); return box; }
   if (Object.keys(spend.filters).length) box.appendChild(el("p", "", t("ui.usage.filtered")));
-  var empty = !(level.got.runs || level.got.nodes || level.got.calls || []).length;
+  var empty = !(level.got.runs || level.got.nodes || level.got.calls || []).length && !(level.got.shared || []).length;
   (empty ? [el("p", "", t("ui.usage.none"))] : level.kind === "runs" ? usageRuns(level, path) : level.kind === "tree" ? usageTree(level, path) : usageCalls(level)).forEach(function (part) { box.appendChild(part); });
   return box;
 }

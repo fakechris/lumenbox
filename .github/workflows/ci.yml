@@ -133,7 +133,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-shard-${{ matrix.shard }}
+          # The attempt is in the name: a rerun of this job adds its summary beside the earlier one, and test-shards takes the latest (INV-3595).
+          name: test-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: test-shards/shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 7

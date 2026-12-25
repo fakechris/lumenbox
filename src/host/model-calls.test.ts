@@ -31,8 +31,8 @@ test("a bounded feed rotates, survives a torn tail and never requires a writable
   const first = log.start(scope);
   assert.equal(log.read("A", "chat", "T").partial, true);
   for (let i = 0; i < 12; i++) log.start(scope).end({ status: "failed", failure: "timeout" });
-  assert.ok(!log.read("A", "chat", "T").calls.some(row => row.id === first.id));
-  assert.ok(readFileSync(path).length < 1024);
+  assert.ok(log.read("A", "chat", "T").calls.some(row => row.id === first.id), "what rotation set aside is still read, call by call (INV-3589)");
+  assert.ok(readFileSync(path).length < 1024, "and the file being written stays small");
   const broken = new ModelCalls(join(path, "child"));
   broken.start(scope).end({ status: "completed" });
   assert.equal(broken.read("A", "chat", "T").partial, true);

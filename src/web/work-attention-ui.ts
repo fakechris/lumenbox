@@ -51,7 +51,12 @@ function showCurrentWork(attention) {
     capability: "{{ui.work.toolMissing}}"
   };
   var reason = labels[attention.wait] || attention.reason;
-  if (attention.reading && typeof workReadingHtml === "function") { node.innerHTML = workReadingLink(attention.reading) + ' · ' + esc(workReadingPhase(attention.reading)) + workReadingHtml(attention.reading,false); return; }
-  node.textContent = label + (reason ? " · " + reason : "") + (attention.held ? " · {{ui.work.held}} " + attention.held : "");
+  // What the host wrote about this interruption in particular follows the page's own words for one; it is the host's sentence, shown as text.
+  if (attention.reading && typeof workReadingHtml === "function") {
+    node.innerHTML = workReadingLink(attention.reading) + ' · ' + esc(workReadingPhase(attention.reading)) + workReadingHtml(attention.reading,false) +
+      (attention.said ? '<p class="wr-meta">' + esc(attention.said) + '</p>' : '');
+    return;
+  }
+  node.textContent = label + (reason ? " · " + reason : "") + (attention.said ? " · " + attention.said : "") + (attention.held ? " · {{ui.work.held}} " + attention.held : "");
 }
 `;

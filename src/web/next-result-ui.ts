@@ -130,6 +130,24 @@ function planFeedback(card, todos) {
   update(); card.appendChild(field); card.appendChild(send); card.appendChild(cancel);
 }
 
+/**
+ * A request here that was interrupted, with something on record about this interruption in particular — who did not
+ * finish, why, who could not be told (work-attention.ts \`interruptionSaid\`): the same kind of line a failed turn gets,
+ * the page's own words and the host's sentence under them as it was written. Read from the progress answer the thread
+ * already has; while a turn runs it is that turn's line that speaks.
+ */
+function interruptedLine() {
+  var attention = chat.plan && chat.plan.attention;
+  if (!attention || attention.status !== "waiting" || attention.wait !== "interrupted" || !attention.said) return null;
+  var line = el("div", "status-fail"), said = el("div", "receipt"), detail = el("details", "fold");
+  if (line.dataset) line.dataset.interrupted = "1";
+  said.appendChild(el("span", "mark-off", "!")); said.appendChild(el("span", "what-said", t("ui.work.interrupted")));
+  detail.appendChild(el("summary", "", t("ui.next.chat.ended.detail"))); detail.appendChild(el("pre", "card-code", attention.said));
+  detail.open = true;
+  line.appendChild(said); line.appendChild(detail);
+  return line;
+}
+
 /** Whether the plan on record was made for something the person asked: its newest SetTodos is in their request, not behind a fold of other work. */
 function planIsMine() {
   for (var i = chat.entries.length - 1; i >= 0; i--) {

@@ -23,7 +23,8 @@
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ModelCalls } from "./model-calls.ts";
-import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
+import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
 import { UsageHistory, type UsageSum } from "./usage-history.ts";
 import { TurnSources, usageLabels, type UsageLabels, type UsageSource } from "./usage-source.ts";
 import { randomUUID } from "node:crypto";
@@ -311,10 +312,15 @@ const KEEP_ON_COMPACT = envNumber("AGENTBOX_USAGE_KEEP", 5_000);
  */
 const RETAIN_MS = envNumber("AGENTBOX_USAGE_RETAIN_HOURS", 48) * 3_600_000;
 
+/** A piece of single rows is named for the rows it holds and when the first was written: `<first seq>-<last seq>-<ms>`. */
+const SPAN = /^(\d+)-(\d+)-(\d+)$/;
+
 export class UsageLog {
   readonly calls: ModelCalls;
   readonly sources = new TurnSources();
   readonly history: UsageHistory;
+  /** The rows compaction took off this file, kept as single calls for a time (detail-archive.ts). */
+  private readonly detail: DetailArchive;
   private readonly labels = usageLabels(process.env);
   /** Every call still on file, by id: one reported again is not made again. Once compaction has added a call up, its id is gone, and a report of it that late counts as new. */
   private readonly written = new Map<string, number>();
@@ -341,8 +347,10 @@ export class UsageLog {
 
   constructor(
     private readonly path: string = usageLogPath(),
-    private readonly onWarn: (message: string) => void = () => {}
+    private readonly onWarn: (message: string) => void = () => {},
+    private readonly now: () => number = Date.now
   ) {
+    this.detail = new DetailArchive(path + ".detail", 0.5, now);
     this.calls = new ModelCalls(path + ".calls.jsonl");
     this.history = new UsageHistory(path + ".history.jsonl");
     this.load();
@@ -425,12 +433,52 @@ export class UsageLog {
     }
   }
 
-  /** The whole record: what compaction added up, then the rows still on file, each call in one of the two (usage-history.ts). */
-  everything(): { sums: UsageSum[]; rows: UsageRecord[]; cut: boolean; damaged: boolean } {
-    let past: ReturnType<UsageHistory["read"]> = { rows: [], covered: 0, damaged: true };
+  /**
+   * The whole record: what compaction added up, then the single rows, each call in one of the two (usage-history.ts).
+   *
+   * A batch whose rows are still kept (detail-archive.ts) is read as those rows and not as its sum. So is a piece older
+   * than the history's first batch: the history has a size of its own and lets its oldest sums go, and the rows they stood
+   * for are no less kept for that. A piece past what the history counts is a copy of rows still in this file, and is not read.
+   * `since`: a reader that shows single calls only from that moment on. A piece that ended before it is not opened: its
+   * name says when it ended and began, and its batch's sum says the same total.
+   * `detailFrom`: when the oldest single row still kept was written, present when something older is left only as a sum; whatever `since` is.
+   */
+  everything(since?: number): { sums: UsageSum[]; rows: UsageRecord[]; cut: boolean; damaged: boolean; detailFrom?: string } {
+    let past: ReturnType<UsageHistory["read"]> = { rows: [], batches: [], covered: 0, damaged: true };
     try { past = this.history.read(); } catch (error) { this.onWarn(`usage: cannot read the history of ${this.path} (${String(error)})`); }
-    const rows = this.since(past.covered, Number.MAX_SAFE_INTEGER), first = past.from ?? rows[0]?.seq ?? 1;
-    return { sums: past.rows, rows, cut: first !== 1, damaged: past.damaged || this.unavailableReason !== undefined };
+    const kept = this.detail.pieces().flatMap(piece => {
+      const span = SPAN.exec(piece.tag);
+      return span && Number(span[2]) <= past.covered ? [{ piece, from: Number(span[1]), to: Number(span[2]), began: new Date(Number(span[3])).toISOString() }] : [];
+    }).sort((a, b) => a.from - b.from);
+    const sums: UsageSum[] = [], rows: UsageRecord[] = [];
+    let detailFrom: string | undefined, summed = false;
+    // The rows of a piece, `null` when it ended before `since` and was left closed, undefined when it cannot be read whole: a piece is not half used.
+    const open = (one: (typeof kept)[number]): UsageRecord[] | null | undefined => {
+      if (since !== undefined && one.piece.to < since) return null;
+      try {
+        let torn = false;
+        const single = readRecords<UsageRecord>(one.piece.path, () => { torn = true; });
+        return torn || single.length === 0 ? undefined : single;
+      } catch { return undefined; }
+    };
+    const live = this.since(past.covered, Number.MAX_SAFE_INTEGER), early: typeof kept = [];
+    for (const one of kept.filter(one => one.to < (past.from ?? 0))) {
+      const single = open(one);
+      if (single === undefined) continue;
+      detailFrom ??= one.began;
+      early.push(one);
+      if (single) rows.push(...single);
+    }
+    for (const batch of past.batches) {
+      const one = kept.find(one => one.from === batch.from && one.to === batch.to), single = one && open(one);
+      if (single === undefined) summed = true; else detailFrom ??= one!.began;
+      if (single) rows.push(...single); else sums.push(...batch.rows);
+    }
+    // Where the record starts: the history's first batch, or further back for as far as kept pieces follow one another to it.
+    let first = past.from ?? live[0]?.seq ?? 1;
+    for (const one of early.reverse()) if (one.to + 1 === first) first = one.from;
+    detailFrom ??= live[0]?.at;
+    return { sums, rows: [...rows, ...live], cut: first !== 1, damaged: past.damaged || this.unavailableReason !== undefined, ...(summed && detailFrom !== undefined ? { detailFrom } : {}) };
   }
 
   /**
@@ -742,7 +790,7 @@ export class UsageLog {
    * budget in a burst read as having spent almost nothing right afterwards — the ceiling stops
    * applying exactly when it should bite. Two days comfortably covers the 24-hour default window.
    */
-  private compact(now = Date.now()): void {
+  private compact(now = this.now()): void {
     try {
       const all = this.since(0, Number.MAX_SAFE_INTEGER);
       const horizon = now - RETAIN_MS;
@@ -754,6 +802,14 @@ export class UsageLog {
       // One cut, the older side summed and the newer kept, so a clock set back in between leaves no row on both sides or neither.
       const kept = Number.isFinite(oldestKept) && oldestKept <= horizon ? byCount : all.slice(Math.max(0, recent));
       try {
+        // The single rows are set aside first, then added up: with either not written, nothing is cut.
+        const covered = this.history.covered(), fresh = all.slice(0, all.length - kept.length).filter(record => record.seq > covered);
+        if (fresh.length > 0 && detailDays() > 0 && detailBytes() > 0) {
+          const from = fresh[0]!.seq, newest = Date.parse(fresh.at(-1)!.at);
+          this.detail.drop(tag => tag.startsWith(`${from}-`)); // what an earlier try left, when its sum was not written
+          const end = Number.isNaN(newest) ? now : newest, oldest = Date.parse(fresh[0]!.at);
+          this.detail.put(end, `${from}-${fresh.at(-1)!.seq}-${Number.isNaN(oldest) ? end : oldest}`, fresh.map(record => `${JSON.stringify(record)}\n`).join(""));
+        }
         this.history.keep(all.slice(0, all.length - kept.length));
       } catch (error) {
         // Rows nobody added up are not dropped. The ledger grows a little and this is tried again.
@@ -766,6 +822,7 @@ export class UsageLog {
       renameSync(temp, this.path);
       for (const [call, seq] of this.written) if (seq < (kept[0]?.seq ?? Infinity)) this.written.delete(call);
       this.lines = kept.length;
+      this.detail.prune();
       this.onWarn(`usage: compacted to the most recent ${kept.length} records`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);

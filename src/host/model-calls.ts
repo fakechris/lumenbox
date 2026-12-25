@@ -6,10 +6,11 @@ import type { TurnCause } from "./turn-cause.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
 import { CallHistory } from "./call-history.ts";
+import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
 import type { traceAttempts, Tracer } from "./trace.ts";
 
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -66,6 +67,8 @@ type Tool = { id: string; tool: ToolCall };
 type Answer = { how: string; waitedMs: number };
 type Row = Start | End | Read | Tool | { approval: string; answer: Answer };
 
+const placeKey = (agentId: string, conversation: string) => `${agentId}\u0000${conversation}`;
+
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
   private readonly prefixes = new PrefixHistory();
@@ -76,15 +79,53 @@ export class ModelCalls {
   readonly history: CallHistory;
   /** After sums could not be kept: the size at which that is tried again. */
   private rotateAt: number;
-  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {
+  /** The files rotation set aside, kept as single calls for a time (detail-archive.ts). */
+  private readonly detail: DetailArchive;
+  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024, private readonly now: () => number = Date.now) {
     this.history = new CallHistory(path + ".history.jsonl");
+    this.detail = new DetailArchive(path + ".detail", 0.5, now);
     this.rotateAt = limit;
+  }
+
+  /**
+   * The older file, already added up, becomes a piece of the detail kept. Beside it goes the list of conversations it has
+   * calls of, so reading one turn opens the pieces that hold it and not every piece.
+   */
+  private shelve(older: string): void {
+    if (!existsSync(older)) return;
+    if (detailDays() <= 0 || detailBytes() <= 0) return; // none kept: the next rotation writes over it, as before
+    let newest = 0;
+    const keys = new Set<string>();
+    for (const row of readRecords<Row>(older, () => {})) {
+      if (!row || typeof row !== "object" || !("agentId" in row) || typeof row.at !== "number") continue;
+      keys.add(placeKey(row.agentId, row.conversation));
+      newest = Math.max(newest, row.at);
+    }
+    this.detail.adopt(newest || this.now(), randomUUID().slice(0, 8), older, [...keys]);
+    this.detail.prune();
+  }
+
+  /** Which conversations a piece has calls of. The piece never changes, so its list is worked out once. */
+  private readonly keysOf = new Map<string, Set<string>>();
+  private holds(piece: string, key: string): boolean {
+    let keys = this.keysOf.get(piece);
+    if (!keys) {
+      const listed = this.detail.keysOf(piece);
+      keys = new Set(listed);
+      if (!listed) try {
+        for (const row of readRecords<Row>(piece, () => {})) if (row && typeof row === "object" && "agentId" in row) keys.add(placeKey(row.agentId, row.conversation));
+      } catch { return true; } // cannot tell: read it
+      this.keysOf.set(piece, keys);
+      if (this.keysOf.size > 512) this.keysOf.delete(this.keysOf.keys().next().value!);
+    }
+    return keys.has(key);
   }
 
   /** The older file is added up before the newer one takes its place. While the sums cannot be kept nothing is dropped, and the file grows. */
   private rotate(size: number): void {
     try {
       this.history.keep(this.path + ".previous", this.path);
+      this.shelve(this.path + ".previous");
       renameSync(this.path, this.path + ".previous");
       this.rotateAt = this.limit;
     } catch { this.rotateAt = size + this.limit / 4; }
@@ -137,7 +178,9 @@ export class ModelCalls {
     const answers = new Map<string, Answer>();
     const lost = (one: string) => { const [agent, thread] = JSON.parse(one) as string[]; return agent === agentId && thread === conversation; };
     let partial = turnId === undefined ? [...this.gaps].some(lost) : this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
-    for (const path of [this.path + ".previous", this.path]) {
+    // A call's later rows may be in the piece after the one it started in.
+    const pieces = this.detail.pieces().map(piece => piece.path), key = placeKey(agentId, conversation), held = pieces.map(piece => this.holds(piece, key));
+    for (const path of [...pieces.filter((_, i) => held[i] || held[i - 1]), this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
           if (!row || typeof row !== "object") { partial = true; continue; }

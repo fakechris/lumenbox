@@ -20,6 +20,7 @@ request, a turn or a receipt for the sake of counting.
 |---|---|
 | `call` | This call, once. The same id again is one call reported again, for as long as its row is in the detailed record: the last 5,000 rows or 48 hours, whichever is more. A report that comes after its row was added into the sums counts as a new call. A retry is a new call with an id of its own |
 | `source.origin` | `request`, `routine`, `event`, `proactive` or `shared`. Absent when the turn was only told the root |
+| `source.works` | On a shared turn only: the pieces of work it took in |
 | `source.root` | The request's id, or the routine run's. A turn resumed after a restart is a new turn with the same root |
 | `source.routine` | The scheduler's key, so two routines with one name are two |
 | `source.role` | `main`, `colleague`, `fork` or `delegate` |
@@ -36,7 +37,17 @@ when it resumes a turn. A colleague's result for a request set aside counts to t
 back go through the same relay and are not recorded.
 
 **A turn that took in messages of two pieces of work is shared from there.** It is one figure under "shared", in no
-tree, run or list of calls. It is not split, because no record says how much of a call served which.
+tree, run or list of calls. It is not split, because no record says how much of a call served which. Its rows name the
+pieces of work it took in (`source.works`, by the ids the messages carry), and each of those shows the turn beside its
+tree, marked as shared with a number of others. Which others is never said there: whose they are is their own record's to
+say. The turn's tokens stay under "shared", once, and in neither work's figures. A piece of work with no call of
+its own, served only by such turns, is still listed for whoever may read it, with no figure, so the turn can be found
+from it.
+
+**A call made beside a turn's rounds is that turn's.** A summary, a memory note, a review or a brief written inside a turn
+carries the turn's id and its source, and is listed with the turn's execution. One made with no turn on record (upkeep of a
+whole conversation or a memory between turns) is listed apart by what it was for, and is counted where it already was:
+under "shared" for upkeep, else not linked.
 
 ## What is not known is said
 
@@ -70,6 +81,8 @@ The usage page's tree stands on it, and so does the list under a turn's model ca
 the executions the turn started, and what those started, all the way down, with the same parents and the same reader as the
 tree. An execution is listed under the turn its record names. One whose record names no turn is listed under each turn of
 the place that asked for it and says that no record says which. What a reader may not read is a figure with no name in both.
+The chain is followed as recorded first and hidden afterwards: what a hidden execution started in turn is in that one
+figure, and nothing another turn started is.
 A result a call read, and a background result a turn was handed, stay facts of that call and that turn
 (`src/host/model-links.ts`); neither puts an execution under a turn. A guard keeps a second reading from appearing
 (`src/host/architecture-guard.test.ts`).
@@ -79,6 +92,16 @@ A result a call read, and a background result a turn was handed, stay facts of t
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in
 [docs/05 §2.4](05-data.md)). If the sums cannot be written, no row is dropped. Each batch names the sequence numbers it
 stands for, so a host that stops between the two writes counts nothing twice. A sum has no single calls and no round; the page says from when there are.
+
+**The single rows are kept thirty days.** The rows a batch stands for are set aside as one piece beside the ledger
+(`usage.jsonl.detail/`, `src/host/detail-archive.ts`) before the batch is written, and a reader takes a batch's piece in place
+of its sum, so each call is read once. The sums file has a size of its own and lets its oldest batches go; a piece
+older than its first batch is still read, so the thirty days do not depend on it. A piece is named for the rows it holds
+and when they began and ended, and a reader of a shorter time does not open one that ended before it. A piece is removed when its newest row is older than `AGENTBOX_DETAIL_DAYS` (default
+30), or, oldest first, when the pieces of the two detailed records together pass `AGENTBOX_DETAIL_MAX_MB` (default 200, half
+for each record). Removing a piece loses detail and no number: its sum is already there. If a piece cannot be written, no row
+is dropped. Both settings are read when used, so a value in `config.json` holds. The working ledger itself is as short as
+before, and the budget reads only that.
 
 ## One selection, added up differently
 
