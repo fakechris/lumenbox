@@ -27,7 +27,6 @@ import {workControlFor, workControlRoute} from "./work-control-routes.ts";
 import { conversationProgress } from "./work-attention.ts";
 import { summarizeTaskProgress, type ProgressSourceAccess } from "../host/task-progress.ts";
 import { progressLines } from "../host/task-progress-view.ts";
-import { taskProgressSurface } from "../host/task-progress-surface.ts";
 import { lastReport, taskBoardRecord } from "./task-board-record.ts";
 import { taskCostRoute } from "./task-cost-routes.ts";
 import { taskListRoute, TaskListPages } from "./task-list-routes.ts";
@@ -395,7 +394,8 @@ import { resolveLocale } from "../i18n/locale.ts";
 import { activityPhrase, activityPhrases } from "../host/activity-phrase.ts";
 import { MESSAGES, tr } from "../i18n/messages.ts";
 import { QuestionWatch, spokeSince, type WatchedQuestion } from "../host/question-expiry.ts";
-import { compileSurface, parseActionText, SurfaceLedger, surfaceLedgerPath, type A2uiMessage } from "../host/show-ui.ts";
+import { parseActionText, SurfaceLedger, surfaceLedgerPath } from "../host/show-ui.ts";
+import { showUiDoor } from "./show-ui-door.ts";
 import { appendLine } from "../host/jsonl.ts";
 import { chatFilesRoot, firstRunCue } from "../host/prompt.ts";
 import { ChatRoute, channelTarget } from "../host/chat-route.ts";
@@ -715,51 +715,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // page; the reply is an ordinary message, so nothing here has to hold a turn open.
     askSecret: secretAsker({ pending: pendingSecrets, broadcast, toChat: input => chats?.showSurface(input), publicUrl: () => configuredPublicUrl(), log }), // one card; the chat is told where (secret-routes.ts)
     handOver: handOverFor({ waits: pendingHandovers, registry, broadcast }),
-    // Validated cards retain their original work and full redraw messages.
-    showUI: async input => {
-      const conversation = input.conversation ?? "main";
-      const existing = surfaces.get(input.agentId, conversation, input.surface);
-      const compiled = compileSurface(input, existing);
-      if (!compiled.ok) return { error: compiled.reason };
-      const title = input.title ?? existing?.title;
-      if (input.close === true) {
-        surfaces.close(input.agentId, conversation, input.surface);
-      } else {
-        surfaces.record({
-          agentId: input.agentId,
-          agentName: input.agentName,
-          conversation,
-          surfaceId: input.surface, ...(input.work ? { work: input.work } : existing?.work ? { work: existing.work } : {}),
-          ...(title !== undefined ? { title } : {}),
-          messages: compiled.full,
-          at: new Date().toISOString(),
-        });
-      }
-      broadcast({
-        type: "surface",
-        agentId: input.agentId,
-        agentName: input.agentName,
-        surfaceId: input.surface,
-        ...(title !== undefined ? { title } : {}),
-        messages: compiled.send,
-        conversation, ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
-      });
-      // To the chat that drove the agent too, as a card or as words (docs/79 §3).
-      const where = chats?.showSurface({
-        conversation,
-        ...(input.principalId !== undefined ? { principalId: input.principalId } : {}),
-        agentId: input.agentId,
-        agentName: input.agentName,
-        surfaceId: input.surface,
-        ...(title !== undefined ? { title } : {}),
-        messages: taskProgressSurface(compiled.full, id => {
-          const task = orchestrator.tasks?.get(id);
-          return task?.assigneeId === input.agentId && (task.conversation ?? "main") === conversation ? summarizeTaskProgress(task, 128, progressAccessForPrincipal(input.principalId ?? task.requester)) : undefined;
-        }),
-        ...(input.close === true ? { close: true } : {}),
-      });
-      return { where: where ?? "in the app" };
-    },
+    showUI: showUiDoor({ surfaces, broadcast, toChat: input => chats?.showSurface(input), tasks: () => orchestrator.tasks, progressFor: principal => progressAccessForPrincipal(principal) }),
     askUser: async input => {
       // A question is a card in the chat with the answers as buttons (docs/41 §4), not an
       // error line: the person was typing "3" and "chat优先" against a numbered list in prose,
@@ -1202,7 +1158,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const channels = new ChannelManager({ whenStarted: run => startGate.admit(run),
     personFor: agentId => reach.addressFor(agentId),
     joinRequest: (adapterName, message) => joinRequestWords(chatDesk?.knocked(adapterName, message.identity.slice(adapterName.length + 1), message.senderLabel), doorLocale(adapterName)),
-    interactionTask: (message, name) => { const agent = registry.resolve(name ?? ""), parsed = parseActionText(message.text); const result = surfaceActionWork({ action: parsed ? { surface: parsed.surfaceId, name: parsed.name } : undefined, text: message.text, agentId: agent.id, conversation: conversationIdFor(message.threadKey ?? message.chatKey ?? message.identity), surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }); if ("error" in result) throw new Error(result.error); return result.taskBinding.taskId; },
+    interactionTask: (message, name) => {
+      const agent = registry.resolve(name ?? ""), parsed = parseActionText(message.text);
+      const result = surfaceActionWork({ action: parsed ? { surface: parsed.surfaceId, name: parsed.name } : undefined, text: message.text, chatCard: { draw: message.cardDraw }, agentId: agent.id,
+        conversation: conversationIdFor(message.threadKey ?? message.chatKey ?? message.identity), surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks });
+      return "error" in result ? { refused: tr(result.superseded ? "card.press.superseded" : "card.press.over", doorLocale(doorOfIdentity(message.identity))) } : result.taskBinding.taskId;
+    },
     outbox: unprompted.door(outboxSender), sent: sentLedger, credentials: { gate: (taskId, start) => credentialWaits.gateText(taskId, "channel", start) },
     // The speaking right of a host push (INV-1459): the world each purpose claims, read now; a refusal is audited.
     outbound: (purpose, chatKey) => {

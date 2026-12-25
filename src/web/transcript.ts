@@ -16,7 +16,8 @@ import { withTold } from "./said-in-thread.ts";
 
 import { parseWakePrompt, type WakeMessage } from "../host/prompt.ts";
 import { optionLabel } from "../host/ask-options.ts";
-import { type SurfaceDraw, surfaceDrawOf } from "../host/show-ui-catalog.ts";
+import { SurfaceReplay } from "../host/show-ui.ts";
+import type { SurfaceCall, SurfaceDraw } from "../host/show-ui-catalog.ts";
 import { type EditDiff, editDiffOf } from "./line-diff.ts";
 import type { GateVerdict } from "../host/gate-verdict.ts";
 import { entryChannel } from "../host/model-text.ts";
@@ -44,8 +45,8 @@ export interface DisplayTool {
   isError?: boolean;
   /** For AskUser: the question and its answers, so the page can draw the card again on reload. */
   question?: { question: string; options?: string[]; fallback?: string; questionId?: string; closed?: true };
-  /** For ShowUI: the card as A2UI messages, so the page can draw it again on reload (docs/79). */
-  surface?: SurfaceDraw;
+  /** For ShowUI: the card as this call left it, in A2UI messages, so it can be drawn again on reload (docs/79). `calls`: every call that made it what it is now, as the page is sent them (surface-calls.ts). */
+  surface?: SurfaceDraw & { calls?: SurfaceCall[] };
   /** For edit_file: what changed, as `-`/`+` lines, so the row reads as a diff rather than two paragraphs (INV-112). */
   diff?: EditDiff;
   /** The policy gate's verdict on this step and why (INV-1664), joined from its ledger by the call's id. */
@@ -287,6 +288,8 @@ export function toDisplayEntries(
   const knownNames = roster.map(entry => entry.name);
   /** The ids of the calls in the entry just pushed, so results can be matched to it. */
   let awaiting: { entry: { tools: DisplayTool[] }; ids: string[]; inputs: unknown[] } | undefined;
+  /** The ShowUI calls, in the order they were made: read once every result is known. */
+  const cards: { tool: DisplayTool; input: unknown }[] = [];
   /** How many Tells of each turn have been drawn, so the nth is read from the nth line the host recorded. */
   const toldSoFar = new Map<string, number>();
   /** A person opened the turn being read and has not been shown anything of it yet. */
@@ -348,13 +351,11 @@ export function toDisplayEntries(
           ...(question !== undefined
             ? { question: { ...question, ...(typeof questionId === "object" ? { questionId: questionId.id, closed: true as const } : questionId !== undefined ? { questionId } : {}) } }
             : {}),
-          ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
-            ? { surface: surfaceDrawOf(block.input)! }
-            : {}),
           ...(editDiffOf(String(block.name ?? ""), block.input) !== undefined ? { diff: editDiffOf(String(block.name ?? ""), block.input)! } : {}),
           ...(verdictOf(String(block.id ?? "")) !== undefined ? { gate: verdictOf(String(block.id ?? ""))! } : {}),
         };
       });
+      calls.forEach((block, index) => { if (block.name === "ShowUI") cards.push({ tool: tools[index]!, input: block.input }); });
       if (tools.length > 0) {
         const entryWithTools = { kind: "tools" as const, tools, ...heardAt(raw) };
         push(entryWithTools);
@@ -376,8 +377,6 @@ export function toDisplayEntries(
         if (!background) for (const job of resultText(block).match(JOB_ID) ?? []) started.add(job);
         tool.result = resultText(block);
         tool.isError = block.is_error === true;
-        // A card the host refused was never shown: the replay draws only what the person saw (INV-3357).
-        if (tool.isError) delete tool.surface;
         if (tool.delegate !== undefined) {
           const queued = SENT_RECEIPT.exec(tool.result);
           if (queued) {
@@ -533,6 +532,13 @@ export function toDisplayEntries(
     }
     const reply = saidHere(entry.turnId, "reply", text);
     push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });
+  }
+
+  // A card the host refused was never shown: the replay draws only what the person saw (INV-3357).
+  const replay = new SurfaceReplay();
+  for (const { tool, input } of cards) {
+    const surface = tool.isError ? undefined : replay.next(input);
+    if (surface !== undefined) tool.surface = surface;
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).

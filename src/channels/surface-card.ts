@@ -21,6 +21,8 @@ export interface SurfaceButton {
 
 export interface SurfaceCardState {
   surfaceId: string;
+  /** Which drawing of the card this is: its buttons carry it back, so a press on an older one is told apart. */
+  draw?: string;
   agentName: string;
   title?: string;
   /** The card's text, one line per component, in document order. */
@@ -74,7 +76,7 @@ function text(value: unknown, data: Record<string, unknown>): string {
 }
 
 /** Reads the surface into lines and buttons. Unknown components are skipped, not drawn wrong. */
-export function surfaceCard(input: { surfaceId: string; agentName: string; title?: string; messages: readonly A2uiMessage[] }): SurfaceCardState {
+export function surfaceCard(input: { surfaceId: string; draw?: string; agentName: string; title?: string; messages: readonly A2uiMessage[] }): SurfaceCardState {
   const { byId, data } = componentsOf(input.messages);
   // A chat has no page language: a card written in Chinese gets Chinese buttons where the agent named none (INV-3360).
   const english = !/[\u3400-\u9fff]/.test(JSON.stringify(input.messages) + (input.title ?? ""));
@@ -248,7 +250,7 @@ export function surfaceCard(input: { surfaceId: string; agentName: string; title
     if (Array.isArray(children)) for (const child of children) if (typeof child === "string") walk(child);
   };
   walk("root");
-  return { surfaceId: input.surfaceId, agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), lines, buttons };
+  return { surfaceId: input.surfaceId, ...(input.draw !== undefined ? { draw: input.draw } : {}), agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), lines, buttons };
 }
 
 /** The press a button makes, as the line the agent receives. */

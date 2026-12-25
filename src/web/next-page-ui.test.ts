@@ -2363,7 +2363,7 @@ test("workedFor and split folds around teammate replies", () => {
   // A run a teammate's reply started is timed from that reply, and a card between two runs splits the time between them (Devin Review on #752).
   const card = fakeEl("div", "card", "the card");
   const split = fakeEl("div", "thread");
-  (pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared), feedSurface: () => card }) as typeof drawEntries)(split, [
+  (pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared), recordedSurface: () => card }) as typeof drawEntries)(split, [
     { kind: "text", role: "assistant", text: "Asked Bob.", at: "2026-11-20T09:00:00Z" },
     { kind: "peer", messages: [{ from: "Bob", text: "go ahead" }], at: "2026-11-20T09:10:00Z" },
     { kind: "tools", at: "2026-11-20T09:10:30Z", tools: [{ name: "bash" }] },
@@ -3814,7 +3814,7 @@ function cardsWorld() {
   const context = vm.createContext({
     chat: { agentId: "ada" }, next: { view: "chat" }, JSON, Promise, Object, Array,
     render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, el: fakeEl, t: (key: string) => key,
-    document: { visibilityState: "visible", addEventListener: () => {} }, setInterval: (tick: () => void) => { ticks.push(tick); return 1; },
+    document: { visibilityState: "visible", addEventListener: () => {} }, window: { addEventListener: () => {} }, setInterval: (tick: () => void) => { ticks.push(tick); return 1; },
     getJson: (path: string) => new Promise(resolve => { assert.equal(path, "/api/cards"); calls.push({ resolve, value: JSON.parse(JSON.stringify(world.snapshot)) }); }),
   });
   vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_CARDS_JS}`, context);

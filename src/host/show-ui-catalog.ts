@@ -54,8 +54,18 @@ export interface SurfaceDraw {
   surfaceId: string;
   title?: string;
   messages: A2uiMessage[];
+  /** What the call changed on a card already showing; absent when it began the card. */
+  moves?: A2uiMessage[];
+  /** The call moved the card's data and did not draw it: the card stays where it was drawn. */
+  still?: true;
   close?: boolean;
 }
+
+/**
+ * One ShowUI call on a card, by the id of the call that made it: the first of a list begins the card, each later one is
+ * what it changed. `began` is the call that began the card, where the list starts later than that.
+ */
+export interface SurfaceCall { call: string; began?: string; messages: A2uiMessage[] }
 
 /**
  * The data-model messages that build a call's data from nothing: `data` at the root, then `patch` by path, read the way

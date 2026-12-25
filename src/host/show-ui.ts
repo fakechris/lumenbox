@@ -14,14 +14,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { BASIC_COMPONENTS, BASIC_FUNCTIONS, Catalog, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
+import { BASIC_COMPONENTS, BASIC_FUNCTIONS, Catalog, DataModel, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
 import { LUMENBOX_COMPONENTS } from "./show-ui-components.ts";
 import { SHOW_UI_FUNCTIONS } from "./show-ui-functions.ts";
 import { agentboxHome, envNumber } from "../config.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { DOCKER_WORK } from "./box-paths.ts";
 
-import { type A2uiMessage, actionText, normalizeComponent, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT, surfaceDrawOf, unwrapItems, wholeDataMessages } from "./show-ui-catalog.ts";
+import { type A2uiMessage, actionText, normalizeComponent, type SurfaceDraw, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT, surfaceDrawOf, unwrapItems, wholeDataMessages } from "./show-ui-catalog.ts";
 export { normalizeComponent };
 
 export { type A2uiMessage, actionText, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT };
@@ -69,6 +69,11 @@ export interface SurfaceRecord {
   agentName: string;
   conversation: string;
   surfaceId: string;
+  /**
+   * The drawing this is, new at every call: a chat keeps the cards posted before it on screen, and only the buttons of
+   * this one still speak (surface-action.ts). Absent on a card last drawn before drawings had names.
+   */
+  draw?: string;
   title?: string;
   /** The messages that build the surface from nothing. */
   messages: A2uiMessage[];
@@ -96,14 +101,11 @@ export function compileSurface(input: ShowUiInput, existing: SurfaceRecord | und
   }
   // A data-only call (INV-1280): the card stays, the numbers move. `data` is the whole model as
   // the agent now means it; `patch` edits paths. Either is proved by replaying the surface with it appended.
-  const before = existing === undefined ? undefined : agentData(existing);
   if (input.components === undefined && existing !== undefined && (input.data !== undefined || input.patch !== undefined)) {
-    const edits = dataMessages(surfaceId, input, before);
-    if (!edits.ok) return edits;
-    const full = [...existing.messages, ...edits.send];
-    const reason = proveSurface(full);
-    if (reason !== undefined) return { ok: false, reason };
-    return { ok: true, send: edits.send, full };
+    const moved = moveData(surfaceId, input, existing.messages);
+    if (!moved.ok) return moved;
+    const reason = proveSurface([...existing.messages, ...moved.send]);
+    return reason !== undefined ? { ok: false, reason } : moved;
   }
   if (!Array.isArray(input.components) || input.components.length === 0) {
     return { ok: false, reason: existing === undefined
@@ -152,9 +154,53 @@ export function compileSurface(input: ShowUiInput, existing: SurfaceRecord | und
   const reason = proveSurface(full);
   if (reason !== undefined) return { ok: false, reason };
   if (existing === undefined) return { ok: true, send: full, full };
-  const moved = dataMessages(surfaceId, input, before);
+  const moved = dataMessages(surfaceId, input, agentData(existing.messages));
   if (!moved.ok) return moved;
   return { ok: true, send: [update, ...moved.send], full };
+}
+
+/**
+ * A call that only moves a card's data: what to send to a page showing it, and the card as it stands after. That is one
+ * data message however often the data has moved, so a progress card moved a thousand times is stored and replayed as one card.
+ */
+function moveData(surfaceId: string, input: Pick<ShowUiInput, "data" | "patch">, before: readonly A2uiMessage[]): Compiled {
+  const edits = dataMessages(surfaceId, input, agentData(before));
+  if (!edits.ok) return edits;
+  try {
+    const value = agentData([...before, ...edits.send]);
+    return { ok: true, send: edits.send, full: [...before.filter(message => !("updateDataModel" in message)), { version: "v0.9", updateDataModel: { surfaceId, path: "/", value } }] };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * A conversation's ShowUI calls read back in order, each as the card it left and what it changed on the way: the same two
+ * lists the live call stored and sent (`compileSurface`). A call that carried only `data` or `patch` says nothing alone, so
+ * read one by one it was left out, and a reload put the card back to how it was first drawn. Only calls the host accepted
+ * are given to it. A move whose card began before the record does is `undefined`: there is nothing here to move.
+ */
+export class SurfaceReplay {
+  private readonly showing = new Map<string, SurfaceDraw>();
+
+  next(input: unknown): SurfaceDraw | undefined {
+    const whole = surfaceDrawOf(input), args = (input ?? {}) as Omit<ShowUiInput, "surface"> & { surface?: unknown };
+    const surfaceId = whole?.surfaceId ?? (typeof args.surface === "string" ? args.surface.trim() : ""), before = this.showing.get(surfaceId);
+    if (whole?.close) { this.showing.delete(surfaceId); return whole; }
+    const title = whole?.title ?? (typeof args.title === "string" && args.title.trim() !== "" ? args.title.trim() : before?.title), named = title !== undefined ? { title } : {};
+    let drawn: SurfaceDraw | undefined;
+    if (whole === undefined) {
+      if (before === undefined || args.components !== undefined || (args.data === undefined && args.patch === undefined)) return undefined;
+      const moved = moveData(surfaceId, args, before.messages);
+      if (moved.ok) drawn = { surfaceId, ...named, messages: moved.full, moves: moved.send, still: true };
+    } else if (before === undefined) drawn = whole;
+    else {
+      const moved = dataMessages(surfaceId, args as ShowUiInput, agentData(before.messages));
+      if (moved.ok) drawn = { surfaceId, ...named, messages: whole.messages, moves: [...whole.messages.filter(message => "updateComponents" in message), ...moved.send] };
+    }
+    if (drawn !== undefined) this.showing.set(surfaceId, drawn);
+    return drawn;
+  }
 }
 
 const DISPLAY_ONLY_COMPONENTS = new Set([
@@ -197,7 +243,7 @@ export { SHOW_UI_FUNCTIONS };
  * typed, ticked or dragged on the card that the agent never changed (INV-3340). Only the paths
  * where `data` differs from the agent's last data are sent; a key it dropped is removed.
  */
-function dataMessages(surfaceId: string, input: ShowUiInput, before: Record<string, unknown> | undefined): { ok: true; send: A2uiMessage[] } | { ok: false; reason: string } {
+function dataMessages(surfaceId: string, input: Pick<ShowUiInput, "data" | "patch">, before: Record<string, unknown> | undefined): { ok: true; send: A2uiMessage[] } | { ok: false; reason: string } {
   // The data model gets the same reading as component properties: a provider that wraps
   // every nested array as {"item": [...]} (INV-1285) otherwise leaves a Table with no rows.
   const whole = wholeDataMessages(surfaceId, input);
@@ -230,18 +276,12 @@ function dataEdits(before: unknown, after: unknown, path: string): { path: strin
   return edits;
 }
 
-/** The data model the agent's own messages leave on a surface: what the page shows before anybody touches it. */
-function agentData(existing: SurfaceRecord): Record<string, unknown> {
-  const processor = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
-  try {
-    processor.processMessages(existing.messages as never);
-    const data = processor.getSurface(existing.surfaceId)?.dataModel.get("/") as unknown;
-    return isRecord(data) ? structuredClone(data) : {};
-  } catch {
-    return {};
-  } finally {
-    processor.dispose();
-  }
+/** The data the agent's own messages leave on a surface: what the page shows before anybody touches it. Written as the page's processor writes it. */
+function agentData(messages: readonly A2uiMessage[]): Record<string, unknown> {
+  const model = new DataModel();
+  for (const message of messages) if ("updateDataModel" in message) model.set(message.updateDataModel.path, message.updateDataModel.value, true); // v0.9 keeps a null; no value removes
+  const data = model.get<unknown>("/");
+  return isRecord(data) ? data : {};
 }
 
 /** The name of a client-side function call anywhere in a component's actions, if one is there. */

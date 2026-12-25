@@ -5,7 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
-import { DRAWN, FILE, SETUP } from "./walk-script.mjs";
+import { CARD, DRAWN, FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -1785,6 +1785,37 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the multi-step turn",
+  },
+  {
+    // Only the call that drew a card was read back, so a reload showed the card as first drawn, and a read after the turn emptied it.
+    name: "a card the agent drew and then moved shows its latest step after a reload, with what the person typed on it",
+    act: async c => {
+      const { build } = await import("esbuild"), words = CARD[c.lang], pattern = "**/vendor/a2ui.js";
+      // The cards' script is built, not committed, and a walk runs on a tree nobody built.
+      const made = await build({ entryPoints: [new URL("../../src/web/a2ui-entry.ts", import.meta.url).pathname], bundle: true, format: "iife", platform: "browser", target: "es2022", write: false, logLevel: "warning" });
+      const serve = route => route.fulfill({ contentType: "text/javascript", body: made.outputFiles[0].text });
+      const card = c.page.locator(".thread .card-plain", { has: c.page.locator(".card-ui") }).last(), field = card.locator("input").first();
+      const look = async () => ({ entered: await field.inputValue({ timeout: 8000 }).catch(() => "(no field)"), done: await card.locator(".lb-step-done").count(), text: await card.innerText().catch(() => "") });
+      await c.page.route(pattern, serve);
+      try {
+        await c.send(c.w.card); await c.idle();
+        await field.fill(words.entered, { timeout: 8000 });
+        // The answer has to be in and drawn before the look, or the look is at the card from before it.
+        const read = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/transcript");
+        await c.page.evaluate(() => loadThread());
+        await (await read).finished();
+        await c.page.waitForFunction(() => chat.loading === "", undefined, { timeout: 8000 });
+        await c.page.waitForTimeout(100);
+        c.cardRead = await look();
+        await c.page.reload(); await c.idle();
+        c.cardReloaded = await look();
+      } finally { await c.page.unroute(pattern, serve); }
+    },
+    expect: async c => [["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
+      ...want(seen.entered === CARD[c.lang].entered, `${when} the field holds "${seen.entered}", not what was typed`),
+      ...want(seen.done === 1, `${when} ${seen.done} steps are done, not the one the agent finished: ${JSON.stringify(seen.text)}`),
+    ]),
+    needs: 0,
   },
   {
     name: "a private organisation skill draft has a clickable preview in the conversation",

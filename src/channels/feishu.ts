@@ -60,6 +60,7 @@ export function renderSurfaceCard(card: SurfaceCardState, chatKey?: string): obj
     value: {
       act: press.name,
       surface: card.surfaceId,
+      ...(card.draw !== undefined ? { draw: card.draw } : {}),
       agent: card.agentName,
       ...(press.context !== undefined ? { context: JSON.stringify(press.context) } : {}),
       ...(chatKey !== undefined ? { chatKey } : {}),
@@ -92,6 +93,13 @@ export function surfacePressText(value: { act: string; surface: string; agent: s
     }
   }
   return `@${value.agent} ${actionText({ name: value.act, surfaceId: value.surface, ...(context !== undefined ? { context } : {}) })}`;
+}
+
+/** A pressed surface button as the message it sends, with the drawing of the card it is on; undefined for any other button. */
+export function surfacePress(value: { act?: string; surface?: string; draw?: string; agent?: string; context?: string } | undefined): { text: string; cardDraw?: string } | undefined {
+  if (value?.act === undefined || value.surface === undefined || value.agent === undefined) return undefined;
+  const text = surfacePressText({ act: value.act, surface: value.surface, agent: value.agent, ...(value.context !== undefined ? { context: value.context } : {}) });
+  return { text, ...(value.draw !== undefined ? { cardDraw: value.draw } : {}) };
 }
 
 /**
@@ -1061,7 +1069,7 @@ export class FeishuChannel implements ChannelAdapter {
       // ordinary message — the SDK's own response to the event is just the ack.
       "card.action.trigger": (data: {
         operator?: { open_id?: string };
-        action?: { value?: { approval?: string; reply?: string; ask?: string; chatKey?: string; questionId?: string; act?: string; surface?: string; agent?: string; context?: string } };
+        action?: { value?: { approval?: string; reply?: string; ask?: string; chatKey?: string; questionId?: string; act?: string; surface?: string; draw?: string; agent?: string; context?: string } };
         context?: { open_chat_id?: string; open_message_id?: string };
         open_message_id?: string;
       }) => {
@@ -1076,10 +1084,8 @@ export class FeishuChannel implements ChannelAdapter {
         // the task flow, the transcript — is one path, not two.
         // A pressed card button (docs/79) is the person saying the action line to the
         // agent that drew the card; from here on it is the answer-button path.
-        const pressed = data.action?.value;
-        const chosen = pressed?.act !== undefined && pressed.surface !== undefined && pressed.agent !== undefined
-          ? surfacePressText({ act: pressed.act, surface: pressed.surface, agent: pressed.agent, ...(pressed.context !== undefined ? { context: pressed.context } : {}) })
-          : data.action?.value?.ask;
+        const pressed = surfacePress(data.action?.value);
+        const chosen = pressed?.text ?? data.action?.value?.ask;
         if (chosen !== undefined && openId !== undefined && this.messageHandler !== undefined) {
           const resolvedChatKey = buttonChatKey ?? (chatId !== undefined ? `${this.name}:${chatId}` : undefined);
           const { chatId: targetChatId, rootId } = resolvedChatKey
@@ -1100,6 +1106,7 @@ export class FeishuChannel implements ChannelAdapter {
                 ...(cardMessageId !== undefined ? { messageId: cardMessageId } : {}),
                 senderLabel,
                 text: chosen, interaction: true, addressed: true,
+                ...(pressed?.cardDraw !== undefined ? { cardDraw: pressed.cardDraw } : {}),
                 ...(data.action?.value?.questionId !== undefined ? { questionId: data.action.value.questionId } : {}),
               }) : undefined
             )
