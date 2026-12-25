@@ -250,7 +250,8 @@ fi
 
 # Files root leaves in the workspace go back to box: now, and every few minutes for the ones no sudo session
 # ended for. Beside the services, never in front of them. A line in the log only when the counts change.
-/usr/local/sbin/box-own set "${BOX_WORKSPACE_OWNERS:-fix}" "${BOX_WORKSPACE_OWNERS_SECONDS:-300}" || log "workspace owners: no setting saved, so files are only listed"
+# Not set means fix. Set to nothing is a mistake, and a mistake only lists.
+/usr/local/sbin/box-own set "${BOX_WORKSPACE_OWNERS-fix}" "${BOX_WORKSPACE_OWNERS_SECONDS:-300}" || log "workspace owners: no setting saved, so files are only listed"
 (
   last=""
   while :; do

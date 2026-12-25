@@ -208,9 +208,9 @@ Everything under `/home/box/work` belongs to `box`, the user the daemon, the des
 The box gives such a file back to `box` when the `sudo` session ends, when the daemon is refused a write, and in
 a sweep at start and every five minutes. Its mode is not changed.
 
-A file is given back only when `box` can read it now and could read and write it as its owner. One it cannot
+A file is given back only when `box` can read it now and could read and write it as its owner, and still run it if it can now. One it cannot
 read stays as it is, because giving it back could expose it or start a routine nobody turned on. One whose mode
-is read-only stays too: a new owner would not help and could take away the access it has. So does a file with a
+gives an owner less than that stays too: a new owner would not help and could take away the access it has. So does a file with a
 second name, a setuid bit, a capability or an access list. Links are not followed and other mounts are not
 entered. `box-doctor` lists what was left and how old the list is; `box-doctor --workspace` sweeps again first.
 Check each file before changing its owner.
@@ -218,8 +218,8 @@ Check each file before changing its owner.
 Root ownership therefore does not protect a file in the workspace. Use a read-only mount for that.
 
 `BOX_WORKSPACE_OWNERS=report` in the box's environment lists files and changes nothing. Use it for the first
-start on an existing workspace to see what would be given back. Any value but `fix` only lists, and so does a
-setting the box cannot read. The list is `/run/box-own/workspace.json`.
+start on an existing workspace to see what would be given back. Any value but `fix` only lists, an empty one
+included, and so does a setting the box cannot read. Without the variable it is `fix`. The list is `/run/box-own/workspace.json`.
 
 ## 6. Upgrading
 

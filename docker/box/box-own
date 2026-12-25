@@ -9,9 +9,10 @@ root-owned file there, and every later write by the daemon, a routine or the age
   box-own path <path>   that path and the folders above it; the daemon asks for this when a write is refused
   box-own status        what the last sweep found, for box-doctor; 1 when there is something to say
   box-own set <mode> <seconds between sweeps>   by the entrypoint. Only `fix` changes anything: any other
-                        word, and a setting that is missing or cannot be read, lists and changes nothing
+                        word, and a setting that is missing, cannot be read or is from an earlier start of
+                        the box, lists and changes nothing
 
-A file goes back only when box can read it now and could read and write it as its owner. So nothing becomes
+A file goes back only when box can read it now, and as its owner could read and write it and still run it. So nothing becomes
 readable that was not (a hidden SKILL.md does not become a scheduled routine by itself), nothing becomes less
 usable, and no mode is changed. The rest is listed for a person. A link is never followed; a file with a second
 name, a setuid bit, a capability or an access list, and anything on another mount, is left alone.
@@ -34,13 +35,20 @@ box = pwd.getpwnam("box")
 groups = os.getgrouplist("box", box.pw_gid)
 
 
+def start():
+    """This start of the box, as the kernel knows it: a setting an earlier one left behind does not count."""
+    with open("/proc/1/stat") as file:
+        return file.read().rsplit(")", 1)[1].split()[19]
+
+
 def settings():
     """(mode, seconds between sweeps). `unknown` when nobody can say, and that changes nothing."""
     try:
         with open(f"{STATE}/settings.json") as file:
             got = json.load(file)
-        return got["mode"] if got["mode"] in ("fix", "report") else "unknown", int(got["every"])
-    except (OSError, ValueError, KeyError, TypeError):
+        known = got["mode"] in ("fix", "report") and got["start"] == start()
+        return got["mode"] if known else "unknown", int(got["every"])
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
         return "unknown", 300
 
 
@@ -100,7 +108,8 @@ class Pass:
 
     def judge(self, parent, name, fd, info, path, readable):
         folder = stat.S_ISDIR(info.st_mode)
-        full = 0o700 if folder else 0o600
+        runs = folder or allowed(parent, name, os.X_OK)
+        full = 0o700 if runs else 0o600
         if not readable:
             self.note("unreadable", path)
         elif special(fd, info):
@@ -111,7 +120,7 @@ class Pass:
             self.note("pending", path)
         else:
             os.fchown(fd, box.pw_uid, box.pw_gid)
-            if allowed(parent, name, os.R_OK | os.W_OK | (os.X_OK if folder else 0)):
+            if allowed(parent, name, os.R_OK | os.W_OK | (os.X_OK if runs else 0)):
                 self.note("fixed", path)
             else:
                 os.fchown(fd, info.st_uid, info.st_gid)
@@ -194,7 +203,7 @@ class Pass:
 WORDS = {
     "pending": "root-owned, listed only",
     "unreadable": "box cannot read",
-    "readonly": "read-only by their mode, so a new owner would not help",
+    "readonly": "whose mode gives an owner too little, so they stay",
     "special": "left alone (linked, setuid, capability or access list)",
 }
 
@@ -231,7 +240,7 @@ def main(words):
             os.unlink(f"{STATE}/settings.json")
         except FileNotFoundError:
             pass
-        replace("settings.json", {"mode": "fix" if words[1] == "fix" else "report", "every": int(words[2])})
+        replace("settings.json", {"mode": "fix" if words[1] == "fix" else "report", "every": int(words[2]), "start": start()})
         return 0
     if words == ["hook"]:
         done = Pass(HOOK_SECONDS)
