@@ -92,6 +92,19 @@ test("single calls are kept thirty days and up to a size; past either only the s
   // A reader that shows calls only from a later moment gets the older batch as its sum: the same total, less to read.
   const later = log.everything(now - DAY);
   assert.deepEqual([later.rows.length, later.sums.reduce((n, one) => n + one.calls, 0), later.detailFrom], [5, 32, first.detailFrom]);
+  // The history has a size of its own and lets its oldest sums go. Rows still kept are read all the same (review of #1730).
+  const young = join(tempDir("usage-history-"), "usage.jsonl"), fresh = new UsageLog(young, () => {}, () => clock);
+  for (let i = 1; i <= 37; i++) fresh.record({ ...row(i), call: `c${i}` }, new Date(now - (i <= 21 ? 20 : 10) * DAY + i));
+  const whole = fresh.everything(), sumsFile = `${young}.history.jsonl`, [, lastBatch] = readFileSync(sumsFile, "utf8").trim().split("\n");
+  writeFileSync(sumsFile, `${lastBatch}\n`); // what trimming leaves: the newer half
+  const trimmed = fresh.everything();
+  assert.deepEqual([calls(trimmed.rows), trimmed.sums, trimmed.cut], [calls(whole.rows), [], false], "all 37, call by call, from the first");
+  // A reader of the last days does not open the older piece: with that file unreadable it gets the same answer.
+  const [older] = readdirSync(`${young}.detail`).sort();
+  writeFileSync(join(`${young}.detail`, older!), "not a row\n");
+  const recent = fresh.everything(now - 15 * DAY);
+  assert.deepEqual([calls(recent.rows), recent.cut], [calls(whole.rows).slice(16), false], "the calls of its days, and the record still starts at the first");
+  assert.deepEqual([fresh.everything().rows.length, fresh.everything().cut], [21, true], "read whole, a piece that cannot be read is not half used and the record says it is cut");
   // Two days on, that batch is past thirty days as well.
   clock = now + 2 * DAY;
   const second = read();
@@ -134,7 +147,7 @@ test("when the single calls cannot be set aside, or their sum cannot be written,
   assert.equal(readFileSync(path, "utf8").trim().split("\n").length, 40);
   // A piece whose sum was never written, as a host stopped between the two leaves it: it copies rows still in the ledger, and is not read as well.
   mkdirSync(`${path}.detail`);
-  writeFileSync(join(`${path}.detail`, `${now}-1-25.jsonl`), readFileSync(path, "utf8").split("\n").slice(0, 25).join("\n") + "\n");
+  writeFileSync(join(`${path}.detail`, `${now}-1-25-${T0}.jsonl`), readFileSync(path, "utf8").split("\n").slice(0, 25).join("\n") + "\n");
   assert.deepEqual([counted(next).calls, counted(next).rows], [40, 40]);
   rmSync(`${path}.history.jsonl`, { recursive: true });
   const last = new UsageLog(path, () => {}, () => now);

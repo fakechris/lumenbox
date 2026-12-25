@@ -312,6 +312,9 @@ const KEEP_ON_COMPACT = envNumber("AGENTBOX_USAGE_KEEP", 5_000);
  */
 const RETAIN_MS = envNumber("AGENTBOX_USAGE_RETAIN_HOURS", 48) * 3_600_000;
 
+/** A piece of single rows is named for the rows it holds and when the first was written: `<first seq>-<last seq>-<ms>`. */
+const SPAN = /^(\d+)-(\d+)-(\d+)$/;
+
 export class UsageLog {
   readonly calls: ModelCalls;
   readonly sources = new TurnSources();
@@ -433,29 +436,47 @@ export class UsageLog {
   /**
    * The whole record: what compaction added up, then the single rows, each call in one of the two (usage-history.ts).
    *
-   * A batch whose rows are still kept (detail-archive.ts) is read as those rows and not as its sum. `since`: a reader that
-   * shows single calls only from that moment on; batches wholly before it are read as sums, which say the same and are small.
+   * A batch whose rows are still kept (detail-archive.ts) is read as those rows and not as its sum. So is a piece older
+   * than the history's first batch: the history has a size of its own and lets its oldest sums go, and the rows they stood
+   * for are no less kept for that. A piece past what the history counts is a copy of rows still in this file, and is not read.
+   * `since`: a reader that shows single calls only from that moment on. A piece that ended before it is not opened: its
+   * name says when it ended and began, and its batch's sum says the same total.
    * `detailFrom`: when the oldest single row still kept was written, present when something older is left only as a sum; whatever `since` is.
    */
   everything(since?: number): { sums: UsageSum[]; rows: UsageRecord[]; cut: boolean; damaged: boolean; detailFrom?: string } {
     let past: ReturnType<UsageHistory["read"]> = { rows: [], batches: [], covered: 0, damaged: true };
     try { past = this.history.read(); } catch (error) { this.onWarn(`usage: cannot read the history of ${this.path} (${String(error)})`); }
-    const kept = new Map(this.detail.pieces().map(piece => [piece.tag, piece])), sums: UsageSum[] = [], rows: UsageRecord[] = [];
+    const kept = this.detail.pieces().flatMap(piece => {
+      const span = SPAN.exec(piece.tag);
+      return span && Number(span[2]) <= past.covered ? [{ piece, from: Number(span[1]), to: Number(span[2]), began: new Date(Number(span[3])).toISOString() }] : [];
+    }).sort((a, b) => a.from - b.from);
+    const sums: UsageSum[] = [], rows: UsageRecord[] = [];
     let detailFrom: string | undefined, summed = false;
-    for (const batch of past.batches) {
-      const piece = kept.get(`${batch.from}-${batch.to}`);
-      let single: UsageRecord[] | undefined;
-      // A piece that cannot be read whole is not half used: its batch's sum says all of it.
-      if (piece) try {
+    // The rows of a piece, `null` when it ended before `since` and was left closed, undefined when it cannot be read whole: a piece is not half used.
+    const open = (one: (typeof kept)[number]): UsageRecord[] | null | undefined => {
+      if (since !== undefined && one.piece.to < since) return null;
+      try {
         let torn = false;
-        single = readRecords<UsageRecord>(piece.path, () => { torn = true; });
-        if (torn || single.length === 0) single = undefined;
-      } catch { single = undefined; }
-      if (!single) summed = true;
-      detailFrom ??= single?.[0]?.at;
-      if (single && (since === undefined || piece!.to >= since)) rows.push(...single); else sums.push(...batch.rows);
+        const single = readRecords<UsageRecord>(one.piece.path, () => { torn = true; });
+        return torn || single.length === 0 ? undefined : single;
+      } catch { return undefined; }
+    };
+    const live = this.since(past.covered, Number.MAX_SAFE_INTEGER), early: typeof kept = [];
+    for (const one of kept.filter(one => one.to < (past.from ?? 0))) {
+      const single = open(one);
+      if (single === undefined) continue;
+      detailFrom ??= one.began;
+      early.push(one);
+      if (single) rows.push(...single);
     }
-    const live = this.since(past.covered, Number.MAX_SAFE_INTEGER), first = past.from ?? live[0]?.seq ?? 1;
+    for (const batch of past.batches) {
+      const one = kept.find(one => one.from === batch.from && one.to === batch.to), single = one && open(one);
+      if (single === undefined) summed = true; else detailFrom ??= one!.began;
+      if (single) rows.push(...single); else sums.push(...batch.rows);
+    }
+    // Where the record starts: the history's first batch, or further back for as far as kept pieces follow one another to it.
+    let first = past.from ?? live[0]?.seq ?? 1;
+    for (const one of early.reverse()) if (one.to + 1 === first) first = one.from;
     detailFrom ??= live[0]?.at;
     return { sums, rows: [...rows, ...live], cut: first !== 1, damaged: past.damaged || this.unavailableReason !== undefined, ...(summed && detailFrom !== undefined ? { detailFrom } : {}) };
   }
@@ -786,7 +807,8 @@ export class UsageLog {
         if (fresh.length > 0 && detailDays() > 0 && detailBytes() > 0) {
           const from = fresh[0]!.seq, newest = Date.parse(fresh.at(-1)!.at);
           this.detail.drop(tag => tag.startsWith(`${from}-`)); // what an earlier try left, when its sum was not written
-          this.detail.put(Number.isNaN(newest) ? now : newest, `${from}-${fresh.at(-1)!.seq}`, fresh.map(record => `${JSON.stringify(record)}\n`).join(""));
+          const end = Number.isNaN(newest) ? now : newest, oldest = Date.parse(fresh[0]!.at);
+          this.detail.put(end, `${from}-${fresh.at(-1)!.seq}-${Number.isNaN(oldest) ? end : oldest}`, fresh.map(record => `${JSON.stringify(record)}\n`).join(""));
         }
         this.history.keep(all.slice(0, all.length - kept.length));
       } catch (error) {
