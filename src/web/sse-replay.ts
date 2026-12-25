@@ -3,14 +3,23 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 interface Frame<E> { seq: number; event: E; text: string; bytes: number }
+interface Client<E> {
+  allowed: (event: E) => boolean;
+  ping: NodeJS.Timeout;
+  deadline?: NodeJS.Timeout;
+  drain: () => void;
+  opened: number;
+  pending: Frame<E>[];
+  bytes: number;
+  stalls: number;
+}
 export class SseReplay<E> {
   readonly epoch = randomUUID();
   private seq = 0;
   private bytes = 0;
   private readonly frames: Frame<E>[] = [];
-  private readonly clients = new Map<ServerResponse, (event: E) => boolean>();
-  private readonly timers = new Map<ServerResponse, ReturnType<typeof setInterval>>();
-  constructor(private readonly limits = { events: 512, bytes: 1024 * 1024 }) {}
+  private readonly clients = new Map<ServerResponse, Client<E>>();
+  constructor(private readonly limits = { events: 512, bytes: 1024 * 1024 }, private readonly log: (line: string) => void = () => {}, private readonly drainMs = 15_000) {}
   get size(): number { return this.clients.size; }
   get cursor(): string { return `${this.epoch}:${this.seq}`; }
 
@@ -20,7 +29,14 @@ export class SseReplay<E> {
     const frame = { seq: this.seq, event: JSON.parse(json) as E, text, bytes: Buffer.byteLength(text) };
     this.frames.push(frame); this.bytes += frame.bytes;
     while (this.frames.length > this.limits.events || this.bytes > this.limits.bytes) this.bytes -= this.frames.shift()!.bytes;
-    for (const [res, allowed] of this.clients) this.deliver(res, () => allowed(frame.event) ? text : "");
+    for (const [res, client] of this.clients) {
+      try {
+        if (!client.allowed(frame.event)) continue;
+        if (!client.deadline) this.write(res, client, text, this.kind(frame), frame.bytes);
+        else if (client.pending.length >= this.limits.events || client.bytes + frame.bytes > this.limits.bytes) this.drop(res, "overflow");
+        else { client.pending.push(frame); client.bytes += frame.bytes; }
+      } catch { this.drop(res, "delivery-error"); }
+    }
   }
 
   catchUp(cursor: string | undefined, allowed: (event: E) => boolean): { reset: boolean; frames: string[] } {
@@ -35,23 +51,67 @@ export class SseReplay<E> {
     const header = req.headers["last-event-id"];
     const replay = this.catchUp(typeof header === "string" ? header : undefined, allowed);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-    this.clients.set(res, allowed);
-    const timer = setInterval(() => this.deliver(res, () => ": ping\n\n"), 20_000);
-    timer.unref(); this.timers.set(res, timer);
-    res.on("close", () => this.remove(res));
-    res.on("error", () => { this.remove(res); res.destroy(); });
-    this.deliver(res, () => ": connected\n\n" + (replay.reset
+    const ping = setInterval(() => {
+      if (!client.deadline) this.write(res, client, ": ping\n\n", "ping", 8);
+    }, 20_000);
+    const client: Client<E> = { allowed, ping: ping.unref(), opened: Date.now(), pending: [], bytes: 0, stalls: 0, drain: () => this.resume(res, client) };
+    this.clients.set(res, client);
+    res.once("close", () => this.remove(res, "closed"));
+    res.on("error", () => this.drop(res, "stream-error"));
+    const text = ": connected\n\n" + (replay.reset
       ? `id: ${this.cursor}\ndata: {"type":"reset"}\n\n`
-      : replay.frames.join("") + `id: ${this.cursor}\nevent: checkpoint\ndata: {}\n\n`));
+      : replay.frames.join("") + `id: ${this.cursor}\nevent: checkpoint\ndata: {}\n\n`);
+    const bytes = Buffer.byteLength(text);
+    if (header !== undefined) this.log(`[sse] reconnect reset=${replay.reset} frames=${replay.frames.length} bytes=${bytes}`);
+    this.write(res, client, text, "connect", bytes);
   }
 
-  close(): void { for (const res of this.clients.keys()) { this.remove(res); res.end(); } }
-  private remove(res: ServerResponse): void { clearInterval(this.timers.get(res)); this.timers.delete(res); this.clients.delete(res); }
-  private deliver(res: ServerResponse, payload: () => string): void {
+  close(): void {
+    for (const res of this.clients.keys()) { this.remove(res, "shutdown"); res.end(); }
+  }
+
+  private kind(frame: Frame<E>): string {
+    const type = (frame.event as { type?: unknown } | null)?.type;
+    return typeof type === "string" && /^[a-z_]{1,48}$/.test(type) ? type : "event";
+  }
+
+  // A false write accepted this frame. Only later frames wait, bounded independently for each viewer.
+  private write(res: ServerResponse, client: Client<E>, text: string, kind: string, bytes: number): void {
     try {
-      const text = payload();
-      if (res.writableEnded || res.destroyed) { this.remove(res); return; }
-      if (text && !res.write(text)) { this.remove(res); res.end(); }
-    } catch { this.remove(res); res.destroy(); }
+      if (res.writableEnded || res.destroyed) { this.remove(res, "closed"); return; }
+      if (res.write(text) || !this.clients.has(res)) return;
+      client.deadline = setTimeout(() => this.drop(res, "drain-timeout"), this.drainMs).unref();
+      res.once("drain", client.drain);
+      if (++client.stalls === 1) this.log(`[sse] pressure kind=${kind} bytes=${bytes} buffered=${res.writableLength} limit=${res.writableHighWaterMark}`);
+    } catch { this.drop(res, "write-error"); }
+  }
+
+  private resume(res: ServerResponse, client: Client<E>): void {
+    clearTimeout(client.deadline);
+    client.deadline = undefined;
+    try {
+      while (client.pending.length && !client.deadline) {
+        const frame = client.pending.shift()!;
+        client.bytes -= frame.bytes;
+        // Permissions may have changed during the wait.
+        if (client.allowed(frame.event)) this.write(res, client, frame.text, this.kind(frame), frame.bytes);
+      }
+    } catch { this.drop(res, "delivery-error"); }
+  }
+
+  private drop(res: ServerResponse, reason: string): void {
+    this.remove(res, reason);
+    res.destroy();
+  }
+
+  private remove(res: ServerResponse, reason: string): void {
+    const client = this.clients.get(res);
+    if (!client) return;
+    this.clients.delete(res);
+    clearInterval(client.ping);
+    clearTimeout(client.deadline);
+    res.off("drain", client.drain);
+    client.pending.length = 0;
+    this.log(`[sse] ${reason} ageMs=${Date.now() - client.opened} stalls=${client.stalls} queuedBytes=${client.bytes} buffered=${res.writableLength} limit=${res.writableHighWaterMark}`);
   }
 }

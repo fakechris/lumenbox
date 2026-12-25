@@ -521,7 +521,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** Asked once: the answer cannot change while this process runs. */
   const build = buildInfo();
   const backend = boxBackendFromEnvironment(), kubernetes = backend.backend === "kubernetes";
-  const events = new SseReplay<PageEvent>();
+  const events = new SseReplay<PageEvent>(undefined, log);
 
   /**
    * Recent activity, so the feed is not blank on arrival.
