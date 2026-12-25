@@ -14,7 +14,8 @@
  * at start settles its own again, so a process that ended between the two leaves neither a lost result nor a debt nobody can pay.
  */
 import type { InboundMessage } from "./admitted-message.ts";
-import type { WorkReturning, WorkStamp } from "./work-attention.ts";
+import type { AgentRegistry } from "./registry.ts";
+import { noticeHistory, type WorkAttention, type WorkReturning, type WorkStamp } from "./work-attention.ts";
 
 /** What the owner reads: whose word it is — the result, or that the colleague's turn ended without one — and that it belongs to the request set aside, before the result itself. */
 export const lateResultText = (fromName: string, text: string): string =>
@@ -56,6 +57,22 @@ export function atRequest(scope: NonNullable<InboundMessage["childScope"]>, work
 export function unfinishedFor(back: WorkReturning | undefined, id: string, system: string, sender: string, fromName: string, note: string, work: WorkStamp | undefined, stopped: boolean | "ended"): InboundMessage {
   const settles = back && { ...back.settles, why: stopped === "ended" ? "ended" as const : stopped ? "interrupted" as const : "failed" as const };
   return back?.aside && back.work.owner === sender ? lateResult(back.work, id, system, settles!, fromName, note) : unfinishedMessage(id, system, note, back?.work ?? work, settles);
+}
+
+/** What the host writes after a notice it kept for a request set aside: the turn that kept it ran nobody, and its record says so. */
+export const NOTICE_KEPT = "(Kept with the request it belongs to, for when that is taken up again. Nobody was run for it.)";
+
+/**
+ * Whether a turn was opened only by notices of requests that are set aside now, and so ends here (INV-3529). What came back
+ * for such a request is that request's to keep and asks nothing of anybody. The turn's opener has already written it where the
+ * request reads it when it is taken up again; this adds the host's line that it was kept, and the caller ends the turn before
+ * any model call: a reply to it would be one nobody asked for, in a conversation that is on something else, and keeping a
+ * result must not be a way of running somebody. A notice of a request that has the focus again is read by a turn as before.
+ */
+export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undefined, agent: string, conversation: string, inbound: readonly InboundMessage[], turn: object): boolean {
+  if (inbound.length === 0 || !inbound.every(message => message.noticeOf !== undefined && focus?.noteOf(message.noticeOf, agent, conversation)?.aside === true)) return false;
+  noticeHistory(registry, focus, agent, conversation, inbound[0]!.noticeOf).appendTranscript(agent, { role: "assistant", text: NOTICE_KEPT, at: new Date().toISOString(), host: true, ...turn }, conversation);
+  return true;
 }
 
 /** What a host note keeps when it becomes a notice of a request set aside: what it is found by and how long it may be. Nothing that lets it act. */

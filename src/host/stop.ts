@@ -10,9 +10,12 @@ import type { PolicyGate } from "./policy.ts";
  */
 export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined; personId?: string | undefined }): boolean {
   if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId, sendNow.personId);
-  // Read before the interrupt: the turns it runs for a person are the work being stopped. A scheduled run also ends
-  // now, and its conversation does not wait: nobody speaks there, so the next run would never start.
-  policy.stop(agentId, by, bus.personTurnsOf(agentId, true));
+  // Read before the interrupt. What is being stopped is the work this agent has for a person: the turns it runs for them, and
+  // every request of its own that still stands, whatever state it is in — a fork still running under it, a report already
+  // queued and not yet read, a colleague's answer on its way. What arrives for such a request after the stop is kept and
+  // starts nothing until the person speaks there (INV-3598); one rule, not one per kind of thing that can arrive. A scheduled
+  // run also ends now, and its conversation does not wait: nobody speaks there, so the next run would never start.
+  policy.stop(agentId, by, [...bus.personTurnsOf(agentId, true), ...(bus.workAttention?.standingIn(agentId) ?? [])]);
   bus.interruptAgents([agentId], "stopped", "person");
   return true;
 }

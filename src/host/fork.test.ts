@@ -589,9 +589,12 @@ test("a steer that lands while a fork's report is being handed over is not lost:
   ledger.forks = forks;
   /** What the parent conversation was handed, oldest first. */
   const parentNotes: string[] = [];
+  /** The request each turn of the fork found its open record kept for: what its standing to act is read from (INV-3529). */
+  const keptFor: (string | undefined)[] = [];
   const bus = new TestBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
     const text = inbound.map(message => message.text).join(" ");
     if (!conversation.startsWith(FORK_PREFIX)) { parentNotes.push(text); return; }
+    keptFor.push(ledger.open().find(row => row.kind === "fork" && row.child === conversation)?.workId);
     const reply = text.includes("Now take blue")
       ? 'took blue\nHANDOFF: {"status":"done"}'
       : text.includes("Take red")
@@ -599,7 +602,7 @@ test("a steer that lands while a fork's report is being handed over is not lost:
         : 'Red or blue?\nHANDOFF: {"status":"blocked","reason":"needs a choice"}';
     registry.appendTranscript(record.id, { role: "assistant", text: reply, at: new Date().toISOString() }, conversation);
   });
-  const context = { agent, registry, bus, box: undefined, pendingWork: ledger } as unknown as Parameters<typeof dispatchTool>[2];
+  const context = { agent, registry, bus, box: undefined, pendingWork: ledger, workId: "request-1" } as unknown as Parameters<typeof dispatchTool>[2];
   const reports = () => forks.children(agent.id)[0]?.steps.filter(step => step.event === "fork.reported").map(step => step.status) ?? [];
 
   await dispatchTool("Fork", { briefs: ["pick a colour"], background: true }, context);
@@ -621,6 +624,7 @@ test("a steer that lands while a fork's report is being handed over is not lost:
   assert.match((await late!).text, /resumed the same fork session/, "the late steer was accepted, not refused");
   assert.deepEqual(reports(), ["blocked", "partial", "done"], "the fork ran once more for the late steer, and reported it");
   assert.equal(forks.children(agent.id).length, 1, "the same fork, not a new one");
+  assert.deepEqual(keptFor, ["request-1", "request-1", "request-1"], "each time it starts, the late one included, its open record is kept for the request it was started under");
   assert.equal(forks.get(id)?.status, "done");
   const told = parentNotes.join("\n");
   assert.equal(told.split(`[fork ${id}] A fork you started has finished`).length - 1, 3, "one note for each report — no more");

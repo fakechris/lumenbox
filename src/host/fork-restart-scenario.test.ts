@@ -430,7 +430,7 @@ for (const pausedWhen of ["before the fork starts", "in the middle of the fork's
   });
 }
 
-test("a fork picked up after a restart reports to its request after that request was set aside and taken up again", { todo: "INV-3529 step 4, first batch" }, async () => {
+test("a fork picked up after a restart reports to its request after that request was set aside and taken up again", async () => {
   const f = home();
   try {
     let forkRounds = 0;

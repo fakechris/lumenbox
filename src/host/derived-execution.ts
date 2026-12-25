@@ -27,7 +27,31 @@ export interface Lineage {
   participants: Participant[];
 }
 
-type World = Pick<TurnDeps, "registry" | "bus" | "tasks" | "policy" | "scopes" | "routineRunOf">;
+type World = Pick<TurnDeps, "registry" | "bus" | "tasks" | "policy" | "scopes" | "routineRunOf" | "pendingWork">;
+
+/** Where the one asked about is running, and the fork its opening message named when it named one. */
+export interface Running { conversation: string; fork?: string }
+
+/**
+ * Whether `agent`, running in `at`, may act under `work`: go on with a command, a tool, its next step.
+ *
+ * A fork stands on its own record and on nothing else: the open record of this agent whose own conversation is the one the
+ * turn runs in, kept for this request, for as long as the request stands. Not on what the request lets its owner do — a fork
+ * is the same agent, and would pass as the owner whenever the request has the focus — and not on the focus either: the person
+ * turning to something else takes the focus from the request, not the work it had already started from that work. Which fork
+ * a turn is, is read from the record, never guessed. A turn started in this process also names its fork, and the two must
+ * agree; one picked up after a restart names the interrupted turn instead, and the conversation is what both have. No such
+ * record — reported, stopped, cancelled, never written — and nothing is allowed. Everyone else is whoever the request lets
+ * act, as it is now (`valid`).
+ */
+export function mayAct(host: Pick<World, "bus" | "pendingWork">, work: WorkStamp, agent: string, at?: Running): boolean {
+  const board = host.bus.workAttention;
+  if (!board) return false;
+  if (!at || !at.conversation.startsWith("fork/")) return board.valid(work, agent);
+  if (!board.member(work, agent)) return false;
+  const fork = host.pendingWork?.open().find(row => row.kind === "fork" && row.agentId === agent && row.child === at.conversation);
+  return !!fork && fork.workId === work.id && (at.fork === undefined || at.fork === fork.id);
+}
 
 function currentTools(host: World, agent: string, conversation: string) {
   const profile = host.registry.tryGet(agent)?.profile;
@@ -66,9 +90,9 @@ function taskStillHeld(tasks: TaskStore | undefined, id: string, agent: string, 
   return !!task && task.status !== "dropped" && task.mandate?.withdrawn === undefined;
 }
 
-export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false): boolean {
+export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false, at?: Running): boolean {
   if (!lineage.id || !lineage.participants?.length) return false;
-  if (lineage.work && !host.bus.workAttention?.valid(lineage.work, target)) return false;
+  if (lineage.work && !mayAct(host, lineage.work, target, at)) return false;
   if (lineage.scheduledBy) {
     const stamp = lineage.scheduledBy, board = host.bus.workAttention, origin = board?.byId(stamp.id);
     if (!origin || !sameRequest(stamp, origin) || origin.unresolved || origin.status === "cancelled" ||
@@ -86,11 +110,11 @@ export function lineageCurrent(host: World, lineage: Lineage, target: string, ad
   return lineage.participants.every(({agent, box}) => host.registry.has(agent) && host.registry.boxOf(agent).id === box &&
     // The one asked about must be allowed to act; those it descends from must still belong to the request, which a request set
     // aside does not take from them (INV-3482).
-    (!lineage.work || !!(agent === target ? host.bus.workAttention?.valid(lineage.work, agent) : host.bus.workAttention?.member(lineage.work, agent))));
+    (!lineage.work || !!(agent === target ? mayAct(host, lineage.work, agent, at) : host.bus.workAttention?.member(lineage.work, agent))));
 }
 
-export function parentCurrent(host: World, agent: string, scope: ChildScope) {
-  if (scope.lineage && (!lineageCurrent(host, scope.lineage, agent) ||
+export function parentCurrent(host: World, agent: string, scope: ChildScope, at?: Running) {
+  if (scope.lineage && (!lineageCurrent(host, scope.lineage, agent, false, at) ||
     scope.lineage.participants.some(parent => host.policy?.isStopped(parent.agent)))) return false;
   const parent = scope.routineParent;
   if (!parent) return true;
@@ -124,15 +148,16 @@ export function bindExecution(host: World, agent: string, conversation: string, 
   // Let in once, by the strict reading; after that its own task ending as done does not put it out (INV-3282). The mark is
   // this object's: an execution rebuilt after a restart, or a new one on the same task, is read strictly again.
   let admitted = false;
+  const at: Running = { conversation, ...(first.execution?.kind === "derived" && first.execution.source === "child" ? { fork: first.execution.id } : {}) };
   const valid = () => {
-    if (scope && !parentCurrent(host, agent, scope)) return false;
+    if (scope && !parentCurrent(host, agent, scope, at)) return false;
     if (prior?.work && first.work && !sameRequest(prior.work, first.work)) return false;
     if (root && host.routineRunOf) {
       const run = host.routineRunOf(conversation, root);
       if (!run || run.id !== root || run.state !== "taken" || run.resources?.active === false) return false;
     }
     // Only its own task is read this way: a task it inherited from the execution it derives from is still that one's to hold.
-    const current = lineageCurrent(host, lineage, agent, admitted && !prior?.task);
+    const current = lineageCurrent(host, lineage, agent, admitted && !prior?.task, at);
     if (current) admitted = true;
     return current;
   };
