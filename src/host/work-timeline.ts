@@ -70,11 +70,17 @@ function spansOf(call: Call): TimelineSpan[] {
   return spans;
 }
 
-export function workTimeline(executions: { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> }, calls: Pick<ModelCalls, "read">): WorkTimeline {
-  // One read of a conversation's calls serves every execution in it.
+export type WorkCall = Call;
+type Tool = NonNullable<Call["tools"]>[number];
+
+/**
+ * The calls on record of each execution this reader may read, by the row's id: the one reading of the call record for a
+ * piece of work, which the time axis and the exported file both use. One read of a conversation serves every execution in it.
+ */
+export function callsOfWork(records: ReadonlyMap<string, RowRecord>, calls: Pick<ModelCalls, "read">): { mine: Map<string, Call[]>; every: Call[]; partial: boolean } {
   const read = new Map<string, ReturnType<ModelCalls["read"]>>(), every: Call[] = [], mine = new Map<string, Call[]>();
   let partial = false;
-  for (const [id, record] of executions.records) {
+  for (const [id, record] of records) {
     const key = JSON.stringify([record.agentId, record.conversation, record.job ?? null]);
     if (!read.has(key)) read.set(key, calls.read(record.agentId, record.conversation, undefined, undefined, undefined, record.job));
     const got = read.get(key)!, turns = new Set(record.turns);
@@ -83,12 +89,33 @@ export function workTimeline(executions: { rows: Below[]; truncated: boolean; re
     every.push(...own);
     partial ||= got.partial;
   }
-  // Where each tool call began, by the id the usage record names a starting call by.
-  const began = new Map<string, number>();
-  for (const call of every) for (const tool of call.tools ?? []) if (known(tool.at)) began.set(tool.use, tool.at);
+  return { mine, every, partial };
+}
+
+/**
+ * The tool calls of its parent that started an execution, earliest first: the one answer to "where was it started", which
+ * the time axis and the exported file both use. A start is the parent's turn and the tool call's id, as the usage record
+ * names them (usage-source.ts), looked for in the parent's own calls and nowhere else. A provider may hand out the same
+ * call id in two turns, so the id alone names nothing. When the record does not single out one tool call (no id, a turn
+ * whose calls are not on record, the same id twice in what is named) that start has none: said, never picked.
+ */
+export function startsOf(started: Below["started"], parent: readonly Call[] | undefined): { call: Call; tool: Tool }[] {
+  const found = new Map<Tool, { call: Call; tool: Tool }>();
+  for (const start of started) {
+    if (start.step === undefined) continue;
+    const hits = (parent ?? []).filter(call => start.turn === undefined || call.turnId === start.turn)
+      .flatMap(call => (call.tools ?? []).filter(tool => tool.use === start.step).map(tool => ({ call, tool })));
+    if (hits.length === 1) found.set(hits[0]!.tool, hits[0]!);
+  }
+  const when = (one: { tool: Tool }) => (known(one.tool.at) ? one.tool.at : Number.POSITIVE_INFINITY);
+  return [...found.values()].sort((a, b) => when(a) - when(b));
+}
+
+export function workTimeline(executions: { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> }, calls: Pick<ModelCalls, "read">): WorkTimeline {
+  const { mine, every, partial } = callsOfWork(executions.records, calls);
   const rows = executions.rows.map((row): TimelineRow => {
     const own = mine.get(row.id), spans = (own ?? []).flatMap(spansOf).sort((a, b) => a.at - b.at);
-    const from = row.started.flatMap(one => (one.step !== undefined && began.has(one.step) ? [began.get(one.step)!] : [])).sort((a, b) => a - b)[0];
+    const from = row.parent === undefined ? undefined : startsOf(row.started, mine.get(row.parent)).map(one => one.tool.at).find(known);
     const record = executions.records.get(row.id);
     const where = record && { agentId: record.agentId, conversation: record.conversation, ...(record.job !== undefined ? { job: record.job } : {}) };
     return { ...row, spans, ...(where ? { where } : {}), ...(from !== undefined ? { from } : row.parent !== undefined && own !== undefined ? { noStart: true as const } : {}),

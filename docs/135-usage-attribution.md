@@ -97,6 +97,11 @@ own reckoning. Nothing is drawn that is not on record: a call with no end has a 
 itself is a ceiling and looks like one, and an execution whose starting tool call is not on record stands apart, under no
 call. What a reader may not read is a figure and the stretch it covers, with no name, call or step.
 
+Where an execution was started is one lookup (`startsOf`), used by every reading of the chain that shows it: the parent's
+turn and the tool call's id, as the usage record names them, looked for in the parent's own calls. A provider may hand out
+the same call id in two turns, so the id alone names nothing. When that does not single out one tool call, the execution
+has no start on the axis. It is never hung under the nearest or the latest.
+
 ## The record outlives compaction
 
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in
