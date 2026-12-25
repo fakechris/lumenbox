@@ -2,47 +2,16 @@
 
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
-import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { useTempDirCleanup } from "../testing/temp-dir.ts";
+import { episode, root, S, T } from "../testing/work-episode.ts";
 import { executionsOf, factsOf, HIDDEN, type WorldNames } from "./usage-report.ts";
-import { UsageLog, type UsageRecord } from "./usage.ts";
-import type { UsageSource } from "./usage-source.ts";
+import type { UsageLog } from "./usage.ts";
 import { workTimeline } from "./work-timeline.ts";
 
 useTempDirCleanup();
-const T = Date.parse("2026-12-20T10:00:00Z"), S = 1_000, root = "ask-1", top = { agentId: "ada", conversation: "main" };
 const open: WorldNames = { mayRead: () => true, find: () => undefined, forkParent: () => undefined, workName: () => undefined };
 
-/** The main agent starts a fork and an engine side by side from one turn, then hands the result to a colleague. */
-function episode() {
-  const path = join(tempDir("work-timeline-"), "usage.jsonl"), calls: object[] = [];
-  const used = (tokens: number, source: UsageSource, more: Partial<UsageRecord>, at: number) => ({ at: new Date(T + at).toISOString(), kind: "turn", agentId: "ada", agentName: "Ada", conversation: "main", provider: "p", model: "m",
-    round: 0, metering: "complete", inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, source, ...more });
-  const under = (role: UsageSource["role"], more: Partial<UsageSource>): UsageSource => ({ root, role, parent: top, ...more });
-  const rows = [
-    used(40, { origin: "request", root, role: "main" }, { turnId: "t-1" }, 0),
-    used(30, under("fork", { execution: "f-1", turn: "t-1", step: "s-fork" }), { conversation: "fork/f-1", turnId: "t-f1" }, 2.2 * S),
-    used(12, under("delegate", { job: "j-1", turn: "t-1", step: "s-pi" }), { kind: "delegate", engine: "pi" }, 2.3 * S),
-    used(10, { origin: "request", root, role: "main" }, { turnId: "t-1", round: 1 }, 7 * S),
-    used(9, under("colleague", { execution: "d-1", turn: "t-1", step: "s-bob" }), { agentId: "bob", agentName: "Bob", conversation: "dm/ada", turnId: "t-b" }, 8.5 * S),
-    used(2, under("fork", {}), { conversation: "fork/old", turnId: "t-old" }, 9 * S), // from before starts were written down
-  ];
-  writeFileSync(path, rows.map((row, i) => JSON.stringify({ seq: i + 1, ...row })).join("\n") + "\n");
-  const call = (id: string, at: number, ms: number | undefined, where: object, tools: object[] = []) => {
-    calls.push({ id, at: T + at, agentId: "ada", conversation: "main", workId: root, executionId: "e", continuation: 0, round: 0, attempt: 1, provider: "p", model: "m", ...where });
-    for (const tool of tools) calls.push({ id, tool });
-    if (ms !== undefined) calls.push({ id, result: { status: "completed", durationMs: ms, stop: tools.length ? "tool_use" : "end_turn" } });
-  };
-  call("c1", 0, 2 * S, { turnId: "t-1" }, [{ use: "s-fork", name: "Fork", at: T + 2 * S, ms: 100, status: "ok" }, { use: "s-pi", name: "Delegate", at: T + 2.1 * S, ms: 3 * S, status: "ok" }]);
-  call("cf", 2.2 * S, 3.8 * S, { turnId: "t-f1", conversation: "fork/f-1" });
-  call("cp", 2.3 * S, 2 * S, { turnId: "t-1", engine: "pi", job: "j-1" }, [{ use: "pi-tool", name: "bash", at: T + 4.3 * S, atMostMs: 700 }]);
-  call("c2", 7 * S, S, { turnId: "t-1", round: 1 }, [{ use: "s-bob", name: "AskColleague", at: T + 8 * S, ms: 200, status: "ok" }, { use: "s-ask", name: "AskUser", at: T + 8.2 * S, ms: 100, waitedMs: 4 * S, status: "ok" }]);
-  call("cb", 8.5 * S, undefined, { agentId: "bob", conversation: "dm/ada", turnId: "t-b" }); // no end on record: still running, or lost
-  call("co", 9 * S, 500, { turnId: "t-old", conversation: "fork/old" });
-  writeFileSync(`${path}.calls.jsonl`, calls.map(row => JSON.stringify(row)).join("\n") + "\n");
-  return new UsageLog(path);
-}
 const timeline = (log: UsageLog, world = open) => workTimeline(executionsOf(factsOf(log.everything().rows, world, "when"), root), log.calls);
 
 test("the fork and the engine start at their tool calls and overlap; the colleague comes after both; nothing is drawn longer than it is known to be", () => {

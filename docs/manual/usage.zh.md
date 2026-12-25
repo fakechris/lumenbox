@@ -5,7 +5,7 @@
      covers: usage
      audience: user
      source-updated: 2026-12-25
-     updated: 2026-12-24
+     updated: 2026-12-25
 -->
 # 用量
 
@@ -34,6 +34,8 @@
 ### 在命令行里
 
 `agentbox usage --day 2026-12-24` 或 `agentbox usage --task t12`。它只读明细记录，覆盖最近几天。
+
+`agentbox usage export <工作编号> [--out <文件>]` 把一件工作写成 ATIF 2.0 轨迹文件（默认是当前目录下的 `<工作编号>.atif.jsonl`），给能读这种格式的工具用。在用量页打开一件工作，下方会显示带编号的完整命令。LumenBox 必须在运行：由它判断这件工作你能不能读，不能读就什么也不写。文件里有谁在谁之下运行、每次模型调用和工具调用的时间和词元数，没有正文、参数和结果。命令最后会列出记录里没有的东西，比如没有起点的运行、没有结束时间的调用。
 
 开发时要比较两个版本，启动各自的进程时设置 `AGENTBOX_USAGE_ENV`、`AGENTBOX_USAGE_EXPERIMENT` 和 `AGENTBOX_USAGE_ARM`，然后在 *更多筛选* 里按它们筛选。
 

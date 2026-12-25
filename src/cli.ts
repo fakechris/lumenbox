@@ -1320,6 +1320,11 @@ State:
                             What the model cost, from the records. A day, one
                             piece of work across every attempt at it, or one
                             task through the turns its board history names.
+  usage export <work> [--out <file>]
+                            One piece of work as an ATIF 2.0 trajectories file: who
+                            ran under whom, every model and tool call with its times
+                            and counts, no text. Asked of the running server; then
+                            lists what was not on record.
   doctor                    What the home holds against its limits: the kept files.
   scan-records              What credential-shaped text is in the records, and
                             whether any value you hold appears verbatim. Values
@@ -1811,56 +1816,8 @@ async function main(): Promise<number> {
       out(`agents: ${defaultAgentsRoot()}`);
       return 0;
 
-    case "usage": {
-      const { UsageLog } = await import("./host/usage.ts");
-      const { describeSpend, summariseSpend } = await import("./host/spend.ts");
-      const { TaskStore } = await import("./host/tasks.ts");
-      const flag = (name: string): string | undefined => {
-        const at = rest.indexOf(name);
-        return at === -1 ? undefined : rest[at + 1];
-      };
-
-      const log = new UsageLog();
-      const records = log.since(0, Number.MAX_SAFE_INTEGER);
-
-      // A task is costed through the turns its own history records, which is the join the
-      // board was already writing down and nothing could use.
-      let turnIds: string[] | undefined;
-      const taskId = flag("--task");
-      if (taskId !== undefined) {
-        const task = new TaskStore().get(taskId);
-        if (task === undefined) {
-          out(`no task ${taskId}`);
-          return 1;
-        }
-        turnIds = [...new Set(task.history.map(change => change.run).filter(run => run !== undefined))];
-        if (turnIds.length === 0) {
-          out(`${taskId} has no agent runs on its history — nothing to cost`);
-          return 0;
-        }
-      }
-
-      // Rates are configuration, never baked in: prices change and differ per account, and a
-      // table in source is a number that goes quietly wrong while still looking authoritative.
-      let rates = {};
-      try {
-        rates =
-          (JSON.parse(readFileSync(join(agentboxHome(), "config.json"), "utf8")) as { rates?: object })
-            .rates ?? {};
-      } catch {
-        // No config, or no rates in it. Tokens are still reported; money is withheld and said so.
-      }
-
-      const report = summariseSpend(records, {
-        ...(flag("--day") !== undefined ? { day: flag("--day")! } : {}),
-        ...(flag("--work") !== undefined ? { workId: flag("--work")! } : {}),
-        ...(turnIds !== undefined ? { turnIds } : {}),
-        rates,
-        compacted: log.compacted(),
-      });
-      for (const line of describeSpend(report)) out(line);
-      return 0;
-    }
+    case "usage": // INV-3593: `usage export` asks the running server
+      return (await import("./host/usage-cli.ts")).cmdUsage(rest, { home: agentboxHome(), base: process.env.AGENTBOX_WEB_URL ?? "http://127.0.0.1:7777", token: uiToken, out, err });
 
     case "day": {
       // One day, assembled from what is already kept (INV-669). The material half of the

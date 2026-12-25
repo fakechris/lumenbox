@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-12-06
+     updated: 2026-12-25
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -45,7 +45,7 @@ else is Internal. That sentence is the rule that stops a promise being made by a
 | S1 | Data in the installation's home (profiles, conversations, memory, work, ledgers, vault, credentials) | Loads unchanged | Upgrades in place from the previous line, automatically, after a backup. Downgrade is refused with a message, never attempted | §6 home format + upgrade fixture |
 | S2 | Box volumes (work, browser profile) | Kept across update and rollback | Same | Existing update path (docs/12) + fixture |
 | S3 | `config.json` keys, and the environment variables `agentbox help` lists | Not renamed, removed or re-meant | A removed key is still read for one line and reported at start | Surface snapshot (§7) |
-| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `audit export`, `control up/status`, `events` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are | One line of warning before removal | Surface snapshot |
+| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `usage export`, `audit export`, `control up/status`, `events` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are, and the file `usage export` writes is ATIF 2.0, whose shape is that format's to keep (what sits under `io.lumenbox` in it is not a contract) | One line of warning before removal | Surface snapshot |
 | S5 | The MCP side door (`/mcp`): its tools, terminal states, idempotency key, capability map | Additions only | Removal after one line of deprecation | `mcp-contract.ts` + snapshot |
 | S6 | Webhook routines (`POST /hooks/<id>`): authentication headers, `?wait`, status codes | Unchanged | Same | Snapshot |
 | S7 | Files a person writes: template format `lumenbox-template/1`, skill frontmatter, rule files | A file that loaded keeps loading and meaning the same | A new template format number; the old one still imports | Format check + snapshot |

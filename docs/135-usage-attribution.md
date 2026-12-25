@@ -97,6 +97,22 @@ own reckoning. Nothing is drawn that is not on record: a call with no end has a 
 itself is a ceiling and looks like one, and an execution whose starting tool call is not on record stands apart, under no
 call. What a reader may not read is a figure and the stretch it covers, with no name, call or step.
 
+### One piece of work as a file
+
+`agentbox usage export <work>` writes the same chain as an ATIF 2.0 trajectories file (`src/host/work-export.ts`): the work
+is the session, each execution a trajectory under whoever asked for it and started by that tool call, each model call a
+step, each tool call an action. The executions and the reader are again `executionsOf`'s, and the calls are read the way the
+time axis reads them, so the file, the axis and the tree cannot disagree about who ran under whom. A format we did not
+define says what a complete chain is; the test validates a file against its published schemas, kept in
+`src/host/fixtures/atif-v2.0/`, with nothing fetched.
+
+The file holds structure, times and counts, and no text: each step and action says its content was left out. What is not on
+record is absent, never a default, and the file ends with a list of what that was (and the command prints it): executions
+with no starting tool call, calls with no end, tools an engine ran itself and nobody measured, executions whose calls are
+not all on the call record, and what the reader may not read, which is counted and in no trajectory. Our own fields sit
+under `io.lumenbox` in the format's `extensions`. How an approval ended is there too, and not in the format's own approval
+field: that field must say who decided, and the call record does not hold it.
+
 ## The record outlives compaction
 
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in

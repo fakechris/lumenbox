@@ -70,11 +70,16 @@ function spansOf(call: Call): TimelineSpan[] {
   return spans;
 }
 
-export function workTimeline(executions: { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> }, calls: Pick<ModelCalls, "read">): WorkTimeline {
-  // One read of a conversation's calls serves every execution in it.
+export type WorkCall = Call;
+
+/**
+ * The calls on record of each execution this reader may read, by the row's id: the one reading of the call record for a
+ * piece of work, which the time axis and the exported file both use. One read of a conversation serves every execution in it.
+ */
+export function callsOfWork(records: ReadonlyMap<string, RowRecord>, calls: Pick<ModelCalls, "read">): { mine: Map<string, Call[]>; every: Call[]; partial: boolean } {
   const read = new Map<string, ReturnType<ModelCalls["read"]>>(), every: Call[] = [], mine = new Map<string, Call[]>();
   let partial = false;
-  for (const [id, record] of executions.records) {
+  for (const [id, record] of records) {
     const key = JSON.stringify([record.agentId, record.conversation, record.job ?? null]);
     if (!read.has(key)) read.set(key, calls.read(record.agentId, record.conversation, undefined, undefined, undefined, record.job));
     const got = read.get(key)!, turns = new Set(record.turns);
@@ -83,6 +88,11 @@ export function workTimeline(executions: { rows: Below[]; truncated: boolean; re
     every.push(...own);
     partial ||= got.partial;
   }
+  return { mine, every, partial };
+}
+
+export function workTimeline(executions: { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> }, calls: Pick<ModelCalls, "read">): WorkTimeline {
+  const { mine, every, partial } = callsOfWork(executions.records, calls);
   // Where each tool call began, by the id the usage record names a starting call by.
   const began = new Map<string, number>();
   for (const call of every) for (const tool of call.tools ?? []) if (known(tool.at)) began.set(tool.use, tool.at);

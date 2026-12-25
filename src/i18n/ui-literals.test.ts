@@ -21,6 +21,7 @@ const KEPT_AS_WRITTEN: Record<string, string[]> = {
   "src/web/tool-permissions-ui.ts": ["ask", "floor", "denied"],
   "src/web/next-context-view-ui.ts": ["few", "ctx-readout why", "turn", "blank"],
   "src/web/next-work-timeline-ui.ts": ["most", "wtl-row axis"],
+  "src/web/next-spend-ui.ts": ["agentbox usage export"], // a command, typed as it is in either language
   // The type a drag carrying files has in the HTML drag-and-drop standard (DataTransfer.types): read, never shown.
   "src/web/next-attach-ui.ts": ["Files"],
 };

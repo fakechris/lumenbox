@@ -7,6 +7,7 @@
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { Rates } from "../host/spend.ts";
 import type { Access } from "../host/model-links.ts";
+import { exportWork } from "../host/work-export.ts";
 import { workTimeline } from "../host/work-timeline.ts";
 import type { UsageLog } from "../host/usage.ts";
 import { belowTurn, callsOf, executionsOf, rootOfTurn, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
@@ -32,6 +33,11 @@ export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "ev
   // `gone`: no longer this reader's to see, or no longer on record, whatever the filters are. The page closes it instead of keeping its name.
   const gone = (of: (fact: (typeof facts)[number]) => boolean) => (facts.some(of) ? {} : { gone: true as const });
   if (root !== null && usage.calls && params.get("timeline") === "1") return workTimeline(executionsOf(facts, root), usage.calls);
+  // The same executions as a trajectories file (INV-3593). Nothing of the work this reader may read: no file, and no word on whether it exists.
+  if (root !== null && usage.calls && params.get("export") === "atif") {
+    const made = exportWork(root, executionsOf(facts, root), usage.calls, Date.now());
+    return made.left.executions === 0 ? { gone: true } : { file: made.lines.map(line => JSON.stringify(line)).join("\n") + "\n", left: made.left };
+  }
   if (root !== null) return { ...gone(fact => root !== HIDDEN && ((fact.root === root && (node === null || fact.node === node)) || (node === null && fact.serves?.roots.includes(root) === true))),
     ...(node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced)) };
   if (work !== null) return { ...gone(fact => fact.work === work && work !== HIDDEN), ...runsOfWork(facts, selection, work, priced) };

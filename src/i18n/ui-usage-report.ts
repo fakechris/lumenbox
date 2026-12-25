@@ -109,6 +109,7 @@ export const UI_USAGE_REPORT: Record<string, readonly [string, string]> = {
   "ui.usage.close": ["关闭明细", "Close details"],
   "ui.usage.toRuns": ["‹ 各次运行", "‹ All runs"],
   "ui.usage.toTree": ["‹ 执行过程", "‹ How it ran"],
+  "ui.usage.asFile": ["导出成轨迹文件，在命令行里运行：", "To write it as a trajectory file, run:"],
   "ui.usage.runList": ["各次运行", "Runs"],
   "ui.usage.runAt": ["{at}的运行", "Run at {at}"],
   "ui.usage.tree": ["执行过程", "How it ran"],

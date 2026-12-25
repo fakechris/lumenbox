@@ -48,6 +48,7 @@ button.usage-name { cursor: pointer; } button.usage-name:hover { text-decoration
   background: var(--c,var(--muted)); }
 .usage-detail { position: sticky; top: 0; min-width: 0; max-height: calc(100dvh - 120px); overflow: auto; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .usage-detail h2 { margin-top: 6px; overflow-wrap: anywhere; } .usage-detail h3 { margin: 18px 0 0; font-size: 13px; font-weight: 600; }
+.usage-as-file { margin: 10px 0 0; font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; } .usage-as-file code { user-select: all; }
 .usage-facts { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 3px 16px; margin: 12px 0 0; font-size: 13px; } .usage-facts dt { color: var(--muted); } .usage-facts dd { margin: 0; text-align: right; }
 .usage-tree, .usage-tree ul { margin: 0; padding: 0; list-style: none; } .usage-tree { margin-top: 8px; } .usage-tree ul { margin-left: 11px; padding-left: 13px; border-left: 1px solid var(--border-strong); }
 .usage-node { display: grid; grid-template-columns: 20px minmax(0,1fr) auto auto; gap: 0 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -405,6 +406,12 @@ function usageDetail() {
   // The same piece of work on one time axis (INV-3592): who ran when, and who waited.
   if (!empty && level.kind === "tree" && level.query.root && typeof timelineEntry === "function")
     timelineEntry("/api/usage-report?" + new URLSearchParams({ root: level.query.root, timeline: "1" })).forEach(function (part) { box.appendChild(part); });
+  // The command that writes this piece of work as a file names it by an id nothing else on the page shows (INV-3593).
+  if (!empty && level.kind === "tree" && level.query.root) {
+    var asFile = el("p", "usage-as-file", t("ui.usage.asFile") + " ");
+    asFile.appendChild(el("code", "", "agentbox usage export " + level.query.root));
+    box.appendChild(asFile);
+  }
   return box;
 }
 

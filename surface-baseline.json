@@ -2755,6 +2755,8 @@
   "cli/template import/--name": "flag",
   "cli/template share": "command",
   "cli/usage": "command",
+  "cli/usage export": "command",
+  "cli/usage export/--out": "flag",
   "cli/usage/--day": "flag",
   "cli/usage/--task": "flag",
   "cli/usage/--work": "flag",
