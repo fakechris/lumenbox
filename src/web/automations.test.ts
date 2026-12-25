@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { Webhooks, webhooksPath } from "../host/webhooks.ts";
 import { routineModel } from "../host/routine-model.ts";
 import { resolveProviderPreset } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
@@ -20,7 +21,7 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
   const home = tempDir("agentbox-automations-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
-  const files = new Map<string, string>();
+  const files = new Map<string, string>(), denied = new Set<string>();
   const daemon = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -28,10 +29,11 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
     const path = String(body.path ?? "");
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
+    if (denied.has(path)) { res.statusCode = 500; res.end(JSON.stringify({ error: `EACCES: permission denied, open '${path}'` })); return; }
     if (req.url === "/fs/read") {
       const content = files.get(path);
-      if (content === undefined) res.statusCode = 404;
-      res.end(JSON.stringify({ content }));
+      if (content === undefined) res.statusCode = 500;
+      res.end(JSON.stringify(content === undefined ? { error: `ENOENT: no such file or directory, open '${path}'` } : { content }));
       return;
     }
     if (req.url === "/fs/write") files.set(path, body.content);
@@ -57,7 +59,8 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
       { id: "p-bo", name: "Bo", role: "driver", identities: ["web:bo"] }, { id: "p-vi", name: "Vi", role: "viewer", identities: ["web:vi"] },
     ] }));
     let base = "";
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "test-ui", boxProvisioner: provisioner, onReady: url => { base = url; } });
+    const start = async () => { stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "test-ui", boxProvisioner: provisioner, onReady: url => { base = url; } }); };
+    await start();
     const headers = { authorization: "Bearer test-ui" };
     const post = (path: string, data: object) => fetch(base + path, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(data) });
     const routines = async () => {
@@ -153,6 +156,49 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
         const preflight = await fire();
         assert.equal(preflight.status, hook ? 409 : 400);
         assert.match((await preflight.json()).error, /missing before it could start: .*missing-routine-test-secret/);
+      }
+      if (hook) {
+        // The address was handed to somebody outside: not being able to read the routine takes nothing from it (INV-3578).
+        const before = await (await post("/api/hooks/rotate", { slug })).json();
+        new Webhooks(webhooksPath(home)).ensure("box-that-is-away", "their-hook");
+        const kept = () => new Webhooks(webhooksPath(home)).list().map(({ id, secret, previousSecret, previousUntil }) => ({ id, secret, previousSecret, previousUntil }));
+        const records = kept(), hooks = async () => (await (await fetch(base + "/api/hooks", { headers })).json()).hooks as { slug: string; url: string }[];
+        const restart = async () => { stop?.(); await start(); };
+        for (const [what, unreadable] of [["its file", path], ["the whole folder", dirname(dirname(path))]] as const) {
+          denied.add(unreadable);
+          await restart(); // the skill list is cached for seconds: a restart reads it afresh
+          assert.deepEqual(await hooks(), [], `${what} cannot be read, so this list is without the routine`);
+          assert.deepEqual(kept(), records, `${what} cannot be read: every address stays`);
+          const text = files.get(path);
+          denied.add(path); // the folder's refusal reaches the file under it
+          const again = await post("/api/automations", { name, body: "Something else.", triggerType });
+          denied.delete(path);
+          assert.equal(again.status, 500, "a file that cannot be read is not a name that is free");
+          assert.deepEqual([files.get(path), kept()], [text, records], "neither the routine nor its address is touched");
+          denied.delete(unreadable);
+        }
+        await restart();
+        assert.equal(new URL((await hooks())[0]!.url).pathname, new URL(hook.url).pathname, "readable again: the same address");
+        for (const secret of [before.secret, hook.secret]) { // the new secret, and the one in its day of grace
+          hook.secret = secret;
+          assert.match((await (await fire()).json()).error, /missing-routine-test-secret/, "the old address reaches the routine");
+        }
+        files.delete(path);
+        await restart();
+        assert.deepEqual(await hooks(), []);
+        const gone = await fire();
+        assert.equal(gone.status, 409);
+        assert.doesNotMatch((await gone.json()).error, /missing-routine-test-secret/, "a deleted routine's address starts nothing");
+        // Made again under the same name, it is another routine: the old address and both its secrets end there and then.
+        assert.equal((await post("/api/automations", { name, body: "Something else.", triggerType })).status, 200);
+        for (const secret of [hook.secret, before.secret]) {
+          hook.secret = secret;
+          assert.equal((await fire()).status, 401, "whoever held the old address was not given this routine");
+        }
+        const [made] = await hooks();
+        assert.equal(made?.slug, slug);
+        assert.ok(!records.some(record => made!.url.endsWith(record.id)), "a new address");
+        assert.deepEqual(kept().filter(row => row.id !== made!.url.split("/").pop()), records.filter(record => !hook.url.endsWith(record.id)), "nobody else's changed");
       }
     }
   } finally {

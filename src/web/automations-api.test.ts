@@ -42,7 +42,7 @@ test("automation saves refuse borrowed identities before writing, for timers and
       res.end(JSON.stringify({ entries: [...entries.values()] })); return;
     }
     if (req.url === "/fs/read") {
-      if (!files.has(body.path)) { res.statusCode = 404; res.end(JSON.stringify({ error: "not found" })); return; }
+      if (!files.has(body.path)) { res.statusCode = 500; res.end(JSON.stringify({ error: `ENOENT: no such file or directory, open '${body.path}'` })); return; }
       res.end(JSON.stringify({ content: files.get(body.path) })); return;
     }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
