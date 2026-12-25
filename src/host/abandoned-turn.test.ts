@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Inbox } from "../agents/inbox.ts";
@@ -17,7 +17,7 @@ import { tempDir } from "../testing/temp-dir.ts";
 type Stop = "recovery" | "work";
 
 /** One home; every `host()` is a new process of the host over it. Ada asked Bo, Bo's turn took the message and was cut. */
-function cut(attempt = 1, second = false, resumedOnce = false) {
+function cut(attempt = 1, second = false) {
   const root = tempDir("agentbox-abandoned-");
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents")), ledgerPath = join(root, "turns.jsonl");
@@ -39,24 +39,26 @@ function cut(attempt = 1, second = false, resumedOnce = false) {
   if (second) first.bus.send({ fromId: ada.id, toId: bo.id, text: "and the delivery dates", work });
   const [asked, other] = first.bus.drain(bo.id, "main");
   if (other) inbox.start([(other as { admission?: number }).admission]); // taken by a turn of its own, which is not the one on record
-  first.turns!.begin({ id: "t1", agentId: bo.id, causedBy: [asked!.id], about: asked!.text, recoveryOwner: { kind: "person" }, workId: work.id, attempt: resumedOnce ? 1 : attempt });
-  if (resumedOnce) { // picked up once already: the turn now on record was opened by a resume note, and names the one it goes on from
-    first.turns!.end("t1", "resumed");
-    first.turns!.begin({ id: "t2", agentId: bo.id, causedBy: ["a-resume-note"], resumeOf: "t1", about: asked!.text, recoveryOwner: { kind: "person" }, workId: work.id, attempt });
-  }
+  first.turns!.begin({ id: "t1", agentId: bo.id, causedBy: [asked!.id], about: asked!.text, recoveryOwner: { kind: "person" }, workId: work.id, attempt });
   /** What the records say now, read by a host that has just started and recovered. */
   const after = (orch: Orchestrator) => {
     const request = orch.bus.workAttention!.byId(work.id), rows = new Inbox<InboundMessage>(join(root, "inbox.jsonl"), () => {}).pending();
     return {
       ledger: readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(line => line.event === "end").map(line => `${line.id}:${line.how}`),
       delegations: (request?.delegations ?? []).map(item => item.settled?.why ?? "open"),
-      awaiting: request?.awaiting ?? [],
+      awaiting: request?.awaiting ?? [], wait: request?.wait, reason: request?.reason,
       toAda: rows.filter(row => row.agentId === ada.id).map(row => ({ settles: row.message.settles?.why, text: row.message.text })),
       toBo: rows.filter(row => row.agentId === bo.id).length,
     };
   };
   const restart = (stop?: Stop, before?: (orch: Orchestrator, inbox: Inbox<InboundMessage>) => void) => { const kept = new Inbox<InboundMessage>(join(root, "inbox.jsonl"), () => {}), orch = host(kept, stop); before?.(orch, kept); orch.bus.recover(); const did = orch.resumeInterrupted(); return { did, ...after(orch) }; };
-  return { registry, ada, bo, restart, cleanup: () => { delete process.env.AGENTBOX_HOME; rmSync(root, { recursive: true, force: true }); } };
+  /** The resume note's turn starts, as a turn's start records it, and the process ends again. `archived`: the ledger has since been rewritten without the turn it goes on from. */
+  const resumedTurnCut = (archived: boolean) => {
+    const note = new Inbox<InboundMessage>(join(root, "inbox.jsonl"), () => {}).pending().find(row => row.agentId === bo.id)!.message;
+    if (archived) writeFileSync(ledgerPath, "");
+    new TurnLedger(ledgerPath).begin({ id: "t2", agentId: bo.id, causedBy: [note.id], about: note.text, recoveryOwner: { kind: "person" }, workId: work.id, resumed: note.resumeOf });
+  };
+  return { registry, ada, bo, restart, resumedTurnCut, cleanup: () => { delete process.env.AGENTBOX_HOME; rmSync(root, { recursive: true, force: true }); } };
 }
 
 /** The delegation is ended as interrupted, whoever asked has one note that says so, and the request waits for nobody. */
@@ -111,12 +113,16 @@ test("the process ends after whoever asked was told and before the ledger's line
   } finally { kit.cleanup(); }
 });
 
-test("a turn picked up once and then given up ends the delegation the first turn had taken", () => {
-  const kit = cut(MAX_RESUMES, false, true);
-  try {
-    handedBack(kit.restart(), "given-up", ["t1:resumed", "t2:given-up"]);
-  } finally { kit.cleanup(); }
-});
+for (const archived of [false, true]) {
+  test(`a turn picked up once and then given up ends the delegation the first turn had taken${archived ? ", with that first turn archived out of the ledger" : ""}`, () => {
+    const kit = cut(MAX_RESUMES - 1);
+    try {
+      assert.deepEqual(kit.restart().did, { resumed: 1, abandoned: 0 });
+      kit.resumedTurnCut(archived);
+      handedBack(kit.restart(), "given-up", archived ? ["t2:given-up"] : ["t1:resumed", "t2:given-up"]);
+    } finally { kit.cleanup(); }
+  });
+}
 
 test("two delegations to one member: the turn's own is ended, and a restart cut before the ledger's line does not take the other for it", () => {
   const kit = cut(MAX_RESUMES, true);
@@ -129,14 +135,20 @@ test("two delegations to one member: the turn's own is ended, and a restart cut 
   } finally { kit.cleanup(); }
 });
 
-test("the note could not be kept: the delegation stays open and the turn stays on record, and the next start tells whoever asked", () => {
+test("the note could not be kept: the turn is given up all the same, the request stops waiting and shows why, and no later start runs the turn again", () => {
   const kit = cut(MAX_RESUMES);
   try {
-    const failed = kit.restart(undefined, (_orch, inbox) => { inbox.admit = () => { throw new Error("disk full"); }; });
-    assert.deepEqual(failed.ledger, [], "not ended: what it owes has not been said");
-    assert.deepEqual(failed.delegations, ["open"]);
+    const failed = kit.restart(undefined, (orch, inbox) => { inbox.admit = () => { throw new Error("disk full"); }; void orch; });
+    assert.deepEqual(failed.ledger, ["t1:given-up"], "giving up is decided once");
+    assert.deepEqual(failed.delegations, ["interrupted"]);
+    assert.deepEqual(failed.awaiting, []);
     assert.deepEqual(failed.toAda, []);
-    handedBack(kit.restart(), "given-up");
+    assert.equal(failed.wait, "interrupted");
+    assert.match(failed.reason ?? "", /could not be told \(disk full\)/);
+    // An ordinary exit and another start: nothing to pick up, nothing to give up.
+    const next = kit.restart(undefined, orch => assert.equal(orch.noteCleanShutdown(), 0, "the exit finds no open turn to mark"));
+    assert.deepEqual(next.did, { resumed: 0, abandoned: 0 });
+    assert.equal(next.toBo, 0, "not run again");
   } finally { kit.cleanup(); }
 });
 

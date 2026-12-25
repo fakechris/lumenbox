@@ -2039,9 +2039,7 @@ ${outcome.text}`;
     recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),
     workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
-    ...(deps.resumeOf !== undefined
-      ? { resumeOf: deps.resumeOf.id, attempt: deps.resumeOf.attempt }
-      : {}),
+    resumed: deps.resumeOf,
     // Which model, which build, which prompt (R24). The hash covers the prompt as assembled
     // for round one; the volatile half is rebuilt on continuation, and that rewrite is the
     // same code with newer state, not a different prompt.

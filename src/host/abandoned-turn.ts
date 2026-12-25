@@ -12,13 +12,14 @@
  * is sent. From there the one who asked decides — ask again, go on without it, or stop.
  *
  * Which delegations: the ones asked by the messages the turn was opened by, and no other, however many this member holds
- * under the request. A turn picked up after a restart was opened by a resume note; the ledger gives it the messages the
- * first turn of its chain was opened by. One already settled is left as it is. Where the ledger no longer has that first
- * turn, nothing is known to be this turn's and nothing is ended.
+ * under the request. A turn picked up after a restart was opened by a resume note; the note carries what the first turn was
+ * asked, and the new turn's start records it (`asked`), so nothing is read back from ledger history that may have been
+ * archived. One already settled is left as it is.
  *
- * Told, or not owed a note, before the turn may end. Whoever asked is owed none when a person stopped the request or the
- * one who asked is gone. Otherwise the note has to be kept: if it cannot be, the delegation stays open and the turn stays
- * on record (`false`), so the next start tries again instead of ending a debt nobody heard of.
+ * Giving up is decided once. If the note cannot be kept, the turn still ends and the delegation is still closed, so the
+ * request stops waiting and the turn is never run again for want of a note; the request is marked interrupted with the
+ * reason, where a person sees it. That whoever asked hears of it is best effort; that nothing waits for ever, nothing
+ * else is ended and nothing given up runs again is not.
  */
 import { openDelegations } from "../agents/delegations.ts";
 import type { AgentBus } from "../agents/bus.ts";
@@ -35,27 +36,25 @@ const WHY: Record<string, string> = {
   "resource-stopped": "a person stopped it",
 };
 
-export function closeAbandoned(host: AbandonHost, id: string, why: string): boolean {
+export function closeAbandoned(host: AbandonHost, id: string, why: string): void {
   const turn = host.turns?.interrupted({ includeForks: true }).find(item => item.id === id);
   const attention = host.bus.workAttention, request = turn?.workId ? attention?.byId(turn.workId) : undefined;
-  if (!turn || !attention || !request) return true;
+  if (!turn || !attention || !request) return;
   const names = turn.asked ?? turn.causedBy ?? [];
   const ended = openDelegations(request).filter(item => item.to === turn.agentId && names.includes(item.id));
-  if (ended.length === 0) return true;
+  if (ended.length === 0) return;
   const stopped = host.governance.revoked(resourceKey("work", request.id)) !== undefined;
   const { id: workId, owner, conversation, generation, epoch, isolated, previous, taskId } = request;
   const work = { id: workId, owner, conversation, generation, epoch, isolated, previous, taskId };
   const told = stopped ? [] : ended.filter(item => host.registry.tryGet(item.from) !== undefined);
+  const name = host.registry.tryGet(turn.agentId)?.profile.name ?? "an agent since removed";
+  const reason = WHY[why] ?? `it was not picked up again after a restart (${why})`;
+  let unsaid: string | undefined;
   if (told.length > 0) {
-    const name = host.registry.tryGet(turn.agentId)?.profile.name ?? "an agent since removed";
-    const reason = WHY[why] ?? `it was not picked up again after a restart (${why})`;
     try { host.bus.notifySenders({ id: turn.agentId, profile: { name } }, told.map(item => ({ id: item.id, fromId: item.from, work })), reason, true); }
-    catch (error) { console.error(`[resume] ${id}: whoever asked could not be told it was given up; kept for the next start: ${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { unsaid = error instanceof Error ? error.message : String(error); console.error(`[resume] ${id}: whoever asked could not be told it was given up: ${unsaid}`); }
   }
-  // Nobody to tell, or a request that must not be woken: the debt is closed all the same, and says by which turn.
-  const silent = ended.filter(item => !told.includes(item));
-  if (silent.length > 0) attention.settled({ request: request.id, delegations: silent.map(item => item.id), why: "interrupted" }, `turn:${id}`);
-  // The note settles what it names once it is kept. One still open was not told.
-  const left = attention.byId(request.id);
-  return !left || !openDelegations(left).some(item => told.some(owed => owed.id === item.id));
+  // The note settles what it names once it is kept. What it did not — nobody to tell, a request that must not be woken, a note that could not be kept — is closed here, by this turn.
+  attention.settled({ request: request.id, delegations: ended.map(item => item.id), why: "interrupted" }, `turn:${id}`);
+  if (unsaid !== undefined && request.status === "waiting") attention.settle(work, "waiting", `${name} did not finish what it was asked: ${reason}. Whoever asked could not be told (${unsaid}).`.slice(0, 300), "interrupted");
 }
