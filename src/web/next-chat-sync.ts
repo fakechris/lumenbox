@@ -21,6 +21,7 @@ function chatMissedAway() {
 }
 /** Shows the chat view. Every way back into it comes through here, so what the open conversation missed is read; when it missed nothing, nothing is asked. */
 function enterChat() {
+  if (next.view !== "chat" && typeof recapLeft === "function") recapLeft(); // back from another view is coming back
   next.view = "chat";
   var missed = chatMissed === chatTarget();
   chatMissed = "";

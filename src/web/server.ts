@@ -330,6 +330,7 @@ import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { agentMaker, sweepTaskAging } from "../host/task-aging-sweep.ts"; import { noteForPeople } from "../host/exceptions.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
+import { recapDeskOf, recapRoute } from "./recap-desk.ts";
 import { startHelpWebhook } from "./help-webhook-wiring.ts";
 import { receiptChecks } from "./routine-receipts.ts";
 import { deliverMainReport, mainReportAgent } from "../host/routine-main.ts";
@@ -413,7 +414,7 @@ import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
-import { isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
+import { reactionRoute } from "./reaction-routes.ts";
 import { editDiffOf } from "./line-diff.ts";
 
 export interface WebOptions {
@@ -2926,6 +2927,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       questionIdForCall(transcript, questions, id, conversation), layout,
       (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.path, id, conversation);
   };
+  const recaps = recapDeskOf({ registry, orchestrator, display: displayOf, windowMinutes: unprompted.windowMinutes, log }); // where things stand, for whoever comes back (docs/137)
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
@@ -5566,45 +5568,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        // One emoji per message, kept beside the transcript (INV-111). Read by anyone who
-        // can read the thread; set by anyone who may drive, because a viewer reads and
-        // changes nothing — and a reaction is a change other people see.
-        if (route === "GET /api/reactions") {
-          const id = url.searchParams.get("agent") ?? "";
-          if (!registry.has(id)) {
-            send(res, 404, apiError("agent-unknown", { agent: id }));
-            return;
-          }
-          const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          send(res, 200, readReactions(registry.contextStore(id, conversation).path("reactions")));
-          return;
-        }
-        if (route === "POST /api/reactions") {
-          if (refused()) return;
-          const body = await readJson(req);
-          const id = String(body.agent ?? "");
-          if (!registry.has(id)) {
-            send(res, 404, apiError("agent-unknown", { agent: id }));
-            return;
-          }
-          if (refused(id)) return;
-          const conversation = typeof body.conversation === "string" && body.conversation !== "" ? body.conversation : MAIN_CONVERSATION;
-          const index = Number(body.index);
-          if (!Number.isInteger(index) || index < 0) {
-            send(res, 400, apiError("message-index"));
-            return;
-          }
-          const emoji = body.emoji === null || body.emoji === "" ? null : body.emoji;
-          if (emoji !== null && !isReactionEmoji(emoji)) {
-            send(res, 400, apiError("reaction-unknown"));
-            return;
-          }
-          const by = caller.userId ?? "operator";
-          const map = setReaction(registry.contextStore(id, conversation).path("reactions"), { index, emoji, by });
-          broadcast({ type: "reaction", agentId: id, conversation, index, emoji, by });
-          send(res, 200, map);
-          return;
-        }
+        const recap = await recapRoute(route, recaps, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, off: preferences.get(caller.userId).recap === "off", has: id => registry.has(id),
+          mayRead: mayReadAgent, mayDrive: id => driveRefusal(id) === undefined, principal: personOf(), language: localeOf(req, url) === "zh" ? "Chinese" : "English" });
+        if (recap !== undefined) { send(res, recap.status, recap.body); return; }
+
+        const reaction = await reactionRoute(route, url, { registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused, by: caller.userId ?? "operator", broadcast });
+        if (reaction !== undefined) { if (reaction.status !== 0) send(res, reaction.status, reaction.body); return; }
 
         // Threads for the page switcher: team room first; outside chats by newest activity.
         if (route === "GET /api/conversations") {

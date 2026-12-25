@@ -136,12 +136,13 @@ test("shared, unlinked, unmetered and broken links each show as what they are, a
   log.record(call(10, main, more), new Date(T0));
   log.record(call(20, { origin: "shared", root: "ask-1", role: "main" }, { turnId: "t-s" }), new Date(T0));
   log.record(call(3, undefined, { kind: "memory" }), new Date(T0));
+  log.record(call(2, undefined, { kind: "recap", conversation: "main" }), new Date(T0)); // where a whole conversation stands: no one request's
   log.record(call(5, undefined, { conversation: "sched/daily" }), new Date(T0 + 1)); // the same place, a millisecond later, and no word on whose it is
   log.record(call(7, { root: "r1", role: "fork" }, { conversation: "fork/lost" }), new Date(T0));
   log.record(call(0, { root: "r1", role: "delegate", job: "j8" }, { kind: "anomaly", anomaly: "unmetered_delegate", engine: "codex", metering: "missing" }), new Date(T0));
   const { facts, selection, report } = read(log);
-  assert.deepEqual(Object.fromEntries(report.groups.map(row => [row.value, row.tokens])), { shared: 23, routine: 17, unlinked: 5 });
-  assert.equal(report.linked.tokens, 40);
+  assert.deepEqual(Object.fromEntries(report.groups.map(row => [row.value, row.tokens])), { shared: 25, routine: 17, unlinked: 5 });
+  assert.equal(report.linked.tokens, 42);
   // One turn took 40 for its request and then 10 for that request and another: the 10 is in the total, and in nobody's tree or calls.
   const turn = fresh(), at = { conversation: "main", turnId: "t-1" };
   turn.record(call(40, { origin: "request", root: "ask-1", role: "main" }, at), new Date(T0));
@@ -149,7 +150,7 @@ test("shared, unlinked, unmetered and broken links each show as what they are, a
   const both = read(turn), opened = treeOf(both.facts, both.selection, "ask-1", false), listed = callsOf(both.facts, both.selection, "ask-1", opened.nodes[0]!.id, false);
   assert.deepEqual([both.report.totals.tokens, opened.totals.tokens, listed.totals.tokens, total(listed.calls), listed.total], [50, 40, 40, 40, 1]);
   assert.deepEqual(both.report.ranking.map(row => [row.value, row.tokens]), [["root:ask-1", 40], ["origin:shared", 10]]);
-  assert.deepEqual([report.totals.outside, report.totals.calls], [1, 5], "an engine outside the host is a start, not a call");
+  assert.deepEqual([report.totals.outside, report.totals.calls], [1, 6], "an engine outside the host is a start, not a call");
   const loose = treeOf(facts, selection, "r1", false).nodes.find(node => node.role === "fork");
   assert.equal(loose?.loose, true, "nobody recorded who forked it");
 });

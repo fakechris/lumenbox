@@ -84,7 +84,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "mine",
     title: "Mine",
     titleZh: "我的",
-    about: "What is yours: your phones, your personal tokens for /api/v1, your MCP tokens, your standing approvals, what the gate would have asked you, and what agents know about you.",
+    about: "What is yours: your phones, your personal tokens for /api/v1, your MCP tokens, your standing approvals, what the gate would have asked you, what agents know about you, and whether you get a recap when you come back to a conversation.",
     aboutZh: "属于你的东西：你的手机、你的 /api/v1 个人令牌、你的 MCP token、你的长期批准、闸门本会问你的事，以及 agent 对你的了解。",
     config: [],
     apis: ["/api/devices", "/api/devices/pairing", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens"],

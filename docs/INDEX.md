@@ -54,9 +54,9 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 
 | doc | title | status | updated |
 |---|---|---|---|
-| [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
+| [manual/agent](manual/agent.md) | Agent | current | 2026-12-25 |
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-21 |
-| [manual/automations](manual/automations.md) | Automations | current | 2026-12-21 |
+| [manual/automations](manual/automations.md) | Automations | current | 2026-12-25 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-24 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
@@ -137,6 +137,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [129-autonomous-recovery](129-autonomous-recovery.md) | 自主恢复与可信交付的目标和验收原则 | current | 2026-12-13 |
 | [131-delivery-is-a-fact](131-delivery-is-a-fact.md) | Delivery is a fact: when a result goes into review, and when the work ends | current | 2026-12-19 |
 | [133-closed-route-says-why](133-closed-route-says-why.md) | A closed route tells the engine that held it why | current | 2026-12-23 |
+| [137-recap](137-recap.md) | The recap: where things stand, for a person who comes back | current | 2026-12-25 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |

@@ -652,7 +652,7 @@ function renderThread(view) {
   if (agent && typeof inlineApprovalCards === "function") {
     inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
   }
-  if (typeof renderConversationForkStrip === "function") renderConversationForkStrip(thread);
+  if (typeof renderConversationForkStrip === "function") renderConversationForkStrip(thread); if (typeof recapUnder === "function") recapUnder(thread); // where things stand (next-recap-ui.ts)
   if (thread.childNodes.length === 0) thread.appendChild(emptyThread(agent));
   view.appendChild(thread);
   if (next.keptView) { restoreEdits(view, next.keptView); next.keptView = null; } // open what was open before anything measures (render)
@@ -667,7 +667,7 @@ function renderThread(view) {
   if (next.atEnd || chat.jump) scrollToEnd(view);
   else if (typeof chatScroll !== "undefined" && chatScroll.anchor && typeof restoreJumpPlace === "function") restoreJumpPlace(view, chatScroll.anchor);
   else view.scrollTop = next.scrollTop; // next-dock-ui.ts
-  if (chat.loadedFor === chat.agentId) chat.jump = false;
+  if (chat.loadedFor === chat.agentId && view.clientHeight !== 0) chat.jump = false; // drawn behind a phone's list of agents, it has not been at its end yet: owed until it is seen
   if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
   if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
 }

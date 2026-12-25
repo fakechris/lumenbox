@@ -149,6 +149,8 @@ export const otherWriters = new Map<string, string>([
   ["host/conversation-state.ts", "appendLine"],
   ["host/mcp-face.ts", "appendLine"],
   ["host/person.ts", "appendLine"],
+  // What a page is shown when somebody comes back. Lost or cut short, it is written again (docs/137).
+  ["host/recap.ts", "renameSync writeFileSync"],
   ["host/receipts.ts", "appendLine"],
   ["host/review-dispatch.ts", "appendLine"],
   ["host/show-ui.ts", "appendLine renameSync writeFileSync"],

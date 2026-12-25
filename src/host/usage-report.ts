@@ -89,7 +89,7 @@ export interface Selection {
 
 const placeOf = (agentId: string, conversation: string) => `at:${agentId}/${conversation}`;
 /** Upkeep that serves every piece of work in a conversation or a memory, made outside any turn. */
-const SHARED_KINDS = new Set(["memory", "steward", "handoff"]);
+const SHARED_KINDS = new Set(["memory", "steward", "handoff", "recap"]);
 
 function roleOf(row: UsageRecord | UsageSum): UsageRole {
   return row.source?.role ?? (row.kind === "delegate" ? "delegate" : row.forkId !== undefined || row.conversation?.startsWith("fork/") ? "fork" : "main");

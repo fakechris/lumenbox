@@ -51,6 +51,7 @@ import { GoalGate } from "./goal-gate.ts";
 import { isRecoveryCommand } from "./task-recovery.ts";
 import { isRetryCommand } from "./retry-recovery.ts";
 import { AnswerReviewer, answerReviewMode, sampledForReview, type AnswerReviewInput, type AnswerVerdict } from "./answer-review.ts"; import { judgeBooks } from "./judge-calibration.ts"; import { billQuestion } from "./bill-question.ts";
+import type { BoundedAnswer, BoundedAsk } from "./bounded-ask.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus, type BusEvent, type InboundMessage, type Lane } from "../agents/bus.ts";
 import { Inbox, inboxPath } from "../agents/inbox.ts";
@@ -2222,8 +2223,8 @@ export class Orchestrator {
    */
   async askBounded(
     agentId: string,
-    request: { system: string; prompt: string; maxTokens: number; timeoutMs: number; kind: "steward" | "handoff"; signal?: AbortSignal; principal?: string }
-  ): Promise<{ text: string; truncated: boolean } | undefined> {
+    request: BoundedAsk
+  ): Promise<BoundedAnswer> {
     const agent = this.registry.tryGet(agentId);
     if (agent === undefined) return undefined;
     try {
@@ -2241,7 +2242,7 @@ export class Orchestrator {
         { signal }
       );
       this.usage.recordAside({
-        kind: request.kind,
+        kind: request.kind, conversation: request.conversation,
         agentId: agent.id,
         agentName: agent.profile.name,
         provider: profile.label,

@@ -31,7 +31,7 @@
     "test:egress": "node --experimental-transform-types scripts/egress-confinement-check.mjs",
     "test:ci": "node scripts/test-floor.mjs",
     "walk": "node --experimental-transform-types scripts/conversation-walk.mjs",
-    "test:layout": "node scripts/ui-layout.mjs && node scripts/ui-next-layout.mjs && node --experimental-transform-types scripts/ui-bootstrap-e2e.mjs",
+    "test:layout": "node scripts/ui-layout.mjs && node scripts/ui-next-layout.mjs && node scripts/ui-recap.mjs && node --experimental-transform-types scripts/ui-bootstrap-e2e.mjs",
     "flaky": "node scripts/flaky.mjs",
     "eval": "node --experimental-transform-types scripts/eval-report.mjs",
     "check": "npm run typecheck && npm run lint && npm run arch && npm run test:ci",
