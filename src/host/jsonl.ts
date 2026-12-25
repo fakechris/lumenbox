@@ -16,7 +16,9 @@
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   fsyncSync,
+  ftruncateSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -185,4 +187,20 @@ export function archivedLines(path: string): string[] {
     for (const line of text.split("\n")) if (line.trim() !== "") out.push(line);
   }
   return out;
+}
+
+/**
+ * For a ledger that refuses to start on a line it cannot read (a record of revocations: forgetting one is worse than not
+ * starting). A stop in the middle of an append leaves a last line with no newline that does not parse. It never became a
+ * record — the append that wrote it never returned — so it is cut off, durably, before the file is read, and what was cut is
+ * returned for the log. Only that: a last line that parses stays, and a line that does not parse anywhere before the end is
+ * left for the reader to refuse. Cut rather than skipped, because the next append would close it into a line in the middle.
+ */
+export function cutTornTail(path: string): string | undefined {
+  if (!existsSync(path) || endsWithNewline(path)) return undefined;
+  const whole = readFileSync(path), start = whole.lastIndexOf(0x0a) + 1, tail = whole.subarray(start).toString("utf8");
+  try { JSON.parse(tail); return undefined; } catch { /* torn: cut below */ }
+  const fd = openSync(path, "r+");
+  try { ftruncateSync(fd, start); fsyncSync(fd); } finally { closeSync(fd); }
+  return tail;
 }

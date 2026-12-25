@@ -2,7 +2,7 @@ import { redactText } from "./secret-redaction.ts";
 /** Resource revocations and operator receipts, never a second task or execution database. */
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { appendLineDurably } from "./jsonl.ts";
+import { appendLineDurably, cutTornTail } from "./jsonl.ts";
 export const LEDGER_KIND = "record";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import { messageWorkId } from "../agents/work-attention.ts";
@@ -63,16 +63,23 @@ interface OperationUpdate {
   results: ResourceResult[];
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const INVALID = "Invalid resource revocation ledger; restore it before running work.";
+function readRow(line: string): Operation | OperationUpdate {
+  try { return JSON.parse(line) as Operation | OperationUpdate; } catch { throw Error(INVALID); }
+}
 export class GovernanceLedger {
   private readonly operations = new Map<string, Operation>();
   private readonly barriers = new Map<string, GovernanceAction>();
   constructor(private readonly path: string | null = null) {
+    // A stop mid-append leaves half a line at the end: never a record, cut before reading. Any other unreadable line still refuses (INV-3506).
+    const torn = path ? cutTornTail(path) : undefined;
+    if (torn !== undefined) console.error(`[governance] dropped ${Buffer.byteLength(torn)} bytes of an unfinished last line from the revocation ledger; every completed record is kept`);
     if (path && existsSync(path))
       for (const line of readFileSync(path, "utf8").split("\n").filter(Boolean)) {
-        const row = JSON.parse(line) as Operation | OperationUpdate;
+        const row = readRow(line);
         const known = "update" in row && row.update === true ? this.operations.get(row.id) : undefined;
         if (row.schema !== "work-governance/v1" || !row.id || !Array.isArray(row.results) || ("update" in row ? !known : !Array.isArray(row.selections)))
-          throw Error("Invalid resource revocation ledger; restore it before running work.");
+          throw Error(INVALID);
         this.replay("update" in row ? folded(known!, row) : row);
       }
   }
