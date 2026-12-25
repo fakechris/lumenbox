@@ -335,7 +335,7 @@ export class AgentBus {
    * notification about a notification is how a failing agent turns into a broadcast storm. Sent as
    * `system` for the same reason — nothing generated here can generate more of itself.
    */
-  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work">[], reason: string, stopped: boolean | "ended" = false): void {
+  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work" | "hops">[], reason: string, stopped: boolean | "ended" = false): void {
     const senders = new Set(
       inbound
         .filter(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER)
@@ -350,7 +350,7 @@ export class AgentBus {
       const work = inbound.find(message => message.fromId === senderId)?.work, note = unfinishedNote(agent.profile.name, theirs, reason, stopped);
       // The delegations that turn was answering end here, once the note is kept; for a request set aside meanwhile it is kept under it, as the result would have been (late-result.ts).
       const message = unfinishedFor(work ? this.workAttention?.returning(work, agent.id, senderId, theirs) : undefined, randomUUID(), SYSTEM_SENDER, senderId, agent.profile.name, note, work, stopped);
-      this.enqueue(senderId, message);
+      this.enqueue(senderId, { ...message, hops: Math.max(0, ...inbound.map(m => m.hops ?? 0)) + 1 }); // one more hop of that exchange: the turn it opens stays under the chain budget
       if (message.settles) this.workAttention!.settled(message.settles, message.id);
       void this.wake(senderId);
     }

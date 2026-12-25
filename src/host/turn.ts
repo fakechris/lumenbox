@@ -1820,11 +1820,12 @@ ${outcome.text}`;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
-   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0.
+   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0, unless it is the host's
+   * word of how a colleague's turn ended, which carries that exchange's depth.
    */
   const chainHops = personOpened
     ? 0
-    : inbound.reduce((deepest, message) => (registry.tryGet(message.fromId) === undefined ? deepest : Math.max(deepest, (message.hops ?? 0) + 1)), 0);
+    : inbound.reduce((deepest, message) => Math.max(deepest, registry.tryGet(message.fromId) === undefined ? message.hops ?? 0 : (message.hops ?? 0) + 1), 0);
   /**
    * Whether this is a turn nobody is waiting on (INV-775): a teammate's wake, a fork landing,
    * a schedule, a webhook, a listener, or a room message that named nobody. Only then is
