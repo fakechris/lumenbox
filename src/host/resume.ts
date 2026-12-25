@@ -259,7 +259,7 @@ export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "pers
   audit?: AuditContext;
   taskBinding?: TaskBinding;
   personCanAnswer?: true;
-  causedBy?: string[];
+  causedBy?: string[]; /** When it resumes another: the messages the first turn of that chain was opened by. */ asked?: string[];
   id: string;
   agentId: string;
   at: string;
@@ -464,10 +464,10 @@ export class TurnLedger {
    * the process ended under is ended here as given up, superseded or its agent gone, with no bus event to say so. `resumed`
    * and `continued` hand the turn on instead of ending its work (a turn continued in place keeps its id, bus.ts).
    */
-  onEnd?: (id: string, how: string) => void; /** Before a turn is given up, still on record (abandoned-turn.ts). */ onAbandon?: (id: string, why: string) => void;
+  onEnd?: (id: string, how: string) => void; /** Before a turn is given up, still on record; false keeps it there for the next start (abandoned-turn.ts). */ onAbandon?: (id: string, why: string) => boolean;
 
   /** The host gives up a turn the process stopped under: interrupted by the host, its word for why as the reason. A turn handed on (resumed, continued) is ended with `end`. */
-  abandon(id: string, why: string): void { this.onAbandon?.(id, why); this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
+  abandon(id: string, why: string): void { if (this.onAbandon?.(id, why) === false) return; this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
   /** Records that a turn is over, however it ended. */
   end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string, said?: TurnSaid): void {
     this.append({
@@ -548,14 +548,14 @@ export class TurnLedger {
   }
 
   interrupted(options: { includeForks?: boolean } = {}): InterruptedTurn[] {
-    const open = new Map<string, InterruptedTurn>();
+    const open = new Map<string, InterruptedTurn>(), asked = new Map<string, string[] | undefined>();
     for (const record of this.read()) {
       if (record.event === "begin") {
         if (record.resumeOf !== undefined && record.resumeOf !== record.id) open.delete(record.resumeOf);
-        open.set(record.id, {
+        const first = record.resumeOf === undefined ? undefined : asked.get(record.resumeOf); asked.set(record.id, first ?? record.causedBy); open.set(record.id, {
           id: record.id, ...(record.audit ? { audit: record.audit } : {}),
           ...resumeSelection(record),
-          ...(record.causedBy !== undefined ? { causedBy: record.causedBy } : {}),
+          ...(record.causedBy !== undefined ? { causedBy: record.causedBy } : {}), ...(first ? { asked: first } : {}),
           agentId: record.agentId,
           at: record.at,
           about: record.about,
