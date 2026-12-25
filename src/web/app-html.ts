@@ -4271,7 +4271,7 @@ function replayEntry(id, entry, index, unread) {
       if (c.surface && !c.isError) drawn.push(c.surface);
     }
     redrawItem(openWork);
-    for (var s = 0; s < drawn.length; s++) showSurface({ surfaceId: drawn[s].surfaceId, title: drawn[s].title, messages: drawn[s].messages, at: entry.at });
+    for (var s = 0; s < drawn.length; s++) showSurface({ surfaceId: drawn[s].surfaceId, title: drawn[s].title, messages: [].concat.apply([], (drawn[s].calls || []).map(function (row) { return row.messages; })), at: entry.at });
     if (asked) {
       closeOpen();
       openQuestion = pushItem({ kind: "question", question: asked.question, options: asked.options || [], fallback: asked.fallback, at: entry.at });

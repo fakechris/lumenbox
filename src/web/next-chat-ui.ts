@@ -530,11 +530,11 @@ function drawEntries(target, entries, between, conversation, beside) {
       });
       (entry.tools || []).forEach(function (tool) {
         if (!tool.surface || tool.isError) return;
-        flush();
-        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId, beside && who));
-        drawn[tool.surface.surfaceId] = true;
+        var card = recordedSurface(tool.surface, conversation, beside && who);
+        if (tool.surface.still && drawn[tool.surface.surfaceId]) return; // only its data moved: it stays where it was drawn
+        flush(); target.appendChild(card); drawn[tool.surface.surfaceId] = true;
       });
-      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !(((tool.surface && !tool.surface.still) || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
       if (added.length && !stepOrigin) stepOrigin = stepsOrigin(entry, index);
       steps = steps.concat(stepsAt(added, entry.at));
       return;
@@ -629,7 +629,7 @@ function renderThread(view) {
   topics.rest().concat(settled.rest(), made.rest()).forEach(function (node) { thread.appendChild(node); });
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
-  Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
+  Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(surfaceItem(id).node); });
   if (lastAsk && storeExpired(store, chat.agentId, chat.conversation, lastAsk.question)) {
     thread.appendChild(fold(t("ui.next.chat.expired"), [{ text: lastAsk.question.question }], "expired:" + lastAsk.question.questionId));
   }

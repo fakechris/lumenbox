@@ -13,6 +13,7 @@
 
 import type { NotReadYet } from "../agents/not-read-yet.ts";
 import { handedFilesIn } from "../channels/drop-files.ts";
+import { withSurfaceCalls } from "./surface-calls.ts";
 import { DISPLAY_TAIL, latestForDisplay, type DisplayEntry } from "./transcript.ts";
 
 /** Runs of background entries become one entry each; everything else is left exactly as it was. */
@@ -59,7 +60,7 @@ export function spanOf(display: readonly DisplayEntry[], first: number, last: nu
 export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string; causedBy: string[]; unread: true; canSendNow?: true };
 export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => []) {
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
-  if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
+  if (span) { const { entries, more } = spanOf(shown, Number(span[1]), Number(span[2])); return { entries: withSurfaceCalls(entries, shown), more }; }
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
   const anchor = anchorAt(drawn, params);
   const limit = Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000);
@@ -73,7 +74,7 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
   const newest: (DisplayEntry | UnreadEntry)[] = marked === undefined ? selected : selected.map(entry => (entry === marked ? { ...entry, anchored: true as const } : entry));
   const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(({ messageId, ...row }) =>
     ({ ...row, kind: "text", role: "user", causedBy: [messageId], unread: true })));
-  return all.map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
+  return withSurfaceCalls(all, shown).map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
 }
 
 /**

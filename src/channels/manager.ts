@@ -28,7 +28,7 @@ import { contactRoute, type ContactTarget } from "./contact.ts";
 
 import { reauthorisationNeeded } from "./mandate-text.ts";
 import { followUpPrompt } from "../host/follow-up.ts";
-import type { NotStarted } from "../agents/turn-outcome.ts";
+import { type NotStarted, notStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import type { SentLedger } from "./sent-ledger.ts"; import { outgoing, spoken, wordsOnly } from "./diagram-words.ts";
@@ -81,6 +81,8 @@ import {
 
 export interface InboundMessage {
   interaction?: true;
+  /** For a press on a card the agent drew: which drawing of it was pressed (show-ui-door.ts). */
+  cardDraw?: string;
   /** `telegram:123` — stable, and what the allow list matches. Who is *speaking*. */
   identity: string;
   /**
@@ -480,7 +482,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * the bare tool name behind it, for judgements that want the tool and not its
    * rendering.
    */
-  interactionTask?: (message: InboundMessage, agentName?: string) => string | undefined;
+  interactionTask?: (message: InboundMessage, agentName?: string) => string | { refused: string } | undefined;
   ask: (
     agentName: string | undefined,
     text: string,
@@ -966,6 +968,7 @@ export class ChannelManager {
     agentId: string;
     agentName: string;
     surfaceId: string;
+    draw?: string;
     title?: string;
     messages: readonly A2uiMessage[];
     close?: boolean;
@@ -975,7 +978,7 @@ export class ChannelManager {
       : this.lastAsker.get(input.agentId);
     if (asker === undefined) return undefined;
     if (input.close === true) return asker.identity;
-    const card = surfaceCard({ surfaceId: input.surfaceId, agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), messages: input.messages });
+    const card = surfaceCard({ surfaceId: input.surfaceId, ...(input.draw !== undefined ? { draw: input.draw } : {}), agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), messages: input.messages });
     const push = asker.adapter.postSurfaceCard !== undefined
       ? asker.adapter.postSurfaceCard(asker.identity, card, asker.chatKey)
       : asker.chatKey !== undefined && asker.adapter.sendToChat !== undefined
@@ -1954,7 +1957,12 @@ export class ChannelManager {
     options?: { questionId?: string; existingTaskId?: string; cardTitle?: string; recoveryOperationId?: string; skipTask?: boolean; contact?: boolean; onSucceeded?: () => void }
   ): Promise<NotStarted | void> {
     agentName ??= message.to?.fallback; // named nobody: whoever answers this person here (INV-2221)
-    if (message.interaction && !message.questionId && !options?.skipTask) { const taskId = this.deps.interactionTask?.({ ...message, text: parseAddress(message.text).text }, agentName); if (!taskId || options?.existingTaskId && options.existingTaskId !== taskId) throw new Error("This card's original work is unavailable; the press did not create a new task."); options = { ...options, existingTaskId: taskId }; }
+    if (message.interaction && !message.questionId && !options?.skipTask) {
+      const taskId = this.deps.interactionTask?.({ ...message, text: parseAddress(message.text).text }, agentName);
+      // Said in the chat: a press that did nothing and said nothing is pressed again.
+      if (typeof taskId === "object") return this.refused(adapter, message, notStarted("nothing-to-run", taskId.refused));
+      if (!taskId || options?.existingTaskId && options.existingTaskId !== taskId) throw new Error("This card's original work is unavailable; the press did not create a new task."); options = { ...options, existingTaskId: taskId };
+    }
     const chatKey = message.chatKey ?? message.identity;
     const runningKey = message.threadKey ?? chatKey;
     const targetChatKey = message.threadKey ?? chatKey;
