@@ -24,6 +24,8 @@ import { agentSlot } from "../config-custom-models.ts";
 import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { countUsage, officialOpenAIAddress } from "./provider-usage.ts";
+import { toolsAnswered, toolsAsked } from "./relay-tools.ts";
+import { classifyFailure } from "./transient.ts";
 import type { UsageLog } from "./usage.ts";
 import type { UsageSource } from "./usage-source.ts";
 
@@ -83,6 +85,11 @@ export interface ModelRelayDeps {
   log?: (line: string) => void;
 }
 
+type ToolRow = Parameters<ReturnType<UsageLog["calls"]["start"]>["tool"]>[0];
+interface Awaited { askedAt: number; settle: (tool: ToolRow) => void }
+/** A tool whose result never comes back is forgotten once this many newer ones wait on a route. */
+const AWAITED_LIMIT = 512;
+
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
@@ -105,6 +112,8 @@ export class ModelRelay {
   private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string; authorized?: () => boolean }>();
   private readonly routes = new Map<string, RelayRoute>();
   private readonly requests = new Map<string,Set<AbortController>>();
+  /** The tools each route's model has asked for whose results have not come back yet, by the provider's id for the call. */
+  private readonly awaited = new WeakMap<RelayRoute, Map<string, Awaited>>();
   private readonly now: () => number;
 
   constructor(private readonly deps: ModelRelayDeps) {
@@ -223,6 +232,42 @@ export class ModelRelay {
     return [...this.routes.values()];
   }
 
+  /**
+   * One of an engine's model calls, on the record of calls (INV-3590): when it began and how it ended, the tools its answer
+   * asked for, and, from the request now arriving, how the tools asked for earlier went. A tool the engine ran is never timed
+   * here, only bounded: it began no earlier than the answer that asked for it ended, and ended no later than its result arrived.
+   * Only what passes is read; nothing forwarded is changed, and a record that cannot be kept changes nothing else.
+   */
+  private watch(route: RelayRoute, provider: string, model: string, sent: unknown) {
+    const calls = this.deps.usage?.()?.calls;
+    if (calls === undefined || route.turnId === undefined) return undefined;
+    try {
+      const arrived = Date.now(), awaited = this.awaited.get(route) ?? new Map<string, Awaited>();
+      this.awaited.set(route, awaited);
+      for (const { use, failed } of toolsAnswered(sent)) {
+        const open = awaited.get(use);
+        if (open === undefined) continue; // sent again with the history, or never asked for through here
+        awaited.delete(use);
+        open.settle({ use, status: failed === undefined ? "unknown" : failed ? "failed" : "ok", atMostMs: Math.max(0, arrived - open.askedAt) });
+      }
+      const call = calls.start({
+        agentId: route.agentId, conversation: route.conversation, turnId: route.turnId, ...(route.workId !== undefined ? { workId: route.workId } : {}),
+        engine: route.preset, ...(route.jobId !== undefined ? { job: route.jobId } : {}), round: route.calls, provider, model,
+      });
+      return { id: call.id, end: (result: Parameters<typeof call.end>[0], answer?: string) => {
+        try {
+          call.end(result);
+          const askedAt = Date.now();
+          for (const tool of answer === undefined ? [] : toolsAsked(answer)) {
+            call.tool({ ...tool, at: askedAt });
+            awaited.set(tool.use, { askedAt, settle: call.tool });
+            if (awaited.size > AWAITED_LIMIT) awaited.delete(awaited.keys().next().value!);
+          }
+        } catch { /* the record is beside the traffic, never in its way */ }
+      } };
+    } catch { return undefined; }
+  }
+
   /** Drops routes past their lease; called on a timer beside the face's renew. */
   sweep(): number {
     const now = this.now();
@@ -276,9 +321,10 @@ export class ModelRelay {
       return;
     }
     const { profile } = binding;
-    let model = binding.model ?? profile.model;
+    let model = binding.model ?? profile.model, sent: unknown;
     try {
       const parsed = JSON.parse(body.toString("utf8")) as { model?: unknown };
+      sent = parsed;
       if (typeof parsed.model === "string" && parsed.model !== "") model = parsed.model;
     } catch {
       // Not JSON, or empty: a models listing.
@@ -306,6 +352,7 @@ export class ModelRelay {
     route.inFlight += 1;
     const asked = asksModel(req.method, suffix);
     if (asked) route.calls += 1;
+    const watch = asked ? this.watch(route, profile.label, model, sent) : undefined;
     const doFetch = this.deps.fetch ?? fetch;
     let response: Response;
     try {
@@ -318,6 +365,7 @@ export class ModelRelay {
       });
     } catch (error) {
       forget();route.inFlight -= 1;
+      watch?.end(controller.signal.aborted ? { status: "cancelled" } : { status: "failed", failure: classifyFailure(error) });
       res.writeHead(502, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: `The relay could not reach ${profile.label}: ${error instanceof Error ? error.message : String(error)}` } }));
       return;
@@ -332,7 +380,7 @@ export class ModelRelay {
     // Counted as it passes: the whole body is kept only up to a cap, which is far more
     // than the usage events need, and a stream longer than that is still forwarded whole.
     const seen: string[] = [];
-    let seenBytes = 0;
+    let seenBytes = 0, cut = false;
     try {
       if (response.body === null) {
         res.end();
@@ -353,11 +401,17 @@ export class ModelRelay {
       }
     } catch (error) {
       this.deps.log?.(`relay route ${route.key}: stream ended early (${error instanceof Error ? error.message : String(error)})`);
+      cut = true;
       res.end();
     } finally {
       forget();route.inFlight -= 1;
-      const counted = countUsage(seen.join(""), officialOpenAIAddress(profile.baseUrl));
+      const answer = seen.join(""), counted = countUsage(answer, officialOpenAIAddress(profile.baseUrl));
       const usage = this.deps.usage?.();
+      // A call that failed is on record with no tokens: nobody said what it used, and that is not zero.
+      if (controller.signal.aborted) watch?.end({ status: "cancelled" });
+      else if (cut || response.status >= 400) watch?.end({ status: "failed", failure: cut ? "transient" : classifyFailure({ status: response.status }) });
+      else watch?.end({ status: "completed", ...(counted.metering === "missing" || counted.metering === "invalid" ? {}
+        : { input: counted.inputTokens, output: counted.outputTokens, cacheRead: counted.cacheReadTokens, cacheWrite: counted.cacheWriteTokens }) }, answer);
       if (asked && usage !== undefined && response.status < 400) {
         usage.record({
           kind: "delegate", engine: route.preset,
@@ -368,7 +422,7 @@ export class ModelRelay {
           conversation: route.conversation, source: delegateSource(route),
           provider: profile.label,
           model,
-          round: route.calls,
+          round: route.calls, ...(watch ? { call: watch.id } : {}),
           ...counted,
         });
       }
