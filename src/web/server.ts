@@ -261,6 +261,7 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
+import { isMissingPathError } from "../host/org-skill-install.ts";
 import { schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
 import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
@@ -939,6 +940,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // are kept as hashes, because a week-long code must outlive a restart (INV-2082, invite-store.ts).
   // Side-door tokens, one per person per client, kept across restarts as hashes (INV-1520, mcp-tokens.ts).
   const recordToken = tokenLedger(join(agentboxHome(), TOKENS_LEDGER), log); // every credential minted, revoked or rotated (R8)
+  const hookRevoked = (id: string, label: string, caller: { userId?: string }) =>
+    recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id, label, by: caller.userId ?? "operator", reason: "revoked" });
   const recordMint = (record: TokenRecord) => appendTokenRecord(join(agentboxHome(), TOKENS_LEDGER), record); // a mint's line, first; throws (INV-2313)
   const mcpTokens = new McpTokenStore(join(agentboxHome(), "mcp-tokens.json"), line => log(line), recordToken, recordMint);
 
@@ -3829,8 +3832,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const hooked = await orchestrator.webhookRoutines();
           // Minted on sight rather than at save time: a routine's URL exists because the routine
-          // does, and there is no separate act of creation for a person to forget. Never dropped here:
-          // a routine missing from this read may only be unreadable, or its box away (INV-3578).
+          // does, and there is no separate act of creation for a person to forget. Never dropped
+          // here: one not in this read may be unreadable (INV-3578).
           const rows = hooked.filter(row => mayReadBox(row.boxId ?? registry.box.id)).map(routine => {
             const record = webhooks.ensure(routine.boxId ?? orchestrator.registry.box.id, routine.slug);
             return {
@@ -3872,7 +3875,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (!("record" in found)) { send(res, found.status, found.body); return; }
           const record = found.record;
           webhooks.revokePrevious(record.id);
-          recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator", reason: "revoked" });
+          hookRevoked(record.id, slug, caller);
           log(`webhook ${record.id} (${slug}): previous secret revoked`);
           send(res, 200, { ok: true });
           return;
@@ -3918,12 +3921,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           
           try {
             // Refuse to overwrite an existing skill — renaming or editing is a different action.
-            const existing = await box.readFile(`${dirPath}/${SKILL_FILENAME}`).catch(() => undefined);
+            const existing = await box.readFile(`${dirPath}/${SKILL_FILENAME}`).catch(error => { if (!isMissingPathError(error)) throw error; });
             if (existing !== undefined) {
               send(res, 409, apiError("skill-exists", { slug }));
               return;
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
+            const old = webhooks.forget(place.id, slug); // a deleted one's address
+            if (old) hookRevoked(old.id, slug, caller);
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
             routineMadeBy(orchestrator, place.id, slug, decision.agent, personOf());
             await orchestrator.skillsFor(place.id).refresh(true);

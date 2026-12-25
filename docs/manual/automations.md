@@ -260,6 +260,10 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   creates on a recurring schedule with no end is told once, when it writes the file, how to give it one.
 - Only an Admin sees a webhook routine's address and secret and may make a new secret; anyone else
   is told so. A viewer may not switch a routine's mode.
+- A webhook routine keeps its address while its file is edited or cannot be read. A new routine made in the
+  app under a deleted one's name gets a new address and secret, and the old ones stop working. A skill file
+  deleted and written again inside the sandbox keeps the old address: make a new secret and stop the
+  previous one to end it.
 
 ## Next
 

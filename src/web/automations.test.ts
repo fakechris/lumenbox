@@ -32,8 +32,8 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
     if (denied.has(path)) { res.statusCode = 500; res.end(JSON.stringify({ error: `EACCES: permission denied, open '${path}'` })); return; }
     if (req.url === "/fs/read") {
       const content = files.get(path);
-      if (content === undefined) res.statusCode = 404;
-      res.end(JSON.stringify({ content }));
+      if (content === undefined) res.statusCode = 500;
+      res.end(JSON.stringify(content === undefined ? { error: `ENOENT: no such file or directory, open '${path}'` } : { content }));
       return;
     }
     if (req.url === "/fs/write") files.set(path, body.content);
@@ -169,6 +169,12 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
           await restart(); // the skill list is cached for seconds: a restart reads it afresh
           assert.deepEqual(await hooks(), [], `${what} cannot be read, so this list is without the routine`);
           assert.deepEqual(kept(), records, `${what} cannot be read: every address stays`);
+          const text = files.get(path);
+          denied.add(path); // the folder's refusal reaches the file under it
+          const again = await post("/api/automations", { name, body: "Something else.", triggerType });
+          denied.delete(path);
+          assert.equal(again.status, 500, "a file that cannot be read is not a name that is free");
+          assert.deepEqual([files.get(path), kept()], [text, records], "neither the routine nor its address is touched");
           denied.delete(unreadable);
         }
         await restart();
@@ -177,15 +183,22 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
           hook.secret = secret;
           assert.match((await (await fire()).json()).error, /missing-routine-test-secret/, "the old address reaches the routine");
         }
-        const text = files.get(path)!;
         files.delete(path);
         await restart();
         assert.deepEqual(await hooks(), []);
         const gone = await fire();
         assert.equal(gone.status, 409);
         assert.doesNotMatch((await gone.json()).error, /missing-routine-test-secret/, "a deleted routine's address starts nothing");
-        files.set(path, text);
-        await restart();
+        // Made again under the same name, it is another routine: the old address and both its secrets end there and then.
+        assert.equal((await post("/api/automations", { name, body: "Something else.", triggerType })).status, 200);
+        for (const secret of [hook.secret, before.secret]) {
+          hook.secret = secret;
+          assert.equal((await fire()).status, 401, "whoever held the old address was not given this routine");
+        }
+        const [made] = await hooks();
+        assert.equal(made?.slug, slug);
+        assert.ok(!records.some(record => made!.url.endsWith(record.id)), "a new address");
+        assert.deepEqual(kept().filter(row => row.id !== made!.url.split("/").pop()), records.filter(record => !hook.url.endsWith(record.id)), "nobody else's changed");
       }
     }
   } finally {

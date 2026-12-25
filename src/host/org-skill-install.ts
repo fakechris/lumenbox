@@ -135,7 +135,8 @@ export interface InspectedSkillUpgrade {
   revisions: LocalSkillRevisionMeta[];
 }
 
-function isMissingPathError(error: unknown): boolean {
+/** The box said the path is not there. A read that failed for any other reason is not that. */
+export function isMissingPathError(error: unknown): boolean {
   if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return true;
   const msg = error instanceof Error ? error.message : String(error);
   return /\bENOENT\b|no such (?:file or )?directory/i.test(msg);
