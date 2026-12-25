@@ -56,7 +56,7 @@ function resolve(value: unknown, data: Record<string, unknown>): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
   if (typeof record.path === "string") {
-    const parts = record.path.split("/").filter(part => part !== "");
+    const parts = record.path.split("/").filter(part => part !== "").map(part => part.replace(/~1/g, "/").replace(/~0/g, "~")); // as the data model writes them
     let cursor: unknown = data;
     for (const part of parts) {
       if (cursor === null || typeof cursor !== "object") return undefined;

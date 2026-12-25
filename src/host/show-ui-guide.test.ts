@@ -130,8 +130,16 @@ test("a list that may be bound is described by the definition the page draws fro
   for (const [component, lists] of Object.entries(SHOW_UI_ITEMS)) {
     for (const [property, schema] of Object.entries(lists)) {
       const what = components.find(entry => entry.name === component)!.takes.find(take => take.name === property)!.what;
-      const parsed = (schema as ZodTypeAny & { strict(): ZodTypeAny }).strict().safeParse((sample(component, property, what) as unknown[])[0]);
+      const item = (sample(component, property, what) as Record<string, unknown>[])[0]!;
+      const parsed = (schema as ZodTypeAny & { strict(): ZodTypeAny }).strict().safeParse(item);
       assert.ok(parsed.success, `${component}.${property}: ${what}`);
+      // Every field is told, and every word a field takes: `skipped` was drawn and never mentioned.
+      const fields = (schema as ZodTypeAny & { shape: Record<string, ZodTypeAny> }).shape;
+      assert.deepEqual(Object.keys(item).sort(), Object.keys(fields).sort(), `${component}.${property}`);
+      for (const [name, field] of Object.entries(fields)) {
+        const words = bare(field)._def.values as string[] | undefined;
+        if (words !== undefined) assert.deepEqual((new RegExp(`\\b${name}\\?? ([\\w|]+)`).exec(what)?.[1] ?? wordsOf(name)!).split("|"), words, `${component}.${property}.${name}`);
+      }
     }
   }
 });
@@ -197,6 +205,12 @@ test("every argument the tool describes reaches the host, and `data` or `patch` 
   assert.deepEqual(inChat(), ["**2/3**", "[x] build", "[x] test", "[-] docs"]);
   await call({ surface: "p", data: { steps: [step("build", "done"), step("test", "failed")] } });
   assert.deepEqual(inChat(), ["**1/2**", "[x] build", "[!] test"]);
+  // A key with a slash in it is one key, on the page and in a chat; the root is `data`'s to replace, since a person's entries hang from it too.
+  await call({ surface: "p", components: [{ id: "root", component: "Text", text: { path: "/a~1b" } }], data: { "a/b": "old" } });
+  await call({ surface: "p", patch: [{ path: "/a~1b", value: "new" }] });
+  assert.deepEqual(inChat(), ["new"]);
+  const whole = await dispatchTool("ShowUI", { surface: "p", patch: [{ path: "/", value: {} }] }, context);
+  assert.ok(whole.isError && /pass `data`/.test(whole.text), whole.text);
   await call({ surface: "p", close: true });
   const passed = new Set(seen.flatMap(input => Object.keys(input)));
   for (const argument of Object.keys(showUiTool().input_schema.properties as object)) assert.ok(passed.has(argument), `the tool describes \`${argument}\` and drops it`);
