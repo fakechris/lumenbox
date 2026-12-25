@@ -23,7 +23,7 @@ import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import { fenceLine } from "./fork-fence.ts";
-import { advanceForkGeneration, forkStatesFor } from "./fork-verification.ts";
+import { advanceForkGeneration, forgetForkBaseline, forkStatesFor } from "./fork-verification.ts";
 import {
   backgroundForkStartText,
   isolationRefusedAllText,
@@ -231,7 +231,10 @@ async function childWorktreeResult(
   const keepOnUnfinished = options?.keepOnUnfinished ?? (status === "blocked" || status === "partial" || status === "failed");
   const landing = await settleForkWorktree(context.box, wt, { keepOnUnfinished });
   const projection = wt.projectionNotice !== undefined ? `; ${wt.projectionNotice}` : "";
-  if (landing.cleaned) FORK_WORKTREES.delete(forkId);
+  if (landing.cleaned) {
+    FORK_WORKTREES.delete(forkId);
+    forgetForkBaseline(wt);
+  }
   const tail = landing.cleaned
     ? `cleaned${landing.cleanupWarning !== undefined ? `; ${landing.cleanupWarning}` : ""}`
     : `not cleaned: ${landing.keptReason ?? "work preserved"}`;
@@ -425,7 +428,7 @@ export function reportWhenDone(
         const previous = context.pendingWork?.forks?.get(target.id);
         context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: previous?.brief ?? "", scope: previous?.childScope });
       } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
-      void advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
+      advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
       context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
       void reportWhenDone(context, target, childOpen);
     });

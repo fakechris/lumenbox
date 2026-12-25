@@ -4,11 +4,17 @@
  * A fork's HANDOFF line is the child's own claim about its execution. Whether that work is
  * verified is decided by the host, from the candidate worktree itself: the host takes the
  * worktree's tree digest (the same manifest digest goal-gate binds its verdicts to), compares it
- * with the tree the child started from, and asks an independent read-only verifier. The receipt
- * binds the tree digest and the fork's run generation, so a branch that changes afterwards, or a
- * later run, makes the old receipt stale. It fails closed: no change, no verifier, an empty or
- * unparsable answer, an error or a timeout is never "verified". Verification is not the person's
- * acceptance, which stays theirs.
+ * with the tree the child started from, and, only when a deployment installed an independent
+ * read-only verifier, asks it. With no verifier installed a changed candidate is reported as
+ * "changed, not independently verified": the host saw a change, nobody checked it. The receipt
+ * binds the tree digest and the fork's run generation. It is read once, by the states line the
+ * parent receives at settlement, and is not kept afterwards. It fails closed: no change, an empty
+ * or unparsable answer, an error or a timeout is never "verified". Verification is not the
+ * person's acceptance, which stays theirs.
+ *
+ * The starting tree and run generation are host memory, keyed by worktree path, never a file the
+ * fork could rewrite. They are dropped when the fork's worktree is cleaned up, and the oldest are
+ * evicted past a fixed cap.
  */
 
 import { manifestHashOf } from "./goal-gate.ts";
@@ -37,12 +43,14 @@ export interface ForkVerificationReceipt {
   forkId: string;
   treeDigest: string;
   generation: number;
+  /** True only when an installed independent verifier passed this candidate. */
   passed: boolean;
+  status: Exclude<ForkVerificationStatus, "not_independently_verified">;
   reason?: string;
   at: string;
 }
 
-export type ForkVerificationStatus = "verified" | "not_verified" | "not_independently_verified";
+export type ForkVerificationStatus = "verified" | "changed_not_independently_verified" | "not_verified" | "not_independently_verified";
 
 interface Baseline {
   treeDigest: string;
@@ -50,26 +58,42 @@ interface Baseline {
 }
 
 const BASELINES = new Map<string, Baseline>();
-const RECEIPTS = new Map<string, ForkVerificationReceipt>();
-/**
- * The default independent check is the host's own, with no model: the candidate tree differs from
- * the tree the fork started from (checked before the verifier runs) and can be read. A deployment
- * may install a stricter read-only verifier.
- */
-const hostVerifier: ForkVerifier = async () => ({ passed: true });
-let verifier: ForkVerifier = hostVerifier;
+/** Upper bound on remembered fork baselines; the oldest inserted is evicted first. */
+export const FORK_BASELINE_CAP = 1024;
+/** No independent verifier is installed unless a deployment installs one. */
+let verifier: ForkVerifier | undefined;
 
-/** Installs the independent verifier used for fork candidates (host wiring or tests). */
+/** Installs the independent verifier used for fork candidates (host wiring or tests); undefined removes it. */
 export function setForkVerifier(next: ForkVerifier | undefined): void {
-  verifier = next ?? hostVerifier;
+  verifier = next;
 }
 
-export function forkVerificationReceipt(forkId: string): ForkVerificationReceipt | undefined {
-  return RECEIPTS.get(forkId);
+export function forkVerifierInstalled(): boolean {
+  return verifier !== undefined;
 }
 
-function baselineFile(worktree: Pick<ManagedWorktree, "path">): string {
-  return `${worktree.path}.fork-baseline`;
+function rememberBaseline(path: string, baseline: Baseline): void {
+  BASELINES.delete(path);
+  BASELINES.set(path, baseline);
+  while (BASELINES.size > FORK_BASELINE_CAP) {
+    const oldest = BASELINES.keys().next().value;
+    if (oldest === undefined) break;
+    BASELINES.delete(oldest);
+  }
+}
+
+/**
+ * Forgets a fork's starting tree and generation. Called once the fork's worktree has been cleaned
+ * up; a kept worktree (retained for resume) keeps its baseline so a later run is still compared
+ * with the tree the fork started from.
+ */
+export function forgetForkBaseline(worktree: Pick<ManagedWorktree, "path">): void {
+  BASELINES.delete(worktree.path);
+}
+
+/** How many fork baselines the host currently remembers (tests and diagnostics). */
+export function forkBaselineCount(): number {
+  return BASELINES.size;
 }
 
 /**
@@ -104,42 +128,23 @@ export async function recordForkBaseline(
 ): Promise<void> {
   const digest = await forkTreeDigest(box, worktree.path, timeoutMs);
   if (digest === undefined) return;
-  BASELINES.set(worktree.path, { treeDigest: digest, generation: 1 });
-  const body = quoteForShell(JSON.stringify({ treeDigest: digest, generation: 1 }));
-  await box.exec(`printf '%s' ${body} > ${quoteForShell(baselineFile(worktree))}`, { timeoutMs }).catch(() => undefined);
+  rememberBaseline(worktree.path, { treeDigest: digest, generation: 1 });
 }
 
-async function readBaseline(
-  box: Pick<BoxClient, "exec">,
-  worktree: Pick<ManagedWorktree, "path">,
-  timeoutMs: number
-): Promise<Baseline | undefined> {
-  const cached = BASELINES.get(worktree.path);
-  if (cached !== undefined) return cached;
-  try {
-    const res = await box.exec(`cat ${quoteForShell(baselineFile(worktree))} 2>/dev/null`, { timeoutMs });
-    const parsed = JSON.parse(res.stdout) as Partial<Baseline>;
-    if (typeof parsed.treeDigest !== "string") return undefined;
-    const baseline = { treeDigest: parsed.treeDigest, generation: typeof parsed.generation === "number" ? parsed.generation : 1 };
-    BASELINES.set(worktree.path, baseline);
-    return baseline;
-  } catch {
-    return undefined;
-  }
+/** The starting tree lives only in host memory: after a host restart it is unknown and the fork is not verified. */
+function readBaseline(worktree: Pick<ManagedWorktree, "path">): Baseline | undefined {
+  return BASELINES.get(worktree.path);
 }
 
 /** A steer or resume starts a new run of the same fork: its generation advances and old receipts go stale. */
-export async function advanceForkGeneration(
+export function advanceForkGeneration(
   box: Pick<BoxClient, "exec"> | undefined,
-  worktree: Pick<ManagedWorktree, "path"> | undefined,
-  timeoutMs = WORKTREE_TIMEOUT_MS
-): Promise<void> {
+  worktree: Pick<ManagedWorktree, "path"> | undefined
+): void {
   if (box === undefined || worktree === undefined) return;
-  const baseline = await readBaseline(box, worktree, timeoutMs);
+  const baseline = readBaseline(worktree);
   if (baseline === undefined) return;
-  const next = { ...baseline, generation: baseline.generation + 1 };
-  BASELINES.set(worktree.path, next);
-  await box.exec(`printf '%s' ${quoteForShell(JSON.stringify(next))} > ${quoteForShell(baselineFile(worktree))}`, { timeoutMs }).catch(() => undefined);
+  rememberBaseline(worktree.path, { ...baseline, generation: baseline.generation + 1 });
 }
 
 function parseVerdict(answer: unknown): { passed: boolean; reason?: string } | undefined {
@@ -167,7 +172,10 @@ export function receiptIsCurrent(receipt: ForkVerificationReceipt, treeDigest: s
   return receipt.treeDigest === treeDigest && receipt.generation === generation;
 }
 
-/** Runs the host's independent check of a fork's candidate worktree and stores the receipt. */
+/**
+ * Runs the host's check of a fork's candidate worktree. The receipt is returned to the caller,
+ * which renders it into the states line the parent reads; nothing keeps it afterwards.
+ */
 export async function verifyForkCandidate(
   box: Pick<BoxClient, "exec">,
   forkId: string,
@@ -176,21 +184,26 @@ export async function verifyForkCandidate(
 ): Promise<ForkVerificationReceipt> {
   const timeoutMs = opts.timeoutMs ?? WORKTREE_TIMEOUT_MS;
   const at = (opts.now?.() ?? new Date()).toISOString();
-  const baseline = await readBaseline(box, worktree, timeoutMs);
+  const baseline = readBaseline(worktree);
   const generation = baseline?.generation ?? 1;
   const treeDigest = await forkTreeDigest(box, worktree.path, timeoutMs);
-  const receipt = (passed: boolean, reason?: string): ForkVerificationReceipt => {
-    const value: ForkVerificationReceipt = { forkId, treeDigest: treeDigest ?? "unavailable", generation, passed, ...(reason !== undefined ? { reason } : {}), at };
-    RECEIPTS.set(forkId, value);
-    return value;
-  };
-  if (treeDigest === undefined) return receipt(false, "candidate tree digest unavailable");
-  if (baseline === undefined) return receipt(false, "starting tree of this fork is unknown");
-  if (baseline.treeDigest === treeDigest) return receipt(false, "candidate branch has no changes since the fork started");
+  const receipt = (
+    status: ForkVerificationReceipt["status"],
+    reason?: string
+  ): ForkVerificationReceipt => ({
+    forkId, treeDigest: treeDigest ?? "unavailable", generation, passed: status === "verified", status,
+    ...(reason !== undefined ? { reason } : {}), at,
+  });
+  if (treeDigest === undefined) return receipt("not_verified", "candidate tree digest unavailable");
+  if (baseline === undefined) return receipt("not_verified", "starting tree of this fork is unknown");
+  if (baseline.treeDigest === treeDigest) return receipt("not_verified", "candidate branch has no changes since the fork started");
+  const check = verifier;
+  // Nobody independent looked at the change: say so instead of calling it verified.
+  if (check === undefined) return receipt("changed_not_independently_verified", "changed, not independently verified");
   let answer: unknown;
   try {
     answer = await withTimeout(
-      verifier({
+      check({
         forkId, path: worktree.path, branch: worktree.branch, treeDigest, generation,
         ...(opts.doneWhen !== undefined ? { doneWhen: opts.doneWhen } : {}),
         ...(opts.brief !== undefined ? { brief: opts.brief } : {}),
@@ -198,28 +211,16 @@ export async function verifyForkCandidate(
       opts.verifierTimeoutMs ?? FORK_VERIFY_TIMEOUT_MS
     );
   } catch (error) {
-    return receipt(false, `verifier error: ${error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160)}`);
+    return receipt("not_verified", `verifier error: ${error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160)}`);
   }
-  if (answer === "__timeout__") return receipt(false, "verifier timed out");
+  if (answer === "__timeout__") return receipt("not_verified", "verifier timed out");
   const verdict = parseVerdict(answer);
-  if (verdict === undefined) return receipt(false, "verifier returned no parsable verdict");
+  if (verdict === undefined) return receipt("not_verified", "verifier returned no parsable verdict");
   // Bind the verdict to the tree it looked at: a tree that changed while it checked voids it.
   const after = await forkTreeDigest(box, worktree.path, timeoutMs);
-  if (after !== treeDigest) return receipt(false, "candidate branch changed during verification");
-  return receipt(verdict.passed, verdict.passed ? verdict.reason : verdict.reason ?? "verifier did not pass the candidate");
-}
-
-/** Re-reads the candidate and says whether a stored receipt is still current. */
-export async function currentForkVerification(
-  box: Pick<BoxClient, "exec">,
-  forkId: string,
-  worktree: Pick<ManagedWorktree, "path">
-): Promise<{ receipt: ForkVerificationReceipt; current: boolean } | undefined> {
-  const receipt = RECEIPTS.get(forkId);
-  if (receipt === undefined) return undefined;
-  const digest = await forkTreeDigest(box, worktree.path);
-  const generation = BASELINES.get(worktree.path)?.generation ?? 1;
-  return { receipt, current: digest !== undefined && receiptIsCurrent(receipt, digest, generation) };
+  if (after !== treeDigest) return receipt("not_verified", "candidate branch changed during verification");
+  if (!verdict.passed) return receipt("not_verified", verdict.reason ?? "verifier did not pass the candidate");
+  return receipt("verified", verdict.reason);
 }
 
 /** The line the parent reads: execution as the child reported it, verification by the host, delivery. */
@@ -230,11 +231,13 @@ export function forkStatesLine(
 ): string {
   let check: string;
   if (verification.status === "not_independently_verified") {
-    check = "未独立验证 (no worktree)";
+    check = "not independently verified (no worktree)";
   } else if (verification.stale === true) {
     check = "not verified (receipt stale: candidate branch or run changed)";
   } else if (verification.status === "verified") {
     check = "verified";
+  } else if (verification.status === "changed_not_independently_verified") {
+    check = "changed, not independently verified";
   } else {
     check = `not verified${verification.receipt?.reason !== undefined ? ` (${verification.receipt.reason})` : ""}`;
   }
@@ -247,7 +250,7 @@ export function forkStatesLine(
 /**
  * The states line for one fork result, computed before its worktree is settled (settling may remove
  * it). A fork with a managed worktree is checked independently; any other fork keeps its handoff
- * and is marked 未独立验证.
+ * and is marked not independently verified.
  */
 export function forkStatesFor(
   box: Pick<BoxClient, "exec"> | undefined,
@@ -272,5 +275,5 @@ async function checkedForkStates(
   opts: { doneWhen?: string; brief?: string }
 ): Promise<string> {
   const receipt = await verifyForkCandidate(box, forkId, worktree, opts);
-  return `\n${forkStatesLine(execution, { status: receipt.passed ? "verified" : "not_verified", receipt }, true)}`;
+  return `\n${forkStatesLine(execution, { status: receipt.status, receipt }, true)}`;
 }
