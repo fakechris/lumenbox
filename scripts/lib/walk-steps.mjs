@@ -359,16 +359,21 @@ export const STEPS = [
       await aside.getByRole("button", { name: c.t("ui.usage.toTree"), exact: true }).click();
       await aside.locator(".usage-tree").waitFor({ timeout: 10000 });
       const words = await page.locator(".usage-page").innerText();
-      // The right to read it is taken away while it is open: the next read says so, and its name and its filter go.
-      const name = await aside.locator("h2").innerText(), agent = await page.evaluate(() => spend.data.options.agent[0].value);
-      await page.evaluate(value => { spend.filters.agent = value; }, agent);
+      // The right to read it is taken away while its row is still drawn. Pressing that row is refused, and then its name
+      // stands nowhere: not beside, not in the ranking behind it, not in a filter.
+      await page.locator("#usage-close").click();
+      const name = await row.locator("button.usage-name").innerText(), taken = await page.evaluate(() => {
+        spend.filters.agent = spend.data.options.agent[0].value;
+        return spend.data.ranking.find(one => usageLevelOf(one)).value;
+      });
       await page.route("**/api/usage-report?*", async route => {
         const reply = await route.fetch(), body = await reply.json(), asked = new URL(route.request().url()).searchParams;
-        await route.fulfill({ response: reply, json: asked.has("root") || asked.has("node") || asked.has("work") ? { gone: true, nodes: [], calls: [], runs: [] } : { ...body, goneFilters: asked.has("f.agent") ? ["agent"] : [] } });
+        await route.fulfill({ response: reply, json: asked.has("root") || asked.has("work") ? { gone: true, nodes: [], calls: [], runs: [] }
+          : { ...body, ranking: body.ranking.filter(one => one.value !== taken), goneFilters: asked.has("f.agent") ? ["agent"] : [] } });
       });
-      await page.locator("#usage-again").click();
-      await until(page, () => page.evaluate(() => spend.path[0]?.kind === "gone" && !Object.keys(spend.filters).length));
-      const revoked = { aside: await aside.innerText(), name, said: c.t("ui.usage.gone"), filters: await page.evaluate(() => Object.keys(spend.filters)) };
+      await row.locator("button.usage-name").click();
+      await until(page, () => page.evaluate(() => spend.path[0]?.kind === "gone" && spend.data && !Object.keys(spend.filters).length));
+      const revoked = { page: await page.locator(".usage-page").innerText(), name, said: c.t("ui.usage.gone"), filters: await page.evaluate(() => Object.keys(spend.filters)) };
       await page.unroute("**/api/usage-report?*");
       await page.locator("#usage-close").click();
       c.usage = { revoked, total, cuts, ran, treeTotal, own, listed, kept, closed: await aside.count(), words };
@@ -380,7 +385,7 @@ export const STEPS = [
       ...want(c.usage.ran.total === c.usage.treeTotal && c.usage.ran.tops === c.usage.ran.total, `the tree: ${JSON.stringify(c.usage.ran)}, shown ${c.usage.treeTotal}`),
       ...want(c.usage.own === c.usage.listed, `the calls add up to ${c.usage.listed}, the execution says ${c.usage.own}`),
       ...want(c.usage.kept === 1 && c.usage.closed === 0, "a redraw closed the open calls, or closing left them open"),
-      ...want(c.usage.revoked.aside.includes(c.usage.revoked.said) && !c.usage.revoked.aside.includes(c.usage.revoked.name) && c.usage.revoked.filters.length === 0, `after the right was taken away: ${JSON.stringify(c.usage.revoked)}`),
+      ...want(c.usage.revoked.page.includes(c.usage.revoked.said) && !c.usage.revoked.page.includes(c.usage.revoked.name) && c.usage.revoked.filters.length === 0, `after the right was taken away: ${JSON.stringify(c.usage.revoked)}`),
       ...want(!/undefined|NaN|ui\.usage\./.test(c.usage.words), "a missing figure or word is shown raw"),
     ],
     note: c => `${c.usage.total} tokens`,

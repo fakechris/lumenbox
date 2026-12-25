@@ -94,8 +94,7 @@ function loadUsage() {
     if (error.status === 401 || error.status === 403) { spend.filters = {}; spend.path = []; }
     usagePaint();
   });
-  if (spend.path.length && spend.path[0].kind === "gone") spend.path = [];
-  if (spend.path.length) usageRead(spend.path[spend.path.length - 1]);
+  if (spend.path.length && spend.path[0].kind !== "gone") usageRead(spend.path[spend.path.length - 1]);
   usagePaint();
 }
 function usageRead(level) {
@@ -110,8 +109,9 @@ function usageRead(level) {
     usagePaint();
   });
 }
-/** What was open is no longer this reader's to see, or no longer on record: every name on the way to it goes too. */
-function usageGone() { spend.path = [{ kind: "gone", name: t("ui.usage.detail") }]; }
+/** What was open is no longer this reader's to see, or no longer on record: every name on the way to it goes, and the page
+    behind it, read when it still was, is taken down and read again. */
+function usageGone() { spend.path = [{ kind: "gone", name: t("ui.usage.detail") }]; spend.data = null; loadUsage(); }
 function usageOpen(level, path) { spend.path = (path || []).concat([level]); usageRead(level); usagePaint("usage-detail"); }
 function usageSet(change) { change(); loadUsage(); }
 
@@ -142,7 +142,8 @@ function usageSelect(id, label, value, options, pick) {
   return wrap;
 }
 function usageFilter(dimension) {
-  var set = spend.filters[dimension], known = (spend.data && spend.data.options[dimension] || []).slice();
+  if (!spend.data) return null; // what a filter names is shown only beside an answer that still has it
+  var set = spend.filters[dimension], known = (spend.data.options[dimension] || []).slice();
   if (set !== undefined && !known.some(function (one) { return one.value === set; })) known.push({ value: set, tokens: 0 });
   if (known.length < 2 && set === undefined) return null;
   // The empty value is a value here (no label), so "any" is told by its place, not by being empty.
