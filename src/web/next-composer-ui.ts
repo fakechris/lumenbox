@@ -48,10 +48,15 @@ function forgetMentionReadiness() {
   if (dropMentionReadiness()) renderModelNotice();
 }
 
+/** Whether the box is holding anything of its own: words, a quote, files, a reply to a card, or a message on its way. */
+function composerHolds(key) {
+  return !!($("composer-text").value || attachCount() || chatComposer.quotes.has(key) || need.replying || chatComposer.pending.has(key));
+}
+
 function editMessageCopy(text) {
   var key = chatTarget(), input = $("composer-text");
   if (watchOnly() || key !== chatComposer.key) return;
-  if (input.value || attachCount() || chatComposer.quotes.has(key) || need.replying || chatComposer.pending.has(key)) {
+  if (composerHolds(key)) {
     toast(t("ui.next.msg.busyDraft")); return;
   }
   setChatDraft(key, text);
@@ -150,7 +155,7 @@ function rereadRole() {
   getJson("/api/me").then(function (got) {
     var before = settings.me && settings.me.role, now = got && got.role;
     if (!now || before === now) return;
-    settings.me = got;
+    settings.me = got; draftsRestore();
     if (before) toast(t("ui.next.composer.roleChanged", { role: t("ui.role." + now) }));
     render();
   }, function () {});
@@ -183,7 +188,7 @@ function composerRows(asked) {
 
 function composerChoose(row) {
   var input = $("composer-text"), next2 = composerPick(input.value, input.selectionStart, composer.kind, row.name, t("ui.next.composer.useSkill", { name: row.name }));
-  input.value = next2.value; input.selectionStart = input.selectionEnd = next2.caret;
+  input.value = next2.value; input.selectionStart = input.selectionEnd = next2.caret; draftKeep(chatComposer.key);
   resetComposerMenu();
   input.focus();
 }

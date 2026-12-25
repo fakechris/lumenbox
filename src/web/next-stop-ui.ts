@@ -47,6 +47,7 @@ function stopNow() {
 /** Esc in the box: it closes the skill menu first, then leaves a reply to a card, as × does; in an empty box while it works, it stops. */
 function composerEscape() {
   var menu = $("composer-menu");
+  if (chatComposer.lent) return false; // the cursor was not put here by the person: Esc gives it back (next-typing-ui.ts)
   if (!menu.hidden) { menu.hidden = true; return true; } // INV-2490
   if (stopReplying()) return true;
   if (clearMessageQuote()) return true;

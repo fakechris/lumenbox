@@ -5,6 +5,7 @@
  * written beside; `page-locale.ts` fills it once per language, with and without the
  * first-administrator banner. Its words are keys in the bundle, like every page's.
  */
+import { DRAFTS_FORGET_JS } from "./next-draft-ui.ts";
 
 /**
  * The door, for somebody who has an invite code and no session yet.
@@ -100,6 +101,7 @@ var ROLE = { owner: "{{ui.installation.owner}}", admin: "{{ui.role.admin}}", dri
 var invited = /^[A-Za-z0-9]{4,16}$/.test(qs.get("code") || "") ? qs.get("code") : "";
 if (invited) document.getElementById("code").value = invited;
 if (qs.get("add") === "1") document.getElementById("add-hint").hidden = false;
+${DRAFTS_FORGET_JS}
 function loadSaved() {
   fetch("/api/accounts").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     var box = document.getElementById("saved");
@@ -146,7 +148,7 @@ function loadSaved() {
         fetch("/api/logout", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ principalId: a.principalId })
-        }).then(function () { loadSaved(); });
+        }).then(function (r) { if (r.ok) draftsForget(a.principalId); loadSaved(); });
       };
       row.appendChild(pick); row.appendChild(rm); list.appendChild(row);
     });
@@ -157,7 +159,7 @@ document.getElementById("clear-all").onclick = function () {
   fetch("/api/logout", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ scope: "all" })
-  }).then(function () { loadSaved(); });
+  }).then(function (r) { if (r.ok) draftsForget(""); loadSaved(); });
 };
 loadSaved();
 function submit() {

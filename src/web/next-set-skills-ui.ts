@@ -59,7 +59,7 @@ function sendPromptToChat(text) {
   setTimeout(function () {
     var input = $("composer-text");
     if (!input) return;
-    input.value = text;
+    input.value = text; draftKeep(chatComposer.key);
     input.focus();
     if (typeof sizeChatComposer === "function") sizeChatComposer();
     if (typeof renderStopSend === "function") renderStopSend();
