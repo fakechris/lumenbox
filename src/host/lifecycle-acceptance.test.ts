@@ -12,11 +12,10 @@
  * covered where that entry is built (work-control.test.ts).
  *
  * Kept elsewhere and not repeated here: a turn cut off by restarts, more than once, and what it may run again
- * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a job the
- * computer says it does not have, and one end told once across a restart (job-watch.test.ts).
- *
- * Not kept anywhere yet: a member whose turn fails to start the very first time, and whether whoever asked is told
- * (to come with INV-3572).
+ * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a member
+ * whose turn fails to begin: tried again at the next start, and after three whoever asked is told once
+ * (agents/turn-exit.test.ts); a job the computer says it does not have, and one end told once across a restart
+ * (job-watch.test.ts).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -89,7 +88,7 @@ test("a member that sends word of progress and then fails: the owner is told it 
   });
 });
 
-test("a member that ends without a word leaves nothing open: whoever asked is told about that very message, and the request waits on nothing", { todo: "INV-3572" }, async () => {
+test("a member that ends without a word leaves nothing open: whoever asked is told about that very message, and the request waits on nothing", async () => {
   let told = "";
   await episode((n, seen) => { if (n > 2) told += seen.slice(seen.lastIndexOf("Recorded and queued for Zed")); return n === 1 ? ASK : { say: "Zed did not answer." }; }, () => undefined, async ({ bus, mia, focus, state }) => {
     await asks(bus, mia); await bus.idle();
@@ -98,6 +97,14 @@ test("a member that ends without a word leaves nothing open: whoever asked is to
     assert.equal(state().asked.includes("open"), false, "what was asked has an end");
     assert.equal(state().awaiting, 0);
     assert.ok(told.includes(asked), "after asking, the owner read word from the host naming the message it had sent");
+  });
+});
+
+test("word sent to a member with no reply expected is not something owed: its silence wakes nobody", async () => {
+  await episode(n => n === 1 ? { call: "SendToAgent", input: { target_id: "Zed", message: "FYI: the package moved", expect_result: false } } : { say: "Told Zed." }, () => undefined, async ({ bus, mia, calls, state }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.equal(calls.mia, 2, "the owner was not woken again");
+    assert.deepEqual(state(), { status: "answered", wait: undefined, asked: [], awaiting: 0 });
   });
 });
 
