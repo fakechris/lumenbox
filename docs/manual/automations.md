@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-21
+     updated: 2026-12-25
 -->
 # Automations
 
@@ -127,6 +127,9 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   routine, its address, its secret and how many times it was called.
 - *Needs you*: a routine that has stopped running, with what ends it.
 - The chat named by `deliver:`: the report itself.
+- The agent's main conversation: when you come back to it, or are there when a run ends, a *Recap*
+  lists the runs that ended and that nobody was told about, each with its outcome. Press one to
+  open the run. See [Agent](agent.md).
 - Settings → *System* → *Events*: every call to a routine's URL, message a listener matched, question
   asked in a chat and urgent report — where it came from, its words, how urgent it was, where the
   answer goes and each step of how it was handled. One still owed (its work went to the background

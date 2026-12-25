@@ -16,6 +16,8 @@ export interface PersonPreferences {
   groupBy?: "teams" | "az";
   /** The one team shown, or absent for all. */
   team?: string;
+  /** No recap when they come back to a conversation (docs/137). Absent: they are given one. */
+  recap?: "off";
 }
 
 /** The key for the operator with no identity of their own. */
@@ -48,6 +50,10 @@ export class PreferenceStore {
     if ("team" in patch) {
       if (typeof patch.team === "string" && patch.team.trim() !== "") next.team = patch.team.trim().slice(0, 24);
       else if (patch.team === null || patch.team === "") delete next.team;
+    }
+    if ("recap" in patch) {
+      if (patch.recap === "off") next.recap = "off";
+      else if (patch.recap === null) delete next.recap;
     }
     this.rows[key] = next;
     this.save();

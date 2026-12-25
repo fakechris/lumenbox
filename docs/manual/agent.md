@@ -4,7 +4,7 @@
      status: current
      covers: agent
      audience: user
-     updated: 2026-11-27
+     updated: 2026-12-25
 -->
 # Agent
 
@@ -54,6 +54,11 @@ agentbox chat <agent> "<message>"    # talk to one agent from the terminal
 - The sidebar: each agent's row shows `Running`, `Waiting for you: …`, or a `paused` tag.
 - The chip beside Configure: `config v3`, or `config v3 · v4 next turn` while a new version waits.
 - A task's detail on the Tasks tab: *Configuration vN*, the version the work ran on.
+- The *Recap* under the main conversation, when you come back after five minutes or more: one or two
+  sentences on where things stand, and the scheduled tasks that ended without your being told. Each
+  one written is one small model call, for everybody in the conversation; nothing is written when
+  nothing is new, and a person who may only read never causes one. Turn it off for yourself in
+  Settings → Mine.
 
 ## Limits
 

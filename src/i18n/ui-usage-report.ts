@@ -51,6 +51,7 @@ export const UI_USAGE_REPORT: Record<string, readonly [string, string]> = {
   "ui.usage.kind.delegate": ["引擎内调用", "Engine calls"],
   "ui.usage.kind.steward": ["知识维护", "Knowledge upkeep"],
   "ui.usage.kind.handoff": ["交接整理", "Handoffs"],
+  "ui.usage.kind.recap": ["对话回顾", "Recaps"],
   "ui.usage.kind.guest": ["访客问答", "Guest answers"],
   "ui.usage.kind.outside": ["启动，不可计量", "Started, not measurable"],
   "ui.usage.hidden": ["无权查看或归属不明", "Not yours to see, or not known whose"],

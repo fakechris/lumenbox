@@ -233,6 +233,7 @@ function showConversation(agentId, conversation, beside) {
 function topicEvent(event) {
   var id = event.conversation;
   if (!id || !storeRecordEvent(event.type)) return;
+  if (typeof recapEvent === "function") recapEvent(event);
   if (event.type === "prompt" || event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") loadConversations(chat.agentId, 0);
   if (chat.topics[id]) openTopic(id, true); // open or still opening: read again, and the read under way gives way to this one
 }
