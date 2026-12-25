@@ -44,6 +44,8 @@ interface Fact {
   hidden: boolean;
   known: { read: boolean; write: boolean };
   money?: number;
+  /** A shared turn's call: the pieces of work it serves that this reader may see, and how many it serves in all. */
+  serves?: { roots: string[]; n: number };
 }
 
 export interface Figures {
@@ -90,6 +92,8 @@ export interface Selection {
 const placeOf = (agentId: string, conversation: string) => `at:${agentId}/${conversation}`;
 /** Upkeep that serves every piece of work in a conversation or a memory, made outside any turn. */
 const SHARED_KINDS = new Set(["memory", "steward", "handoff", "recap"]);
+/** Every kind of call made beside a turn's own rounds. With no turn on record, the kind is all that says what it was for. */
+const BESIDE_KINDS = new Set([...SHARED_KINDS, "summarize", "select", "review", "brief"]);
 
 function roleOf(row: UsageRecord | UsageSum): UsageRole {
   return row.source?.role ?? (row.kind === "delegate" ? "delegate" : row.forkId !== undefined || row.conversation?.startsWith("fork/") ? "fork" : "main");
@@ -125,7 +129,9 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
   // Whose a piece of work is, is said by its own record or by a turn the host wrote down as its main one. Somebody who only
   // helped with it says nothing about that: with neither on file, nobody is shown whose it is.
   const leads = new Map<string, Set<string>>(), roots = new Set<string>(), began = new Map<string, number>();
-  for (const { row, source, root } of linked) {
+  for (const { row, source, root, origin } of linked) {
+    // A piece of work a shared turn took in is on record by that alone, with no call of its own (INV-3588).
+    if (origin === "shared") for (const work of source?.works ?? []) roots.add(work);
     if (root === undefined) continue;
     const at = Date.parse(row.at);
     roots.add(root);
@@ -143,7 +149,9 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
     const from = source?.parent ?? (role === "delegate" ? { agentId: row.agentId, conversation }
       : role === "fork" && seen ? (parent => parent === undefined ? undefined : { agentId: row.agentId, conversation: parent })(world.forkParent(row.agentId, conversation)) : undefined);
     const at = Date.parse(row.at), summed = "calls" in row, money = rates && priceOf(row, rates);
+    const works = origin === "shared" ? source?.works : undefined;
     return {
+      ...(works ? { serves: { roots: works.filter(work => seesWork.get(work) === true), n: works.length } } : {}),
       row, at, when: by === "work" && root !== undefined ? began.get(root)! : at, calls: row.kind === "anomaly" ? 0 : summed ? row.calls : 1,
       origin, basis, role, hidden: !seen, agent: seen ? row.agentId : HIDDEN,
       ...(root !== undefined ? { root: workSeen ? root : HIDDEN } : {}),
@@ -278,6 +286,14 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     return { ...line(work, own), ...(name ? { name } : {}), origin: work === HIDDEN ? "" : lead.origin, agent: work === HIDDEN ? HIDDEN : lead.agent,
       last: own.reduce((latest, fact) => Math.max(latest, fact.at), 0), ...(each ? { each } : {}) };
   }));
+  // Work this reader may see that only shared turns served: it has no figure of its own, and is listed so it can be opened.
+  const own = new Set(chosen.map(fact => fact.root)), served = new Map<string, Fact[]>();
+  for (const fact of chosen) for (const root of fact.serves?.roots ?? []) if (!own.has(root)) served.set(root, [...(served.get(root) ?? []), fact]);
+  const sharedOnly = [...served].map(([root, of]): (typeof ranking)[number] & { sharedOnly: true } => {
+    const name = world.workName({ root });
+    return { ...line(`root:${root}`, []), ...(name ? { name } : {}), origin: world.find(root)?.origin ?? "", agent: of[0]!.agent,
+      last: of.reduce((latest, fact) => Math.max(latest, fact.at), 0), sharedOnly: true };
+  });
   const linked = chosen.filter(fact => fact.origin !== "unlinked"), each = spread(chosen);
   // Each filter's own choices ignore that filter, or picking one value would take the others away.
   const options = Object.fromEntries(DIMENSIONS.filter(dimension => dimension !== "work").map(dimension =>
@@ -288,13 +304,16 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     linked: { calls: linked.reduce((all, fact) => all + fact.calls, 0), tokens: linked.reduce((all, fact) => all + tokensOf(fact.row), 0),
       found: chosen.filter(fact => fact.basis === "found").reduce((all, fact) => all + tokensOf(fact.row), 0) },
     summed: chosen.filter(fact => "calls" in fact.row).reduce((all, fact) => all + fact.calls, 0),
+    /** Calls made beside the turns with no turn on record, by what each was for. They are in the totals above, under shared or not linked. */
+    beside: heaviest([...grouped(chosen.filter(fact => fact.root === undefined && fact.row.turnId === undefined && BESIDE_KINDS.has(fact.row.kind ?? "")), fact => fact.row.kind!)]
+      .map(([value, own]) => ({ value, calls: own.reduce((all, fact) => all + fact.calls, 0), tokens: own.reduce((all, fact) => all + tokensOf(fact.row), 0) }))),
     unpricedModels: priced ? [...new Set(chosen.filter(fact => fact.money === undefined && tokensOf(fact.row) > 0).map(fact => fact.row.model))].sort() : [],
     trend: trend(chosen, selection),
     group, ...firstOf("groups", heaviest([...grouped(chosen, fact => valueIn(fact, group))].map(([value, own]) => {
       const name = group === "work" ? nameOf(value, own) : undefined;
       return { ...line(value, own), ...(name ? { name } : {}) };
     }))),
-    ...firstOf("ranking", ranking),
+    ...firstOf<"ranking", (typeof ranking)[number] & { sharedOnly?: true }>("ranking", [...ranking, ...sharedOnly]),
     options,
     /** What each agent was called when it was last used, for one the page no longer has. */
     names: Object.fromEntries(chosen.filter(fact => !fact.hidden).sort((a, b) => a.at - b.at).map(fact => [fact.agent, fact.row.agentName])),
@@ -317,8 +336,27 @@ export interface TreeNode {
   loose?: true;
 }
 
+export interface SharedTurn {
+  /** Absent when the reader may not see whose turn it was. */
+  turn?: string;
+  agent: string; at: number; calls: number; tokens: number;
+  /** The other pieces of work it served. A number only: whose they are is not this page's to say. */
+  others: number;
+}
+
+/**
+ * The turns that took this piece of work in together with others (INV-3588), earliest first. Their tokens are under "shared" and
+ * in no figure of this work: no record says how much of a call served which. Which other work is never said, only how many.
+ */
+function sharedTurns(facts: readonly Fact[], selection: Selection, root: string): SharedTurn[] {
+  const { origin: _origin, work: _work, ...filters } = selection.filters;
+  const own = select(facts, selection).filter(matches(filters)).filter(fact => fact.row.turnId !== undefined && fact.serves?.roots.includes(root));
+  return [...grouped(own, fact => fact.row.turnId!)].map(([turn, of]) => ({ ...(of[0]!.hidden ? {} : { turn }), agent: of[0]!.agent, at: of.reduce((first, fact) => Math.min(first, fact.at), Infinity),
+    calls: of.reduce((all, fact) => all + fact.calls, 0), tokens: of.reduce((all, fact) => all + tokensOf(fact.row), 0), others: of[0]!.serves!.n - 1 })).sort((a, b) => a.at - b.at);
+}
+
 /** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
-export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures } {
+export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures; shared: SharedTurn[] } {
   // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
   const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
   const members = grouped(every, fact => fact.node), up = new Map<string, string>();
@@ -344,7 +382,7 @@ export function treeOf(facts: readonly Fact[], selection: Selection, root: strin
       ...(parent === undefined && role !== "main" ? { loose: true as const } : {}),
     };
   }).filter(node => node.within.calls + node.within.outside > 0);
-  return { nodes: nodes.sort((a, b) => b.within.tokens - a.within.tokens), totals: figures([...chosen], priced) };
+  return { nodes: nodes.sort((a, b) => b.within.tokens - a.within.tokens), totals: figures([...chosen], priced), shared: root === HIDDEN ? [] : sharedTurns(facts, selection, root) };
 }
 
 /** The calls of one execution, latest first; rows compaction added up say how many calls they stand for. */

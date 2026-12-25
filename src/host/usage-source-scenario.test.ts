@@ -155,7 +155,8 @@ test("a turn that takes in a message of other work is shared from there; a sched
   // A colleague's result for a request set aside, come back while the conversation is on another: signed by the host, and the request's.
   const late = { noticeOf: "ask-1", execution: { kind: "host", source: "notice" }, fromId: "system" } as never;
   assert.deepEqual(turnSource({ ...base, inbound: [late] }), { origin: "request", root: "ask-1", role: "main" });
-  assert.equal(turnSource({ ...base, inbound: [late, { work: { id: "ask-2" } } as never] }).origin, "shared");
+  const two = turnSource({ ...base, inbound: [late, { work: { id: "ask-2" } } as never, { work: { id: "ask-2" } } as never] });
+  assert.deepEqual([two.origin, two.works], ["shared", ["ask-1", "ask-2"]], "and it says which, by the ids its messages carry");
   assert.equal(turnSource({ ...base, inbound: [{ jobBatch: {}, fromId: "system" } as never] }).origin, undefined, "a job's end that names no work is not called anybody's");
   // A colleague's turn is the delegation its opening messages are, by id: one opened by two, or by none on record, names neither.
   const asked = (id: string) => ({ id, request: "w1", from: "ada", to: "bob", by: { turnId: `turn-${id}`, step: `call-${id}` } });
@@ -171,6 +172,14 @@ test("a turn that takes in a message of other work is shared from there; a sched
   sources.join("t1", [{ work: { id: "w1" } } as never]);
   assert.equal(sources.of("t1")?.origin, "proactive", "more of the same work is still that work");
   sources.join("t1", [{ work: { id: "w2" } } as never]);
-  assert.equal(sources.of("t1")?.origin, "shared");
+  sources.join("t1", [{ work: { id: "w3" } } as never, { work: { id: "w2" } } as never, { jobBatch: {} } as never]);
+  assert.deepEqual([sources.of("t1")?.origin, sources.of("t1")?.works], ["shared", ["w1", "w2", "w3"]], "what it was on, and each work that joined, once");
+  // A call made beside a turn's rounds is written with that turn's id and source; one made between turns has neither, and none is guessed.
+  const log = new UsageLog(join(tempDir("usage-source-"), "usage.jsonl")), beside = { agentId: "ada", agentName: "Ada", provider: "p", model: "m", usage: { input_tokens: 4, output_tokens: 1 } };
+  log.sources.open("t9", { origin: "request", root: "ask-9", role: "main" });
+  for (const kind of ["summarize", "memory", "review"] as const) log.recordAside({ ...beside, kind, turnId: "t9", conversation: "main" });
+  log.recordAside({ ...beside, kind: "memory" });
+  assert.deepEqual(log.everything().rows.map(row => [row.kind, row.turnId, row.source?.root]),
+    [["summarize", "t9", "ask-9"], ["memory", "t9", "ask-9"], ["review", "t9", "ask-9"], ["memory", undefined, undefined]]);
   assert.deepEqual(usageLabels({ AGENTBOX_USAGE_ENV: " dev ", AGENTBOX_USAGE_ARM: "", OTHER: "x" }), { env: "dev" });
 });

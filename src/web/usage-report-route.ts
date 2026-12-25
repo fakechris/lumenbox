@@ -29,7 +29,7 @@ export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "ev
   const priced = Object.keys(rates).length > 0, work = params.get("work"), root = params.get("root"), node = params.get("node");
   // `gone`: no longer this reader's to see, or no longer on record, whatever the filters are. The page closes it instead of keeping its name.
   const gone = (of: (fact: (typeof facts)[number]) => boolean) => (facts.some(of) ? {} : { gone: true as const });
-  if (root !== null) return { ...gone(fact => fact.root === root && root !== HIDDEN && (node === null || fact.node === node)),
+  if (root !== null) return { ...gone(fact => root !== HIDDEN && ((fact.root === root && (node === null || fact.node === node)) || (node === null && fact.serves?.roots.includes(root) === true))),
     ...(node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced)) };
   if (work !== null) return { ...gone(fact => fact.work === work && work !== HIDDEN), ...runsOfWork(facts, selection, work, priced) };
   const starts = facts.map(fact => fact.at).filter(at => !Number.isNaN(at)), detail = Date.parse(record.rows[0]?.at ?? "");

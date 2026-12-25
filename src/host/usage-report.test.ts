@@ -152,10 +152,41 @@ test("shared, unlinked, unmetered and broken links each show as what they are, a
   // One turn took 40 for its request and then 10 for that request and another: the 10 is in the total, and in nobody's tree or calls.
   const turn = fresh(), at = { conversation: "main", turnId: "t-1" };
   turn.record(call(40, { origin: "request", root: "ask-1", role: "main" }, at), new Date(T0));
-  turn.record(call(10, { origin: "shared", root: "ask-1", role: "main", routine: "ada:daily" }, at), new Date(T0 + 1));
+  turn.record(call(10, { origin: "shared", root: "ask-1", role: "main", routine: "ada:daily", works: ["ask-1", "ask-2"] }, at), new Date(T0 + 1));
   const both = read(turn), opened = treeOf(both.facts, both.selection, "ask-1", false), listed = callsOf(both.facts, both.selection, "ask-1", opened.nodes[0]!.id, false);
   assert.deepEqual([both.report.totals.tokens, opened.totals.tokens, listed.totals.tokens, total(listed.calls), listed.total], [50, 40, 40, 40, 1]);
   assert.deepEqual(both.report.ranking.map(row => [row.value, row.tokens]), [["root:ask-1", 40], ["origin:shared", 10]]);
+  // The other piece of work has no call of its own: the shared turn alone puts it on record, for whoever may read it (INV-3588).
+  const alone = (world: WorldNames) => { const facts = factsOf(turn.everything().rows, world, "when"); return { tree: treeOf(facts, both.selection, "ask-2", false), report: usageReport(facts, both.selection, "work", world, false) }; };
+  const theirs: WorldNames = { ...openWorld, find: root => (root === "ask-2" ? { origin: "request", mayRead: true } : undefined), workName: ({ root }) => (root === "ask-2" ? "The second request" : undefined) };
+  for (const world of [{ ...openWorld, all: true }, theirs]) {
+    const { tree, report: listed } = alone(world), row = listed.ranking.find(one => one.value === "root:ask-2");
+    assert.deepEqual(tree.shared.map(one => [one.turn, one.tokens, one.others]), [["t-1", 10, 1]], "it opens to the turn it shared");
+    assert.deepEqual([tree.nodes.length, tree.totals.tokens, row?.tokens, row?.sharedOnly, listed.totals.tokens, total(listed.ranking)], [0, 0, 0, true, 50, 50], "listed with no figure of its own, and the total is what it was");
+  }
+  assert.equal(alone(theirs).report.ranking.find(one => one.value === "root:ask-2")?.name, "The second request");
+  // No record says whose it is, or the record says it is not this reader's: nothing of it is shown.
+  for (const world of [openWorld, { ...openWorld, find: () => ({ origin: "request" as const, mayRead: false }) }]) {
+    const hidden = alone(world);
+    assert.deepEqual([hidden.tree.shared, hidden.report.ranking.some(one => one.value === "root:ask-2")], [[], false]);
+  }
+  // The other piece of work has calls of its own, and a summary and a memory note were written inside the shared turn (INV-3588).
+  turn.record(call(6, { origin: "request", root: "ask-2", role: "main" }, { agentId: "bob", agentName: "Bob", turnId: "t-2" }), new Date(T0 + 2));
+  turn.record(call(4, undefined, { ...at, kind: "summarize" }), new Date(T0 + 3));
+  turn.record(call(1, undefined, { ...at, kind: "memory" }), new Date(T0 + 4));
+  const two = read(turn), sharedIn = (root: string, facts = two.facts) => treeOf(facts, two.selection, root, false);
+  assert.deepEqual([two.report.totals.tokens, two.report.groups.find(row => row.value === "shared")?.tokens, sharedIn("ask-1").totals.tokens, sharedIn("ask-2").totals.tokens], [61, 15, 40, 6],
+    "each call is counted once: the shared turn's 15 are in the total and in neither work's own figures");
+  const seen = { turn: "t-1", agent: "ada", at: T0 + 1, calls: 3, tokens: 15, others: 1 };
+  assert.deepEqual([sharedIn("ask-1").shared, sharedIn("ask-2").shared], [[seen], [seen]], "and both pieces of work show the turn, with what was made beside it, and say it is shared");
+  assert.deepEqual(sharedIn("ask-1").nodes.flatMap(node => node.kinds.map(kind => kind.value)), ["turn"], "what the turn did before it was shared is the request's own");
+  // A reader who may read only Ada: the request Bob leads is not theirs, and nothing of it is named where the shared turn shows.
+  const onlyAda = factsOf(turn.everything().rows, { ...openWorld, mayRead: id => id === "ada" }, "when");
+  assert.deepEqual(sharedIn("ask-1", onlyAda).shared, [seen]);
+  assert.doesNotMatch(JSON.stringify([sharedIn("ask-1", onlyAda), usageReport(onlyAda, two.selection, "work", openWorld, false)]), /ask-2|bob/i);
+  assert.deepEqual(sharedIn("ask-2", onlyAda), { nodes: [], totals: sharedIn("ask-2", onlyAda).totals, shared: [] });
+  // Made outside any turn: listed by what each was for. Inside a turn they are that turn's, above.
+  assert.deepEqual([report.beside, two.report.beside], [[{ value: "memory", calls: 1, tokens: 3 }, { value: "recap", calls: 1, tokens: 2 }], []]);
   assert.deepEqual([report.totals.outside, report.totals.calls], [1, 6], "an engine outside the host is a start, not a call");
   const loose = treeOf(facts, selection, "r1", false).nodes.find(node => node.role === "fork");
   assert.equal(loose?.loose, true, "nobody recorded who forked it");
