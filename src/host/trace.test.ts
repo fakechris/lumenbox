@@ -122,7 +122,7 @@ test("a dead collector costs the caller nothing: no throw, one throttled log lin
   await tracer.flush();
 
   assert.equal(logged.length, 1, "the second failure inside the throttle window stays quiet");
-  assert.match(logged[0]!, /dropped 1 span\(s\): connection refused/);
+  assert.match(logged[0]!, /dropped 1 span\(s\): export error/);
 });
 
 test("a collector answering 500 is a failure, not a delivery", async () => {

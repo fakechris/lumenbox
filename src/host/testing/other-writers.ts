@@ -157,6 +157,8 @@ export const otherWriters = new Map<string, string>([
   ["host/model-calls.ts", "appendLine renameSync"],
   ["host/call-history.ts", "appendLineDurably renameSync writeFileSync"],
   ["host/usage-history.ts", "appendLineDurably renameSync writeFileSync"],
+  // Bounded disk queue of trace batches a collector did not accept; observability only, replayed on restart (INV-3584).
+  ["host/trace.ts", "rename writeFile"],
   ["host/usage.ts", "appendLine renameSync writeFileSync"],
   // Second copies of rows those two records already added up, for reading call by call. Lost, a sum still counts them (docs/135).
   ["host/detail-archive.ts", "renameSync:2 writeFileSync:2"],
