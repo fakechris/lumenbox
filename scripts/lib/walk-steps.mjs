@@ -662,6 +662,31 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "typing with the cursor nowhere lands in the box, words not sent are there after a reload, and Up brings back the last message",
+    act: async c => {
+      const box = c.page.locator("#composer-text"), words = "abc 42";
+      await box.fill("");
+      await c.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+      await c.page.keyboard.type(words); // keys, not text put in: the first has to reach the box with the rest
+      c.typedAnywhere = await box.inputValue();
+      const back = async () => { await c.page.reload(); await c.idle(); await until(c.page, () => c.page.evaluate(() => !!chatComposer.restored && chat.loadedFor === chat.agentId), 15000, 50); };
+      await back();
+      c.draftAfterReload = await until(c.page, async () => await box.inputValue() === words, 5000, 50);
+      await box.fill(""); await box.press("ArrowUp");
+      c.broughtBack = await box.inputValue();
+      await box.fill("");
+      await back();
+      c.emptiedStaysEmpty = await box.inputValue() === "";
+    },
+    expect: async c => [
+      ...want(c.typedAnywhere === "abc 42", `typed with the cursor nowhere, the box holds "${c.typedAnywhere}"`),
+      ...want(c.draftAfterReload, "a reload lost the words that were not sent"),
+      ...want(c.broughtBack === c.said.at(-1), `Up brought back "${c.broughtBack}", not the last message "${c.said.at(-1)}"`),
+      ...want(c.emptiedStaysEmpty, "a box that was emptied is filled again by a reload"),
+    ],
+    needs: 0,
+  },
+  {
     // A routine's run is in the routine's own conversation (INV-2641): the thread a person reads gains nothing from it, and the
     // run's line in its history says what it reported. (The one-line hint for a scheduled prompt, INV-2579, is still what a
     // run recorded in this thread before that looks like; next-page-ui.test.ts holds it.)

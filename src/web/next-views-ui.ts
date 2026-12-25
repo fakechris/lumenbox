@@ -870,7 +870,7 @@ function renderOpenedView() {
 
 function nextStart() {
   getJson("/api/me").then(function (got) {
-    settings.me = got || {}; render();
+    settings.me = got || {}; draftsRestore(); render();
     if (panel.taskId && panel.task) renderPanel();
     if (canDriveAgents()) landSharedTemplate();
   }, function () {});
@@ -904,7 +904,7 @@ function nextStart() {
   editsStart();
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
-  chatStart();
+  chatStart(); draftsStart(); typingStart();
   threadStart();
   screenStart();
   memberStart();

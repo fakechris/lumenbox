@@ -1301,7 +1301,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     panel: { taskId: "", task: null },
     settings: { pane: "" },
     EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
-    readViewAddress() {}, panelStart() {}, editsStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
+    readViewAddress() {}, panelStart() {}, editsStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, draftsStart() {}, typingStart() {}, threadStart() {},
     screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
     refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
     invalidateAgentTemplate,

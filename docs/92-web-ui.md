@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: web-ui
-     updated: 2026-11-30
+     updated: 2026-12-25
 -->
 # The web UI's visual rules: type, spacing, components
 
@@ -206,6 +206,18 @@ the system view.
 **The composer offers two things, when asked.** "/" opening a message lists the skills, and a
 choice becomes the instruction to use it; "@" at a word lists the agents on this computer. Nothing
 shows until one of the two is typed.
+
+**What was written and not sent is not lost, and the keyboard finds the box.** A draft is kept in this
+browser by person and conversation, with the message it quotes, and comes back after a reload; it goes
+when it is sent, emptied, signed out of on purpose, or after thirty days
+(`src/web/next-draft-ui.ts`). Up in an empty box brings back the person's last message there. A letter
+typed with the cursor nowhere lands in the box; a field, a card, a menu, a dialog, what is open beside
+the conversation, a shortcut and a button reached with Tab keep their keys. An input method starts
+only in a field that already has the cursor, so for a person seen using one in this browser the box
+takes it as a conversation is opened or clicked. That cursor is lent: the scrolling keys still
+scroll, Esc gives it back without stopping the agent, and selected words stay selected
+(`src/web/next-typing-ui.ts`).
+
 **The agent's desktop can be taken in hand.** Under its screen: take over (the box is told first, so
 the agent's next write is refused rather than typed into the person's hands) and hand back, which is
 when it learns from what was shown; record the desktop; send text to its clipboard and fetch what it
