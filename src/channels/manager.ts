@@ -31,7 +31,7 @@ import { followUpPrompt } from "../host/follow-up.ts";
 import type { NotStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
-import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import type { SentLedger } from "./sent-ledger.ts"; import { outgoing, spoken } from "./diagram-words.ts";
+import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import type { SentLedger } from "./sent-ledger.ts"; import { outgoing, spoken, wordsOnly } from "./diagram-words.ts";
 import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
@@ -912,7 +912,7 @@ export class ChannelManager {
     if (!at || !door) return;
     if (at.known) return { adapter: door, identity: at.identity, ...(door.sendToChat && { chatKey: at.chatKey }) };
     if (!door.sendToChat) return;
-    return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
+    return { adapter: wordsOnly(door), identity: at.identity, chatKey: at.chatKey };
   }
 
   /**

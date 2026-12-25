@@ -1,7 +1,7 @@
 /** Diagrams in a reply: the colours a drawing may use can be read, the guide names only what the page knows, and a chat gets words. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DIAGRAM_COLORS, DIAGRAM_PAGE, diagramPrelude, type DiagramTheme, withoutDrawings } from "./diagram.ts";
+import { DIAGRAM_COLORS, DIAGRAM_PAGE, closeDiagrams, diagramPrelude, diagramsIn, type DiagramTheme, withDiagrams, withoutDrawings } from "./diagram.ts";
 import { DIAGRAM_EXAMPLE, DRAW_A_DIAGRAM } from "./diagram-skill.ts";
 import { NEXT_PAGE } from "../web/page-locale.ts";
 
@@ -61,4 +61,30 @@ test("a reader that cannot draw gets the title and the description where the dra
   assert.equal(withoutDrawings("1. One\n\n    ```svg\n    <svg><title>In a list</title></svg>\n    ```\n2. Two", say), "1. One\n\n<In a list|>\n2. Two");
   const code = "```html\n<svg><title>x</title></svg>\n```\nand `svg`, and\n```ts\nsvg\n```";
   assert.equal(withoutDrawings(code, say), code, "only the one language is a drawing");
+});
+
+test("a diagram is what the page reads as one: in a quote or a list, any fence, and never an example inside other code", () => {
+  const say = (title: string) => `<${title}>`, svg = "<svg><title>T</title></svg>";
+  for (const [text, words] of [
+    [`~~~svg\n${svg}\n~~~`, "<T>"], [`\`\`\`\`SVG wide\n${svg}\n\`\`\`\``, "<T>"],
+    [`> Look:\n>\n> \`\`\`svg\n> ${svg}\n> \`\`\`\n>\n> Yes.`, "> Look:\n>\n> <T>\n>\n> Yes."],
+    [`- \`\`\`svg\n  ${svg}\n  \`\`\`\n- two`, "- <T>\n- two"],
+  ] as const) {
+    assert.deepEqual(diagramsIn(text), [svg], text);
+    assert.equal(withoutDrawings(text, say), words);
+    assert.deepEqual(diagramsIn(withDiagrams(text, () => "<svg>\n</svg>")), ["<svg>\n</svg>"], "a new drawing stays in the quote or the list");
+  }
+  for (const text of [`\`\`\`\`md\n\`\`\`svg\n${svg}\n\`\`\`\n\`\`\`\``, `\`\`\`svg-extra\n${svg}\n\`\`\``, `\`\`\`svg+xml\n${svg}\n\`\`\``]) {
+    assert.deepEqual(diagramsIn(text), [], text);
+    assert.equal(withoutDrawings(text, say), text);
+  }
+  assert.equal(withoutDrawings("```svg\n<svg><title>API &#8594; Worker &#x2192; &#0; &nope;</title></svg>\n```", say), "<API → Worker → &#0; &nope;>");
+});
+
+test("a drawing that was cut ends where it was cut, so what the host adds after it is still read", () => {
+  const cut = "Two parts.\n\n```svg\n<svg><title>Half</title><rect", notice = "\n\nNot checked: the export.";
+  assert.equal(closeDiagrams(cut), `${cut}\n\`\`\``);
+  assert.match(withoutDrawings(closeDiagrams(cut) + notice, title => title), /Half\n\nNot checked: the export\.$/);
+  assert.equal(closeDiagrams("```svg"), "```svg\n```");
+  for (const whole of ["No drawing.", "```svg\n<svg></svg>\n```", "```svg\n<svg></svg>\n```\n\nDone.\n", "> ```svg\n> <svg></svg>\n> ```"]) assert.equal(closeDiagrams(whole), whole);
 });

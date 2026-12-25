@@ -9,6 +9,7 @@
  * The drawing says what a thing is (`c-blue`, `th`, `arr`) and never what colour that is: the page is light or dark
  * by the reader's choice, which the agent cannot see and which may change after the reply was written.
  */
+import MarkdownIt from "markdown-it";
 
 /** The language of the code block: ```svg. */
 export const DIAGRAM_LANGUAGE = "svg";
@@ -72,27 +73,72 @@ export function diagramPrelude(theme: DiagramTheme): string {
 }
 
 const ENTITIES: Readonly<Record<string, string>> = { lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", amp: "&" };
+/** What a character reference stands for, by name or by number; one that stands for nothing is left as it was written. */
+function decoded(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(\w+));/gi, (whole, decimal: string | undefined, hex: string | undefined, name: string | undefined) => {
+    if (name !== undefined) return ENTITIES[name] ?? whole;
+    const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex!, 16);
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole;
+  });
+}
 /** The words of one element of a drawing, on one line; "" when it has none. */
 function wordsOf(svg: string, tag: "title" | "desc"): string {
-  const inner = new RegExp(`<${tag}\\b[^>]*>([^<]*)</${tag}>`, "i").exec(svg)?.[1] ?? "";
-  return inner.replace(/&(\w+);/g, (whole, name: string) => ENTITIES[name] ?? whole).replace(/\s+/g, " ").trim();
+  return decoded(new RegExp(`<${tag}\\b[^>]*>([^<]*)</${tag}>`, "i").exec(svg)?.[1] ?? "").replace(/\s+/g, " ").trim();
 }
 
-/** A diagram's block in a message, whole or — the message being written, or cut — without its end: its opening line, its source, its closing line. */
-const BLOCK = new RegExp(`^([ \\t]*(\`{3,}|~{3,})[ \\t]*${DIAGRAM_LANGUAGE}\\b[^\\n]*)(?:\\n([\\s\\S]*?)(\\n[ \\t]*\\2[\`~]*[ \\t]*$|$(?![\\s\\S]))|$(?![\\s\\S]))`, "gim");
+/**
+ * The page's own reading of a message (web/markdown.ts), so that a diagram here is what is a diagram there: in a
+ * quote or a list, and not an example inside another code block.
+ */
+const markdown = new MarkdownIt({ html: false });
+
+interface Block {
+  source: string;
+  /** Its first line, and the one after its last. */
+  from: number; to: number;
+  /** What stands before the fence, and before each line under it. */
+  indent: string; under: string;
+  fence: string; info: string; closed: boolean;
+}
+
+/** Every diagram's block in a message, whole or — the message being written, or cut — without its end. */
+function blocksIn(text: string, lines: readonly string[]): Block[] {
+  if (!/(?:```|~~~)[ \t]*svg/i.test(text)) return [];
+  return markdown.parse(text, {}).flatMap(token => {
+    if (token.type !== "fence" || token.map === null || token.info.trim().split(/\s+/)[0]!.toLowerCase() !== DIAGRAM_LANGUAGE) return [];
+    const [from, to] = token.map, opening = lines[from]!, indent = opening.slice(0, opening.indexOf(token.markup));
+    const last = /(`{3,}|~{3,})[ \t]*$/.exec(lines[to - 1] ?? "")?.[1];
+    const closed = to - 1 > from && last !== undefined && last[0] === token.markup[0] && last.length >= token.markup.length && token.content.split("\n").length - 1 < to - from - 1;
+    return [{ source: token.content.replace(/\n$/, ""), from, to, indent, under: indent.replace(/[^>\s]/g, " "), fence: token.markup, info: token.info, closed }];
+  });
+}
+
+/** The message with each diagram's block replaced by the lines `draw` gives for it, or left as it is. */
+function replaced(text: string, draw: (block: Block, index: number) => string[] | undefined): string {
+  const lines = text.split(/\r?\n/), blocks = blocksIn(text, lines);
+  if (blocks.length === 0) return text;
+  for (const [index, block] of [...blocks.entries()].reverse()) {
+    const drawn = draw(block, index);
+    if (drawn !== undefined) lines.splice(block.from, block.to - block.from, ...drawn);
+  }
+  return lines.join("\n");
+}
+const fenced = (block: Block, source: string): string[] =>
+  [`${block.indent}${block.fence}${block.info}`, ...(source === "" ? [] : source.split("\n").map(line => block.under + line)), block.under + block.fence];
 
 /** The source of every diagram in a message, in order. */
 export function diagramsIn(text: string): string[] {
-  return [...text.matchAll(BLOCK)].map(match => match[3] ?? "");
+  return blocksIn(text, text.split(/\r?\n/)).map(block => block.source);
 }
 
-/** The same message with each diagram's source replaced by what `draw` gives for it; a block that was cut is closed. */
+/** The same message with each diagram's source replaced by what `draw` gives for it. */
 export function withDiagrams(text: string, draw: (source: string, index: number) => string): string {
-  let index = 0;
-  return text.replace(BLOCK, (_whole, opening: string, fence: string, source: string | undefined, closing: string | undefined) => {
-    const drawn = draw(source ?? "", index++);
-    return drawn === "" ? "" : `${opening}\n${drawn}${closing || `\n${fence}`}`;
-  });
+  return replaced(text, (block, index) => { const drawn = draw(block.source, index); return drawn === block.source ? undefined : fenced(block, drawn); });
+}
+
+/** The same message with a diagram that was cut given its closing line: whatever is written after it is not part of the drawing. */
+export function closeDiagrams(text: string): string {
+  return replaced(text, block => (block.closed ? undefined : fenced(block, block.source)));
 }
 
 /**
@@ -100,5 +146,5 @@ export function withDiagrams(text: string, draw: (source: string, index: number)
  * title and description. The rest of the message is untouched.
  */
 export function withoutDrawings(text: string, say: (title: string, desc: string) => string): string {
-  return text.replace(BLOCK, (_whole, _opening: string, _fence: string, svg: string | undefined) => say(wordsOf(svg ?? "", "title"), wordsOf(svg ?? "", "desc")));
+  return replaced(text, block => [(block.indent.trim() === "" ? "" : block.indent) + say(wordsOf(block.source, "title"), wordsOf(block.source, "desc"))]);
 }

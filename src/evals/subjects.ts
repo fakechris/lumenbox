@@ -203,8 +203,8 @@ function offers(params: Anthropic.MessageCreateParams, path: string): boolean {
 }
 /** How a reply the harness wrote in the model's place begins: never read as the model's answer. */
 const CUT = "(cut:";
-/** A whole diagram in a reply (host/diagram.ts). Read here and not imported: a frozen commit from before it has no such file. */
-const DIAGRAM = /^[ \t]*```svg\b[\s\S]*?<\/svg>/m;
+/** A whole diagram in a reply, with a root and a size, as the page would draw it (host/diagram.ts). Read here and not imported: a frozen commit from before it has no such file. */
+const DIAGRAM = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*svg(?:[ \t][^\n]*)?\n[\s>]*(?:<\?xml[^>]*>\s*)?<svg\b[^>]*\s(?:viewBox|width)\s*=[^>]*>[\s\S]*?<\/svg\s*>/im;
 
 const episode: Subject = {
   name: "episode",

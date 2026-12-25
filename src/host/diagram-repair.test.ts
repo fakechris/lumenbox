@@ -2,9 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { diagramProblems } from "./diagram-check.ts";
-import { DiagramRepair, MAX_DIAGRAM_REPAIRS } from "./diagram-repair.ts";
+import { MAX_DIAGRAM_REPAIRS, repairDiagrams } from "./diagram-repair.ts";
 import { DIAGRAM_EXAMPLE } from "./diagram-skill.ts";
 import { runEpisode } from "./scenario.ts";
+import { DEFAULT_TURN_BUDGET } from "./turn-budget.ts";
 import { starterSkillsWithEvals } from "./starter-skills.ts";
 
 const svg = (inside: string, view = "0 0 680 120") => `<svg viewBox="${view}">${inside}</svg>`;
@@ -20,6 +21,7 @@ test("a drawing the page would lose part of is named with what mends it", () => 
   assert.match(only("<svg><rect/></svg>"), /needs its size/);
   assert.match(only(`${svg("")}${svg("")}`), /one `<svg>`/);
   assert.match(only(svg('<rect x="40" y="90" width="80" height="56"/>')), /goes down to y=146 and the canvas ends at 120.*176 high/);
+  assert.match(only(svg('<rect x="40" y="-50" width="160" height="30"/><text x="120" y="-35" text-anchor="middle">API</text>')), /starts at y=-50 and the canvas at 0/);
   assert.match(only(svg('<rect x="600" y="9" width="120" height="56"/>')), /from x=600 to 720, past the canvas \(0 to 680\)/);
 });
 
@@ -46,48 +48,56 @@ test("a sound drawing is left alone, and so is what cannot be judged from the so
 const block = (source: string) => `\`\`\`svg\n${source}\n\`\`\``;
 const WRONG = box("Durable orchestration and checkpoint layer"), RIGHT = box("Durable layer");
 
-test("the corrected drawing takes the wrong one's place and the words stay; two rounds, then the best there is", () => {
-  const one = new DiagramRepair(), draft = `Four parts.\n\n${block(DIAGRAM_EXAMPLE)}\n\nThen:\n\n${block(WRONG)}\n\nDone.`;
-  assert.equal(one.settle(draft), draft);
-  assert.match(one.ask(draft)!, /- Diagram 2: "Durable orch[\s\S]*only the corrected `svg` code block, whole, and nothing else/);
-  const fixed = one.settle(`Here it is:\n${block(RIGHT)}`);
-  assert.equal(fixed, draft.replace(WRONG, RIGHT));
-  assert.equal(one.ask(fixed), undefined);
+/** Repairs with these answers, one a request; an Error is a request that failed, undefined one that could not be made. */
+async function repairedWith(answer: string, ...replies: (string | Error | undefined)[]): Promise<{ text: string; asked: string[] }> {
+  const asked: string[] = [];
+  const text = await repairDiagrams(answer, prompt => {
+    const reply = replies[asked.push(prompt) - 1];
+    return reply === undefined ? undefined : reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
+  }, () => {});
+  return { text, asked };
+}
 
-  const stubborn = new DiagramRepair();
-  for (let round = 0; round < MAX_DIAGRAM_REPAIRS; round++) {
-    assert.ok(stubborn.ask(draft));
-    assert.equal(stubborn.settle(round === 0 ? block("<svg><rect></svg>") : "I cannot see what is wrong."), draft, "no better: the draft stands");
-  }
-  assert.equal(stubborn.ask(draft), undefined, "delivered as it is rather than asked for again");
-
-  const again = new DiagramRepair(), whole = `${"The whole answer, given again in other words. ".repeat(3)}\n\n${block(RIGHT)}`;
-  again.ask(`${"The whole answer, given in full with its words. ".repeat(3)}\n\n${block(WRONG)}`);
-  assert.equal(again.settle(whole), whole, "an answer given again whole is the answer");
-  const cut = new DiagramRepair();
-  cut.ask("Two parts.\n\n```svg\n<svg viewBox=\"0 0 680 90\"><rect");
-  assert.equal(cut.settle(block(RIGHT)), `Two parts.\n\n${block(RIGHT)}`);
+test("the corrected drawing takes the wrong one's place and the words stay", async () => {
+  const draft = `Four parts.\n\n${block(DIAGRAM_EXAMPLE)}\n\nThen:\n\n${block(WRONG)}\n\nDone.`;
+  const one = await repairedWith(draft, `Here it is:\n${block(RIGHT)}`);
+  assert.equal(one.text, draft.replace(WRONG, RIGHT));
+  assert.equal(one.asked.length, 1, "and once it is right nothing more is asked");
+  assert.match(one.asked[0]!, /<answer>\nFour parts[\s\S]*- Diagram 2: "Durable orch[\s\S]*only the corrected `svg` code block, whole, and nothing else/);
+  assert.equal((await repairedWith(draft, `${"The whole answer, given again in other words. ".repeat(5)}\n\n${block(DIAGRAM_EXAMPLE)}\n\n${block(RIGHT)}`)).text, draft.replace(WRONG, RIGHT), "only drawings are taken");
+  assert.equal((await repairedWith("Two parts.\n\n```svg\n<svg viewBox=\"0 0 680 90\"><rect", block(RIGHT))).text, `Two parts.\n\n${block(RIGHT)}`);
+  assert.deepEqual((await repairedWith(`${block(RIGHT)}\n\nSound.`)).asked, []);
 });
 
-test("one turn: a wrong drawing costs one more call and the person reads one answer; a right one costs nothing", async () => {
-  for (const [first, calls] of [[WRONG, 2], [RIGHT, 1]] as const) {
-    const asked: string[] = [];
+test("a finished answer is never lost to a correction that is refused, fails, does no better or cannot be made", async () => {
+  const draft = `Two parts.\n\n${block(WRONG)}\n\nDone.`;
+  for (const replies of [
+    [block("<svg><rect></svg>"), "I cannot see what is wrong. ".repeat(12)],
+    [""], [new Error("overloaded")], [undefined],
+  ]) assert.equal((await repairedWith(draft, ...replies)).text, draft, String(replies));
+  assert.equal((await repairedWith(draft, "", "", block(RIGHT))).asked.length, MAX_DIAGRAM_REPAIRS);
+});
+
+test("one turn: a wrong drawing costs one more call, without tools, and the person reads one answer; a right one costs nothing", async () => {
+  for (const [first, budget, calls, last] of [[WRONG, undefined, 2, RIGHT], [RIGHT, undefined, 1, RIGHT], [WRONG, 1, 1, WRONG]] as const) {
+    const asked: { text: string; tools: number }[] = [];
     let made = 0;
     const episode = await runEpisode({
       team: [{ name: "Ada" }], says: ["How do the parts connect?"],
-      script: ({ round, messages }) => {
+      ...(budget !== undefined ? { turnBudget: { ...DEFAULT_TURN_BUDGET, calls: budget } } : {}),
+      script: ({ messages, offered }) => {
         made += 1;
-        if (round === 0) return { say: `Two parts.\n\n${block(first)}\n\nThat is all.` };
-        asked.push(JSON.stringify(messages.at(-1)));
+        if (made === 1) return { say: `Two parts.\n\n${block(first)}\n\nThat is all.` };
+        asked.push({ text: JSON.stringify(messages), tools: offered.length });
         return { say: block(RIGHT) };
       },
     });
     try {
       assert.equal(made, calls);
-      const reply = `Two parts.\n\n${block(RIGHT)}\n\nThat is all.`;
-      const agent = episode.registry.list()[0]!, said = (episode.registry.readTranscript(agent.id) as { role?: string; text?: string }[]).filter(entry => entry.role === "assistant" && entry.text !== undefined);
-      assert.deepEqual(said.map(entry => entry.text), [reply], "the draft is on the record, not among what was said");
-      if (calls === 2) assert.match(asked[0]!, /runs past its box/);
+      const reply = `Two parts.\n\n${block(last)}\n\nThat is all.`;
+      const agent = episode.registry.list()[0]!, said = (episode.registry.readTranscript(agent.id) as { role?: string; text?: string }[]).filter(entry => entry.role === "assistant");
+      assert.deepEqual(said.map(entry => entry.text), [reply], "one answer, on the record and to the person");
+      if (calls === 2) { assert.match(asked[0]!.text, /runs past its box/); assert.equal(asked[0]!.tools, 0); assert.doesNotMatch(asked[0]!.text, /How do the parts connect/, "not the conversation again"); }
     } finally { episode.cleanup(); }
   }
 });

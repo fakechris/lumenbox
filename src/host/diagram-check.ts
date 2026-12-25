@@ -159,6 +159,11 @@ export function diagramProblems(source: string): string[] {
   const problems: string[] = [];
   const low = Math.max(...shapes.map(box => box.bottom), ...lines.map(line => line.y));
   if (low > canvas.bottom + 1) problems.push(`The drawing goes down to y=${round(low)} and the canvas ends at ${round(canvas.bottom)}, so the bottom is cut off. Make the viewBox ${round(low + 30 - canvas.top)} high.`);
+  const high = Math.min(...shapes.map(box => box.top), ...lines.map(line => line.y));
+  if (high < canvas.top - 1) {
+    const by = round(canvas.top - high + 30);
+    problems.push(`The drawing starts at y=${round(high)} and the canvas at ${round(canvas.top)}, so the top is cut off. Move everything down by ${by} and make the canvas ${by} higher.`);
+  }
   const wide = shapes.filter(box => box.right > canvas.right + 1 || box.left < canvas.left - 1);
   if (wide.length > 0) {
     const [from, to] = [Math.min(...wide.map(box => box.left)), Math.max(...wide.map(box => box.right))].map(round);

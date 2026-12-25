@@ -131,7 +131,7 @@ import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
-import { DiagramRepair, MAX_DIAGRAM_REPAIRS } from "./diagram-repair.ts";
+import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import { closeDiagrams } from "./diagram.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
@@ -1371,7 +1371,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   /** The quote gate fires at most once: it is a check, not a negotiation. */
   let quotesChecked = false;
-  const drawings = new DiagramRepair();
 
   let ended = false, endedHow: string | undefined, yieldedToPerson = false;
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
@@ -2185,6 +2184,14 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false, outcomeOnly = false;
+  /** One request for a corrected drawing (diagram-repair.ts): no tools, inside the turn's call and spending limits, over at a stop or a deadline. */
+  const redraw = (prompt: string): Promise<string> | undefined => {
+    if (audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit") return undefined;
+    const until = AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]), profile = answering;
+    return observeAside(meter.scope, "review", profile, () => client.messages.create({
+      model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
+    }, { signal: until }), until).then(response => { billReview("review", profile, response.usage); return responseText(response); });
+  };
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -2797,7 +2804,7 @@ ${outcome.text}`;
     }
 
     if (toolUses.length === 0) {
-      const finalText = drawings.settle(responseText(response));
+      const finalText = responseText(response);
       /** An answer a gate holds: on the record, where no reply is read from. */
       const fileDraft = () => registry.appendTranscript(agent.id, {
         role: "assistant",
@@ -2877,17 +2884,6 @@ ${outcome.text}`;
         }
       }
 
-      // A diagram the page could not show as it was meant (diagram-repair.ts): only the drawing is asked for again.
-      const redraw = quietGoal || confirmationPending || round === MAX_ROUNDS - 1 ? undefined : drawings.ask(finalText);
-      if (redraw !== undefined) {
-        console.error(`[conduct] ${agent.profile.name}: diagram sent back (${drawings.rounds}/${MAX_DIAGRAM_REPAIRS})`);
-        fileDraft();
-        emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: "\n\n" }); // the new drawing starts a line of its own on the live page
-        messages.push({ role: "user", content: redraw });
-        finishing = false;
-        continue;
-      }
-
       if (!finalText.trim() && personOpened && !silenceOffered && guardsEnabled() && !closingNudged && !questionDelivered) {
         const prior = messages.slice(0, -1).findLast(message => message.role === "assistant" ||
           (Array.isArray(message.content) && message.content.some(block => block.type === "tool_result")));
@@ -2907,7 +2903,9 @@ ${outcome.text}`;
       if (finalText.trim() || pendingBrief) {
         const suffix = notice.suffix(confirmationPending, chinese,
           delegation.incomplete(pendingBrief, gap, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
-        const answer = answerAfterSendBack(sentBack, finalText) + suffix;
+        const held = answerAfterSendBack(sentBack, finalText);
+        const answer = (quietGoal ? held : closeDiagrams(await repairDiagrams(held, redraw, line => console.error(`[conduct] ${agent.profile.name}: ${line}`)))) + suffix;
+        if (!executionCheck.current()) throw new TurnAborted();
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;
