@@ -71,7 +71,7 @@ test("what a member was asked ends as returned once it has answered, and the req
 test("a member that sends word of progress and then ends its turn: the owner reads both, and the person gets the result", async () => {
   let heard = "", said = "";
   const zed = (n: number): Step => n === 1 ? { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } } : { say: "FINAL: the package is verified" };
-  await episode((n, seen) => { heard += seen; return n === 1 ? ASK : { say: said = seen.includes("FINAL") ? "Verified." : "Waiting." }; }, zed, async ({ bus, mia, state }) => {
+  await episode((n, seen) => { heard += seen; if (n === 1) return ASK; said = seen.includes("FINAL") ? "Verified." : "Waiting."; return { say: said }; }, zed, async ({ bus, mia, state }) => {
     await asks(bus, mia); await bus.idle();
     assert.match(heard, /PROGRESS/); assert.match(heard, /FINAL/, "the owner read the result, not only the word of progress");
     assert.equal(said, "Verified.", "the last thing the person was told is the result");
