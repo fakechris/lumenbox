@@ -522,11 +522,12 @@ export class WorkAttention {
     this.save();
     return true;
   }
-  /** A validated goal/resume already has a durable work identity; it is never replaced with a new UUID. */
+  /** A validated goal/resume already has a durable work identity; it is never replaced with a new UUID. A member goes on under the request it was asked in, as it is (INV-3561). */
   existing(agent: string, conversation: string, id: string, taskId?: string): WorkStamp {
     if (this.terminations.has(id)) throw new Error("This work was cancelled; start new work explicitly");
     const known = this.roots.get(id);
     if (known?.unresolved) throw new Error("Historical work linkage is unresolved; admit a new user request before executing it");
+    if (known && known.owner !== agent) { if (!this.valid(this.stamp(known), agent)) throw new Error("This work is another agent's request, and nothing it asked of this agent is still open"); return this.stamp(known); }
     if (known && known.owner === agent && !known.unresolved && known.epoch === this.epochOf(agent, known.conversation)) {
       if (taskId && known.taskId && taskId !== known.taskId) throw new Error("The work root belongs to another task");
       const focused = this.current.get(keyOf(known.owner, known.conversation));

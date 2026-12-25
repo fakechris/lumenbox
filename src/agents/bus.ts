@@ -335,7 +335,7 @@ export class AgentBus {
    * notification about a notification is how a failing agent turns into a broadcast storm. Sent as
    * `system` for the same reason — nothing generated here can generate more of itself.
    */
-  private notifySenders(agent: AgentRecord, inbound: readonly InboundMessage[], reason: string, stopped = false): void {
+  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work">[], reason: string, stopped = false): void {
     const senders = new Set(
       inbound
         .filter(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER)

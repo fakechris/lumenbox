@@ -45,6 +45,7 @@ export function resumeMarkerOf(turn: InterruptedTurn) {
     attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
     ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
     ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
+    ...(turn.workId !== undefined && (turn.asked ?? turn.causedBy) ? { asked: turn.asked ?? turn.causedBy } : {}), // what the first turn was asked goes with every resumption (abandoned-turn.ts)
     ...(turn.ending !== undefined ? { ended: turn.ending } : {}), // a turn that had answered is finished, not asked again (INV-2949)
   };
 }
