@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -114,6 +115,12 @@ test("a call that failed and was made again is two calls; one reported twice is 
   again.record(call(20, main, { ...more, call: "c2" }), new Date(T0 + DAY));
   const { totals } = read(again).report;
   assert.deepEqual([totals.calls, totals.tokens, totals.uncounted], [2, 20, 1]);
+  // However many came after it: every row still in the detailed record is known by its id.
+  const long = join(tempDir("usage-report-"), "usage.jsonl");
+  writeFileSync(long, Array.from({ length: 6_000 }, (_, i) => JSON.stringify({ seq: i + 1, at: new Date(T0 + i).toISOString(), ...call(1, main, { ...more, call: `n${i}` }) })).join("\n") + "\n");
+  const held = new UsageLog(long);
+  held.record(call(1, main, { ...more, call: "n0" }), new Date(T0 + DAY));
+  assert.equal(read(held).report.totals.calls, 6_000);
 });
 
 test("a result that comes after a restart still lands on its work: the row names it", () => {
