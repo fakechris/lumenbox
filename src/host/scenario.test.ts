@@ -4239,8 +4239,9 @@ test("a bot-to-bot chain with no person stops at the budget, and a person's word
   };
   const episode = await runEpisode({ team: [{ name: "Ping" }, { name: "Pong" }], says: ["check the numbers with Pong"], script, maxRounds: 40 });
   try {
-    // Four messages at most reach the other side: 0 → 1 → 2 → 3 hops, the fifth is refused.
-    assert.ok(episode.score.peerMessages <= 4, `peer messages: ${episode.score.peerMessages}; sends: ${sends.join(" ")}`);
+    // Four hops at most: 0 → 1 → 2 → 3, the next is refused. A turn's closing words travel too (INV-3574), at the hop of the
+    // turn that wrote them, so a hop is at most two messages.
+    assert.ok(episode.score.peerMessages <= 8, `peer messages: ${episode.score.peerMessages}; sends: ${sends.join(" ")}`);
     assert.ok(sends.some(entry => entry.endsWith(":refused")), `somebody was refused: ${sends.join(" ")}`);
     assert.ok(episode.score.turns < 40, "the episode settled rather than hitting the cap");
   } finally {

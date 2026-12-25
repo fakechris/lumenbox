@@ -3482,7 +3482,7 @@ test("prose written on a teammate-woken turn is delivered to that teammate", asy
   }
 });
 
-test("a relayed reply is not relayed back, and a turn that already messaged the sender is left alone", async () => {
+test("a relayed reply is not relayed back; a turn that already messaged the sender has its closing words carried too", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
@@ -3500,7 +3500,9 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
     await bus.idle();
     assert.deepEqual(woken, []);
 
-    // Messaged the sender by name already: the prose is a note to self, not a second reply.
+    // Messaged the sender already: the closing words are carried all the same (INV-3574). The turn was told they are its
+    // reply; the host cannot tell word of progress from the answer, and a result that never arrives costs more than a
+    // second line that says little.
     const second = stubClient(
       [
         message([toolUseBlock("SendToAgent", { target_id: "Bob", message: "here you go" })], "tool_use"),
@@ -3512,7 +3514,7 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
       client: second.client, registry, bus, box: undefined, resolution: undefined,
     });
     await bus.idle();
-    assert.deepEqual(woken, ["Bob:here you go"]);
+    assert.deepEqual(woken, ["Bob:here you go", "Bob:Sent Bob the doc."]);
 
     // The user opened the turn: prose is for the user, never carried to a teammate.
     const third = stubClient([message([textBlock("Done.")])], { params: [] });
@@ -3523,7 +3525,7 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
       { client: third.client, registry, bus, box: undefined, resolution: undefined }
     );
     await bus.idle();
-    assert.deepEqual(woken, ["Bob:here you go"]);
+    assert.deepEqual(woken, ["Bob:here you go", "Bob:Sent Bob the doc."]);
   } finally {
     cleanup();
   }
