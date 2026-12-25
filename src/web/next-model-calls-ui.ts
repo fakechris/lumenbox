@@ -97,59 +97,39 @@ function turnActivity(agentId, conversation, turnId) {
   chat.entries.forEach(function (item) {
     if (!item || typeof item !== "object") return;
     if (item.kind === "text" && item.role === "assistant" && item.turnId === turnId && item.text) {
-      items.push({kind:"text", text:item.text, at:item.at, executionId:item.executionId || "",
-        opening:!!item.opening, aside:!!item.aside});
+      items.push({kind:"text", text:item.text, at:item.at, callId:item.callId || "", opening:!!item.opening, aside:!!item.aside});
       return;
     }
     if (item.kind === "tools" && Array.isArray(item.tools)) {
       var tools = item.tools.filter(function (tool) { return tool && tool.turnId === turnId; }).map(function (tool) {
         return tool.at || !item.at ? tool : Object.assign({at:item.at}, tool);
       });
-      if (tools.length) items.push({kind:"tools", tools:tools, at:item.at, executionId:(tools[0] && tools[0].executionId) || ""});
+      if (tools.length) items.push({kind:"tools", tools:tools, at:item.at});
     }
   });
   return items;
 }
-function pairRoundActivity(calls, items, partial) {
-  var byCall = {}, unmatched = [];
-  if (!items || !items.length) return {byCall:byCall, unmatched:unmatched};
-  var groups = {}, groupKeys = [];
+// What a call said and asked for is filed under it by id (INV-3587): the entry names its call, or the step's own id is one
+// the call recorded. An entry with neither, or whose call is no longer on record, is listed as not linked, never placed by its time.
+function groupCallActivity(calls, items) {
+  var byCall = {}, unmatched = [], known = {}, asked = {};
   (calls || []).forEach(function (row) {
-    if (!row || row.purpose || !row.result || row.result.status !== "completed" || typeof row.at !== "number") return;
-    var key = row.executionId || "";
-    if (!groups[key]) { groups[key] = []; groupKeys.push(key); }
-    groups[key].push(row);
+    if (!row || !row.id) return;
+    known[row.id] = true;
+    (row.tools || []).forEach(function (tool) { if (tool && tool.use) asked[tool.use] = asked[tool.use] === undefined ? row.id : null; });
   });
-  groupKeys.forEach(function (key) {
-    groups[key].sort(function (a, b) {
-      return a.at - b.at || (a.round || 0) - (b.round || 0) || (a.attempt || 0) - (b.attempt || 0);
+  function under(callId) { return byCall[callId] || (byCall[callId] = {texts:[], tools:[]}); }
+  (items || []).forEach(function (item) {
+    if (item.kind === "text") {
+      if (item.callId && known[item.callId]) under(item.callId).texts.push(item); else unmatched.push(item);
+      return;
+    }
+    var loose = [];
+    item.tools.forEach(function (tool) {
+      var callId = tool.callId && known[tool.callId] ? tool.callId : !tool.callId && tool.toolUseId ? asked[tool.toolUseId] : null;
+      if (callId) under(callId).tools.push(tool); else loose.push(tool);
     });
-  });
-  function pushTo(callId, item) {
-    if (!byCall[callId]) byCall[callId] = {texts:[], tools:[]};
-    if (item.kind === "text") byCall[callId].texts.push(item);
-    else byCall[callId].tools = byCall[callId].tools.concat(item.tools);
-  }
-  items.forEach(function (item) {
-    var ms = Date.parse(item.at || "");
-    if (!Number.isFinite(ms)) { unmatched.push(item); return; }
-    var group = item.executionId ? groups[item.executionId] : (groupKeys.length === 1 ? groups[groupKeys[0]] : null);
-    if (!group || !group.length) { unmatched.push(item); return; }
-    var idx = -1;
-    for (var i = 0; i < group.length; i++) {
-      if (group[i].at <= ms) idx = i;
-      else break;
-    }
-    if (idx < 0) { unmatched.push(item); return; }
-    var hit = group[idx], next = group[idx + 1];
-    var hasGapAfter = !next ? !!partial : (next.continuation === hit.continuation &&
-      typeof hit.round === "number" && typeof next.round === "number" && next.round > hit.round + 1);
-    if (hasGapAfter) {
-      var endAt = hit.at + (typeof hit.result.durationMs === "number" ? hit.result.durationMs : 0);
-      if (ms > endAt + 5000) { unmatched.push(item); return; }
-    }
-    if (item.kind === "tools" && hit.result.stop && hit.result.stop !== "tool_use") { unmatched.push(item); return; }
-    pushTo(hit.id, item);
+    if (loose.length) unmatched.push({kind:"tools", tools:loose, at:item.at});
   });
   return {byCall:byCall, unmatched:unmatched};
 }
@@ -292,7 +272,7 @@ function showModelCalls(button, entry, agentId) {
     if (got.partial) panel.appendChild(el("div", "why", t("ui.next.calls.partial")));
     else if (!got.calls.length) panel.appendChild(el("div", "why", t("ui.next.calls.none")));
     if (got.calls.length) panel.appendChild(modelChildren(got));
-    var paired = pairRoundActivity(got.calls, turnActivity(targetAgent, targetConversation, entry.turnId), got.partial);
+    var paired = groupCallActivity(got.calls, turnActivity(targetAgent, targetConversation, entry.turnId));
     got.calls.forEach(function (row) { panel.appendChild(drawModelCall(row, paired.byCall[row.id])); });
     if (paired.unmatched.length) panel.appendChild(drawUnmatchedActivity(paired.unmatched, entry.turnId));
   }, function () {
