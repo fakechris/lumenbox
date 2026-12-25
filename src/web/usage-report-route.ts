@@ -25,18 +25,18 @@ export function selectionOf(params: URLSearchParams): Selection {
 }
 
 export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "everything">, world: WorldNames, rates: Rates): unknown {
-  const selection = selectionOf(params), record = usage.everything(), facts = factsOf([...record.sums, ...record.rows], world, selection.by, rates);
+  const selection = selectionOf(params), record = usage.everything(selection.from), facts = factsOf([...record.sums, ...record.rows], world, selection.by, rates);
   const priced = Object.keys(rates).length > 0, work = params.get("work"), root = params.get("root"), node = params.get("node");
   // `gone`: no longer this reader's to see, or no longer on record, whatever the filters are. The page closes it instead of keeping its name.
   const gone = (of: (fact: (typeof facts)[number]) => boolean) => (facts.some(of) ? {} : { gone: true as const });
   if (root !== null) return { ...gone(fact => fact.root === root && root !== HIDDEN && (node === null || fact.node === node)),
     ...(node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced)) };
   if (work !== null) return { ...gone(fact => fact.work === work && work !== HIDDEN), ...runsOfWork(facts, selection, work, priced) };
-  const starts = facts.map(fact => fact.at).filter(at => !Number.isNaN(at)), detail = Date.parse(record.rows[0]?.at ?? "");
+  const starts = facts.map(fact => fact.at).filter(at => !Number.isNaN(at)), detail = Date.parse(record.detailFrom ?? "");
   return {
     ...usageReport(facts, selection, dimension(params.get("group")), world, priced), timeZone: selection.timeZone, goneFilters: goneFilters(facts, selection.filters),
     /** Where the record starts, where single calls start, and whether anything before it is gone for good. */
-    record: { ...(starts.length > 0 ? { from: starts.reduce((a, b) => Math.min(a, b)) } : {}), ...(record.sums.length > 0 && !Number.isNaN(detail) ? { detailFrom: detail } : {}),
+    record: { ...(starts.length > 0 ? { from: starts.reduce((a, b) => Math.min(a, b)) } : {}), ...(!Number.isNaN(detail) ? { detailFrom: detail } : {}),
       cut: record.cut, damaged: record.damaged },
   };
 }

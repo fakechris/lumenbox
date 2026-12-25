@@ -69,6 +69,14 @@ Compaction adds the old rows up before it drops them (`src/host/usage-history.ts
 [docs/05 §2.4](05-data.md)). If the sums cannot be written, no row is dropped. Each batch names the sequence numbers it
 stands for, so a host that stops between the two writes counts nothing twice. A sum has no single calls and no round; the page says from when there are.
 
+**The single rows are kept thirty days.** The rows a batch stands for are set aside as one piece beside the ledger
+(`usage.jsonl.detail/`, `src/host/detail-archive.ts`) before the batch is written, and a reader takes a batch's piece in place
+of its sum, so each call is read once. A piece is removed when its newest row is older than `AGENTBOX_DETAIL_DAYS` (default
+30), or, oldest first, when the pieces of the two detailed records together pass `AGENTBOX_DETAIL_MAX_MB` (default 200, half
+for each record). Removing a piece loses detail and no number: its sum is already there. If a piece cannot be written, no row
+is dropped. Both settings are read when used, so a value in `config.json` holds. The working ledger itself is as short as
+before, and the budget reads only that.
+
 ## One selection, added up differently
 
 `src/host/usage-report.ts` turns the record into facts and every figure is a sum over one selection of them: the total, the

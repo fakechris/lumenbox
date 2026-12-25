@@ -59,6 +59,12 @@ model and tool. A quarter of an hour is what makes a day right in every time zon
 grows until they can. Each batch names the file it stands for by its content, so a host that stops halfway counts nothing twice.
 The sums go up to 32 MB, and past that the oldest half goes.
 
+The file set aside is no longer written over either: once added up it is kept as a piece (`usage.jsonl.calls.jsonl.detail/`,
+`src/host/detail-archive.ts`), for the same thirty days and within the same room as the usage rows ([docs/135](135-usage-attribution.md)).
+So the calls of a turn can be read one by one for a month. Beside each piece is the list of conversations it has calls of, and
+reading one turn opens only the pieces that hold it. Health figures still come from the sums and the two working files, and are
+what they were. A piece holds what the working file held: ids, names, counts and times, no text.
+
 A sum holds ids, names of models and tools, counts and times. No text, argument, result or error message is in it.
 
 A call whose end was not written before its file was added up stays unknown.
