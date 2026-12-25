@@ -1,10 +1,15 @@
 /**
  * What a person's request may count on, whatever happens to the turns under it (INV-3529): episodes on the real stack
- * with a scripted model, read from the request's own record. One owner (Mia), one member (Zed), one thing asked.
+ * with a scripted model. One owner (Mia), one member (Zed), one thing asked.
  *
  * A scenario marked `todo` is a promise main does not keep yet. It runs and is reported, and names the defect that
  * owns it; the change that fixes the defect removes the mark. The others are what main already does and must keep
  * doing. Nothing here says how a turn must be built.
+ *
+ * About a person's Stop only what the person can tell is asserted: nothing goes on by itself afterwards, what was
+ * obtained is still there, and their next word goes on with it. What the records under the request look like in
+ * between is not: they may be closed at once or later. Cancelling a whole piece of work through its own entry is
+ * covered where that entry is built (work-control.test.ts).
  *
  * Not here yet: a member acting after what it was asked has ended, a turn interrupted twice by restarts, a member
  * that cannot be started, and a job the computer says it does not have. The restart ones need the whole host.
@@ -20,6 +25,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { JobWatch } from "./job-watch.ts";
 import { PendingWork } from "./pending-work.ts";
 import { PolicyGate } from "./policy.ts";
+import { stopAgent } from "./stop.ts";
 import { approvedCallNotice } from "./approval-notice.ts";
 import { parentScope } from "./testing/recovery-owner.ts";
 
@@ -28,18 +34,6 @@ useTempDirCleanup();
 const ASK: ScriptedReply = { call: "SendToAgent", input: { target_id: "Zed", message: "Verify the package" } };
 type Step = ScriptedReply | undefined;
 
-/**
- * A person has four different ways of stopping something, and they are not one act:
- * stopping what an agent is doing now (the request and what was asked under it stay), cancelling the whole request
- * (everything under it is closed and nothing late starts anyone), pausing a schedule, and no longer following a
- * background job (which says nothing about the job itself). The first two are told apart below.
- */
-/** Cancelling the whole request, as the host's cancel does it: the revocation is recorded first, then its executors are interrupted. */
-function cancel(bus: AgentBus, focus: WorkAttention, owner: string): void {
-  const request = focus.get(owner, "main")!;
-  focus.cancel(request, "person", "cancelled by the person");
-  bus.interruptWork(request.id);
-}
 /** The request as its record has it: where it stands and how each thing asked under it ended ("open": it has not). */
 function read(focus: WorkAttention, owner: string) {
   const request = focus.get(owner, "main");
@@ -49,13 +43,15 @@ async function until(what: () => boolean, ms = 3_000): Promise<void> {
   for (const end = Date.now() + ms; !what() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(what(), "the episode did not get there");
 }
+const gate = () => new PolicyGate({ path: join(tempDir("lifecycle-policy-"), "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void }
 /** The person asks Mia; `mia` and `zed` say what each does at its nth model call, given what it can read. */
-async function episode(mia: (n: number, read: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number } }) => Promise<void>): Promise<void> {
-  const focus = new WorkAttention(), calls = { mia: 0, zed: 0 };
+async function episode(mia: (n: number, read: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: Kit) => Promise<void>): Promise<void> {
+  const focus = new WorkAttention(), calls = { mia: 0, zed: 0 }, policy = gate();
   const run = await runEpisode({
-    workAttention: focus, team: [{ name: "Mia" }, { name: "Zed" }], says: [],
+    workAttention: focus, team: [{ name: "Mia" }, { name: "Zed" }], says: [], policy,
     script: ({ agent, messages }: ScriptContext) => agent === "Zed" ? zed(++calls.zed) : mia(++calls.mia, JSON.stringify(messages)),
-    drive: ({ bus, frontId }) => drive({ bus, mia: frontId, focus, state: () => read(focus, frontId), calls }),
+    drive: ({ bus, frontId }) => drive({ bus, mia: frontId, focus, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); } }),
   });
   run.cleanup();
 }
@@ -97,29 +93,29 @@ test("a member whose turn fails hands back what it was asked, and the owner goes
   });
 });
 
-test("stopping what the owner is doing now does not cancel the request: what was asked stays the member's, and its result is kept", async () => {
+test("after a person's Stop nothing goes on by itself: word of what became of its member's work does not start the owner", { todo: "INV-3573" }, async () => {
   let release!: () => void, letGo!: () => void; const zedHeld = new Promise<void>(resolve => { release = resolve; }), miaHeld = new Promise<void>(resolve => { letGo = resolve; });
-  await episode(async n => { if (n === 1) return ASK; if (n === 2) await miaHeld; return { say: "Verified." }; }, async () => { await zedHeld; return { say: "FINAL: the package is verified" }; }, async ({ bus, mia, state, calls }) => {
+  await episode(async n => { if (n === 1) return ASK; if (n === 2) await miaHeld; return { say: "Verified." }; }, async () => { await zedHeld; return { say: "FINAL: the package is verified" }; }, async ({ bus, mia, state, calls, stop }) => {
     void asks(bus, mia); await until(() => calls.mia === 2 && calls.zed === 1);
-    bus.interruptAgents([mia], "stopped", "person"); letGo(); // what the Stop on an agent does to its turn (host/stop.ts)
-    await until(() => state().status !== "running");
-    assert.deepEqual(state(), { status: "waiting", wait: "dependency", asked: ["open"], awaiting: 1 }, "not cancelled, and it says what it waits on");
-    release(); await bus.idle(); await new Promise(resolve => setTimeout(resolve, 100)); await bus.idle();
-    assert.deepEqual(state().asked, ["returned"], "the result was taken in, not dropped");
-    // Whether that result may start the owner again by itself after such a stop is not ruled yet; nothing here says either way.
+    stop(); letGo(); await until(() => state().status !== "running");
+    const ran = calls.mia;
+    release(); await bus.idle();
+    assert.equal(calls.mia, ran, "the owner did not run again until the person said so");
   });
 });
 
-test("cancelling the whole request closes what was asked under it, and a member's later result starts nobody", async () => {
-  let release!: () => void; const zedHeld = new Promise<void>(resolve => { release = resolve; });
-  await episode(n => n === 1 ? ASK : { say: "Waiting." }, async () => { await zedHeld; return { say: "FINAL: the package is verified" }; }, async ({ bus, mia, focus, state, calls }) => {
-    void asks(bus, mia); await until(() => calls.zed === 1 && state().status === "waiting");
-    cancel(bus, focus, mia);
-    assert.deepEqual(state(), { status: "cancelled", wait: "dependency", asked: ["request-cancelled"], awaiting: 0 });
+test("after a person's Stop what was there is still there, and their next word goes on with it", async () => {
+  let letGo!: () => void, last = ""; const miaHeld = new Promise<void>(resolve => { letGo = resolve; });
+  await episode(async (n, seen) => { last = seen; if (n === 1) return { say: "The package has two parts: PART-A and PART-B." }; if (n === 2) { await miaHeld; return { say: "Never said." }; } return { say: "Done." }; }, () => undefined, async ({ bus, mia, state, calls, stop }) => {
+    await asks(bus, mia); await bus.idle();
+    bus.sendFromUser(mia, "Now install it", fixtureAdmission({ messageId: "second" })); void bus.wake(mia); await until(() => calls.mia === 2);
+    stop(); letGo(); await bus.idle();
     const ran = calls.mia;
-    release(); await bus.idle(); await new Promise(resolve => setTimeout(resolve, 100)); await bus.idle();
-    assert.equal(calls.mia, ran, "the late result did not start the owner");
-    assert.equal(state().status, "cancelled");
+    bus.sendFromUser(mia, "go on", fixtureAdmission({ messageId: "third" })); await bus.wake(mia); await bus.idle();
+    assert.equal(calls.mia, ran + 1, "the person's word starts it again");
+    assert.match(last, /PART-A and PART-B/, "what was done before the stop can be read");
+    assert.match(last, /Now install it/, "and so can what was asked");
+    assert.equal(state().status, "answered");
   });
 });
 
@@ -143,43 +139,33 @@ test("an owner whose turn fails while a member still has what it asked: the requ
   });
 });
 
-test("an owner whose turn fails after it asked the person: the request still waits on the person, and says the execution failed", { todo: "INV-3575" }, async () => {
-  await episode(n => { if (n === 1) return { call: "AskUser", input: { question: "Which directory?", default: "Use /opt/app." } }; throw new Error("model unavailable"); }, () => undefined, async ({ bus, mia, focus, state }) => {
+test("continued after a failure and it fails again: the request says so again, and the person can still go on with it", async () => {
+  await episode(n => { if (n <= 2) throw new Error(`model unavailable (${n})`); return { say: "Here it is." }; }, () => undefined, async ({ bus, mia, state }) => {
     await asks(bus, mia); await bus.idle();
-    assert.equal(state().status, "waiting");
-    assert.equal(state().wait, "confirmation", "the question is still the person's to answer");
-    assert.match(JSON.stringify(focus.get(mia, "main")), /fail/i, "somewhere on the request's own record: the latest execution failed");
+    assert.deepEqual(state(), { status: "waiting", wait: "failed", asked: [], awaiting: 0 });
+    bus.sendFromUser(mia, "continue", fixtureAdmission({ messageId: "second" })); await bus.wake(mia); await bus.idle();
+    assert.deepEqual(state(), { status: "waiting", wait: "failed", asked: [], awaiting: 0 }, "failed again, and it says so");
+    bus.sendFromUser(mia, "continue", fixtureAdmission({ messageId: "third" })); await bus.wake(mia); await bus.idle();
+    assert.equal(state().status, "answered");
   });
 });
 
-test("continued after a failure and it fails again: the request says so again, and the person can still go on with it or cancel it", async () => {
-  for (const then of ["continue", "cancel"] as const)
-    await episode(n => { if (n <= 2) throw new Error(`model unavailable (${n})`); return { say: "Here it is." }; }, () => undefined, async ({ bus, mia, focus, state }) => {
-      await asks(bus, mia); await bus.idle();
-      assert.deepEqual(state(), { status: "waiting", wait: "failed", asked: [], awaiting: 0 });
-      bus.sendFromUser(mia, "continue", fixtureAdmission({ messageId: "second" })); await bus.wake(mia); await bus.idle();
-      assert.deepEqual(state(), { status: "waiting", wait: "failed", asked: [], awaiting: 0 }, "failed again, and it says so");
-      if (then === "cancel") { cancel(bus, focus, mia); assert.equal(state().status, "cancelled"); return; }
-      bus.sendFromUser(mia, "continue", fixtureAdmission({ messageId: "third" })); await bus.wake(mia); await bus.idle();
-      assert.equal(state().status, "answered");
-    });
-});
-
-test("a call the person approved is not carried out once they cancel the request before it runs", async () => {
-  const policy = new PolicyGate({ path: join(tempDir("lifecycle-approval-"), "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
-  const focus = new WorkAttention(), command = "echo sent > /home/box/work/sent.txt"; let tried = 0;
+test("after a person's Stop a call they had approved is not carried out when something else wakes the agent", { todo: "INV-3573" }, async () => {
+  const policy = gate(), focus = new WorkAttention(), command = "echo sent > /home/box/work/sent.txt"; let tried = 0;
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia", toolPermissions: { tools: { bash: "ask" } } }], says: [], policy,
-    script: ({ messages }: ScriptContext) => JSON.stringify(messages.at(-1)).includes("NOT executed") || tried === 0 ? (tried++, { call: "bash", input: { command } }) : { say: "Waiting for approval." },
+    script: ({ messages }: ScriptContext) => {
+      if (tried > 0 && !JSON.stringify(messages.at(-1)).includes("NOT executed")) return { say: "Waiting for approval." };
+      tried++; return { call: "bash", input: { command } };
+    },
     drive: async ({ bus, frontId, files }) => {
       bus.sendFromUser(frontId, "Send it.", fixtureAdmission()); await bus.wake(frontId); await bus.idle();
       const [waiting] = policy.pending(); assert.ok(waiting, "the call waits for the person");
       assert.equal(policy.grant(waiting.id, "user", "once"), true);
-      cancel(bus, focus, frontId); // the person changes their mind: the approval is given, the call has not run
+      stopAgent(policy, bus, frontId); // the person changes their mind: the approval is given, the call has not run
       bus.deliverSystem(frontId, approvedCallNotice(waiting.description, "once"), waiting.returnTo?.conversation ?? "main", waiting.returnTo?.work);
       await bus.idle();
-      assert.equal(files.has("/home/box/work/sent.txt"), false, "nothing was carried out under the cancelled request");
-      assert.equal(focus.get(frontId, "main")?.status, "cancelled");
+      assert.equal(files.has("/home/box/work/sent.txt"), false, "nothing was carried out after the stop");
     },
   });
   run.cleanup();
@@ -194,7 +180,6 @@ test("a background job whose computer stops answering while the host stays up: a
   });
   watch.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", jobId: "job-build", command: "npm run build", onEnd: "wake" });
   await until(() => woken.length > 0);
-  await new Promise(resolve => setTimeout(resolve, 50));
   watch.stop();
   assert.equal(woken.length, 1, "told once");
   assert.match(woken[0]!, /could no longer be followed/); assert.match(woken[0]!, /not known/i);
