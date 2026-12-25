@@ -1,0 +1,107 @@
+/**
+ * A background command's end reaches the request that started it, whatever became of the focus meanwhile (INV-3529, docs/134).
+ *
+ * The matrix a fork's report passes (work-return-acceptance.test.ts), on the host's own wiring of the job watch with the real
+ * board, ledger and inbox; turns are not run, and what would open one is read off the inbox. Told means a notice was kept:
+ * an end nobody was told of is not closed as told.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { AgentBus } from "../agents/bus.ts";
+import { Inbox } from "../agents/inbox.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
+import { WorkAttention, type WorkStamp } from "../agents/work-attention.ts";
+import { ExceptionLedger } from "./exceptions.ts";
+import { createJobWatch } from "./job-watch-host.ts";
+import { PendingWork } from "./pending-work.ts";
+import { TaskStore } from "./tasks.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const until = async (reached: () => boolean, what: string): Promise<void> => {
+  for (let tries = 0; tries < 800 && !reached(); tries += 1) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(reached(), what);
+};
+const person = (id: string, over: Partial<InboundMessage> = {}): InboundMessage =>
+  ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Mia", principalId: "p", text: "build it and tell me", priority: false, receivedAt: new Date().toISOString(), ...over });
+
+function host() {
+  const dir = tempDir("agentbox-job-end-"), path = join(dir, "pending-work.jsonl");
+  const attention = new WorkAttention(join(dir, "work.json")), ledger = new PendingWork(path), inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
+  // The real bus keeps what the host notes; turns are not run here, so what would open one is recorded instead.
+  const real = new AgentBus({ tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false } as never, async () => undefined as never, () => {}, inbox, false, undefined, attention);
+  real.holdUntil = new Promise<void>(() => {});
+  const turns: { text: string; work?: WorkStamp }[] = [];
+  let end!: () => void;
+  const ended = new Promise<void>(resolve => { end = resolve; });
+  const bus = {
+    workAttention: attention, relatedPending: () => 0, isActive: () => false, wake: async () => {}, withdrawJobReceipt: () => {},
+    deliverSystem: real.deliverSystem.bind(real),
+    sendFromUser: (agent: string, text: string, options: { work?: WorkStamp }) => { turns.push({ text, work: options.work }); real.sendFromUser(agent, text, options as never); }, runExclusive: async () => {},
+  };
+  const watch = createJobWatch({
+    bus: bus as never, exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), pendingWork: ledger, generations: { current: () => 1 },
+    registry: { tryGet: (id: string) => ({ id, profile: { name: id } }), boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
+    policy: { pending: () => [] }, tasks: new TaskStore(null),
+  }, () => ({ waitForJob: async request => { await ended; return { running: false, exit_code: 0, log_path: `/jobs/${request.job_id}.log`, tail: "built", reason: "exited" as const }; }, killJob: async () => {} }),
+    () => false, () => {}, { retryMs: 5, pollMs: 5, mergeMs: 1 });
+  const closed = () => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { event: string; how?: string; why?: string }).filter(row => row.event !== "prepared").map(row => row.how ?? row.why ?? row.event);
+  return { attention, ledger, inbox, watch, turns, end, closed, real, owed: () => ledger.open().filter(row => row.kind === "job-wake") };
+}
+
+for (const then of ["untouched", "taken up again", "set aside", "answered", "stopped"] as const) {
+  test(`a command ends after its request was ${then}`, async () => {
+    const h = host(), focus = h.attention;
+    const first = focus.begin("mia", "main", [person("m1")])!;
+    h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-build", command: "make", onEnd: "wake", work: first });
+    focus.settle(first, "waiting", "waiting for related work", "dependency");
+    assert.equal(h.owed().length, 1, "the notice is owed from the start");
+
+    const away = () => focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })])!;
+    if (then === "set aside") away();
+    if (then === "taken up again") { focus.settle(away(), "answered", "done"); assert.ok(focus.resumePlan(focus.byId(first.id)!)); }
+    if (then === "answered") { focus.release(first, "job-build"); focus.settle(first, "answered", "done"); }
+    if (then === "stopped") focus.cancel(first, "user", "the person stopped it");
+
+    h.end();
+    await until(() => h.owed().length === 0, "the owed notice is settled one way or the other");
+    const kept = h.inbox.pending().map(row => row.message), now = focus.byId(first.id)!;
+    const seen = kept.map(message => [/job-build[\s\S]*built/.test(message.text), message.noticeOf, message.work?.id, message.work?.generation]);
+    if (then === "untouched" || then === "taken up again") {
+      assert.deepEqual(seen, [[true, undefined, first.id, now.generation]], "kept once, under the request as it is now: its turn opens");
+      assert.equal(h.closed().at(-1), "done", "told, because it was");
+    } else if (then === "set aside") {
+      assert.deepEqual(h.turns, [], "no turn under a request that is set aside");
+      assert.deepEqual([seen, kept.map(message => message.toolScope)], [[[true, first.id, undefined, undefined]], [[]]], "kept under the request as a notice, with nothing to act with");
+      assert.equal(h.closed().at(-1), "done", "told, by the notice that was kept");
+    } else {
+      assert.deepEqual([h.turns, kept], [[], []], "nothing is sent for a request that is over");
+      assert.notEqual(h.closed().at(-1), "done", `and the ledger does not say it was told: ${JSON.stringify(h.closed())}`);
+    }
+    h.watch.stop();
+  });
+}
+
+test("what the host kept for a request while it had the focus — a command's end, a fork's report — is still there, as a notice, when the focus moves before it is read", async () => {
+  const h = host(), focus = h.attention;
+  const first = focus.begin("mia", "main", [person("m1")])!;
+  h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-build", command: "make", onEnd: "wake", work: first });
+  focus.settle(first, "waiting", "waiting for related work", "dependency");
+  h.end();
+  await until(() => h.owed().length === 0, "the notice was kept and the ledger closed");
+  assert.equal(h.inbox.pending().length, 1);
+  assert.equal(h.real.deliverSystem("mia", "[fork pw-1] A fork you started has finished.", "main", first, undefined, undefined, undefined, { forkReceipt: "pw-1" }).how, "queued");
+  const queued = () => ((h.real as unknown as { pending: Map<string, InboundMessage[]> }).pending.get("mia") ?? []).map(message => [message.noticeOf, message.work?.id, message.toolScope, message.forkReceipt]);
+  assert.deepEqual(queued(), [[undefined, first.id, undefined, undefined], [undefined, first.id, undefined, "pw-1"]], "both under the request, which has the focus");
+  focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })]);
+  h.real.discardRevoked();
+  assert.equal(h.inbox.pending().length, 2, "kept through the cleanup");
+  assert.deepEqual(queued(), [[first.id, undefined, [], undefined], [first.id, undefined, [], "pw-1"]], "as notices of the request: nothing to act with, and a report still found by its fork");
+  focus.cancel(focus.byId(first.id)! && { ...first, generation: focus.byId(first.id)!.generation }, "user", "the person stopped it");
+  h.real.discardRevoked();
+  assert.equal(h.inbox.pending().length, 0, "and gone once the request is stopped");
+  h.watch.stop();
+});

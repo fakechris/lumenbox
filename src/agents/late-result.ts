@@ -15,6 +15,7 @@
  */
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
+import { SYSTEM_SENDER } from "./senders.ts";
 import { noticeHistory, type WorkAttention, type WorkReturning, type WorkStamp } from "./work-attention.ts";
 
 /** What the owner reads: whose word it is — the result, or that the colleague's turn ended without one — and that it belongs to the request set aside, before the result itself. */
@@ -73,6 +74,24 @@ export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undef
   if (inbound.length === 0 || !inbound.every(message => message.noticeOf !== undefined && focus?.noteOf(message.noticeOf, agent, conversation)?.aside === true)) return false;
   noticeHistory(registry, focus, agent, conversation, inbound[0]!.noticeOf).appendTranscript(agent, { role: "assistant", text: NOTICE_KEPT, at: new Date().toISOString(), host: true, ...turn }, conversation);
   return true;
+}
+
+/**
+ * What becomes of a queued message once its work no longer lets `agent` act: asked by the queue's cleanup, which runs whenever
+ * the focus may have moved. It is dropped, as a message for work that is over or replaced must be. Except what the host carried
+ * back to a request's owner — a fork's report, a command's end — while the request had the focus, and which was not read before
+ * the person turned to something else. That result is the request's and the request still stands, so it stays: as a notice of
+ * it with nothing to act with, exactly what it would have been had it arrived a moment later (INV-3529). Taken up again before
+ * it was read, it is read at the request as it is now.
+ */
+export function queuedOnceStale(focus: WorkAttention, agent: string, message: InboundMessage): InboundMessage | undefined {
+  const conversation = message.conversation ?? message.work?.conversation ?? "";
+  if (message.informational || !message.work || focus.admittedPerson(agent, conversation, message) || focus.valid(message.work, agent)) return message;
+  const own = message.fromId === SYSTEM_SENDER || (message.fromId === "user" && message.synthetic === true) ? focus.noteOf(message.work, agent, conversation) : undefined;
+  if (!own) return undefined;
+  if (!own.aside) return { ...message, work: own.work, ...(message.childScope ? { childScope: atRequest(message.childScope, own.work) } : {}) };
+  const { work, childScope: _scope, routineRunId: _run, jobBatch: _batch, ...kept } = message;
+  return { ...kept, execution: { kind: "host", source: "notice" }, noticeOf: work.id, toolScope: [], steerable: false };
 }
 
 /** What a host note keeps when it becomes a notice of a request set aside: what it is found by and how long it may be. Nothing that lets it act. */

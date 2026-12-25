@@ -670,7 +670,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
-  if (options.tasks !== undefined) options.tasks.owes = owesOf({ bus, ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}) });
+  if (options.tasks !== undefined) options.tasks.owes = owesOf({ bus, ...(options.policy !== undefined ? { policy: options.policy } : {}), pendingWork: ledger });
   options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),
@@ -689,7 +689,9 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     await bus.wake(front.id);
     await bus.idle();
     // A fork's report is handed over after its turn ended, once its record has what became of it: quiet is after that.
-    if (options.pendingWork === undefined) for (const end = Date.now() + 2000; ledger.open().some(row => row.kind === "fork") && Date.now() < end;) { await new Promise(resolve => setTimeout(resolve, 5)); await bus.idle(); }
+    const forks = () => ledger.open().filter(row => row.kind === "fork");
+    if (options.pendingWork === undefined) for (const end = Date.now() + 2000; forks().length > 0 && Date.now() < end;) { await new Promise(resolve => setTimeout(resolve, 5)); await bus.idle(); }
+    if (options.pendingWork === undefined && forks().length > 0) console.error(`[scenario] read with fork(s) still unreported after 2s: ${forks().map(row => row.id).join(", ")}`);
     if (rememberer === undefined) return;
     // The orchestrator's after-turn bookkeeping, on the same terms: the reply read back
     // from the transcript, cited by conversation and time. Settled before the next line,
