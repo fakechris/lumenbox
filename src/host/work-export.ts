@@ -12,7 +12,7 @@
  */
 
 import { HIDDEN, type Below, type RowRecord } from "./usage-report.ts";
-import { callsOfWork, startsOf, type WorkCall } from "./work-timeline.ts";
+import { callsMissing, callsOfWork, startsOf, type WorkCall } from "./work-timeline.ts";
 import type { ModelCalls } from "./model-calls.ts";
 
 /** Our fields the format has no name for sit under this key, in its `extensions`. */
@@ -27,7 +27,7 @@ export interface ExportLeft {
   askerHidden: string[];
   /** Model calls with no end on record, and tool calls with no start or no measured end. */
   noEnd: { steps: number; actions: number };
-  /** Executions with no end written: something of theirs has none on record and may have outlasted everything that has. */
+  /** Executions with no end written: something of theirs has none on record and may have outlasted everything that has, or calls of theirs are missing from the call record. */
   open: string[];
   /** Tool calls an engine ran itself: only a ceiling on record, so no end is written. */
   ceilings: number;
@@ -101,12 +101,13 @@ function build(row: Below, calls: WorkCall[], left: ExportLeft): Built {
     add(own, result); add(totals, result); seen(call.at, end);
     if (end === undefined) left.noEnd.steps += 1;
     const made = (call.tools ?? []).flatMap(tool => {
+      const ran = known(tool.ms) ? tool.ms + (tool.waitedMs ?? 0) : undefined, until = known(tool.at) && ran !== undefined ? tool.at + ran : undefined;
+      // Before anything is left out: a tool the file cannot name still ran, and may be what the execution ended on.
+      if (tool.status !== "not_run") seen(tool.at, until, known(tool.at) && known(tool.atMostMs) ? tool.at + tool.atMostMs : undefined);
       if (!tool.name) { left.unnamed += 1; return []; }
       // A provider may hand out the same call id twice in one conversation; within a trajectory the format wants each once.
       const id = used.has(tool.use) ? `${call.id}:${tool.use}` : tool.use;
       used.add(id); actions.set(actionKey(call.id, tool.use), { id, step: index + 1 });
-      const ran = known(tool.ms) ? tool.ms + (tool.waitedMs ?? 0) : undefined, until = known(tool.at) && ran !== undefined ? tool.at + ran : undefined;
-      if (tool.status !== "not_run") seen(tool.at, until, known(tool.at) && known(tool.atMostMs) ? tool.at + tool.atMostMs : undefined);
       if (tool.status !== "not_run") { if (known(tool.atMostMs) && until === undefined) left.ceilings += 1; else if (until === undefined) left.noEnd.actions += 1; }
       left.actions += 1;
       return [{ action_id: id, type: "tool", name: tool.name, ...(known(tool.at) ? { start_time: iso(tool.at) } : {}), ...(until !== undefined ? { end_time: iso(until) } : {}),
@@ -124,8 +125,9 @@ function build(row: Below, calls: WorkCall[], left: ExportLeft): Built {
       extensions: ext({ call: call.id, turn: call.turnId, purpose: call.purpose, engine: call.engine, job: call.job, round: call.round, attempt: call.attempt, status: result?.status }) };
   });
   // An end is written when everything has one, or what has none is known to have ended by then. Never the last start.
-  const ended = to !== undefined && (open === undefined || open <= to);
-  if (!ended && steps.length > 0) left.open.push(row.id);
+  // Nor when calls of it are missing from the call record: the last one held is then not known to be its last.
+  const ended = to !== undefined && (open === undefined || open <= to) && !callsMissing(row, calls);
+  if (!ended) left.open.push(row.id);
   return { row, steps, totals, actions, ...(from !== undefined ? { from } : {}), ...(ended ? { to } : {}) };
 }
 

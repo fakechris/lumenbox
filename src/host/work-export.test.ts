@@ -88,7 +88,20 @@ test("what is not on record is absent, and what the reader may not read is in no
   const bob = running.lines.find(line => line.type === "trajectory" && line.trajectory_id === "at:bob/dm/ada" && line.trajectory.extensions)!.trajectory;
   assert.deepEqual([bob.start_time, bob.end_time, bob.final_metrics.total_duration_ms, running.left.open], [new Date(T + 8.5 * S).toISOString(), undefined, undefined, ["job:j-1", "at:bob/dm/ada"]]);
   assert.match(describeLeft(running.left).join("\n"), /2 execution\(s\) with no end written, and so no length: job:j-1, at:bob\/dm\/ada/);
-  // A reader who may not read the colleague: its figures are counted apart, and nothing of it is in the file.
+  // Two ways a last call on record is not the end. The usage record counts a second call of the colleague that the call record
+  // does not hold; and the fork's call ended on a tool with no name on record, which the file leaves out, that has not ended.
+  const log = episode(), path = log["path"] as string, ends = (line: Line | undefined) => [line!.trajectory.end_time, line!.trajectory.final_metrics.total_duration_ms];
+  writeFileSync(`${path}.calls.jsonl`, [{ id: "cb", result: { status: "completed", durationMs: 1.5 * S, stop: "end_turn", input: 9, output: 0 } }, { id: "cf", tool: { use: "s-none", at: T + 5.9 * S, status: "waiting" } }]
+    .map(row => JSON.stringify(row)).join("\n") + "\n", { flag: "a" });
+  const whole = made(log), of = (from: typeof whole, id: string) => from.lines.find(line => line.type === "trajectory" && line.trajectory_id === id);
+  assert.deepEqual([ends(of(whole, "at:bob/dm/ada")), ends(of(whole, "at:ada/fork/f-1")), whole.left.unnamed], [[new Date(T + 10 * S).toISOString(), 1.5 * S], [undefined, undefined], 1], "every call of the colleague is held and ended; the fork's unnamed tool is not");
+  writeFileSync(path, JSON.stringify({ seq: 99, at: new Date(T + 30 * S).toISOString(), kind: "turn", agentId: "bob", agentName: "Bob", conversation: "dm/ada", provider: "p", model: "m", round: 1, metering: "complete",
+    inputTokens: 4, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turnId: "t-b", source: { root, role: "colleague", parent: { agentId: "ada", conversation: "main" }, execution: "d-1", turn: "t-1", step: "s-bob" } }) + "\n", { flag: "a" });
+  const short = made(new UsageLog(path));
+  assert.deepEqual(document(short.lines), []);
+  assert.deepEqual([ends(of(short, "at:bob/dm/ada")), short.lines.find(line => line.type === "session")!.session.end_time, short.left.open, short.left.short],
+    [[undefined, undefined], undefined, ["at:ada/fork/f-1", "job:j-1", "at:bob/dm/ada"], [{ id: "at:bob/dm/ada", file: 9, record: 13 }]], "the one call held is not known to be its last");
+
   const part = made(episode(), { ...open, mayRead: id => id !== "bob" });
   assert.deepEqual(document(part.lines), []);
   assert.deepEqual([part.left.hidden, part.left.executions, part.left.tokens], [{ calls: 1, tokens: 9 }, 4, { file: 94, listed: 103, record: 103 }]);
