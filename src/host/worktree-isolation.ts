@@ -154,6 +154,15 @@ export function formatOccupancyNotice(
 }
 
 /**
+ * Whether a fork asked for an isolated worktree: explicit `isolation: "worktree"`, or `auto`
+ * (the default) for anything but `explore`. `shared`, and `auto` + `explore`, never create one.
+ */
+export function isolationRequested(mode: ForkMode | undefined, isolation: ForkIsolation | undefined): boolean {
+  const chosen = isolation ?? "auto";
+  return chosen === "worktree" || (chosen === "auto" && mode !== "explore");
+}
+
+/**
  * Probes `cwd` in the sandbox for a Git repository, builds an in-flight branch/worktree occupancy
  * notice, and — when isolation applies (`isolation !== "shared"` and `mode !== "explore"`, or
  * explicit `isolation === "worktree"`) — provisions an isolated managed `git worktree` and branch.
@@ -431,4 +440,122 @@ export function summariseForkUsage(records: readonly UsageRecord[]): ForkUsageBr
     }
   }
   return [...byFork.values()];
+}
+
+const ISOLATION_REFUSED_ADVICE =
+  "Fix the worktree problem and fork again, do the work in this conversation, or fork with isolation: \"shared\" " +
+  "if sharing the parent's directory is acceptable.";
+
+/** Parent-facing text for one fork that was not started because its requested worktree failed (INV-3581). */
+export function isolationRefusedText(index: number, reason: string): string {
+  return (
+    `--- fork ${index + 1} NOT STARTED ---\n` +
+    `Worktree isolation was requested for this fork, but its isolated git worktree could not be created: ${reason}. ` +
+    "The fork was not started, so it did not run in the parent's directory. " +
+    ISOLATION_REFUSED_ADVICE
+  );
+}
+
+/** Parent-facing text when every fork in a call was refused for a failed worktree (INV-3581). */
+export function isolationRefusedAllText(indices: readonly number[], reasons: readonly (string | undefined)[]): string {
+  const each = indices.map(
+    index => `fork ${index + 1} requested worktree isolation, but its isolated git worktree could not be created (${reasons[index]})`
+  );
+  return `No fork was started: ${each.join("; ")}. Nothing ran in the parent's directory. ${ISOLATION_REFUSED_ADVICE}`;
+}
+
+export interface ProvisionedFork {
+  mode?: ForkMode;
+  cwd?: string;
+  worktree?: ManagedWorktree;
+  occupancyNotice?: string;
+  /** Set when worktree isolation was requested but could not be provisioned: this fork is not started (INV-3581). */
+  isolationFailure?: string;
+}
+
+/**
+ * Provisions isolated git worktrees for one Fork call, sequentially to avoid `.git/worktrees`
+ * lockfile races and so each sibling's occupancy notice sees all previously provisioned sibling
+ * branches. Fail closed (INV-3581): when isolation was requested (explicit `worktree`, or `auto`
+ * outside explore) and provisioning failed, `isolationFailure` carries the reason and the caller
+ * must not start that fork in the parent's directory.
+ */
+export async function provisionForkBatch(
+  context: {
+    agent: { id: string };
+    box?: Pick<BoxClient, "exec">;
+    boxWorkDir?: string;
+    pendingWork?: { forks?: { children(agentId: string): readonly {
+      id: string; title?: string; brief: string; status: string;
+      worktreeBranch?: string; worktreePath?: string; cwd?: string;
+    }[] } };
+  },
+  specs: readonly { title?: string; brief: string; mode?: ForkMode; cwd?: string; isolation?: ForkIsolation }[],
+  ids: readonly (string | undefined)[],
+  defaults: { defaultMode?: ForkMode; defaultCwd?: string; defaultIsolation?: ForkIsolation; stamp: string },
+  remember: (id: string, worktree: ManagedWorktree) => void
+): Promise<ProvisionedFork[]> {
+  const existingSiblings: SiblingForkSummary[] = (context.pendingWork?.forks?.children(context.agent.id) ?? [])
+    .filter(item => item.status === "running" || item.status === "waiting" || item.status === "stuck")
+    .map(item => ({
+      id: item.id,
+      title: item.title ?? item.brief,
+      ...(item.worktreeBranch !== undefined ? { branch: item.worktreeBranch } : {}),
+      ...(item.worktreePath !== undefined ? { cwd: item.worktreePath } : item.cwd !== undefined ? { cwd: item.cwd } : {}),
+    }));
+  const batchSiblings: SiblingForkSummary[] = [];
+  const provisioned: ProvisionedFork[] = [];
+  for (const [index, spec] of specs.entries()) {
+    const mode = spec.mode ?? defaults.defaultMode;
+    const cwd = spec.cwd ?? defaults.defaultCwd;
+    const isolation = spec.isolation ?? defaults.defaultIsolation;
+    const forkId = ids[index] ?? `${defaults.stamp}-${index + 1}`;
+    let worktree: ManagedWorktree | undefined;
+    let occupancyNotice: string | undefined;
+    let isolationFailure: string | undefined;
+    if (cwd !== undefined && context.box !== undefined) {
+      const outcome = await provisionForkWorktree(context.box, {
+        cwd,
+        forkId,
+        ...(context.boxWorkDir !== undefined ? { boxWorkDir: context.boxWorkDir } : {}),
+        ...(mode !== undefined ? { mode } : {}),
+        ...(isolation !== undefined ? { isolation } : {}),
+        siblingForks: [...existingSiblings, ...batchSiblings],
+      });
+      worktree = outcome.worktree;
+      occupancyNotice = outcome.occupancyNotice;
+      if (outcome.error !== undefined && worktree === undefined && isolationRequested(mode, isolation)) {
+        isolationFailure = outcome.error;
+      }
+      if (worktree !== undefined && ids[index] !== undefined) remember(ids[index]!, worktree);
+    }
+    batchSiblings.push({
+      id: forkId,
+      title: spec.title ?? spec.brief,
+      ...(worktree !== undefined ? { branch: worktree.branch, cwd: worktree.path } : cwd !== undefined ? { cwd } : {}),
+    });
+    provisioned.push({
+      ...(mode !== undefined ? { mode } : {}),
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(worktree !== undefined ? { worktree } : {}),
+      ...(occupancyNotice !== undefined ? { occupancyNotice } : {}),
+      ...(isolationFailure !== undefined ? { isolationFailure } : {}),
+    });
+  }
+  return provisioned;
+}
+
+/** Background Fork receipt opening; counts only the forks that were actually started (INV-3581). */
+export function backgroundForkStartText(total: number, refusedCount: number): string {
+  const started = total - refusedCount;
+  return `Started ${started} fork${started === 1 ? "" : "s"} in the background.`;
+}
+
+/** Background Fork receipt note naming siblings that were refused because their worktree failed (INV-3581). */
+export function isolationRefusedNote(indices: readonly number[], reasons: readonly (string | undefined)[]): string {
+  if (indices.length === 0) return "";
+  const each = indices.map(
+    index => `fork ${index + 1} requested worktree isolation, but its isolated git worktree could not be created (${reasons[index]})`
+  );
+  return ` Not started: ${each.join("; ")}. Nothing ran in the parent's directory for ${indices.length === 1 ? "it" : "them"}.`;
 }
