@@ -226,11 +226,12 @@ async function childWorktreeResult(
   }
   const keepOnUnfinished = options?.keepOnUnfinished ?? (status === "blocked" || status === "partial" || status === "failed");
   const landing = await settleForkWorktree(context.box, wt, { keepOnUnfinished });
+  const projection = wt.projectionNotice !== undefined ? `; ${wt.projectionNotice}` : "";
   if (landing.cleaned) FORK_WORKTREES.delete(forkId);
   const tail = landing.cleaned
     ? `cleaned${landing.cleanupWarning !== undefined ? `; ${landing.cleanupWarning}` : ""}`
     : `not cleaned: ${landing.keptReason ?? "work preserved"}`;
-  return { cleaned: landing.cleaned, text: `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})` };
+  return { cleaned: landing.cleaned, text: `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})${projection}` };
 }
 
 export function parentWakeMessage(
@@ -770,6 +771,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
       ...(meta.worktree !== undefined ? { worktreePath: meta.worktree.path, worktreeBranch: meta.worktree.branch } : {}),
       ...(meta.occupancyNotice !== undefined ? { occupancyNotice: meta.occupancyNotice } : {}),
+      ...(meta.worktree?.projectionNotice !== undefined ? { projectionNotice: meta.worktree.projectionNotice } : {}),
       ...(parentIsRoutine ? { parentIsRoutine: true } : {}),
     });
     let result: string;

@@ -104,6 +104,8 @@ export interface ForkPromptExtras {
   worktreePath?: string;
   worktreeBranch?: string;
   occupancyNotice?: string;
+  /** What became of the parent's uncommitted changes in this fork's worktree (INV-3582). */
+  projectionNotice?: string;
   mode?: ForkMode;
   /** True when the parent turn is a routine so even plain string briefs carry the routine delegation envelope (INV-2957). */
   parentIsRoutine?: boolean;
@@ -123,7 +125,8 @@ export function formatForkPrompt(
   const parentIsRoutine = extras?.parentIsRoutine === true;
   const hasExtras =
     extras !== undefined &&
-    (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.mode === "explore" || parentIsRoutine);
+    (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.projectionNotice !== undefined ||
+      extras.mode === "explore" || parentIsRoutine);
   if (!spec.structured && !hasExtras) return spec.brief;
   const forwarded = forwardedRequest;
   const sections: string[] = [];
@@ -145,6 +148,10 @@ export function formatForkPrompt(
       `## Isolated Workspace\nWorking directory: \`${extras.worktreePath}\`${br}\n` +
         "Stay inside this isolated worktree and commit any finished edits on this branch."
     );
+  }
+  if (extras?.projectionNotice !== undefined && extras.projectionNotice.trim() !== "") {
+    sections.push(`## Parent Working Tree
+${extras.projectionNotice.trim()}`);
   }
   if (spec.doNotTouch !== undefined && spec.doNotTouch.length > 0) {
     sections.push(`## Do Not Touch\n${spec.doNotTouch.map(line => `- ${line}`).join("\n")}`);
