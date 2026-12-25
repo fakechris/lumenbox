@@ -8,7 +8,7 @@
  * Both limits are read when they are used: config.json is applied after this module loads (INV-3404).
  */
 
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { envNumber } from "../config.ts";
 import type { LedgerKind } from "./jsonl.ts";
@@ -63,11 +63,19 @@ export class DetailArchive {
     renameSync(temp, path);
   }
 
-  /** Takes a file the record is done writing as a piece. Throws when it could not be moved. */
-  adopt(to: number, tag: string, from: string): string {
+  /**
+   * Takes a file the record is done writing as a piece. Throws when it could not be moved. `keys` is kept beside it for
+   * `keysOf`; a list that could not be written is no loss, its reader works it out from the piece.
+   */
+  adopt(to: number, tag: string, from: string, keys: readonly string[]): void {
     const path = this.target(to, tag);
     renameSync(from, path);
-    return path;
+    try { writeFileSync(`${path}.keys`, JSON.stringify(keys), "utf8"); } catch { /* worked out again when read */ }
+  }
+
+  /** The list kept beside a piece, or undefined when there is none that can be read. */
+  keysOf(piece: string): string[] | undefined {
+    try { const keys = JSON.parse(readFileSync(`${piece}.keys`, "utf8")) as unknown; return Array.isArray(keys) ? keys.map(String) : undefined; } catch { return undefined; }
   }
 
   /** Removes a piece and whatever was kept beside it under the same name. */

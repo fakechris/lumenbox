@@ -6,12 +6,11 @@ import type { TurnCause } from "./turn-cause.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
 import { CallHistory } from "./call-history.ts";
 import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { traceAttempts, Tracer } from "./trace.ts";
 
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -92,8 +91,7 @@ export class ModelCalls {
       keys.add(placeKey(row.agentId, row.conversation));
       newest = Math.max(newest, row.at);
     }
-    const kept = this.detail.adopt(newest || this.now(), randomUUID().slice(0, 8), older);
-    try { writeFileSync(`${kept}.keys`, JSON.stringify([...keys]), "utf8"); } catch { /* read() works the list out again */ }
+    this.detail.adopt(newest || this.now(), randomUUID().slice(0, 8), older, [...keys]);
     this.detail.prune();
   }
 
@@ -102,12 +100,11 @@ export class ModelCalls {
   private holds(piece: string, key: string): boolean {
     let keys = this.keysOf.get(piece);
     if (!keys) {
-      try { keys = new Set(JSON.parse(readFileSync(`${piece}.keys`, "utf8")) as string[]); }
-      catch {
-        keys = new Set();
-        try { for (const row of readRecords<Row>(piece, () => {})) if (row && typeof row === "object" && "agentId" in row) keys.add(placeKey(row.agentId, row.conversation)); }
-        catch { return true; } // cannot tell: read it
-      }
+      const listed = this.detail.keysOf(piece);
+      keys = new Set(listed);
+      if (!listed) try {
+        for (const row of readRecords<Row>(piece, () => {})) if (row && typeof row === "object" && "agentId" in row) keys.add(placeKey(row.agentId, row.conversation));
+      } catch { return true; } // cannot tell: read it
       this.keysOf.set(piece, keys);
       if (this.keysOf.size > 512) this.keysOf.delete(this.keysOf.keys().next().value!);
     }
