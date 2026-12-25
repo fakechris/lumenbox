@@ -5,10 +5,16 @@
  * as team memory waits for a person first.
  */
 export const NEXT_SET_LIMITS_JS = `
-var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: null };
+var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: null, error: "" };
 
 function loadLimits() {
-  var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
+  limits.error = "";
+  var also = function (path, keep) {
+    getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function (error) {
+      limits.error = (error && error.message) || String(error);
+      if (next.view === "settings") render();
+    });
+  };
   also("/api/agents/push-budget", function (got) { limits.push = got.agents || {}; });
   also("/api/agents/spend-limits", function (got) { limits.spend = got; });
   also("/api/schedules/pause-after", function (got) { limits.pauseAfter = got.pauseAfter; });
@@ -26,8 +32,9 @@ function limitValue(text) {
 
 function limitsBlock() {
   if (limits.push === null && limits.spend === null) return null;
-  var box = el("section", "setting"), spend = (limits.spend && limits.spend.agents) || {}, push = limits.push || {};
-  box.appendChild(el("h2", "group", t("ui.next.limits.title")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), spend = (limits.spend && limits.spend.agents) || {}, push = limits.push || {};
+  left.appendChild(el("h2", "group", t("ui.next.limits.title")));
+  head.appendChild(left); box.appendChild(head);
   var server = !!limits.spend;
   box.appendChild(el("p", "why", t(server ? "ui.next.limits.alerts" : "ui.next.limits.note")));
   Object.keys(next.agents).map(function (id) { return next.agents[id]; }).forEach(function (agent) {
@@ -92,8 +99,13 @@ function limitsBlock() {
 /** What agents want every agent to remember: with the switch on, each line waits here for a person. */
 function memoryReviewBlock() {
   if (!limits.review) return null;
-  var box = el("section", "setting"), on = el("input"), label = el("label", "tool"), pending = limits.review.pending || [];
-  box.appendChild(el("h2", "group", t("ui.next.limits.review")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), on = el("input"), label = el("label", "tool"), pending = limits.review.pending || [];
+  left.appendChild(el("h2", "group", t("ui.next.limits.review")));
+  if (pending.length) {
+    var chip = el("span", "chip", t("ui.next.team.pendingCount", { n: pending.length }));
+    chip.classList.add("need"); left.appendChild(chip);
+  }
+  head.appendChild(left); box.appendChild(head);
   on.type = "checkbox"; on.checked = !!limits.review.on;
   on.addEventListener("change", function () { postJson("/api/memory/team-review/setting", { on: on.checked }).then(loadLimits, function (error) { failed(error); loadLimits(); }); });
   label.appendChild(on); label.appendChild(document.createTextNode(" " + t("ui.next.limits.reviewOn"))); box.appendChild(label);

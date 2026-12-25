@@ -80,26 +80,39 @@ function drawSandboxAuditBody(body) {
     pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; activity.epoch = ""; readAudit(); });
     bar.appendChild(pick);
   }
-  var probes = el("button", "act", t(activity.probes ? "ui.next.audit.hideProbes" : "ui.next.audit.showProbes"));
-  probes.addEventListener("click", function () { activity.probes = !activity.probes; render(); });
-  bar.appendChild(probes);
-  body.appendChild(bar);
+  if (bar.childNodes.length) body.appendChild(bar);
   if (activity.next === 0 && !activity.auditError && !activity.timer) readAudit();
-  if (activity.auditError) { body.appendChild(el("p", "why", activity.auditError)); return; }
+  if (activity.auditError) { body.appendChild(el("p", "setting-error", activity.auditError)); return; }
   if (activity.risk) body.appendChild(el("div", "needbox", t("ui.next.audit.risk")));
   var shown = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).slice(-120).reverse();
-  if (!shown.length) body.appendChild(el("p", "why", t("ui.next.audit.none")));
+  if (!shown.length) {
+    body.appendChild(el("p", "empty", t(activity.next === 0 && activity.box ? "ui.next.audit.sandboxLoading" : "ui.next.audit.none")));
+    return;
+  }
+  var list = el("div", "setting-list");
   shown.forEach(function (event) {
-    var item = el("div", "fact");
+    var item = el("div", "audit-cmd-row");
     item.appendChild(el("span", "why", clock(event.time) + " · " + (event.source || event.type)));
     item.appendChild(el("code", "", clip(auditLine(event), 200)));
-    body.appendChild(item);
+    list.appendChild(item);
   });
+  body.appendChild(list);
 }
 
 function renderSandboxAuditBlock() {
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.next.audit.tab.sandbox")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var shownCount = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).length;
+  left.appendChild(el("h2", "group", t("ui.next.audit.tab.sandbox")));
+  if (!activity.auditError) left.appendChild(el("span", "chip", t("ui.next.audit.sandboxCount", { n: shownCount })));
+  if (activity.risk) {
+    var risk = el("span", "chip", t("ui.next.audit.risk"));
+    risk.classList.add("stuck"); left.appendChild(risk);
+  }
+  head.appendChild(left);
+  var probes = el("button", "act", t(activity.probes ? "ui.next.audit.hideProbes" : "ui.next.audit.showProbes"));
+  probes.addEventListener("click", function () { activity.probes = !activity.probes; render(); });
+  head.appendChild(probes);
+  box.appendChild(head);
   box.appendChild(el("p", "guidance", t("ui.next.audit.sandboxAbout")));
   drawSandboxAuditBody(box);
   return box;

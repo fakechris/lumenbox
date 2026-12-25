@@ -36,40 +36,53 @@ function calibStanding(one) {
 }
 
 function calibStandings() {
-  var box = el("section", "setting"), data = calib.data;
-  box.appendChild(el("h2", "group", t("ui.next.cal.title")));
-  box.appendChild(el("p", "note", t("ui.next.cal.about")));
-  if (data.problem) box.appendChild(el("p", "note bad", t("ui.next.cal.problem", { problem: data.problem })));
+  var box = el("section", "setting"), head = el("div", "setting-head"), data = calib.data;
+  head.appendChild(el("h2", "group", t("ui.next.cal.title"))); box.appendChild(head);
+  box.appendChild(el("p", "guidance", t("ui.next.cal.about")));
+  if (data.problem) box.appendChild(el("p", "setting-error", t("ui.next.cal.problem", { problem: data.problem })));
   (data.judges || []).forEach(function (judge) {
-    box.appendChild(el("h3", "", t("ui.next.cal.judge." + judge.judge)));
+    box.appendChild(el("h3", "group", t("ui.next.cal.judge." + judge.judge)));
     var model = (judge.versions || [])[0];
-    box.appendChild(el("p", "note", (model ? t("ui.next.cal.model", { model: model.judgeModel, version: model.judgeVersion }) + " · " : "") +
+    box.appendChild(el("p", "why", (model ? t("ui.next.cal.model", { model: model.judgeModel, version: model.judgeVersion }) + " · " : "") +
       t("ui.next.cal.counts", { verdicts: judge.verdicts, matched: judge.matched })));
+    var list = el("div", "setting-list");
     judge.questions.forEach(function (one) {
-      var row = el("div", "fact"), left = el("div", "calib-left"), standing = calibStanding(one);
-      row.classList.add("calib-row"); row.dataset.question = one.question;
-      left.appendChild(el("b", "", t("ui.next.cal.q." + one.question)));
-      if (one.dimension === "satisfaction") left.appendChild(el("span", "warn", " · " + t("ui.next.cal.satisfaction")));
-      left.appendChild(el("div", standing.cls || "note", standing.text));
-      left.appendChild(el("div", "note", t("ui.next.cal.numbers", { labels: one.labels, kappa: calibNumber(one.kappa), caught: calibShare(one.catchRate), killed: calibShare(one.falseKillRate) })));
-      row.appendChild(left);
-      box.appendChild(row);
+      var row = el("div", "calib-row"), top = el("div", "calib-row-head"), standing = calibStanding(one);
+      row.dataset.question = one.question;
+      var title = el("div", "");
+      title.appendChild(el("b", "", t("ui.next.cal.q." + one.question)));
+      if (one.dimension === "satisfaction") title.appendChild(el("span", "warn", " · " + t("ui.next.cal.satisfaction")));
+      var chip = el("span", "chip", standing.text);
+      if (standing.cls === "bad") chip.classList.add("stuck");
+      else if (standing.cls === "warn") chip.classList.add("need");
+      else if (standing.cls === "") chip.classList.add("done");
+      top.appendChild(title); top.appendChild(chip); row.appendChild(top);
+      row.appendChild(el("div", "why", t("ui.next.cal.numbers", { labels: one.labels, kappa: calibNumber(one.kappa), caught: calibShare(one.catchRate), killed: calibShare(one.falseKillRate) })));
+      list.appendChild(row);
     });
+    box.appendChild(list);
   });
   return box;
 }
 
 function calibSheet() {
-  var box = el("section", "setting"), sheet = (calib.data && calib.data.sheet) || { items: [], unshown: 0 };
-  box.appendChild(el("h2", "group", t("ui.next.cal.sheet")));
-  box.appendChild(el("p", "note", t("ui.next.cal.sheetAbout", { n: calib.data.labels || 0 })));
-  if (sheet.items.length === 0) box.appendChild(el("p", "note", t("ui.next.cal.nothing")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var sheet = (calib.data && calib.data.sheet) || { items: [], unshown: 0 };
+  left.appendChild(el("h2", "group", t("ui.next.cal.sheet")));
+  if (sheet.items.length) {
+    var badge = el("span", "chip", t("ui.next.cal.badge", { n: sheet.items.length }));
+    badge.classList.add("need"); left.appendChild(badge);
+  }
+  head.appendChild(left); box.appendChild(head);
+  box.appendChild(el("p", "guidance", t("ui.next.cal.sheetAbout", { n: calib.data.labels || 0 })));
+  if (sheet.items.length === 0) box.appendChild(el("p", "empty", t("ui.next.cal.nothing")));
+  var list = el("div", "setting-list");
   sheet.items.forEach(function (item) {
     var one = el("div", "calib-item");
     one.appendChild(el("b", "", t("ui.next.cal.q." + item.question)));
-    one.appendChild(el("p", "note", item.agent + " · " + new Date(item.at).toLocaleString()));
+    one.appendChild(el("p", "why", item.agent + " · " + new Date(item.at).toLocaleString()));
     item.parts.forEach(function (part) {
-      one.appendChild(el("div", "note", t("ui.next.cal.part." + part.key)));
+      one.appendChild(el("div", "why", t("ui.next.cal.part." + part.key)));
       one.appendChild(el("pre", "raw", part.text));
     });
     var acts = el("div", "acts"), yes = el("button", "act", t("ui.next.cal.yes")), no = el("button", "act", t("ui.next.cal.no"));
@@ -82,17 +95,19 @@ function calibSheet() {
     yes.addEventListener("click", function () { send("present"); });
     no.addEventListener("click", function () { send("absent"); });
     acts.appendChild(yes); acts.appendChild(no); one.appendChild(acts);
-    box.appendChild(one);
+    list.appendChild(one);
   });
-  if (sheet.unshown > 0) box.appendChild(el("p", "note", t("ui.next.cal.unshown", { n: sheet.unshown })));
-  box.appendChild(el("p", "note", t("ui.next.cal.shows")));
+  if (sheet.items.length) box.appendChild(list);
+  if (sheet.unshown > 0) box.appendChild(el("p", "why", t("ui.next.cal.unshown", { n: sheet.unshown })));
+  box.appendChild(el("p", "why", t("ui.next.cal.shows")));
   return box;
 }
 
 function renderCalibration(view) {
   if (!(settings.me && settings.me.role === "admin")) return;
+  if (typeof supervision !== "undefined" && supervision.tab !== "calibration") return;
   if (calib.data === null) {
-    if (calib.error) view.appendChild(el("p", "note bad", calib.error));
+    if (calib.error) view.appendChild(el("p", "setting-error", calib.error));
     else { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadCalibration(); }
     return;
   }
@@ -100,7 +115,10 @@ function renderCalibration(view) {
 }
 
 var renderSupervisionSettings = renderSupervisionPane;
-renderSupervisionPane = function (view) { renderSupervisionSettings(view); renderCalibration(view); };
+renderSupervisionPane = function (view) {
+  renderSupervisionSettings(view);
+  renderCalibration(view);
+};
 // The settings table took the function itself when it was built: it is pointed at the wrapped one too.
 NATIVE_PANES.supervision = renderSupervisionPane;
 `;

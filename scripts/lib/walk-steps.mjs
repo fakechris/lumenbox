@@ -3599,6 +3599,9 @@ export const STEPS = [
         const unkept = { "SKILL.md": files["SKILL.md"].replace(/^name: .*$/m, "name: Opaque tool").replace(/^installed: .*$/m, "installed: command -v hello") };
         c.opaqueSkill = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept });
         await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
+        const intTab = c.page.locator('[data-team-tab="integrations"]');
+        await intTab.waitFor({ state: "visible", timeout: 15000 });
+        await intTab.click();
         const row = c.page.locator('[data-org-skill="hello-tool"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.locator("summary").first().click();

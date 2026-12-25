@@ -24,15 +24,17 @@ export const NEXT_SET_PERMISSIONS_CSS = `
 `;
 
 export const NEXT_SET_PERMISSIONS_JS = `
-var permUi = { data: null, loading: false, error: "", openKey: "", confirming: "" };
+var permUi = { data: null, loading: false, error: "", failed: false, openKey: "", confirming: "" };
 
 function loadPermUi() {
   permUi.loading = true;
   getJson("/api/permissions").then(function (got) {
     permUi.data = got;
     permUi.error = "";
+    permUi.failed = false;
   }, function (error) {
-    permUi.error = error.message || "";
+    permUi.error = (error && error.message) || String(error);
+    permUi.failed = true;
     permUi.data = { defaultMode: "important_only", counts: { connectors: 0, websites: 0, local: 0, routines: 0 }, items: { connectors: [], websites: [], local: [], routines: [] }, browserSessionCount: 0 };
   }).then(function () {
     permUi.loading = false;
@@ -80,11 +82,12 @@ function renderPermissionsLedger(view) {
     return;
   }
   var data = permUi.data || { defaultMode: "important_only", counts: { connectors: 0, websites: 0, local: 0, routines: 0 }, items: { connectors: [], websites: [], local: [], routines: [] }, browserSessionCount: 0 };
-  if (permUi.error) view.appendChild(el("p", "why", permUi.error));
+  if (permUi.error) view.appendChild(el("p", "setting-error", permUi.error));
 
   // 1. Two intuitive global default modes
-  var modeSec = el("section", "setting");
-  modeSec.appendChild(el("h2", "group", t("ui.next.perm.defaultTitle")));
+  var modeSec = el("section", "setting"), modeHead = el("div", "setting-head");
+  modeHead.appendChild(el("h2", "group", t("ui.next.perm.defaultTitle")));
+  modeSec.appendChild(modeHead);
   modeSec.appendChild(el("p", "why", t("ui.next.perm.defaultDesc")));
   var modes = el("div", "perm-modes");
   ["important_only", "always_ask"].forEach(function (mode) {
@@ -110,9 +113,10 @@ function renderPermissionsLedger(view) {
   view.appendChild(modeSec);
 
   // 2. Four countable drill-down rows
-  var ledgerSec = el("section", "setting");
-  ledgerSec.appendChild(el("h2", "group", t("ui.next.perm.ledgerTitle")));
-  ledgerSec.appendChild(el("p", "why", t("ui.next.perm.ledgerDesc")));
+  var ledgerSec = el("section", "setting"), ledgerHead = el("div", "setting-head");
+  ledgerHead.appendChild(el("h2", "group", t("ui.next.perm.ledgerTitle")));
+  ledgerSec.appendChild(ledgerHead);
+  ledgerSec.appendChild(el("p", "why", permUi.failed ? t("ui.next.sup.countsUnavailable") : t("ui.next.perm.ledgerDesc")));
   var ledger = el("div", "perm-ledger");
   ["connectors", "websites", "local", "routines"].forEach(function (key) {
     var count = (data.counts && data.counts[key]) || 0;
@@ -120,7 +124,7 @@ function renderPermissionsLedger(view) {
     row.dataset.permDrill = key;
     row.appendChild(el("span", "", t("ui.next.perm.row." + key)));
     var right = el("span", "perm-drill-right");
-    right.appendChild(el("span", "chip", tCount("ui.next.perm.count", count)));
+    right.appendChild(el("span", "chip", permUi.failed ? "—" : tCount("ui.next.perm.count", count)));
     right.appendChild(el("span", "why", permUi.openKey === key ? "▾" : "›"));
     row.appendChild(right);
     row.addEventListener("click", function () {
@@ -136,8 +140,9 @@ function renderPermissionsLedger(view) {
   view.appendChild(ledgerSec);
 
   // 3. One-click clear sandbox browser cookies & reset defaults
-  var resetSec = el("section", "setting");
-  resetSec.appendChild(el("h2", "group", t("ui.next.perm.resetTitle")));
+  var resetSec = el("section", "setting"), resetHead = el("div", "setting-head");
+  resetHead.appendChild(el("h2", "group", t("ui.next.perm.resetTitle")));
+  resetSec.appendChild(resetHead);
   resetSec.appendChild(el("p", "why", t("ui.next.perm.resetDesc")));
   var bar = el("div", "perm-reset-bar");
   var clearBtn = el("button", permUi.confirming === "clear" ? "act-danger" : "act", t(permUi.confirming === "clear" ? "ui.next.perm.clearBrowserSure" : "ui.next.perm.clearBrowser"));
