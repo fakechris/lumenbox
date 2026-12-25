@@ -29,11 +29,14 @@ want "so is a folder tree made through sudo" "$(owner "$fix" tree/a/b)" "box 755
 
 root "$fix" 'cd /home/box/work; echo k > key; chmod 600 key; mkdir locked; echo i > locked/inside; chmod 700 locked
   echo v > /etc/victim; ln -s /etc/victim link; echo h > one; ln one two; cp /bin/true suid; chmod 4755 suid; cp /bin/true cap
+  echo r > r444; chmod 444 r444; echo r > r044; chmod 044 r044; mkdir d555; chmod 555 d555; echo a > acl; chmod 664 acl
+  python3 -c "import os, struct; os.setxattr(\"acl\", \"system.posix_acl_access\", struct.pack(\"<I\", 2) + b\"\".join(struct.pack(\"<HHI\", *e) for e in ((1, 6, 2**32 - 1), (2, 4, 1000), (4, 4, 2**32 - 1), (16, 6, 2**32 - 1), (32, 4, 2**32 - 1))))"
   python3 -c "import os, struct; os.setxattr(\"cap\", \"security.capability\", struct.pack(\"<5I\", 0x02000001, 1 << 10, 0, 0, 0))"'
 box "$fix" 'sudo -n true 2>/dev/null'
-for kept in "key:root 600" "locked:root 700" "locked/inside:root 644" "one:root 644" "suid:root 4755" "cap:root 755"; do
+for kept in "key:root 600" "locked:root 700" "locked/inside:root 644" "one:root 644" "suid:root 4755" "cap:root 755" "r444:root 444" "r044:root 44" "d555:root 555" "acl:root 664"; do
   want "${kept%%:*} is left alone" "$(owner "$fix" "${kept%%:*}")" "${kept#*:}"
 done
+box "$fix" 'cat r444 r044 acl >/dev/null'; echo "ok what box could read it still can"
 want "a link's target is left alone" "$(root "$fix" 'stat -c %U /etc/victim')" root
 
 # The daemon meets a file no sudo session ended for.
@@ -47,10 +50,27 @@ want "and unchanged" "$(root "$fix" 'cat /home/box/work/key')" k
 root "$fix" "echo x > /home/box/work/ops.txt; kill -CONT $sweep"
 for _ in $(seq 20); do [[ "$(owner "$fix" ops.txt)" == "box 644" ]] && break; sleep 0.5; done
 want "the sweep gives back what a root shell left" "$(owner "$fix" ops.txt)" "box 644"
-for _ in $(seq 20); do root "$fix" 'grep -q "\"unreadable\": 2" /run/box-own/workspace.json' && break; sleep 0.5; done
-doctor=$(box "$fix" '(box-doctor 2>/dev/null || true) | grep workspace-owners')
-[[ "$doctor" == *"2 that box cannot read"* && "$doctor" == *key* && "$doctor" == *"4 left alone"* ]] || fail "box-doctor: $doctor"
-echo "ok box-doctor lists what was not given back"
+for _ in $(seq 20); do root "$fix" 'grep -q "\"special\": 5" /run/box-own/workspace.json' && break; sleep 0.5; done
+doctor=$(box "$fix" '/usr/local/sbin/box-own status || true')
+[[ "$doctor" == *"2 box cannot read"*key* && "$doctor" == *"3 read-only by their mode"* && "$doctor" == *"5 left alone"* ]] || fail "status: $doctor"
+echo "ok what was not given back is listed"
+
+# Nothing says `fix`: nothing is changed, by the sweep, a sudo or the daemon.
+root "$fix" "kill -STOP $sweep"
+for broken in 'rm /run/box-own/settings.json' 'echo "{\"mode\": \"fi" > /run/box-own/settings.json' 'echo "{\"mode\": \"fixx\", \"every\": 2}" > /run/box-own/settings.json'; do
+  root "$fix" "$broken; echo x > /home/box/work/late; chown root:root /home/box/work/late; box-own sweep >/dev/null"
+  box "$fix" 'sudo -n true 2>/dev/null'
+  want "the daemon is refused too" "$(write /fs/write '{"path":"/home/box/work/late","content":"y"}')" 500
+  want "without a readable setting nothing changes (${broken%% *})" "$(owner "$fix" late)" "root 644"
+done
+box "$fix" '/usr/local/sbin/box-own status || true' | grep -q "setting cannot be read" || fail "status does not say the setting is unreadable"
+root "$fix" 'box-own set fix 2'
+want "a check on request looks now" "$(box "$fix" 'box-doctor --workspace >/dev/null 2>&1 || true; stat -c %U late')" box
+root "$fix" 'python3 -c "import json; p=\"/run/box-own/workspace.json\"; d=json.load(open(p)); d[\"at\"]-=3600; json.dump(d, open(p, \"w\"))"'
+box "$fix" '/usr/local/sbin/box-own status || true' | grep -q "cannot confirm: the last sweep is out of date" || fail "an old result is passed off as current"
+root "$fix" 'rm /run/box-own/workspace.json'
+box "$fix" '/usr/local/sbin/box-own status || true' | grep -q "cannot confirm: no result" || fail "a missing result is passed off as good"
+echo "ok an old or missing result says it cannot confirm"
 if docker logs "$fix" 2>&1 | grep -q "ops.txt\|locked"; then fail "the log names files"; fi
 
 root "$report" 'echo x > /home/box/work/ops.txt'

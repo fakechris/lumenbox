@@ -250,12 +250,12 @@ fi
 
 # Files root leaves in the workspace go back to box: now, and every few minutes for the ones no sudo session
 # ended for. Beside the services, never in front of them. A line in the log only when the counts change.
-/usr/local/sbin/box-own mode "${BOX_WORKSPACE_OWNERS:-fix}" || true
+/usr/local/sbin/box-own set "${BOX_WORKSPACE_OWNERS:-fix}" "${BOX_WORKSPACE_OWNERS_SECONDS:-300}" || log "workspace owners: no setting saved, so files are only listed"
 (
   last=""
   while :; do
     now=$(nice -n 19 /usr/local/sbin/box-own sweep 2>&1) || now="failed: ${now##*$'\n'}"
-    if [[ "${now}" != "${last}" && "${now}" != "fixed=0 pending=0 unreadable=0 left=0" ]]; then
+    if [[ "${now}" != "${last}" && -n "${now}" ]]; then
       log "workspace owners: ${now} (box-doctor lists them)"
     fi
     last="${now}"

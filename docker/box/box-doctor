@@ -16,6 +16,8 @@
 # anything FAILed, so a caller can gate on it.
 set -uo pipefail
 
+WORKSPACE_ONLY=0
+if [ "${1:-}" = --workspace ]; then WORKSPACE_ONLY=1; shift; fi
 N="${1:-${DISPLAY:-:1}}"
 N="${N#:}"
 N="${N%%.*}"
@@ -49,24 +51,23 @@ listening() {
 }
 
 # ── files root left in the workspace ──────────────────────────────────────────────
-# Read from the last sweep: run as box, a check cannot see inside a folder box may not enter.
-if owners=$(python3 -I - 2>/dev/null <<'PY'
-import json, sys
-got = json.load(open("/run/box-own/workspace.json"))
-parts = []
-for name, words in (("pending", "root-owned, not given back (report mode)"), ("unreadable", "that box cannot read"), ("special", "left alone (linked, setuid or capability)")):
-    if got[name]:
-        parts.append(f"{got[name]} {words}: " + ", ".join(ascii(path)[:120] for path in got["examples"][name][:5]))
-if not got["complete"]:
-    parts.append("the last sweep did not finish")
-print("; ".join(parts))
-PY
-); then
-  if [ -z "${owners}" ]; then pass workspace-owners "box can use everything in the workspace"
-  else warn workspace-owners "${owners}"; fi
-else
-  warn workspace-owners "no sweep has finished yet"
+# The last sweep's result: run as box, a check cannot see inside a folder box may not enter.
+# `box-doctor --workspace` sweeps now, in the box's own mode, and says only this.
+workspace_owners() {
+  local said
+  if said=$(/usr/local/sbin/box-own status 2>&1); then pass workspace-owners "${said}"; return 0; fi
+  warn workspace-owners "${said:-cannot confirm}"
+  return 1
+}
+if [ "${WORKSPACE_ONLY}" = 1 ]; then
+  root=(); [ "${EUID}" -eq 0 ] || root=(sudo -n)
+  if ! "${root[@]}" /usr/local/sbin/box-own sweep > /dev/null 2>&1; then
+    warn workspace-owners "cannot confirm: the sweep failed, so what follows is older"
+    workspace_owners; exit 1
+  fi
+  workspace_owners; exit $?
 fi
+workspace_owners || true
 
 # ── the display ───────────────────────────────────────────────────────────────────
 if geometry=$(xdpyinfo -display "${DISP}" 2>/dev/null | awk '/dimensions:/ {print $2}'); then

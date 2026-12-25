@@ -69,7 +69,7 @@ outside the box, so this is also how you hand them a value they need.
 ## Permission denied in the work folder
 
 A file `sudo` left there is given back to you when the command ends, or within five minutes, if you can read it.
-Try again before anything else. `box-doctor` lists the ones left alone. Do not change the owner of a file you
+Try again before anything else. `box-doctor --workspace` checks now and lists the ones left alone. Do not change the owner of a file you
 could not read: say which one it is and let a person decide.
 
 ## Installing what you need
