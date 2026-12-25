@@ -43,16 +43,18 @@ test("a message with no diagram goes out as it is, with a ledger or without one"
 
 test("what a person approves reaches the chat as it is, by either road, and is on the ledger", async () => {
   const sent: string[] = [], noted: Partial<SentRow>[] = [];
-  const adapter = { name: "x", start: async () => {}, stop() {}, send: async (_to: string, text: string) => { sent.push(text); }, sendToChat: async (_to: string, text: string) => { sent.push(text); } } as unknown as ChannelAdapter;
+  const adapter = { name: "x", start: async () => {}, stop() {}, send: async (_to: string, text: string) => { sent.push(`person:${text}`); }, sendToChat: async (_to: string, text: string) => { sent.push(`chat:${text}`); } } as unknown as ChannelAdapter;
   const ledger = { note: (row: SentRow) => { noted.push(row); } } as unknown as SentLedger;
   for (const door of [outgoing(adapter), outgoing(adapter, ledger), wordsOnly(outgoing(adapter)), wordsOnly(outgoing(adapter, ledger))]) {
     const waits = new WaitCards({ ledger: () => new PersonWaits<SentWaitCard>(null), adapter: () => door, log: () => {} } as unknown as ConstructorParameters<typeof WaitCards>[0]);
-    waits.approval({ adapter: door, identity: "x:u", chatKey: "x:c" }, { approvalId: "a1", agentId: "g1", agentName: "Ada", description: `cat <<E\n${REPLY}\nE\nrm -rf data` } as unknown as Parameters<WaitCards["approval"]>[1]);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.ok(sent.at(-1)!.includes(REPLY) && sent.at(-1)!.includes("rm -rf data"), sent.at(-1));
+    for (const [road, to] of [["chat", { chatKey: "x:c" }], ["person", {}]] as const) {
+      waits.approval({ adapter: door, identity: "x:u", ...to }, { approvalId: `a-${road}`, agentId: "g1", agentName: "Ada", description: `cat <<E\n${REPLY}\nE\nrm -rf data` } as unknown as Parameters<WaitCards["approval"]>[1]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(sent.at(-1)!.startsWith(`${road}:`) && sent.at(-1)!.includes(REPLY) && sent.at(-1)!.includes("rm -rf data"), sent.at(-1));
+    }
     await door.sendToChat!("x:c", REPLY);
     assert.doesNotMatch(sent.at(-1)!, /<svg/, "a reply on the same door is still said in words");
   }
-  assert.equal(noted.length, 4);
+  assert.equal(noted.length, 6);
   assert.equal(asWritten(adapter), adapter);
 });

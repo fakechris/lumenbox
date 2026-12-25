@@ -203,8 +203,20 @@ function offers(params: Anthropic.MessageCreateParams, path: string): boolean {
 }
 /** How a reply the harness wrote in the model's place begins: never read as the model's answer. */
 const CUT = "(cut:";
-/** A whole diagram in a reply, with a root and a size, as the page would draw it (host/diagram.ts). Read here and not imported: a frozen commit from before it has no such file. */
-const DIAGRAM = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*svg(?:[ \t][^\n]*)?\n[\s>]*(?:<\?xml[^>]*>\s*)?<svg\b[^>]*\s(?:viewBox|width)\s*=[^>]*>[\s\S]*?<\/svg\s*>/im;
+/** A block marked svg, by any fence the page takes, with its root's attributes. */
+const DRAWN = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*svg(?:[ \t][^\n]*)?\n[\s>]*(?:<\?xml[^>]*>\s*)?<svg\b([^>]*)>[\s\S]*?<\/svg\s*>/gim;
+/**
+ * Whether a reply holds a diagram with a root and a size, as the page would draw it (web/next-diagram-ui.ts).
+ * Read here and not imported: a frozen commit from before it has no such file.
+ */
+export function drew(text: string): boolean {
+  return [...text.matchAll(DRAWN)].some(([, root]) => {
+    const said = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(root!)?.[1] ?? "";
+    const view = said("viewBox").trim().split(/[\s,]+/).map(Number);
+    const box = view.length === 4 ? view : [0, 0, Number.parseFloat(said("width")), Number.parseFloat(said("height"))];
+    return box.every(Number.isFinite) && box[2]! > 0 && box[3]! > 0;
+  });
+}
 
 const episode: Subject = {
   name: "episode",
@@ -257,7 +269,7 @@ const episode: Subject = {
       const spoke = answered && transcript.some(entry => entry.role === "assistant");
       return {
         output: said,
-        labels: DIAGRAM.test(said) ? [...opened, DREW] : opened,
+        labels: drew(said) ? [...opened, DREW] : opened,
         state: { answered: said !== "", questions, engaged: said !== "" || questions > 0, toolCalls: used.length, modelCalls: Math.min(calls, cap), agents: agents.length },
         // A run where the model never answered has tested nothing — least of all a "must not open" case.
         ...(failure !== undefined ? { infra: failure } : !spoke ? { infra: "the model never answered" } : {}),
