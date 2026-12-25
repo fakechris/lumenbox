@@ -123,10 +123,10 @@ jobs:
             --entrypoint xvfb-run "$AGENTBOX_IMAGE_REPO:latest" -a sh <scripts/box-browser-check.sh
       - name: Give back to box what root leaves in the workspace
         run: bash scripts/box-owners-check.sh "$AGENTBOX_IMAGE_REPO:latest"
-      - name: Check out the stable host client (v0.5.19, the release this one upgrades from)
+      - name: Check out the stable host client (v0.5.20, the release this one upgrades from)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: f886e0a19f2c0a3f434b5600847b96d2361e5d4a
+          ref: 8d0f40085c720088d3c2406c9b31086d62c3e68d
           path: stable-host
           persist-credentials: false
       - name: Exercise stable and current clients, container reuse and rollback
