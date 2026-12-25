@@ -307,7 +307,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import type { Rates } from "../host/spend.ts"; import { spendResponse } from "./spend-route.ts";
+import type { Rates } from "../host/spend.ts"; import { spendFor } from "./spend-route.ts"; import { usageReportFor } from "./usage-report-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -3315,7 +3315,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       let unavailableBoxes: Set<string> | undefined;
       const agentBoxes = new Map<string, string>();
       // Read reach: same as the client API (docs/106 §4.3).
-      const readable = reachOf(() => readerOf(principals, caller.userId), {
+      const reader = () => readerOf(principals, caller.userId), readable = reachOf(reader, {
         boxById: id => registry.boxById(id), unavailable: () => (unavailableBoxes ??= unavailableHere()),
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });
@@ -3602,9 +3602,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
+        if (route === "GET /api/usage-report") {
+          if (refusedRole("admin")) return;
+          send(res, 200, await usageReportFor(url, orchestrator, reader(), readable, configuredRates()));
+          return;
+        }
         if (route === "GET /api/spend") { // spend-route.ts
           if (refusedRole("admin")) return;
-          const got = spendResponse(url, orchestrator.usage, orchestrator.tasks, configuredRates());
+          const got = spendFor(url, orchestrator, reader(), readable, configuredRates(), req);
           send(res, got.status, got.body);
           return;
         }

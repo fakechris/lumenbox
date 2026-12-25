@@ -115,6 +115,14 @@ test("the relay carries the provider's key, streams the answer back, and records
     assert.equal(recorded[0]!.outputTokens, 17);
     assert.equal(recorded[0]!.cacheReadTokens, 40);
 
+    // Looking up the models, counting a prompt and reading an answer back are not model calls, whatever the provider answers.
+    const auth = { authorization: `Bearer ${route.token}` };
+    assert.equal((await call(`${url}/v1/models`, { method: "GET", headers: auth })).status, 200);
+    assert.equal((await call(`${url}/v1/responses/r1`, { method: "GET", headers: auth })).status, 200);
+    assert.equal((await call(`${url}/v1/messages/count_tokens`, { headers: auth, body: "{}" })).status, 200);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual([recorded.length, route.calls], [1, 1]);
+
     // Wrong token, and a path the engine has no business with.
     assert.equal((await call(`${url}/v1/messages`, { headers: { "x-api-key": "nope" }, body: "{}" })).status, 401);
     assert.equal((await call(`${url}/v1/admin/keys`, { headers: { authorization: `Bearer ${route.token}` }, body: "{}" })).status, 404);

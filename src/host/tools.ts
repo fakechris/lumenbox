@@ -2827,6 +2827,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (chosen.route && !managed)
         return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
       if (proposal && !managed) return { text: "The managed connection changed.", isError: true };
+      const startedBy = { jobId, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
+        ...(context.toolUseId !== undefined ? { step: context.toolUseId } : {}) };
+      const uncounted = () => context.modelRelay?.outside({ ...startedBy, agentId: context.agent.id, agentName: context.agent.profile.name,
+        conversation: context.conversation ?? MAIN_CONVERSATION, preset: preset.name });
       let destination = "";
       let enginePaths = paths;
       let relayKey: string | undefined;
@@ -2851,7 +2855,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
-          ...(context.workId !== undefined ? { workId: context.workId } : {}),
+          ...startedBy,
           preset: preset.name,
         });
         if ("error" in minted) return { text: minted.error, isError: true };
@@ -2895,7 +2899,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             },
             jobId
           );
-          if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId);
+          if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId); else uncounted();
           bound = true;
           return {
             text:
@@ -3042,7 +3046,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         throw error;
       }
       // A box from before slice two mints its own id; the ledger then follows the box's.
-      if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id);
+      if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id); else uncounted();
       bound = true;
       if (started.job_id !== jobId) {
         if (routeKey !== undefined) context.mcpFace?.bindJob(routeKey, started.job_id);

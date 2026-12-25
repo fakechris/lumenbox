@@ -79,7 +79,7 @@ import {
   openTurnFor,
 } from "./resume.ts";
 import { reconcileCustody, recoveryReporter } from "./recovery-interrupt.ts";
-import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
+import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts"; import { closeAbandoned } from "./abandoned-turn.ts";
 import { approvalsHolding, describeHolding, goalWaits, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -865,6 +865,7 @@ export class Orchestrator {
         : (options.turns ??
           new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`), this.scheduler.executions.boot));
     // A turn a restart ends for good (given up, superseded, its agent gone) has no bus event: the ledger is where it is over.
+    if (this.turns) this.turns.onAbandon = (id, why) => closeAbandoned(this, id, why);
     if (this.turns) this.turns.onEnd = (id, how) => { if (this.tasks && how !== "resumed" && how !== "continued") settleDeliveredBy(this.tasks, id, this.settleWorld()); };
     this.steps =
       options.steps === null
@@ -2019,9 +2020,7 @@ export class Orchestrator {
       if (this.bus.hasPendingResume(turn.id)) continue;
       const agent = this.registry.tryGet(turn.agentId);
       if (agent === undefined) {
-        // The agent was deleted while it was working. Nothing to resume onto, and nothing lost that
-        // deleting the agent had not already discarded.
-        this.turns?.abandon(turn.id, "agent-gone");
+        this.turns?.abandon(turn.id, "agent-gone"); abandoned++;
         continue;
       }
 

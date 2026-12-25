@@ -15,6 +15,7 @@ import { accountFor, resolveProvider, resolveProviderPreset, type ProviderProfil
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { ModelCalls } from "./model-calls.ts";
+import { TurnSources } from "./usage-source.ts";
 import { otlpTracer } from "./trace.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 
@@ -59,7 +60,7 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const bus = new TestBus(registry, async () => {});
     const rows: { provider: string; model: string; outputTokens: number }[] = [];
     const calls = new ModelCalls(join(root, "calls"));
-    const usage = { calls, record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
+    const usage = { calls, sources: new TurnSources(), record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
     const events: TurnEvent[] = [];
     const traces: Record<string, string>[] = [];
     const tracer = otlpTracer("http://collector:4318", { fetchImpl: async (_, init) => {

@@ -25,6 +25,7 @@ import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { countUsage, officialOpenAIAddress } from "./provider-usage.ts";
 import type { UsageLog } from "./usage.ts";
+import type { UsageSource } from "./usage-source.ts";
 
 export const RELAY_PATH = /^\/relay\/([0-9a-f]{32})(\/.*)?$/;
 /** How long a route lives without traffic, and the absolute ceiling with it. */
@@ -32,6 +33,12 @@ export const RELAY_LEASE_MS = 30 * 60_000;
 export const RELAY_CEILING_MS = 12 * 60 * 60_000;
 const IN_FLIGHT_LIMIT = 8;
 const BODY_LIMIT_BYTES = 32 * 1024 * 1024;
+/**
+ * Whether a request asks a model for work, and so is a model call to count. Reading the list of models or an answer already
+ * given, counting a prompt and cancelling go the same way and use nothing. Any other POST counts, with no figure if none came.
+ */
+const asksModel = (method: string | undefined, suffix: string) =>
+  method === "POST" && !/\/(models|count_tokens|input_tokens|cancel)(\/|$)/.test(suffix.split("?")[0]!);
 /** What an engine may call. Anything else on the provider is not the engine's business. */
 const ALLOWED_SUFFIX = /^\/(v1\/)?(messages|chat\/completions|responses|models)(\/.*)?$/;
 
@@ -43,12 +50,26 @@ export interface RelayRoute {
   conversation: string;
   workId?: string;
   jobId?: string;
+  /** The turn and the tool step that asked for it, and the work that turn belongs to. */
+  root?: string;
+  turnId?: string;
+  step?: string;
   preset: string;
   createdAt: number;
   leaseUntil: number;
   ceiling: number;
   inFlight: number;
   calls: number;
+}
+
+/** A delegated engine's calls belong to the work of the turn that started it, one level below it, as the job they came from. */
+type Started = Pick<RelayRoute, "agentId" | "conversation" | "workId" | "jobId" | "turnId" | "step" | "root">;
+function delegateSource(from: Started): UsageSource {
+  return {
+    role: "delegate", parent: { agentId: from.agentId, conversation: from.conversation },
+    ...(from.root !== undefined ? { root: from.root } : {}), ...(from.jobId !== undefined ? { job: from.jobId } : {}),
+    ...(from.turnId !== undefined ? { turn: from.turnId } : {}), ...(from.step !== undefined ? { step: from.step } : {}),
+  };
 }
 
 export interface ModelRelayDeps {
@@ -106,6 +127,9 @@ export class ModelRelay {
     agentName: string;
     conversation: string;
     workId?: string;
+    jobId?: string;
+    turnId?: string;
+    step?: string;
     preset: string;
   }): { route: RelayRoute; url: string } | { error: string } {
     if(input.workId && this.deps.isCancelled?.(input.workId))return {error:"Work cancelled"};
@@ -125,6 +149,9 @@ export class ModelRelay {
       agentName: input.agentName,
       conversation: input.conversation,
       ...(input.workId !== undefined ? { workId: input.workId } : {}),
+      ...(input.jobId !== undefined ? { jobId: input.jobId } : {}),
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}), ...(input.step !== undefined ? { step: input.step } : {}),
+      ...this.rootOf(input),
       preset: input.preset,
       createdAt: now,
       leaseUntil: now + RELAY_LEASE_MS,
@@ -136,6 +163,25 @@ export class ModelRelay {
     this.routes.set(route.key, route);
     this.deps.log?.(`relay route ${route.key} minted for ${input.agentName} (${input.preset} → ${profile.label})`);
     return { route, url: `${this.baseUrl.replace(/\/$/, "")}/relay/${route.key}` };
+  }
+
+  /** The work the starting turn is on, as the turn's own rows have it; its work id when the turn is not known. */
+  private rootOf(from: { turnId?: string; workId?: string }): { root?: string } {
+    const root = this.deps.usage?.()?.sources?.of(from.turnId)?.root ?? from.workId;
+    return root === undefined ? {} : { root };
+  }
+
+  /**
+   * An engine was started whose model calls go somewhere else: a relay the operator configured, or the box's own credential.
+   * They cannot be counted here. The start can, so a report says the figure is missing instead of showing nothing.
+   */
+  outside(from: Omit<Started, "root"> & { agentName: string; preset: string }): void {
+    const { label, model } = this.defaultProfile();
+    this.deps.usage?.()?.record({
+      kind: "anomaly", anomaly: "unmetered_delegate", engine: from.preset, agentId: from.agentId, agentName: from.agentName, conversation: from.conversation,
+      ...(from.workId !== undefined ? { workId: from.workId } : {}), source: delegateSource({ ...from, ...this.rootOf(from) }), provider: label, model, round: 0,
+      metering: "missing", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+    });
   }
 
   bindJob(key: string, jobId: string): void {
@@ -258,7 +304,8 @@ export class ModelRelay {
     const controller=new AbortController(), requests=this.requests.get(route.key) ?? new Set<AbortController>();requests.add(controller);this.requests.set(route.key,requests);
     const forget=()=>{requests.delete(controller);if(!requests.size)this.requests.delete(route.key);};
     route.inFlight += 1;
-    route.calls += 1;
+    const asked = asksModel(req.method, suffix);
+    if (asked) route.calls += 1;
     const doFetch = this.deps.fetch ?? fetch;
     let response: Response;
     try {
@@ -311,14 +358,14 @@ export class ModelRelay {
       forget();route.inFlight -= 1;
       const counted = countUsage(seen.join(""), officialOpenAIAddress(profile.baseUrl));
       const usage = this.deps.usage?.();
-      if (usage !== undefined && response.status < 400) {
+      if (asked && usage !== undefined && response.status < 400) {
         usage.record({
           kind: "delegate", engine: route.preset,
           ...(binding.authorized ? { workerModel: profile.customModelSlot } : {}),
           agentId: route.agentId,
           agentName: route.agentName,
           ...(route.workId !== undefined ? { workId: route.workId } : {}),
-          conversation: route.conversation,
+          conversation: route.conversation, source: delegateSource(route),
           provider: profile.label,
           model,
           round: route.calls,
