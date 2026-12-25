@@ -28,6 +28,7 @@ import { NEXT_PLACE_JS } from "./next-place-ui.ts";
 import { NEXT_BESIDE_SAY_CSS, NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
+import { NEXT_WORK_TIMELINE_CSS, NEXT_WORK_TIMELINE_JS } from "./next-work-timeline-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -648,6 +649,7 @@ ${NEXT_RUN_CSS}
 ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
+${NEXT_WORK_TIMELINE_CSS}
 ${NEXT_USAGE_CSS}
 ${NEXT_SPEND_CSS}
 ${NEXT_HEALTH_CSS}
@@ -908,6 +910,7 @@ ${NEXT_RUN_JS}
 ${NEXT_FOLD_JS}
 ${NEXT_DELEGATE_JS}
 ${NEXT_CONTEXT_VIEW_JS}
+${NEXT_WORK_TIMELINE_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_BESIDE_JS}
 ${NEXT_BESIDE_SAY_JS}

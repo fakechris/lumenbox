@@ -37,6 +37,8 @@ export interface TimelineRow extends Below {
   noStart?: true;
   /** Calls of it are missing from the call record. */
   partial?: true;
+  /** Where its calls are read: the agent and conversation, and for an engine its job. Absent for what this reader may not read. */
+  where?: { agentId: string; conversation: string; job?: string };
 }
 
 export interface WorkTimeline {
@@ -87,7 +89,9 @@ export function workTimeline(executions: { rows: Below[]; truncated: boolean; re
   const rows = executions.rows.map((row): TimelineRow => {
     const own = mine.get(row.id), spans = (own ?? []).flatMap(spansOf).sort((a, b) => a.at - b.at);
     const from = row.started.flatMap(one => (one.step !== undefined && began.has(one.step) ? [began.get(one.step)!] : [])).sort((a, b) => a - b)[0];
-    return { ...row, spans, ...(from !== undefined ? { from } : row.parent !== undefined && own !== undefined ? { noStart: true as const } : {}),
+    const record = executions.records.get(row.id);
+    const where = record && { agentId: record.agentId, conversation: record.conversation, ...(record.job !== undefined ? { job: record.job } : {}) };
+    return { ...row, spans, ...(where ? { where } : {}), ...(from !== undefined ? { from } : row.parent !== undefined && own !== undefined ? { noStart: true as const } : {}),
       ...(own !== undefined && row.calls > own.filter(call => call.purpose === undefined).length ? { partial: true as const } : {}) };
   });
   const starts = rows.flatMap(row => [...row.spans.map(span => span.at), ...(known(row.at) ? [row.at] : []), ...(known(row.from) ? [row.from] : [])]);

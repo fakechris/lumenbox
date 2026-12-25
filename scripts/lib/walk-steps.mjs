@@ -362,6 +362,51 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3592: the work a turn belongs to on one real time axis, read off the same records as the usage page's tree.
+    name: "a reply's call details open its work on a time axis: a stretch can be chosen and cleared, a call opens, and the choice is still there when the details are opened again",
+    act: async c => {
+      const time = c.page.locator(".msg-time:has(> .call-records)").last(), rows = c.page.locator(".wtl-row:not(.axis)"), act = word => c.page.locator(".wtl-bar button", { hasText: word });
+      await time.evaluate(node => { node.open = true; });
+      await time.locator("> button").click();
+      await time.locator("> .call-records > button[data-timeline]").click();
+      await c.page.waitForSelector(".wtl-span", { timeout: 10000 });
+      const all = await rows.count(), text = await c.page.locator(".wtl").innerText(), spans = await c.page.locator('.wtl-span[data-kind="model"]').count();
+      // A stretch across most of the axis: whatever was active in it stays.
+      const track = c.page.locator(".wtl-row:not(.axis) .wtl-track").first();
+      await track.scrollIntoViewIfNeeded();
+      const box = await track.boundingBox(), y = box.y + box.height / 2;
+      const drag = async (from, to) => { await c.page.mouse.move(box.x + box.width * from, y); await c.page.mouse.down(); await c.page.mouse.move(box.x + box.width * (from + to) / 2, y, { steps: 4 }); await c.page.mouse.move(box.x + box.width * to, y, { steps: 4 }); await c.page.mouse.up(); };
+      await drag(0.55, 0.95); // the right half: in a narrow thread the names stay over the left of a scrolled axis
+      await until(c.page, async () => act(c.t("ui.next.wtl.clear")).isVisible(), 5000);
+      const chosen = await rows.count(), said = await c.page.locator(".wtl-bar .why").innerText();
+      // Closed and opened again, the turn's details still hold the stretch.
+      await time.locator("> button").click(); await time.locator("> button").click();
+      await c.page.waitForSelector(".wtl-span", { timeout: 10000 });
+      const kept = await act(c.t("ui.next.wtl.clear")).isVisible();
+      if (!kept) { c.axis = { all, text, spans, chosen, said, kept }; return; }
+      await act(c.t("ui.next.wtl.clear")).click();
+      const cleared = await rows.count();
+      await c.page.locator('.wtl-span[data-kind="model"]').first().click();
+      await c.page.waitForSelector(".wtl-open .call-card", { timeout: 10000 });
+      const pressed = await c.page.locator('.wtl-span[aria-pressed="true"]').count();
+      await c.page.locator(".wtl-open > button").click();
+      c.axis = { all, text, spans, chosen, said, kept, cleared, pressed, shut: await c.page.locator(".wtl-open .call-card").count() };
+      await time.locator("> .call-records > button[data-timeline]").click();
+      await time.locator("> button").click(); await time.evaluate(node => { node.open = false; });
+    },
+    expect: async c => [
+      ...want(c.axis.all > 0 && c.axis.spans > 0, `no execution or no model call is drawn: ${JSON.stringify(c.axis)}`),
+      ...want(!/undefined|NaN/.test(c.axis.text), `a missing figure is shown raw: ${c.axis.text}`),
+      ...want(inc(c.axis.text, c.t("ui.next.wtl.elapsed")) && inc(c.axis.text, c.t("ui.next.wtl.longest")), `the facts above the axis are missing: ${c.axis.text}`),
+      ...want(c.axis.chosen <= c.axis.all && /\d/.test(c.axis.said), `choosing a stretch showed ${c.axis.chosen} of ${c.axis.all}: "${c.axis.said}"`),
+      ...want(c.axis.kept === true, "no stretch was chosen, or it was gone when the details were opened again"),
+      ...want(c.axis.cleared === c.axis.all, `clearing showed ${c.axis.cleared} of ${c.axis.all}`),
+      ...want(c.axis.pressed >= 1 && c.axis.shut === 0, "a call did not open from its span, or did not close"),
+    ],
+    note: c => `${c.axis.all} executions, ${c.axis.spans} model calls`,
+    needs: 0,
+  },
+  {
     // The turns above were real ones: what they used is the record this page reads (INV-3563).
     name: "the usage page: every cut adds up to the total, and a piece of work opens to how it ran and to its calls, and back",
     act: async c => {

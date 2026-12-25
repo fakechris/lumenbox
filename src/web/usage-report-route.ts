@@ -64,10 +64,12 @@ export async function usageReportFor(url: URL, host: Pick<Orchestrator, "usage">
  * The calls of one turn, and what ran under it (INV-3591). The list of what ran is read off the usage record with the
  * same facts and the same reader as the usage page's tree, so the two name the same executions under the same parents.
  */
-export function turnCallsOf(usage: Pick<UsageLog, "everything" | "calls">, world: WorldNames, turn: { agentId: string; conversation: string; turnId: string }, reader: { principal?: string } | undefined, access: Access, timeline = false) {
+export function turnCallsOf(usage: Pick<UsageLog, "everything" | "calls">, world: WorldNames, turn: { agentId: string; conversation: string; turnId: string },
+  reader: { principal?: string } | undefined, access: Access, timeline = false, job?: string) {
   const record = usage.everything(), facts = factsOf([...record.sums, ...record.rows], world, "when");
   // The whole piece of work this turn belongs to, on one time axis (INV-3592). A turn in no work this reader may see has none.
   if (timeline) return workTimeline(executionsOf(facts, rootOfTurn(facts, turn) ?? HIDDEN), usage.calls);
-  const { receipts, ...calls } = usage.calls.read(turn.agentId, turn.conversation, turn.turnId, reader, access);
+  // With `job`: the calls an engine made in that job, which the turn's own list leaves out.
+  const { receipts, ...calls } = usage.calls.read(turn.agentId, turn.conversation, turn.turnId, reader, access, job);
   return { ...calls, ...belowTurn(facts, turn, receipts) };
 }
