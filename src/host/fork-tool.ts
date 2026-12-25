@@ -385,7 +385,16 @@ export function reportWhenDone(
     }
     handOver(context, { ...target, agentId: agent.id, status }, () => bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
       undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id }));
+    // The report just made settled its record, and a steer queued behind it is a new start of the same fork. The fork stands on
+    // its open record (INV-3529), so it is open again here, in the step that closed it and for the same request — not later,
+    // when the steered turn may already have started and found nothing to stand on.
+    if (read === 0 || waiting.get(target.id) !== true || cancelled()) return; // the same reading the restart below goes by
+    try {
+      context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: known()?.brief ?? "", scope: known()?.childScope,
+        ...(context.workId !== undefined ? { workId: context.workId } : {}) });
+    } catch { /* unrecorded, it is refused and says so; nothing is guessed in its place */ }
   };
+  const known = () => context.pendingWork?.forks?.get(target.id);
   if (context.work) bus.workAttention?.hold(context.work, target.child);
   return bus
     .runExclusive(agent.id, { conversation: target.child })
@@ -423,11 +432,7 @@ export function reportWhenDone(
       waiting.delete(target.id);
       if (context.work) bus.workAttention?.release(context.work, target.child);
       if (!steeredSince || cancelled() || context.executionCheck?.current() === false) return;
-      // Its record was settled by the report just made; the steer queued behind it is a new start of the same fork.
-      try {
-        const previous = context.pendingWork?.forks?.get(target.id);
-        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: previous?.brief ?? "", scope: previous?.childScope });
-      } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
+      // The steer queued behind the report is a new start of the same fork; its record was opened again as the report closed it (`tell`).
       advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
       context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
       void reportWhenDone(context, target, childOpen);
@@ -612,6 +617,10 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
     const steerRoutine = known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
+    // Whoever is reading this fork now learns of the steer before it is queued, not after the awaits below: a report it makes
+    // meanwhile must not leave the record closed under the turn this starts.
+    const reader = REPORTING.get(context.bus), joined = reader?.has(target.id) === true;
+    if (joined) reader!.set(target.id, true);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
       execution: {kind:"derived",source:"child",id:target.id}, conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
       maxTextLength: steerText.length,
@@ -628,7 +637,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     context.pendingWork?.forks?.resumed(context.agent.id, target.child, "parent-steer");
     await advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
     context.pendingWork?.forks?.steered(target.id, message);
-    void reportWhenDone(context, target);
+    if (!joined) void reportWhenDone(context, target); // the reader told above reads it, or starts the next reader as it ends
     return { text: `${target.id}: resumed the same fork session in the background with your guidance.` };
   }
 
