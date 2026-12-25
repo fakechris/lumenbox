@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { WorkAttention, workStateConversation } from "../agents/work-attention.ts";
 import { conversationProgress } from "./work-attention.ts";
+import { requestOutcome } from "../host/request-settlement.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TestBus } from "../agents/testing/bus.ts";
@@ -28,5 +30,32 @@ test("the progress read model shows the foreground plan, preserves legacy record
     attention.begin(agent.id, "private", [{id:"older-private",admissionKind:"person" as const, fromId:"user",fromName:"Chris",text:"Old private work",priority:false,receivedAt:new Date().toISOString()}]);
     registry.contextStore(agent.id, "private").advance("new", 0, "normal");
     assert.equal(conversationProgress(registry, bus, agent.id, "private").attention, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an interrupted request shows what was written about it in particular, and nothing extra for the host's own words for a restart or a stopped turn", () => {
+  const dir = tempDir("attention-interrupted-");
+  try {
+    const registry = new AgentRegistry(dir), agent = registry.create({ name: "Ada" }), path = join(dir, "work.json");
+    const person = { id: "request", admissionKind: "person" as const, fromId: "user", fromName: "Dee", text: "Verify", priority: false, receivedAt: new Date().toISOString() };
+    const shown = (attention: WorkAttention) => conversationProgress(registry, new TestBus(registry, async () => {}, () => {}, undefined, false, undefined, attention), agent.id, "main").attention!;
+    let attention = new WorkAttention(path);
+    const work = attention.begin(agent.id, "main", [person])!;
+    // A restart finds it running: the host's own word, which the page already has a sentence for.
+    attention = new WorkAttention(path);
+    assert.deepEqual([shown(attention).wait, shown(attention).said], ["interrupted", undefined]);
+    // A turn that was stopped, as the settlement at its end words it.
+    const stopped = requestOutcome({ work, how: "aborted", now: 0, confirmation: false, owed: false, unfinished: false, requested: false }, () => undefined);
+    attention.settle(work, "waiting", stopped.reason!, stopped.wait);
+    assert.deepEqual([shown(attention).wait, shown(attention).said], ["interrupted", undefined]);
+    // Written about this one: who did not finish, why, and that whoever asked could not be told.
+    const written = "Bo did not finish what it was asked: it was not picked up again after a restart (gave up). Whoever asked could not be told (inbox refused the write).";
+    attention.settle(work, "waiting", written, "interrupted");
+    assert.equal(shown(attention).said, written);
+    attention.settle(work, "waiting", "x".repeat(900), "interrupted");
+    assert.equal(shown(attention).said!.length, 300, "however long it was written, the banner gets a bounded line");
+    // Only an interruption: any other wait keeps the page's own words alone.
+    attention.settle(work, "waiting", "waiting for related work", "dependency");
+    assert.equal(shown(attention).said, undefined);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
