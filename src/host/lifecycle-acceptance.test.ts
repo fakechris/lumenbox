@@ -12,8 +12,11 @@
  * covered where that entry is built (work-control.test.ts).
  *
  * Kept elsewhere and not repeated here: a turn cut off by restarts, more than once, and what it may run again
- * (resume-integration.test.ts); a member whose turn cannot start or is given up (abandoned-turn.test.ts); a job the
+ * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a job the
  * computer says it does not have, and one end told once across a restart (job-watch.test.ts).
+ *
+ * Not kept anywhere yet: a member whose turn fails to start the very first time, and whether whoever asked is told
+ * (to come with INV-3572).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
