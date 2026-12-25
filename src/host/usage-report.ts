@@ -46,6 +46,8 @@ interface Fact {
   money?: number;
   /** A shared turn's call: the pieces of work it serves that this reader may see, and how many it serves in all. */
   serves?: { roots: string[]; n: number };
+  /** Where it ran and who asked, as recorded, whoever is reading: for following the chain before anything is hidden. Never shown. */
+  real: { node: string; parent?: string };
 }
 
 export interface Figures {
@@ -89,6 +91,8 @@ export interface Selection {
   filters: Filters;
 }
 
+/** How many executions are listed under one turn. */
+const BELOW = 100;
 const placeOf = (agentId: string, conversation: string) => `at:${agentId}/${conversation}`;
 /** Upkeep that serves every piece of work in a conversation or a memory, made outside any turn. */
 const SHARED_KINDS = new Set(["memory", "steward", "handoff", "recap"]);
@@ -146,8 +150,9 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
 
   return linked.map(({ row, source, origin, basis, role, root, routine }) => {
     const conversation = row.conversation ?? "", seen = mayRead(row.agentId), workSeen = root === undefined ? seen : seesWork.get(root) === true;
-    const from = source?.parent ?? (role === "delegate" ? { agentId: row.agentId, conversation }
-      : role === "fork" && seen ? (parent => parent === undefined ? undefined : { agentId: row.agentId, conversation: parent })(world.forkParent(row.agentId, conversation)) : undefined);
+    const asked = source?.parent ?? (role === "delegate" ? { agentId: row.agentId, conversation }
+      : role === "fork" ? (parent => parent === undefined ? undefined : { agentId: row.agentId, conversation: parent })(world.forkParent(row.agentId, conversation)) : undefined);
+    const from = seen ? asked : undefined, node = role === "delegate" ? `job:${source?.job ?? "unknown"}` : placeOf(row.agentId, conversation);
     const at = Date.parse(row.at), summed = "calls" in row, money = rates && priceOf(row, rates);
     const works = origin === "shared" ? source?.works : undefined;
     return {
@@ -156,7 +161,7 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
       origin, basis, role, hidden: !seen, agent: seen ? row.agentId : HIDDEN,
       ...(root !== undefined ? { root: workSeen ? root : HIDDEN } : {}),
       work: !workSeen ? HIDDEN : routine !== undefined ? `routine:${routine}` : root !== undefined ? `root:${root}` : `origin:${origin}`,
-      node: !seen ? HIDDEN : role === "delegate" ? `job:${source?.job ?? "unknown"}` : placeOf(row.agentId, conversation),
+      node: seen ? node : HIDDEN, real: { node, ...(asked ? { parent: placeOf(asked.agentId, asked.conversation) } : {}) },
       ...(seen && from ? { parent: mayRead(from.agentId) ? placeOf(from.agentId, from.conversation) : HIDDEN } : {}),
       known: "known" in row ? row.known : { read: cacheKnown(row, "cacheRead"), write: cacheKnown(row, "cacheWrite") },
       ...(money !== undefined ? { money } : {}),
@@ -355,14 +360,17 @@ function sharedTurns(facts: readonly Fact[], selection: Selection, root: string)
     calls: of.reduce((all, fact) => all + fact.calls, 0), tokens: of.reduce((all, fact) => all + tokensOf(fact.row), 0), others: of[0]!.serves!.n - 1 })).sort((a, b) => a.at - b.at);
 }
 
-/** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
-export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures; shared: SharedTurn[] } {
-  // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
-  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
-  const members = grouped(every, fact => fact.node), up = new Map<string, string>();
+/**
+ * Who ran in a piece of work and who asked each of them: the one place that shape is read off the records (INV-3591). The
+ * usage page's tree and the list under a turn's calls both come from here, so they cannot name different executions.
+ * `real`: by what the record says, before anything is hidden from a reader; else as this reader sees it, with what it may
+ * not read as one nameless member under the lead.
+ */
+function chainOf(every: readonly Fact[], real = false): { members: Map<string, Fact[]>; up: Map<string, string>; lead?: string } {
+  const members = grouped(every, fact => (real ? fact.real.node : fact.node)), up = new Map<string, string>();
   const lead = every.find(fact => fact.role === "main" && !fact.hidden)?.node;
   for (const [id, own] of members) {
-    const parent = id === HIDDEN ? lead : own.find(fact => fact.parent !== undefined)?.parent;
+    const parent = id === HIDDEN ? lead : own.map(fact => (real ? fact.real.parent : fact.parent)).find(one => one !== undefined);
     if (parent !== undefined && parent !== id) up.set(id, parent === HIDDEN && !members.has(HIDDEN) ? lead ?? id : parent);
   }
   // Whoever asked may have no call of their own on file; it stands in the tree with nothing used.
@@ -371,6 +379,77 @@ export function treeOf(facts: readonly Fact[], selection: Selection, root: strin
     const path = new Set([id]);
     for (let at = up.get(id); at !== undefined; at = up.get(at)) { if (path.has(at)) { up.delete(id); break; } path.add(at); }
   }
+  return { members, up, ...(lead !== undefined ? { lead } : {}) };
+}
+
+export interface Below {
+  id: string; parent: string; depth: number; role: UsageRole; agent: string; conversation?: string; engine?: string;
+  /** What the record names each start of it, and the turn and tool call that started it: not those of a parent this reader may not read. None for what it may not read itself. */
+  started: { execution?: string; turn?: string; step?: string }[];
+  /** No record says which turn started it: it is listed under every turn of the place that asked for it, and says so. */
+  unplaced?: true;
+  /** First and last call. Absent when it has no call on file. */
+  at?: number; until?: number;
+  calls: number; tokens: number;
+}
+
+/**
+ * What ran under one turn, all the way down, each under whoever asked for it. An execution belongs to the turn its record
+ * names; one whose record names another turn is not listed. `received`: of the fork ids given, those this work has on record.
+ *
+ * The chain is followed as recorded first, and only then is anything hidden: what this reader may not read, at whatever
+ * depth and whatever it started in turn, adds up to one line with no name, as in the tree. Hiding first would lose what a
+ * hidden execution started, because that names the hidden one's turn and not this one.
+ */
+export function belowTurn(facts: readonly Fact[], turn: { agentId: string; conversation: string; turnId: string }, receipts: readonly string[] = []): { children: Below[]; truncated: boolean; received: { execution: string; id: string }[] } {
+  const own = facts.find(fact => !fact.hidden && fact.root !== undefined && fact.root !== HIDDEN && fact.row.turnId === turn.turnId && fact.row.agentId === turn.agentId && (fact.row.conversation ?? "") === turn.conversation);
+  const shown: Below[] = [], behind: Below[] = [], unseen: Fact[] = [], received: { execution: string; id: string }[] = [];
+  if (!own) return { children: shown, truncated: false, received };
+  const { members, up, lead } = chainOf(facts.filter(fact => fact.root === own.root), true);
+  let truncated = false;
+  const figuresOf = (of: readonly Fact[]) => {
+    const times = of.map(fact => fact.at).filter(at => !Number.isNaN(at));
+    return { ...(times.length > 0 ? { at: times.reduce((a, b) => Math.min(a, b)), until: times.reduce((a, b) => Math.max(a, b)) } : {}),
+      calls: of.reduce((n, fact) => n + fact.calls, 0), tokens: of.reduce((n, fact) => n + tokensOf(fact.row), 0) };
+  };
+  // `turns`: the turns of the parent that count here; null when the parent has no call on file to say. `under`: the line it is shown beneath.
+  const walk = (parent: string, under: string, turns: ReadonlySet<string> | null, depth: number, list: Below[]): void => {
+    for (const [id, all] of members) {
+      if (up.get(id) !== parent) continue;
+      const of = all.filter(fact => turns === null || fact.row.source?.turn === undefined || turns.has(fact.row.source.turn));
+      if (all.length > 0 && of.length === 0) continue;
+      const next = of.length === 0 ? null : new Set(of.flatMap(fact => fact.row.turnId ?? []));
+      // One with no call on file is hidden when those it asked say their parent is: nothing else on record speaks of it.
+      if (all.length > 0 ? all[0]!.hidden : [...members.values()].some(them => them.some(fact => fact.real.parent === id && (fact.hidden || fact.parent === HIDDEN)))) {
+        unseen.push(...of);
+        walk(id, HIDDEN, next, 1, behind);
+        continue;
+      }
+      if (shown.length + behind.length >= BELOW) { truncated = true; return; }
+      const first = of[0], place = /^at:([^/]*)\/(.*)$/.exec(id);
+      const started = [...new Map(of.flatMap(({ row: { source } }) => (source?.execution ?? source?.job ?? source?.turn ?? source?.step) === undefined ? []
+        : [{ ...(source!.execution ?? source!.job ? { execution: source!.execution ?? source!.job! } : {}),
+            ...(under !== HIDDEN && source!.turn ? { turn: source!.turn } : {}), ...(under !== HIDDEN && source!.step ? { step: source!.step } : {}) }])
+        .map(one => [JSON.stringify(one), one])).values()];
+      list.push({
+        id, parent: under, depth, role: first?.role ?? "main", agent: first?.agent ?? place?.[1] ?? HIDDEN,
+        ...(place ? { conversation: place[2]! } : {}), ...(first?.row.engine ? { engine: first.row.engine } : {}),
+        started, ...(turns !== null && of.length > 0 && of.every(fact => fact.row.source?.turn === undefined) ? { unplaced: true as const } : {}), ...figuresOf(of),
+      });
+      walk(id, id, next, depth + 1, list);
+    }
+  };
+  walk(own.real.node, own.node, new Set([turn.turnId]), 0, shown);
+  const nameless: Below[] = unseen.length + behind.length === 0 ? [] : [{ id: HIDDEN, parent: lead ?? own.node, depth: 0, role: unseen[0]?.role ?? "main", agent: HIDDEN, started: [], ...figuresOf(unseen) }];
+  for (const [id, all] of members) if (all[0]?.hidden === false) for (const execution of new Set(all.flatMap(fact => fact.row.source?.execution ?? []))) if (receipts.includes(execution)) received.push({ execution, id });
+  return { children: [...shown, ...nameless, ...behind], truncated, received };
+}
+
+/** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
+export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures; shared: SharedTurn[] } {
+  // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
+  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
+  const { members, up } = chainOf(every);
   const under = (id: string): Fact[] => [...members.get(id)!.filter(fact => chosen.has(fact)), ...[...up].filter(([, parent]) => parent === id).flatMap(([child]) => under(child))];
   const nodes = [...members].map(([id, own]): TreeNode => {
     const first = own[0], counted = own.filter(fact => chosen.has(fact)), place = /^at:([^/]*)\/(.*)$/.exec(id), parent = up.get(id), role = first?.role ?? "main";

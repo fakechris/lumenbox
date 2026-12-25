@@ -47,6 +47,10 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   assert.doesNotMatch(JSON.stringify(tree), /(agent|ask)-gone/, "and the other piece of work is a number, never a name or an id");
   assert.equal((await get(`root=ask-1&node=${encodeURIComponent(node.id)}`)).body.calls[0].tokens, 40);
   assert.equal((await get("root=ask-1&f.role=fork")).body.totals.tokens, 2);
+  // The list under a turn's calls is read off the same chain (INV-3591): the same execution under the same parent as in the tree.
+  const under = await (await fetch(`${base}/api/transcript?agent=${ada}&conversation=main&calls=t1`, { headers: as("web:ana") })).json() as any, fork = tree.nodes.find((one: { role: string }) => one.role === "fork");
+  assert.deepEqual(under.children.map((one: any) => [one.id, one.parent, one.role, one.tokens, one.unplaced]), [[fork.id, fork.parent, "fork", 2, true]]);
+  assert.deepEqual([under.calls, under.received], [[], []], "with no call detail on file the list is still the record's");
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
   assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });

@@ -55,24 +55,30 @@ function drawCallContext(ctx) {
   return box;
 }
 function modelChildren(got) {
-  var rows = got.children || [], box = el("details", "call-card");
+  // What ran under this turn, each under whoever asked for it: the same executions the usage page's tree shows (INV-3591).
+  var rows = got.children || [], box = el("details", "call-card"), timed = rows.filter(function (r) { return r.at != null; });
   box.appendChild(el("summary", "", t("ui.next.calls.children", {count:rows.length})));
-  if (!rows.length) { box.appendChild(el("div", "why", t("ui.next.calls.noLinks"))); return box; }
-  var start = Math.min.apply(null, rows.map(function (r) { return r.at; }));
-  var end = Math.max.apply(null, rows.map(function (r) { return r.at + (r.durationMs || 0); }));
-  var scale = 100 / Math.max(1, end - start);
+  if (!rows.length) box.appendChild(el("div", "why", t("ui.next.calls.noLinks")));
+  var start = Math.min.apply(null, timed.map(function (r) { return r.at; }));
+  var scale = 100 / Math.max(1, Math.max.apply(null, timed.map(function (r) { return r.until; })) - start);
   rows.forEach(function (r) {
-    var line = el("div", "why", [r.agentId, r.task, r.fork, r.turnId].filter(Boolean).join(" · "));
-    line.appendChild(el("div", "", new Date(r.at).toLocaleString() + " · " +
-      (r.durationMs == null ? t("ui.next.calls.unknown") : r.durationMs + " ms")));
-    var track = el("div", "context-bar"), mark = el("span");
-    mark.style.marginLeft = ((r.at - start) * scale) + "%";
-    mark.style.width = ((r.durationMs || 0) * scale) + "%"; mark.style.minWidth = "2px";
-    track.appendChild(mark); line.appendChild(track); box.appendChild(line);
-    var facts = ["direct","delegated","submitted","received","retrieved"].filter(function (k) { return r[k]; });
-    box.appendChild(el("div", "why", facts.map(function (k) { return t("ui.next.calls." + k); }).join(" · ")));
+    var who = r.id === "(hidden)" ? t("ui.usage.hidden") : next.agents[r.agent] ? agentName(r.agent) : r.agent;
+    var line = el("div", "why", [who, t("ui.usage.role." + r.role), r.engine, r.conversation].filter(Boolean).join(" · "));
+    line.style.marginLeft = (r.depth * 16) + "px";
+    line.appendChild(el("div", "", (r.at == null ? t("ui.next.calls.noCalls") : new Date(r.at).toLocaleString()) + " · " +
+      t("ui.next.calls.used", {calls:r.calls, tokens:r.tokens.toLocaleString()})));
+    if (r.at != null) {
+      var track = el("div", "context-bar"), mark = el("span");
+      mark.style.marginLeft = ((r.at - start) * scale) + "%";
+      mark.style.width = ((r.until - r.at) * scale) + "%"; mark.style.minWidth = "2px";
+      track.appendChild(mark); line.appendChild(track);
+    }
+    var named = (r.started || []).map(function (one) { return one.execution; }).filter(Boolean).join(", ");
+    if (named || r.unplaced) line.appendChild(el("div", "", [named, r.unplaced ? t("ui.next.calls.unplaced") : ""].filter(Boolean).join(" · ")));
+    box.appendChild(line);
   });
   if (got.truncated) box.appendChild(el("div", "why", t("ui.next.diag.truncated")));
+  if ((got.received || []).length) box.appendChild(el("div", "why", t("ui.next.calls.received") + " " + got.received.map(function (one) { return one.execution; }).join(", ")));
   return box;
 }
 function callStepHead(step) {
