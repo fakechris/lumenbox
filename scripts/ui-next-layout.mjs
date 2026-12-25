@@ -33,7 +33,7 @@ async function startFixture(args = []) {
 }
 
 const fixture = await startFixture(), meta = fixture.meta;
-let browser, waiting, cases = 0;
+let browser, waiting, drawing, cases = 0;
 try {
   browser = await chromium.launch({ headless: true, ...(process.env.UI_LAYOUT_BROWSER ? { executablePath: process.env.UI_LAYOUT_BROWSER } : {}) });
   for (const lang of ["en", "zh"]) for (const width of [1440, 480]) {
@@ -604,6 +604,59 @@ try {
     await context.close(); cases++;
   }
 
+  // A drawing in a reply (docs/79 §14): a browser reads it, gives it the theme's colours, keeps it inside the conversation
+  // and runs nothing that is in it. Its words are measured in the browser's own font, which the host's check only estimates.
+  drawing = await startFixture(["--diagram"]);
+  for (const width of [1440, 390]) {
+    const where = `a drawing at ${width}`;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`${drawing.meta.base}/?ui=next&lang=en`);
+    await page.locator(".agent").first().click();
+    const image = page.locator(".thread .diagram-view img");
+    await image.waitFor();
+    const colours = {};
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(value => document.documentElement.setAttribute("data-theme", value), theme);
+      await page.waitForTimeout(100);
+      // The corner of the blue box, where no words are.
+      colours[theme] = await image.evaluate(async node => {
+        await node.decode();
+        const canvas = Object.assign(document.createElement("canvas"), { width: node.naturalWidth, height: node.naturalHeight }), pen = canvas.getContext("2d");
+        pen.drawImage(node, 0, 0);
+        return [...pen.getImageData(270, 78, 1, 1).data].slice(0, 3);
+      });
+    }
+    assert.deepEqual(colours, { light: [230, 238, 250], dark: [27, 44, 69] }, `${where}: not drawn in the theme's colours`);
+    const seen = await image.evaluate(node => {
+      const at = node.getBoundingClientRect(), view = node.closest(".diagram-view").getBoundingClientRect(), talk = document.querySelector(".thread").getBoundingClientRect();
+      return { width: at.width, ratio: at.width / at.height, inside: view.left >= talk.left - 1 && view.right <= talk.right + 1, windowFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ran: "drawingRan" in window, inPage: document.querySelectorAll(".thread .diagram svg").length, alt: node.alt };
+    });
+    assert.ok(seen.width >= 300 && Math.abs(seen.ratio - 680 / 262) < 0.05, `${where}: ${JSON.stringify(seen)}`);
+    assert.ok(seen.inside && seen.windowFits, `${where}: it leaves the conversation`);
+    assert.equal(seen.ran, false, `${where}: something in the drawing ran`);
+    assert.equal(seen.inPage, 0, `${where}: the drawing is in the page's own document`);
+    assert.match(seen.alt, /How an order is processed/);
+    const outside = await image.evaluate(async node => {
+      const probe = document.createElement("div");
+      const parsed = new DOMParser().parseFromString(decodeURIComponent(node.src.slice(node.src.indexOf(",") + 1)), "image/svg+xml").documentElement;
+      parsed.querySelectorAll("script, image").forEach(part => { part.remove(); });
+      probe.attachShadow({ mode: "open" }).append(document.importNode(parsed, true)); document.body.append(probe);
+      const wide = [...probe.shadowRoot.querySelectorAll("g")].flatMap(group => {
+        const box = group.querySelector("rect")?.getBBox();
+        return box ? [...group.querySelectorAll("text")].filter(text => { const words = text.getBBox(); return !words.width || words.x < box.x || words.x + words.width > box.x + box.width; }).map(text => text.textContent) : [];
+      });
+      probe.remove();
+      return wide;
+    });
+    assert.deepEqual(outside, [], `${where}: words outside their box`);
+    assert.deepEqual(errors, [], `${where}: the page reported errors`);
+    await context.close(); cases++;
+  }
+  console.log("a drawing in a reply: read, themed, inside the conversation and inert");
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.locator(".settings-shell .settings-nav").waitFor();
@@ -627,5 +680,6 @@ try {
 } finally {
   await browser?.close();
   await waiting?.stop();
+  await drawing?.stop();
   await fixture.stop();
 }
