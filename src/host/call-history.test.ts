@@ -1,7 +1,7 @@
 /** Rotation adds the older calls up instead of dropping them, and counts each once however it is interrupted (docs/136). */
 
 import assert from "node:assert/strict";
-import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -38,6 +38,43 @@ test("a record cut many times still says how every call and tool ended, also aft
   const again = new ModelCalls(path, 12_000).sums();
   assert.deepEqual(counted(again), whole);
   assert.deepEqual([again.cut, again.damaged], [false, false]);
+});
+
+test("the calls rotation sets aside are read call by call for thirty days and up to a size; past either the sums alone are left (INV-3589)", () => {
+  const { path, log } = fresh(), DAY = 86_400_000, other = { ...scope, conversation: "side", turnId: "S" };
+  const first = log.start(scope); first.tool({ use: "first", name: "bash", at: Date.now() });
+  run(log, 1, 150);
+  first.tool({ use: "first", status: "ok", ms: 5 }); first.end({ status: "completed" }); // written many files after its start
+  log.start(other).end({ status: "completed" });
+  run(log, 150, 300);
+  const pieces = () => readdirSync(`${path}.detail`).filter(name => name.endsWith(".jsonl"));
+  assert.ok(pieces().length > 3, "it was cut more than once, and each file set aside was kept");
+  const all = log.read("ada", "main", "T").calls, mine = all.find(call => call.id === first.id);
+  assert.equal(all.length, 300, "every call of the turn is still there");
+  assert.deepEqual([mine?.result?.status, mine?.tools?.[0]?.status], ["completed", "ok"], "with the end and the tool result written later");
+  assert.equal(log.read("ada", "side", "S").calls.length, 1);
+  // Which pieces hold a conversation is written beside each; one whose list is gone is worked out again.
+  for (const name of readdirSync(`${path}.detail`)) if (name.endsWith(".keys")) writeFileSync(join(`${path}.detail`, name), "not a list");
+  assert.equal(new ModelCalls(path, 12_000).read("ada", "side", "S").calls.length, 1);
+  // The sums are what they were before pieces were kept: an end written more than one file after its start is not in them.
+  const whole300 = { ...whole, calls: 301, ended: { completed: 161, failed: 80 }, tools: 300, toolsEnded: { ok: 225, failed: 74 } };
+  assert.deepEqual(counted(log.sums()), whole300);
+  // 29 days on they are still read; 31 days on only what is in the two working files is, and the sums say what they said.
+  const at = (days: number) => new ModelCalls(path, 12_000, () => Date.now() + days * DAY);
+  assert.equal(at(29).read("ada", "main", "T").calls.length, 300);
+  const late = at(31);
+  assert.ok(late.read("ada", "main", "T").calls.length < 100);
+  assert.deepEqual(counted(late.sums()), whole300);
+  // The room, set small: the oldest pieces go, the sums do not change.
+  const was = process.env.AGENTBOX_DETAIL_MAX_MB;
+  process.env.AGENTBOX_DETAIL_MAX_MB = "0.05";
+  try {
+    run(log, 300, 420);
+    const sizes = pieces().map(name => statSync(join(`${path}.detail`, name)).size);
+    assert.ok(sizes.reduce((a, b) => a + b, 0) <= 0.05 * 1024 * 1024 / 2, `the pieces fit the room (${sizes.length} pieces)`);
+    assert.ok(!log.read("ada", "main", "T").calls.some(call => call.id === first.id), "the oldest went first");
+    assert.equal(counted(log.sums()).calls, 421);
+  } finally { if (was === undefined) delete process.env.AGENTBOX_DETAIL_MAX_MB; else process.env.AGENTBOX_DETAIL_MAX_MB = was; }
 });
 
 test("a host stopped between keeping the sums and moving the files counts nothing twice", () => {

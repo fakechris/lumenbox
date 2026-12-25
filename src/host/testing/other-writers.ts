@@ -158,6 +158,8 @@ export const otherWriters = new Map<string, string>([
   ["host/call-history.ts", "appendLineDurably renameSync writeFileSync"],
   ["host/usage-history.ts", "appendLineDurably renameSync writeFileSync"],
   ["host/usage.ts", "appendLine renameSync writeFileSync"],
+  // Second copies of rows those two records already added up, for reading call by call. Lost, a sum still counts them (docs/135).
+  ["host/detail-archive.ts", "renameSync:2 writeFileSync:2"],
   // Web authentication, API request cache, preferences, uploads and UI event projections.
   ["web/activity.ts", "appendFileSync renameSync writeFileSync"],
   ["web/box-register-routes.ts", "writeFileSync"],

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: storage
-     updated: 2026-12-07
+     updated: 2026-12-25
 -->
 # Data
 
@@ -864,7 +864,7 @@ LEDGER_KIND" -- src`), and the table names the first of each kind, not all of th
 | `record` | move a line to an archive, never lose one | `ingress.jsonl`, `turns.jsonl`, `policy.jsonl` |
 | `queue` | drop what is settled; that was its job | `inbox.jsonl`, `deliveries.jsonl`, `turn-steps.jsonl` |
 | `state` | keep one line per key; older ones are noise | `conversations`, `sent-roots`, `cards`, `claims`, `tasks` |
-| `feed` | let old lines fall off the back | `usage.jsonl`, `usage.jsonl.history.jsonl`, `usage.jsonl.calls.jsonl.history.jsonl`, `activity`, `changes.jsonl` |
+| `feed` | let old lines fall off the back | `usage.jsonl`, `usage.jsonl.history.jsonl`, `usage.jsonl.calls.jsonl.history.jsonl`, `usage.jsonl.detail/`, `usage.jsonl.calls.jsonl.detail/`, `activity`, `changes.jsonl` |
 
 A `record` archives to `<name>.<yyyy-mm>.jsonl` beside itself, append-only and never compacted in
 turn. Two things had been quietly losing history. The catch-up sweep asks whether a message was
@@ -981,6 +981,10 @@ of 32 MB, past which the oldest half goes. It is not in the audit export, which 
 (`src/host/model-calls.ts`). At 2 MB it becomes `.previous`, and the `.previous` before it is first added up into
 **`usage.jsonl.calls.jsonl.history.jsonl`** (`src/host/call-history.ts`), a feed with the same limit of 32 MB. The health page reads all three
 ([docs/136](136-health-figures.md)). None of them is in the audit export.
+
+**`usage.jsonl.detail/`** and **`usage.jsonl.calls.jsonl.detail/`** hold the single rows those two sums stand for, one file per
+batch (`src/host/detail-archive.ts`): kept 30 days and within 200 MB together (`AGENTBOX_DETAIL_DAYS`, `AGENTBOX_DETAIL_MAX_MB`),
+oldest removed first. They are second copies of what the sums count, read for detail only, and are not in the audit export.
 
 No prices. A record says tokens; what a token costs belongs to whoever bills and would be wrong in
 a file nobody remembers to update.
