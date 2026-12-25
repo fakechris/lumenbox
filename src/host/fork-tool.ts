@@ -24,12 +24,15 @@ import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, 
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import { fenceLine } from "./fork-fence.ts";
 import {
+  backgroundForkStartText,
+  isolationRefusedAllText,
+  isolationRefusedNote,
+  isolationRefusedText,
   type ForkIsolation,
   type ForkMode,
   type ManagedWorktree,
-  provisionForkWorktree,
+  provisionForkBatch,
   settleForkWorktree,
-  type SiblingForkSummary,
 } from "./worktree-isolation.ts";
 
 /**
@@ -699,58 +702,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
   }
 
-  // Provision isolated git worktrees sequentially to avoid `.git/worktrees` lockfile races and
-  // so each sibling's occupancy notice sees all previously provisioned sibling branches.
-  const existingSiblings: SiblingForkSummary[] = (context.pendingWork?.forks?.children(context.agent.id) ?? [])
-    .filter(item => item.status === "running" || item.status === "waiting" || item.status === "stuck")
-    .map(item => ({
-      id: item.id,
-      title: item.title ?? item.brief,
-      ...(item.worktreeBranch !== undefined ? { branch: item.worktreeBranch } : {}),
-      ...(item.worktreePath !== undefined ? { cwd: item.worktreePath } : item.cwd !== undefined ? { cwd: item.cwd } : {}),
-    }));
-  const batchSiblings: SiblingForkSummary[] = [];
-  const provisioned: ({
-    mode?: ForkMode;
-    cwd?: string;
-    worktree?: ManagedWorktree;
-    occupancyNotice?: string;
-  })[] = [];
-
-  for (const [index, spec] of specs.entries()) {
-    const mode = spec.mode ?? defaultMode;
-    const cwd = spec.cwd ?? defaultCwd;
-    const isolation = spec.isolation ?? defaultIsolation;
-    const forkId = ids[index] ?? `${stamp}-${index + 1}`;
-    let worktree: ManagedWorktree | undefined;
-    let occupancyNotice: string | undefined;
-    if (cwd !== undefined && context.box !== undefined) {
-      const outcome = await provisionForkWorktree(context.box, {
-        cwd,
-        forkId,
-        ...(context.boxWorkDir !== undefined ? { boxWorkDir: context.boxWorkDir } : {}),
-        ...(mode !== undefined ? { mode } : {}),
-        ...(isolation !== undefined ? { isolation } : {}),
-        siblingForks: [...existingSiblings, ...batchSiblings],
-      });
-      worktree = outcome.worktree;
-      occupancyNotice = outcome.occupancyNotice;
-      if (worktree !== undefined && ids[index] !== undefined) {
-        FORK_WORKTREES.set(ids[index]!, worktree);
-      }
-    }
-    batchSiblings.push({
-      id: forkId,
-      title: spec.title ?? spec.brief,
-      ...(worktree !== undefined ? { branch: worktree.branch, cwd: worktree.path } : cwd !== undefined ? { cwd } : {}),
-    });
-    provisioned.push({
-      ...(mode !== undefined ? { mode } : {}),
-      ...(cwd !== undefined ? { cwd } : {}),
-      ...(worktree !== undefined ? { worktree } : {}),
-      ...(occupancyNotice !== undefined ? { occupancyNotice } : {}),
-    });
-  }
+  // Provision isolated git worktrees sequentially; a fork whose requested worktree failed is refused (INV-3581).
+  const provisioned = await provisionForkBatch(context, specs, ids, { defaultMode, defaultCwd, defaultIsolation, stamp }, (id, wt) => FORK_WORKTREES.set(id, wt));
+  const refused = provisioned.map(item => item.isolationFailure);
+  const refusedIndices = specs.map((_, index) => index).filter(index => refused[index] !== undefined);
+  for (const index of refusedIndices) if (ids[index] !== undefined) context.pendingWork?.dropped(ids[index]!, "refused");
+  if (refusedIndices.length === specs.length) return { text: isolationRefusedAllText(refusedIndices, refused), isError: true };
 
   const landed: (string | undefined)[] = specs.map(() => undefined);
   const hows: CommitHow[] = specs.map(() => "done");
@@ -765,6 +722,13 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const conversation = children[index]!;
     const forkId = ids[index];
     const meta = provisioned[index]!;
+    if (meta.isolationFailure !== undefined) {
+      hows[index] = "failed";
+      handoffs[index] = "blocked";
+      const text = isolationRefusedText(index, refused[index]!);
+      landed[index] = text;
+      return text;
+    }
     const parentIsRoutine = context.routineRunId !== undefined; // the Run the turn was opened by, not its words (INV-2974)
     const promptText = formatForkPrompt(spec, forwardedRequest, context.agent.profile.name, {
       ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
@@ -862,8 +826,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   });
 
   if (background) {
-    if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
+    if (context.work) for (const [index, child] of children.entries()) if (refused[index] === undefined) context.bus.workAttention?.hold(context.work, child);
     for (const [index, run] of runs.entries()) {
+      if (refused[index] !== undefined) continue;
       void run.then(async text => {
         const forkId = ids[index];
         const cancellation = forkId === undefined ? undefined : CANCELLED_FORKS.get(forkId);
@@ -894,7 +859,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         : "";
     return {
       text:
-        `Started ${specs.length} fork${specs.length === 1 ? "" : "s"} in the background.${idNote} ` +
+        `${backgroundForkStartText(specs.length, refusedIndices.length)}${idNote}${isolationRefusedNote(refusedIndices, refused)} ` +
         "Each reports here as a message when it lands. End your turn now with what the " +
         "person should hear — that you are on it, in your own words, not that you forked. " +
         `${ASYNC_CONTRACT} Do not keep writing about the delegated work either: ` +
@@ -922,7 +887,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   }
 
   const commitFor = (indices: readonly number[]) =>
-    indices.filter(index => ids[index] !== undefined && !CANCELLED_FORKS.has(ids[index]!)).map(index => ({ id: ids[index]!, how: hows[index]! }));
+    indices.filter(index => ids[index] !== undefined && !CANCELLED_FORKS.has(ids[index]!) && refused[index] === undefined).map(index => ({ id: ids[index]!, how: hows[index]! }));
 
   if (outcome === "done") {
     const configurationNotices = configurationNoticeCollectors.flatMap(collect => collect?.() ?? []);
@@ -954,7 +919,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   }
 
   const finished = specs.map((_, index) => index).filter(index => landed[index] !== undefined);
-  const stillRunning = specs.map((_, index) => index).filter(index => landed[index] === undefined);
+  const stillRunning = specs.map((_, index) => index).filter(index => landed[index] === undefined && refused[index] === undefined);
   const finishedResults = finished.map(index => {
     const notices = configurationNoticeCollectors[index]?.() ?? [];
     return notices.length > 0 ? `${landed[index]}\n\n${notices.join("\n\n")}` : landed[index]!;
