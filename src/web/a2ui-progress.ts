@@ -7,10 +7,14 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 import { A2uiLitElement } from "@a2ui/web_core/universal";
-import { ProgressApi } from "../host/show-ui-components.ts";
+import { ProgressApi, type ProgressStepSchema } from "../host/show-ui-components.ts";
+import type { z } from "zod";
 
-type Step = { label?: unknown; status?: unknown; note?: unknown };
-const MARK: Record<string, string> = { todo: "○", doing: "◐", done: "●", failed: "✕", skipped: "–" };
+/** What a step is defined to hold; a bound list was never checked, so each field is read as unknown. */
+type Step = { [Field in keyof z.infer<typeof ProgressStepSchema>]?: unknown };
+/** One mark for every status there is: a status added to the definition does not compile until it has one. */
+const MARKS: Record<z.infer<typeof ProgressStepSchema>["status"], string> = { todo: "○", doing: "◐", done: "●", failed: "✕", skipped: "–" };
+const MARK: Record<string, string> = MARKS;
 
 export class LumenboxProgressElement extends A2uiLitElement<typeof ProgressApi> {
   static readonly tagName = "lumenbox-progress";

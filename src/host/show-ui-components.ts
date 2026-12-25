@@ -45,6 +45,9 @@ export const TableApi = {
     .strict(),
 };
 
+/** The states a Progress step has; the page's mark for each is keyed by this. */
+export const PROGRESS_STATUSES = ["todo", "doing", "done", "failed", "skipped"] as const;
+
 /**
  * A progress card: steps with a status each, or a plain percentage. The agent updates it in
  * place between tool calls with `ShowUI({surface, data})`, which is the point of it.
@@ -55,7 +58,7 @@ export const ProgressApi = {
     .object({
       weight: z.number().optional(),
       title: DynamicStringSchema.optional(),
-      /** Steps: [{label, status: todo|doing|done|failed|skipped, note?}], inline or bound. */
+      /** Steps, inline or bound: ProgressStepSchema each. */
       steps: DynamicValueSchema.optional(),
       /** 0–100, when there are no steps or alongside them. */
       value: DynamicNumberSchema.optional(),
@@ -129,7 +132,7 @@ export const ChartApi = {
       weight: z.number().optional(),
       kind: z.enum(["bar", "line"]).optional(),
       title: DynamicStringSchema.optional(),
-      /** [{label, value}], inline or bound {"path": "/points"}. */
+      /** Inline or bound {"path": "/points"}: ChartPointSchema each. */
       points: DynamicValueSchema,
       /** Shown after each value, e.g. "ms" or "%". */
       unit: z.string().optional(),
@@ -172,7 +175,7 @@ export const KeyValueApi = {
   schema: z
     .object({
       weight: z.number().optional(),
-      /** [{key, value, tone?}], inline or bound. */
+      /** Inline or bound: KeyValueItemSchema each. */
       items: DynamicValueSchema,
     })
     .strict(),
@@ -225,3 +228,14 @@ export const LinkApi = {
 
 /** Every lumenbox component, in the order they were added. */
 export const LUMENBOX_COMPONENTS = [TableApi, ProgressApi, TaskProgressApi, MarkdownApi, CodeApi, ApproveApi, ChartApi, FilePreviewApi, BadgeApi, KeyValueApi, StatApi, CalloutApi, LinkApi] as const;
+
+/**
+ * What the lists that may be bound hold. A bound list is only a path when the card is checked, so these do not refuse
+ * anything; they are what the elements read and what the model is told (show-ui-guide.ts), in one place.
+ */
+export const ProgressStepSchema = z.object({ label: z.string(), status: z.enum(PROGRESS_STATUSES), note: z.string().optional() });
+export const ChartPointSchema = z.object({ label: z.string(), value: z.number() });
+export const KeyValueItemSchema = z.object({ key: z.string(), value: z.string(), tone: ToneSchema.optional() });
+export const SHOW_UI_ITEMS: Readonly<Record<string, Readonly<Record<string, z.ZodTypeAny>>>> = {
+  Progress: { steps: ProgressStepSchema }, Chart: { points: ChartPointSchema }, KeyValue: { items: KeyValueItemSchema },
+};

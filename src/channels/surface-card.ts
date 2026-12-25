@@ -8,6 +8,7 @@
  * option becomes a press that speaks the same action line the page would send.
  */
 
+import { DataModel } from "@a2ui/web_core/v0_9";
 import { cardWord } from "../i18n/ui-card-words.ts";
 import { type A2uiMessage, actionText, tableColumns } from "../host/show-ui-catalog.ts";
 
@@ -32,20 +33,22 @@ type Component = Record<string, unknown>;
 /** The components and data a message list leaves on the surface, in document order from `root`. */
 function componentsOf(messages: readonly A2uiMessage[]): { byId: Map<string, Component>; data: Record<string, unknown> } {
   const byId = new Map<string, Component>();
-  let data: Record<string, unknown> = {};
+  // The page's own data model, so an edit by path (a `patch`, or new `data` on a card already shown) reads here as it does there.
+  let data = new DataModel();
   for (const message of messages) {
     if ("updateComponents" in message) {
       for (const component of message.updateComponents.components) {
         if (typeof component.id === "string") byId.set(component.id, component);
       }
-    } else if ("updateDataModel" in message && message.updateDataModel.path === "/" && message.updateDataModel.value !== null && typeof message.updateDataModel.value === "object") {
-      data = message.updateDataModel.value as Record<string, unknown>;
+    } else if ("updateDataModel" in message) {
+      data.set(message.updateDataModel.path, message.updateDataModel.value, true); // v0.9 keeps a null; no value removes
     } else if ("deleteSurface" in message) {
       byId.clear();
-      data = {};
+      data = new DataModel();
     }
   }
-  return { byId, data };
+  const root = data.get<unknown>("/");
+  return { byId, data: root !== null && typeof root === "object" ? root as Record<string, unknown> : {} };
 }
 
 /** A literal, or a `{path}` binding read from the data model; a function call reads as nothing. */
@@ -146,7 +149,7 @@ export function surfaceCard(input: { surfaceId: string; agentName: string; title
         const value = resolve(component.value, data);
         const head = [title, list.length > 0 ? `${done}/${list.length}` : typeof value === "number" ? `${Math.round(value)}%` : ""].filter(part => part !== "").join(" ");
         if (head !== "") lines.push(`**${head}**`);
-        for (const step of list) lines.push(`${step?.status === "done" ? "[x]" : step?.status === "doing" ? "[~]" : step?.status === "failed" ? "[!]" : "[ ]"} ${text(step?.label, data)}`);
+        for (const step of list) lines.push(`${step?.status === "done" ? "[x]" : step?.status === "doing" ? "[~]" : step?.status === "failed" ? "[!]" : step?.status === "skipped" ? "[-]" : "[ ]"} ${text(step?.label, data)}`);
         const label = text(component.label, data);
         if (label !== "") lines.push(label);
         break;
