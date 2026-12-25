@@ -115,6 +115,7 @@ function renderSystem(view) {
   view.appendChild(componentVersions(state, boxes.list, system.meta));
 
   view.appendChild(spendBlock());
+  view.appendChild(healthBlock());
 
   var open = [];
   ((system.exceptions && system.exceptions.groups) || []).forEach(function (group) {

@@ -215,11 +215,13 @@ function usageRow(first, cells) {
 /** The top of the axis: the next round figure over the highest column. */
 function usageCeiling(most) { var unit = Math.pow(10, Math.floor(Math.log10(most))), step = [1, 2, 3, 4, 5, 6, 8, 10].find(function (one) { return one * unit >= most; }); return step * unit; }
 
+/** What a period of a trend is called: in full, or as short as an axis needs. */
+function usageStepName(step) { return function (at, short) { return step === "hour" ? (short ? at.slice(11) : at.slice(5)) + ":00" : step === "month" ? at.slice(0, 7) : at.slice(5); }; }
 function usageTrend(data) {
   var box = el("section"), line = el("div", "usage-line"), points = data.trend.points, origins = ["request", "routine", "event", "proactive", "shared", "unlinked"];
   var sum = function (point) { return origins.reduce(function (all, one) { return all + (point.origins[one] || 0); }, 0);
     }, used = origins.filter(function (one) { return points.some(function (point) { return point.origins[one]; }); });
-  var named = function (at, short) { return data.trend.step === "hour" ? (short ? at.slice(11) : at.slice(5)) + ":00" : data.trend.step === "month" ? at.slice(0, 7) : at.slice(5); };
+  var named = usageStepName(data.trend.step);
   line.appendChild(el("h2", "", t("ui.usage.trend")));
   var flip = usageButton(t(spend.table ? "ui.usage.asChart" : "ui.usage.asTable"), function () { spend.table = !spend.table; usagePaint(); }); flip.id = "usage-flip"; flip.classList.add("usage-end");
     line.appendChild(flip); box.appendChild(line);
@@ -233,13 +235,25 @@ function usageTrend(data) {
   used.forEach(function (one) { var item = el("li"), key = el("i", "usage-key"); key.style.setProperty("--c", "var(--u-" + one + ")");
     item.appendChild(key); item.appendChild(document.createTextNode(usageWord("origin", one))); legend.appendChild(item); });
   box.appendChild(legend);
-  var chart = el("div", "usage-chart"), cols = el("div", "usage-cols"), top = usageCeiling(Math.max.apply(null, points.map(sum).concat([1]))), every = Math.ceil(points.length / 8), at = -1, tip = null;
-  [1, 0.5].forEach(function (part) { var rule = el("div", "usage-grid"); rule.style.top = (1 - part) * 100 + "%"; rule.appendChild(el("span", "", usageShort(top * part).replace(/\\.0+(?=[KMB]$)/, ""))); chart.appendChild(rule); });
-  points.forEach(function (point, i) {
-    var col = el("div", "usage-col"), bar = el("div", "usage-bar"); bar.style.height = sum(point) / top * 100 + "%";
+  var top = usageCeiling(Math.max.apply(null, points.map(sum).concat([1])));
+  box.appendChild(usageFrame("usage-chart", t("ui.usage.trendAria", { n: points.length }), points, named, function (part) { return usageShort(top * part).replace(/\\.0+(?=[KMB]$)/, ""); }, function (col, point) {
+    var bar = el("div", "usage-bar"); bar.style.height = sum(point) / top * 100 + "%";
     used.slice().reverse().forEach(function (one) { if (!point.origins[one]) return; var part = el("i");
       part.style.setProperty("--n", point.origins[one]); part.style.setProperty("--c", "var(--u-" + one + ")"); bar.appendChild(part); });
     if (sum(point)) col.appendChild(bar);
+  }, function (point) {
+    return used.filter(function (one) { return point.origins[one]; }).map(function (one) { return [usageWord("origin", one), point.origins[one].toLocaleString(), "var(--u-" + one + ")"]; })
+      .concat([[t("ui.usage.total"), sum(point).toLocaleString(), ""]]);
+  }));
+  return box;
+}
+/** The frame of a chart over time: two rules with what they stand for, a column for each period, and what stands in one, by pointer or by arrow key.
+    fill draws into a column; rows says a column in words, each a name, a figure and the colour that stands for it. */
+function usageFrame(id, aria, points, named, tick, fill, rows) {
+  var chart = el("div", "usage-chart"), cols = el("div", "usage-cols"), every = Math.ceil(points.length / 8), at = -1, tip = null;
+  [1, 0.5].forEach(function (part) { var rule = el("div", "usage-grid"); rule.style.top = (1 - part) * 100 + "%"; rule.appendChild(el("span", "", tick(part))); chart.appendChild(rule); });
+  points.forEach(function (point, i) {
+    var col = el("div", "usage-col"); fill(col, point, i);
     if (i % every === 0) col.appendChild(el("em", "", named(point.at, true)));
     col.addEventListener("pointerenter", function () { show(i); });
     cols.appendChild(col);
@@ -248,18 +262,18 @@ function usageTrend(data) {
     if (at >= 0) cols.children[at].removeAttribute("data-at"); if (tip) tip.remove();
     at = i; tip = null; if (i < 0) return;
     cols.children[i].dataset.at = "1"; tip = el("div", "usage-tip"); tip.setAttribute("role", "status"); tip.appendChild(el("strong", "", named(points[i].at)));
-    used.filter(function (one) { return points[i].origins[one]; }).map(function (one) { return [usageWord("origin", one), points[i].origins[one], one]; }).concat([[t("ui.usage.total"), sum(points[i])]]).forEach(function (row) {
-      var part = el("div"), key = el("i", row[2] ? "usage-key" : ""); if (row[2]) key.style.setProperty("--c", "var(--u-" + row[2] + ")");
-      part.appendChild(key); part.appendChild(el("span", "", row[0])); part.appendChild(el("b", "", row[1].toLocaleString())); tip.appendChild(part);
+    rows(points[i]).forEach(function (row) {
+      var part = el("div"), key = el("i", row[2] ? "usage-key" : ""); if (row[2]) key.style.setProperty("--c", row[2]);
+      part.appendChild(key); part.appendChild(el("span", "", row[0])); part.appendChild(el("b", "", row[1])); tip.appendChild(part);
     });
     var place = (i + 0.5) / points.length * 100; if (place < 50) tip.style.left = place + "%"; else tip.style.right = 100 - place + "%";
     chart.appendChild(tip);
   }
-  chart.tabIndex = 0; chart.id = "usage-chart"; chart.setAttribute("role", "group"); chart.setAttribute("aria-label", t("ui.usage.trendAria", { n: points.length }));
+  chart.tabIndex = 0; chart.id = id; chart.setAttribute("role", "group"); chart.setAttribute("aria-label", aria);
   chart.addEventListener("pointerleave", function () { show(-1); }); chart.addEventListener("blur", function () { show(-1); }); chart.addEventListener("focus", function () { if (at < 0) show(points.length - 1); });
   chart.addEventListener("keydown", function (event) { var step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]; if (!step) return; event.preventDefault(); show(Math.min(points.length - 1, Math.max(0, at + step))); });
-  chart.appendChild(cols); box.appendChild(chart);
-  return box;
+  chart.appendChild(cols);
+  return chart;
 }
 
 function usageMeter(cell, part, whole, origin) { var meter = el("span", "usage-meter"), fill = el("i"); fill.style.setProperty("--w", (whole > 0 ? part / whole * 100 : 0) + "%");
