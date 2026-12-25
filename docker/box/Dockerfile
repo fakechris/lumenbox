@@ -434,6 +434,7 @@ COPY box-chrome /usr/local/bin/box-chrome
 COPY box-ax /usr/local/bin/box-ax
 COPY box-clip /usr/local/bin/box-clip
 COPY box-doctor /usr/local/bin/box-doctor
+COPY box-own /usr/local/sbin/box-own
 COPY check-documents.py /opt/box-checks/documents.py
 COPY check-documents.cjs /opt/box-checks/documents.cjs
 COPY box-init /usr/local/bin/box-init
@@ -447,7 +448,7 @@ ARG TARGETARCH
 COPY xwatchdog-${TARGETARCH} /usr/local/bin/xwatchdog
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/local/bin/desktop-processes \
       /usr/local/bin/box-chrome /usr/local/bin/box-clip \
-      /usr/local/bin/box-doctor /usr/local/bin/box-init \
+      /usr/local/bin/box-doctor /usr/local/bin/box-init /usr/local/sbin/box-own \
       /usr/local/bin/box-healthcheck \
       /usr/local/bin/wait-compositor \
       /usr/local/bin/vnc-probe \
@@ -455,6 +456,10 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/loca
       /usr/local/bin/xwatchdog \
       /usr/local/bin/pip \
     && ln -sf pip /usr/local/bin/pip3
+
+# What root leaves in the workspace goes back to box when the sudo that made it ends (box-own says what does not).
+# `optional`, so it can never change how sudo ends. The entrypoint's sweep covers a killed sudo and kubectl exec.
+RUN echo 'session optional pam_exec.so quiet seteuid type=close_session /usr/local/sbin/box-own hook' >> /etc/pam.d/sudo
 
 # npm's relative bin links travel with lib/node_modules. Merge only the
 # install prefix into /usr/local, leaving postinstall state behind in the builder.
