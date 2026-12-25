@@ -10,6 +10,7 @@
  */
 
 import type { Skill } from "../host/skills.ts";
+import type { UnreadSkill } from "../host/skills-unread.ts";
 import {
   allRevisionsOf,
   evaluateOrgUpstream,
@@ -87,8 +88,10 @@ export interface SkillHealthItem {
   lastRevision?: LocalSkillRevisionMeta;
 }
 
+interface LoadedSkills { skills: readonly Skill[]; problems: readonly string[]; unread?: readonly UnreadSkill[] }
+
 export interface SkillsHealthDeps {
-  loadSkills(boxId?: string): Promise<{ skills: readonly Skill[]; problems: readonly string[] }>;
+  loadSkills(boxId?: string): Promise<LoadedSkills>;
   connectedConnectors(): readonly string[];
   availableSecrets(): readonly string[];
   pendingConsents(boxId: string): readonly SkillConsentInfo[];
@@ -210,6 +213,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
         path: skill.path,
       })),
       problems: loaded.problems,
+      unread: loaded.unread ?? [],
     });
     return true;
   }
@@ -266,6 +270,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
       boxId: ctx.boxId,
       skills: items,
       problems: loaded.problems,
+      unread: loaded.unread ?? [],
     });
     return true;
   }
@@ -277,7 +282,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
 }
 
 export function buildServerSkillsDeps(
-  orchestrator: { skills: { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> }; skillsFor(b: string): { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> } },
+  orchestrator: { skills: { refresh(): Promise<LoadedSkills> }; skillsFor(b: string): { refresh(): Promise<LoadedSkills> } },
   oauth: { connected(): readonly { provider: string }[] },
   customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
   vault: { list(): readonly { id: string }[] },

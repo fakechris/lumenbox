@@ -2244,6 +2244,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const plainRow = pageFunction("exceptionRow", {
     el, t: said, stallWay, stallTitle, agentName: () => "Mia", initial: () => "M", agoText: () => "3 h ago", isTask: () => false,
     exceptionWhy: pageFunction("exceptionWhy", { t: said }), system: { exceptions: {} },
+    unreadTitle: pageFunction("unreadTitle", { t: said, boxes: { list: [{ id: "box_1", name: "Office" }, { id: "box_2", name: "Lab" }] } }),
     openPanel: () => {}, postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
   }) as (entry: unknown) => Fake;
   const silent = plainRow({ id: "e1", agent: "mia", at: "", subject: "group-listener@box_1369d81d", reason: "routine ended without calling ReportRoutineOutcome", outcome: "unreported", handedAt: "x", handedBy: "host" });
@@ -2255,6 +2256,8 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const refusedBody = refused.kids[1]!;
   assert.equal(refusedBody.kids[1]!.text, "ui.next.system.why.service(429) ×3");
   assert.deepEqual([refusedBody.kids[2]!.kids[0]!.text, refusedBody.kids[2]!.kids[1]!.text], ["ui.next.system.why.detail", '429 {"type":"error","error":{"type":"GoUsageLimitError"}}'], "the body, word for word, is one unfold away");
+  const unread = plainRow({ id: "e4", at: "", kind: "box", retryable: false, subject: "Skills not read · box_1", reason: "These could not be read, so: digest, locked" });
+  assert.deepEqual(unread.kids[1]!.kids.map(kid => kid.text), ["ui.next.system.unreadIn(Office)", "ui.next.system.unreadWhy(digest, locked)"]);
   const told = plainRow({ id: "e3", agent: "mia", at: "", subject: "watch", reason: "The feed did not answer.", handedAt: "x", handedBy: "Chris" });
   assert.equal(told.kids[1]!.kids[1]!.text, "The feed did not answer. · ui.next.system.handed(Chris)", "a reason in words, and a person who took it, read as before");
 

@@ -164,7 +164,9 @@ import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } 
 import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
-import { type OrgSkillRoot, SkillCache } from "./skills.ts";
+import type { OrgSkillRoot } from "./skills.ts";
+import { SkillCache } from "./skill-cache.ts";
+import { skillsEverywhere } from "./skills-everywhere.ts";
 import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
 import { scheduleLogPath, parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import type { RoutineRunners } from "./routine-binding.ts";
@@ -653,17 +655,7 @@ export class Orchestrator {
     return cache;
   }
 
-  /** Every box's skills, each tagged with where it lives — what the scheduler unions over. */
-  private async skillsEverywhere(): Promise<{ boxId: string; skills: import("./skills.ts").Skill[] }[]> {
-    const out: { boxId: string; skills: import("./skills.ts").Skill[] }[] = [];
-    for (const entry of this.registry.listBoxes()) {
-      if (!this.boxClients.has(entry.id)) continue;
-      const { skills } = await this.skillsFor(entry.id).refresh();
-      for (const s of skills) if (s.outbound?.length) this.scheduler.routes.required(this.scheduler.keyOf({ slug: s.slug, boxId: entry.id }), true);
-      out.push({ boxId: entry.id, skills });
-    }
-    return out;
-  }
+  private readonly skillsEverywhere = skillsEverywhere(this);
 
   /** Webhook routines for the URLs page. */
   async webhookRoutines(): Promise<readonly { boxId?: string; slug: string; name: string }[]> {

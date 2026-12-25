@@ -261,8 +261,8 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
-import { isMissingPathError } from "../host/org-skill-install.ts";
-import { schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
+import { isMissingPathError } from "../host/skills-unread.ts";
+import { runByHand, schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
 import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
@@ -3945,18 +3945,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
-          const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
-          const choices = (await orchestrator.scheduler.status()).filter(row => (row.kind === "schedule" || row.kind === "once") && row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
-          if (choices.length > 1) { send(res, 400, apiError("routine-ambiguous", { slug })); return; }
-          const entry = choices[0];
-          const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
-          if (!entry || !mayReadBox(entry.boxId ?? registry.box.id) || (runner && !mayReadAgent(runLookup(registry).agentOf(runner)?.id ?? runner))) { send(res, 403, apiError("box-not-yours")); return; }
-          const result = await orchestrator.scheduler.runNow(slug, asked ?? entry.boxId ?? registry.box.id);
-          if (!result.ok) {
-            send(res, 400, { error: result.reason });
-            return;
-          }
-          send(res, 200, { ok: true });
+          const ran = await runByHand(orchestrator, scheduleAccess, await readJson(req));
+          send(res, ran.status, ran.body);
           return;
         }
 

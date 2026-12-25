@@ -16,6 +16,7 @@ export const NEXT_SET_SKILLS_CSS = `
 .skill-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; min-width: 0; }
 .skill-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .skill-consent-box { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--text); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.unread-note { margin: 12px 0; }
 .skill-install-box { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
 .skill-diff-box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-subtle, var(--surface)); display: flex; flex-direction: column; gap: 8px; }
 `;
@@ -381,6 +382,26 @@ function renderOrgSharedCatalogSection(view, data) {
   view.appendChild(sec);
 }
 
+/** What could not be loaded, why, and what to do (INV-3579): above the skills here, and above the list on Automations. */
+function unreadNotice(rows, page, again) {
+  var box = el("section", "skill-consent-box unread-note"), manyBoxes = boxes.list.length > 1;
+  box.setAttribute("role", "status");
+  box.appendChild(el("b", "", t("ui.next.unread." + page)));
+  rows.forEach(function (row) {
+    var line = !row.slug ? t("ui.next.unread.folder", { path: row.path }) :
+      t("ui.next.unread." + row.why, { name: row.slug, path: row.path, detail: row.detail || "" });
+    if (row.routine) line = t("ui.next.unread.routine", { line: line });
+    box.appendChild(el("div", "", row.boxName && manyBoxes ? row.boxName + " · " + line : line));
+  });
+  ["refused", "invalid"].forEach(function (why) {
+    if (rows.some(function (row) { return row.why === why; })) box.appendChild(el("div", "", t(why === "refused" ? "ui.next.unread.fixRefused" : "ui.next.unread.fixInvalid")));
+  });
+  var acts = el("div", "acts"), read = el("button", "act", t("ui.next.unread.again"));
+  read.addEventListener("click", function () { read.disabled = true; again(); });
+  acts.appendChild(read); box.appendChild(acts);
+  return box;
+}
+
 function renderSkillsPane(view) {
   if (skillsUi.data === null && !skillsUi.loading) {
     view.appendChild(el("p", "empty", t("ui.next.auto.reading")));
@@ -420,6 +441,8 @@ function renderSkillsPane(view) {
   sec.appendChild(bar);
 
   if (skillsUi.error) sec.appendChild(el("p", "why", skillsUi.error));
+  var unread = data.unread || [];
+  if (unread.length) sec.appendChild(unreadNotice(unread, "skills", function () { skillsUi.data = null; render(); }));
   if (skillsUi.showInstall) {
     var guide = el("div", "skill-install-box");
     guide.appendChild(el("b", "", t("ui.next.skills.installTitle")));
@@ -434,7 +457,7 @@ function renderSkillsPane(view) {
     var grid = el("div", "skills-grid");
     list.forEach(function (item) { grid.appendChild(renderSkillHealthCard(item, data.boxId || "")); });
     sec.appendChild(grid);
-  } else {
+  } else if (q || !unread.length) {
     sec.appendChild(el("p", "why", t("ui.next.skills.empty")));
   }
   view.appendChild(sec);

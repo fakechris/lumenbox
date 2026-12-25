@@ -62,3 +62,24 @@ test("assigning a runner: the person must direct the agent they name and the one
   assert.equal(await set(["a-mia"], { agentId: "" }), 403, "nobody has decided and nobody is named: there is no decision to record");
   assert.match(next().reason ?? "", /nobody with the right to has set it/, "and an undecided routine asking for another agent is still refused");
 });
+
+test("a routine whose file cannot be read is said to a person who may read its sandbox, and to nobody else (INV-3579)", async () => {
+  const { runByHand, schedulePage } = await import("./routine-model.ts");
+  const boxes = [{ id: "box1", name: "Office" }, { id: "box2", name: "Lab" }];
+  const host = {
+    registry: { box: boxes[0], listBoxes: () => boxes, boxById: (id: string) => boxes.find(box => box.id === id), list: () => [], defaultBox: () => boxes[0] },
+    scheduler: { status: async () => [], reportHistory: () => [], keyOf: (r: { slug: string }) => r.slug, runs: (key: string) => (key === "digest" ? [{}] : []) },
+    routineResults: { list: () => [] }, runners: () => ({ deps: { binding: () => undefined } }),
+    skillsFor: () => ({ current: () => ({ skills: [], problems: [], read: true, unread: [
+      { slug: "digest", path: "/w/digest", why: "refused" }, { slug: "howto", path: "/w/howto", why: "refused" }, { slug: "draft", path: "/w/draft", why: "invalid", detail: "x" },
+    ] }) }),
+  } as never;
+  const reads = (...ids: string[]) => ({ mayReadBox: (id: string) => ids.includes(id), mayReadAgent: () => true, canDrive: () => true });
+  const seen = async (...ids: string[]) => (await schedulePage(host, reads(...ids), false)).unread.map(row => [row.boxName, row.slug, "routine" in row]);
+  assert.deepEqual(await seen("box1"), [["Office", "digest", true], ["Office", "howto", false]], "a draft nobody ran as a routine is the skills page's");
+  assert.deepEqual(await seen(), []);
+  const run = async (slug: string, ...ids: string[]) => { const got = await runByHand(host, reads(...ids), { slug, boxId: "box2" }); return [got.status, (got.body as { code: string }).code]; };
+  assert.deepEqual(await run("digest", "box2"), [409, "routine-unreadable"]);
+  assert.deepEqual(await run("digest", "box1"), [403, "box-not-yours"], "the same answer as for a routine that is not there");
+  assert.deepEqual(await run("nothing", "box1"), await run("digest", "box1"));
+});

@@ -138,6 +138,8 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
 
 ## Limits
 
+- A routine whose skill file cannot be read does not run. The top of this page says so, and an Admin gets an entry in the
+  list of what went wrong and under *Needs you*. It runs again once the file can be read.
 - A routine that fails 3 times in a row (or the number you set) is paused, with the last
   failure as the reason, until someone presses *Turn on*. Being paused is under *Needs you*, and
   you are told once. A single failed run before that is in its runs and in the list of what went

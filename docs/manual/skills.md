@@ -90,6 +90,8 @@ The app must be running.
 - A skill can say what it installs and which sign-in it needs. When the organisation requires
   such a skill, your agent sets it up in your first conversation and gives you the link or code
   to sign in yourself; it never asks for your password, and it mentions this once.
+- A skill whose file cannot be read, or has something wrong in it, is not loaded. The Skills page names it, says
+  which of the two it is and what to do; it comes back by itself once the file can be read.
 - A starter skill is updated by a release only if nobody changed it.
 - An MCP token is shown once. Copy it when you issue it; revoking it stops it at once.
 

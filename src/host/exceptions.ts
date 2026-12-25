@@ -572,6 +572,7 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
   if (entry.kind === "job") return { ok: false, detail: "Check the original job result with the agent. Its summary cannot restore the command and permissions." };
   const blocked = entry.kind === "turn" && entry.task !== undefined ? deps.notReady?.(entry.task) : undefined;
   if (blocked !== undefined) return { ok: false, detail: blocked };
+  if (entry.kind === "box" && entry.notice) return { ok: false, detail: "This closes by itself once the files can be read." };
   if (!canRetryException(entry)) return { ok: false, detail: entry.work?.event ? RESEND : "Check the original run and receipts before repeating any actions." };
   ledger.retried(id, by);
   const failed = (reason: string): RetryOutcome => {
