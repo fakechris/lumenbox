@@ -53,8 +53,8 @@ export function atRequest(scope: NonNullable<InboundMessage["childScope"]>, work
  * What `sender` is queued when the turn its messages reached did not finish. The delegations that turn was answering (`back`)
  * end with it, failed or cut short; for a request set aside meanwhile the note is kept under it, as the result would have been.
  */
-export function unfinishedFor(back: WorkReturning | undefined, id: string, system: string, sender: string, fromName: string, note: string, work: WorkStamp | undefined, stopped: boolean | "unanswered"): InboundMessage {
-  const settles = back && { ...back.settles, why: stopped === "unanswered" ? "unanswered" as const : stopped ? "interrupted" as const : "failed" as const };
+export function unfinishedFor(back: WorkReturning | undefined, id: string, system: string, sender: string, fromName: string, note: string, work: WorkStamp | undefined, stopped: boolean | "ended"): InboundMessage {
+  const settles = back && { ...back.settles, why: stopped === "ended" ? "ended" as const : stopped ? "interrupted" as const : "failed" as const };
   return back?.aside && back.work.owner === sender ? lateResult(back.work, id, system, settles!, fromName, note) : unfinishedMessage(id, system, note, back?.work ?? work, settles);
 }
 

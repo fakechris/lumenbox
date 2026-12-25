@@ -231,7 +231,7 @@ export class AgentBus {
 
     const expectsResult = input.expectResult !== false;
     // What answers a delegation the request still has open is neither a new delegation nor a new wait, so it is asked first; set aside, the request is kept it as a notice (late-result.ts).
-    const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
+    const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering, input.relayed === true) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
     const targetWork = back ? undefined : this.workAttention?.get(target.id, MAIN_CONVERSATION), id = randomUUID();
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
     const work = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
@@ -301,7 +301,7 @@ export class AgentBus {
    */
   private settle(agent: AgentRecord, inbound: readonly InboundMessage[], custody: TurnCustody, outcome: TurnOutcome): void {
     switch (outcome.how) {
-      case "completed": case "budget": custody.consume(); this.notifySenders(agent, inbound.filter(m => !!m.work && this.workAttention?.asked(m.work, m.id, agent.id)), "", "unanswered"); return;
+      case "completed": case "budget": custody.consume(); this.notifySenders(agent, inbound.filter(m => !!m.work && this.workAttention?.asked(m.work, m.id, agent.id)), "", "ended"); return;
       case "interrupted":
         // Cut short and not tried again: whoever asked is told, as for a failure, or their request waits for an answer that cannot come (INV-3483).
         custody.consume(); this.notifySenders(agent, inbound, outcome.reason ?? `stopped by ${outcome.by}`, true); return;
@@ -335,7 +335,7 @@ export class AgentBus {
    * notification about a notification is how a failing agent turns into a broadcast storm. Sent as
    * `system` for the same reason — nothing generated here can generate more of itself.
    */
-  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work">[], reason: string, stopped: boolean | "unanswered" = false): void {
+  notifySenders(agent: { id: string; profile: { name: string } }, inbound: readonly Pick<InboundMessage, "id" | "fromId" | "work">[], reason: string, stopped: boolean | "ended" = false): void {
     const senders = new Set(
       inbound
         .filter(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER)

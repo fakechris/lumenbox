@@ -31,7 +31,7 @@ export interface InboundMessage {
   /** Cancellation lineage only; a receipt does not inherit the work's authority. */
   noticeOf?: string;
   /** The delegations of a request this message carries the end of — a result, or word that there is none — settled once it has been kept (delegations.ts, INV-3482). */
-  settles?: { request: string; delegations: string[]; why: "returned" | "unanswered" | "failed" | "interrupted" };
+  settles?: { request: string; delegations: string[]; why: "returned" | "ended" | "failed" | "interrupted" };
   /** The turn whose approval this notice answers: the turn it opens keeps what that one read (INV-3435). */
   sourcesOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */
