@@ -386,7 +386,12 @@ export const STEPS = [
       if (!kept) { c.axis = { all, text, spans, chosen, said, kept }; return; }
       await act(c.t("ui.next.wtl.clear")).click();
       const cleared = await rows.count();
-      await c.page.locator('.wtl-span[data-kind="model"]').first().click();
+      // On a long axis two short calls share a pixel and the later one lies on top: press one that can be reached as drawn.
+      const models = c.page.locator('.wtl-span[data-kind="model"]');
+      await models.first().scrollIntoViewIfNeeded();
+      const free = await models.evaluateAll(all => all.findIndex(one => { const box = one.getBoundingClientRect(); return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === one; }));
+      if (free < 0) { c.axis = { all, text, spans, chosen, said, kept, cleared, pressed: 0, shut: 0 }; return; }
+      await models.nth(free).click();
       await c.page.waitForSelector(".wtl-open .call-card", { timeout: 10000 });
       const pressed = await c.page.locator('.wtl-span[aria-pressed="true"]').count();
       await c.page.locator(".wtl-open > button").click();
