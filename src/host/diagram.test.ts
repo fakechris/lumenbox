@@ -78,7 +78,7 @@ test("a diagram is what the page reads as one: in a quote or a list, any fence, 
     assert.deepEqual(diagramsIn(text), [], text);
     assert.equal(withoutDrawings(text, say), text);
   }
-  assert.equal(withoutDrawings("```svg\n<svg><title>API &#8594; Worker &#x2192; &#0; &nope;</title></svg>\n```", say), "<API → Worker → &#0; &nope;>");
+  assert.equal(withoutDrawings("```svg\n<svg><title>API &#8594; Worker &#x00002192; &#00008594; &#0; &nope;</title></svg>\n```", say), "<API → Worker → → &#0; &nope;>");
 });
 
 test("a drawing that was cut ends where it was cut, so what the host adds after it is still read", () => {
