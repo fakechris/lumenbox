@@ -985,6 +985,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.spend.by.agent": ["按智能体", "By agent"],
   "ui.next.spend.by.model": ["按模型", "By model"],
   "ui.next.spend.by.work": ["按工作", "By piece of work"],
+  "ui.next.spend.restricted": ["另有{n}件工作你无权查看，共用：{tokens}", "{n} more pieces of work are not yours to see; together: {tokens}"],
   "ui.next.spend.hidden": ["另有{n}件工作在这一天算不出用量", "{n} more pieces of work cannot be costed for this day"],
   "ui.next.system.history": ["内部历史记录", "Internal history"],
   "ui.next.system.historyNote": ["有{n}条智能体之间的审核、检查等内部记录。它们不出现在收件、工作和对话里，也不会自己再启动。", "{n} internal records of reviews and checks between agents are kept. They appear in no inbox, work list or conversation, and none of them starts again by itself."],
