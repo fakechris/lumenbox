@@ -24,6 +24,8 @@ export interface CallSum {
   at: string; agentId: string; provider: string; model: string;
   /** Upkeep beside a turn (a summary, a review), not the turn's own work. */
   aside?: true;
+  /** Made by a delegated engine through the relay, not by a turn: which engine. Kept apart, so the turns' own figures are what they were. */
+  engine?: string;
   calls: number;
   /** By how they ended. A call with no end on record is in `calls` and in none of these. */
   ended: Record<string, number>;
@@ -39,6 +41,8 @@ export interface ToolSum {
   at: string; agentId: string;
   /** Absent when the model named something it was not offered: that is its text, not a tool. */
   tool?: string;
+  /** A tool an engine ran itself, by that engine's name for it: not one of the host's, though it may share a name. */
+  engine?: string;
   calls: number;
   ended: Record<string, number>;
   /** Of the ones that ran. Time spent waiting for a person is not in it. */
@@ -54,7 +58,7 @@ interface Batch extends CallSums {
 
 /** The rows of the record, by the fields read here (model-calls.ts writes them). */
 interface Row {
-  id?: string; at?: number; agentId?: string; provider?: string; model?: string; purpose?: string;
+  id?: string; at?: number; agentId?: string; provider?: string; model?: string; purpose?: string; engine?: string;
   result?: { status?: string; failure?: string; firstTextMs?: number; durationMs?: number };
   tool?: { use: string; name?: string; status?: string; ms?: number };
 }
@@ -79,7 +83,8 @@ export function sumCalls(rows: readonly Row[], later: readonly Row[] = []): Call
   const calls = new Map<string, CallSum>(), tools = new Map<string, ToolSum>();
   for (const { start, result, tools: used } of starts.values()) {
     const at = new Date(Math.floor(start.at! / BUCKET_MS) * BUCKET_MS).toISOString(), agentId = start.agentId!;
-    const same = { at, agentId, provider: start.provider ?? "", model: start.model ?? "", ...(start.purpose !== undefined ? { aside: true as const } : {}) };
+    const engine = typeof start.engine === "string" ? { engine: start.engine } : {};
+    const same = { at, agentId, provider: start.provider ?? "", model: start.model ?? "", ...(start.purpose !== undefined ? { aside: true as const } : {}), ...engine };
     const key = JSON.stringify(same), sum = calls.get(key) ?? { ...same, calls: 0, ended: {}, failed: {}, firstText: {}, took: {} };
     calls.set(key, sum);
     sum.calls++;
@@ -88,7 +93,7 @@ export function sumCalls(rows: readonly Row[], later: readonly Row[] = []): Call
     if (result?.firstTextMs !== undefined) addTime(sum.firstText, result.firstTextMs);
     if (result?.status === "completed" && result.durationMs !== undefined) addTime(sum.took, result.durationMs);
     for (const tool of used.values()) {
-      const one = { at, agentId, ...(tool.name !== undefined ? { tool: tool.name } : {}) }, name = JSON.stringify(one);
+      const one = { at, agentId, ...(tool.name !== undefined ? { tool: tool.name } : {}), ...engine }, name = JSON.stringify(one);
       const of = tools.get(name) ?? { ...one, calls: 0, ended: {}, took: {} };
       tools.set(name, of);
       of.calls++;

@@ -31,6 +31,7 @@ import { PolicyGate } from "./policy.ts";
 import { stopAgent } from "./stop.ts";
 import { approvedCallNotice } from "./approval-notice.ts";
 import { parentScope } from "./testing/recovery-owner.ts";
+import { toDisplayEntries } from "../web/transcript.ts";
 
 useTempDirCleanup();
 
@@ -47,7 +48,7 @@ async function until(what: () => boolean, ms = 3_000): Promise<void> {
   assert.ok(what(), "the episode did not get there");
 }
 const gate = () => new PolicyGate({ path: join(tempDir("lifecycle-policy-"), "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
-interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; files: Map<string, unknown>; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void }
+interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; files: Map<string, unknown>; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void; /** Mia's conversation as the page draws it. */ page: () => { kind: string; what?: string; text?: string }[] }
 /** The person asks Mia; `mia` and `zed` say what each does at its nth model call, given what it can read. */
 /** Resolves to what Mia told the person, in order, as the conversation has it. `mia` is also given the message that opened this call, alone. */
 async function episode(mia: (n: number, read: string, last: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: Kit) => Promise<void>): Promise<string[]> {
@@ -55,7 +56,7 @@ async function episode(mia: (n: number, read: string, last: string) => Step | Pr
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia" }, { name: "Zed" }], says: [], policy,
     script: ({ agent, messages }: ScriptContext) => agent === "Zed" ? zed(++calls.zed) : mia(++calls.mia, JSON.stringify(messages), JSON.stringify(messages.at(-1))),
-    drive: ({ bus, frontId, files }) => drive({ bus, mia: frontId, focus, files, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); } }),
+    drive: ({ bus, registry, frontId, files }) => drive({ bus, mia: frontId, focus, files, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); }, page: () => toDisplayEntries(registry.readTranscript(frontId), []) as never }),
   });
   run.cleanup();
   return run.score.said.filter(line => line.agent === "Mia").map(line => line.text);
@@ -182,6 +183,21 @@ test("an owner whose turn fails while a member still has what it asked: the requ
     release(); await bus.idle();
     assert.deepEqual(state(), { status: "answered", wait: undefined, asked: ["returned"], awaiting: 0 });
   });
+});
+
+test("an owner whose turn fails after it asked the person: the request still waits on their answer, the conversation says the turn failed and why, and their answer is taken up", async () => {
+  const said = await episode((n, read) => { if (n === 1) return { call: "AskUser", input: { question: "Which directory?", default: "Use /opt/app." } }; if (n === 2) throw new Error("model unavailable"); return { say: read.includes("Use /srv") ? "Installed in /srv." : "No answer was given." }; }, () => undefined, async ({ bus, mia, focus, state, page }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.deepEqual(state(), { status: "waiting", wait: "confirmation", asked: [], awaiting: 0 }, "the question is still the person's to answer");
+    const rows = page(), question = rows.findIndex(row => JSON.stringify(row).includes("Which directory?")), failed = rows.findIndex(row => row.kind === "status" && row.what === "failed");
+    assert.ok(question >= 0 && failed > question, "the page draws the question, and after it a line saying the turn failed");
+    assert.match(rows[failed]!.text ?? "", /model unavailable/, "with the reason the host kept");
+    const request = focus.get(mia, "main")!.id;
+    bus.sendFromUser(mia, "Use /srv", fixtureAdmission({ messageId: "second" })); await bus.wake(mia); await bus.idle();
+    assert.equal(state().status, "answered");
+    assert.equal(focus.get(mia, "main")!.id, request, "the answer went on with the same request, not a new one");
+  });
+  assert.deepEqual(said, ["Installed in /srv."], "and the turn that took it up read the answer");
 });
 
 test("continued after a failure and it fails again: the request says so again, and the person can still go on with it", async () => {

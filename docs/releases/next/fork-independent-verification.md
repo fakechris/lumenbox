@@ -1,0 +1,4 @@
+section: Fixed
+inv: INV-3583
+
+- A fork's result now says three things separately: what the child reported, whether the host independently verified the work, and that the result was delivered. For a fork with its own worktree, the host compares the candidate branch with the tree the fork started from. With no independent verifier installed, a changed candidate is shown as "changed, not independently verified", never as verified; only an installed verifier that passes makes it verified. A child that reports done but changed nothing, or whose check fails, times out or cannot be read, is shown as not verified. The starting tree is kept by the host, outside the worktree. The check is tied to the branch's contents and the fork's run, so later changes make it stale. Forks without a worktree keep their handoff and are marked as not independently verified.

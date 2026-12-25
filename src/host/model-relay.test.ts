@@ -9,8 +9,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { ModelRelay, RELAY_LEASE_MS, RELAY_PATH } from "./model-relay.ts";
+import { toolsAnswered, toolsAsked } from "./relay-tools.ts";
+import { UsageLog } from "./usage.ts";
 import type { ProviderProfile } from "./provider.ts";
+
+useTempDirCleanup();
 
 const PROFILE: ProviderProfile = {
   label: "Fake Anthropic",
@@ -365,4 +372,113 @@ test("a job guard preserves the original managed connection but a reconnect does
   assert.ok(live.connectsTo(config.baseUrl, new Proxy(guarded, {})));
   assert.equal(live.connectsTo("http://other.example", guarded), false);
   assert.equal(new BoxClient(config).connectsTo(config.baseUrl, guarded), false);
+});
+
+/** A relay in front of a scripted provider, with the real ledger behind it: what an engine's run leaves on record. */
+async function relayed(profile: ProviderProfile, answers: ((body: string) => { status?: number; type?: string; body: string })[]) {
+  const dir = tempDir("model-relay-"), usage = new UsageLog(join(dir, "usage.jsonl")), upstreamSaw: string[] = [];
+  const upstream = await listen((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk as Buffer));
+    req.on("end", () => {
+      const sent = Buffer.concat(chunks).toString("utf8"), answer = answers[upstreamSaw.length]!(sent);
+      upstreamSaw.push(sent);
+      res.writeHead(answer.status ?? 200, { "content-type": answer.type ?? "application/json" });
+      // In two writes, so a call takes time and a streamed answer arrives in parts.
+      res.write(answer.body.slice(0, answer.body.length >> 1));
+      setTimeout(() => res.end(answer.body.slice(answer.body.length >> 1)), 15);
+    });
+  });
+  const relay = new ModelRelay({ provider: () => ({ ...profile, baseUrl: upstream.url }), key: () => "sk-real-secret", usage: () => usage });
+  const host = await listen((req, res) => {
+    const match = RELAY_PATH.exec(req.url ?? ""), route = match && relay.authenticate(match[1]!, req.headers);
+    if (!match || !route) { res.writeHead(401).end(); return; }
+    void relay.proxy(req, res, route, match[2] ?? "/");
+  });
+  relay.baseUrl = host.url;
+  const minted = relay.mint({ agentId: "a1", agentName: "Ada", conversation: "main", workId: "w1", turnId: "t1", jobId: "job-1", step: "step-1", preset: "pi" });
+  assert.ok("route" in minted);
+  const ask = (path: string, body: string) => call(`${minted.url}${path}`, { headers: { "content-type": "application/json", authorization: `Bearer ${minted.route.token}` }, body });
+  const settled = () => new Promise(resolve => setTimeout(resolve, 30));
+  return { usage, upstreamSaw, ask, settled, close: () => { host.close(); upstream.close(); },
+    calls: () => usage.calls.read("a1", "main", undefined, undefined, undefined, "job-1").calls,
+    onDisk: () => readFileSync(join(dir, "usage.jsonl.calls.jsonl"), "utf8") };
+}
+
+test("an engine's run through the relay leaves each model call with its start, its length and how it ended, and the tools between them by id", async () => {
+  // The wire is Anthropic's, streamed. The first answer asks for two tools; the engine comes back with both results, one an
+  // error; the provider fails that call; the engine asks again and is answered.
+  const asks = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":100}}}\n\n' +
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}\n\n' +
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"ARGUMENT-TEXT\\"}"}}\n\n' +
+    'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"bash","input":{}}}\n\n' +
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}\n\n';
+  const broke = '{"type":"error","error":{"type":"api_error","message":"overloaded"}}';
+  const done = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":150}}}\n\nevent: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":7}}\n\n';
+  const run = await relayed(PROFILE, [() => ({ type: "text/event-stream", body: asks }), () => ({ status: 500, body: broke }), () => ({ type: "text/event-stream", body: done })]);
+  try {
+    const first = JSON.stringify({ model: "fake-3-large", stream: true, messages: [{ role: "user", content: "go" }] });
+    const second = JSON.stringify({ model: "fake-3-large", stream: true, messages: [{ role: "user", content: "go" }, { role: "assistant", content: [] }, { role: "user", content: [
+      { type: "tool_result", tool_use_id: "toolu_1", content: "RESULT-TEXT" }, { type: "tool_result", tool_use_id: "toolu_2", is_error: true, content: "RESULT-TEXT" }] }] });
+    const answers = [await run.ask("/v1/messages", first)];
+    await new Promise(resolve => setTimeout(resolve, 40)); // the tools run
+    answers.push(await run.ask("/v1/messages", second), await run.ask("/v1/messages", second));
+    await run.settled();
+
+    // Nothing is changed on the way: the provider got the engine's bytes and the engine the provider's.
+    assert.deepEqual(run.upstreamSaw, [first, second, second]);
+    assert.deepEqual(answers.map(answer => [answer.status, answer.body]), [[200, asks], [500, broke], [200, done]]);
+
+    const calls = run.calls();
+    assert.deepEqual(calls.map(one => [one.engine, one.job, one.turnId, one.round, one.result?.status, one.result?.failure, one.result?.input, one.result?.output]),
+      [["pi", "job-1", "t1", 1, "completed", undefined, 100, 20], ["pi", "job-1", "t1", 2, "failed", "transient", undefined, undefined], ["pi", "job-1", "t1", 3, "completed", undefined, 150, 7]]);
+    assert.ok(calls.every(one => typeof one.at === "number" && one.result!.durationMs >= 10), "each has when it began and how long it took");
+    // The tools are the first call's, by the provider's ids; how each went is what the engine's next request said, and the time is a ceiling.
+    const tools = calls[0]!.tools!;
+    assert.deepEqual(tools.map(tool => [tool.use, tool.name, tool.status, tool.ms]), [["toolu_1", "read", "ok", undefined], ["toolu_2", "bash", "failed", undefined]]);
+    assert.ok(tools.every(tool => typeof tool.at === "number" && tool.atMostMs! >= 30 && tool.atMostMs! < 5_000), JSON.stringify(tools));
+    assert.deepEqual([calls[1]!.tools, calls[2]!.tools], [undefined, undefined], "results sent again with the history are not results again");
+
+    // Usage counts the two calls that were answered, each named by its call; the one that failed used nothing anybody reported.
+    const rows = run.usage.everything().rows;
+    assert.deepEqual(rows.map(row => [row.kind, row.inputTokens, row.outputTokens, row.call]), [["delegate", 100, 20, calls[0]!.id], ["delegate", 150, 7, calls[2]!.id]]);
+    // No turn's own list has them, and the health sums keep them apart from the turns' calls.
+    assert.deepEqual(run.usage.calls.read("a1", "main", "t1").calls, []);
+    assert.deepEqual(run.usage.calls.sums().calls.map(sum => [sum.engine, sum.calls, sum.ended]), [["pi", 3, { completed: 2, failed: 1 }]]);
+    assert.doesNotMatch(run.onDisk(), /ARGUMENT-TEXT|RESULT-TEXT|"go"/, "names, ids and times only");
+  } finally { run.close(); }
+});
+
+test("on the Chat Completions wire a tool's call and result are matched by id too, and how it went is not said, so it is not recorded as either", async () => {
+  const asks = JSON.stringify({ model: "m", choices: [{ message: { role: "assistant", tool_calls: [{ id: "call_a", type: "function", function: { name: "read", arguments: '{"path":"ARGUMENT-TEXT"}' } }] }, finish_reason: "tool_calls" }],
+    usage: { prompt_tokens: 50, completion_tokens: 5, total_tokens: 55 } });
+  const done = JSON.stringify({ model: "m", choices: [{ message: { role: "assistant", content: "Done." }, finish_reason: "stop" }], usage: { prompt_tokens: 60, completion_tokens: 3, total_tokens: 63 } });
+  const run = await relayed({ ...PROFILE, wire: "openai", auth: "bearer" }, [() => ({ body: asks }), () => ({ body: done })]);
+  try {
+    const first = JSON.stringify({ model: "m", messages: [{ role: "user", content: "go" }] });
+    const second = JSON.stringify({ model: "m", messages: [{ role: "user", content: "go" }, { role: "assistant", tool_calls: [{ id: "call_a" }] }, { role: "tool", tool_call_id: "call_a", content: "RESULT-TEXT" },
+      { role: "tool", tool_call_id: "call_never_asked", content: "RESULT-TEXT" }] });
+    const answers = [await run.ask("/chat/completions", first), await run.ask("/chat/completions", second)];
+    await run.settled();
+    assert.deepEqual([run.upstreamSaw, answers.map(answer => answer.body)], [[first, second], [asks, done]]);
+    const calls = run.calls();
+    assert.deepEqual(calls.map(one => [one.result?.status, one.result?.input, one.tools?.map(tool => [tool.use, tool.name, tool.status])]),
+      [["completed", 50, [["call_a", "read", "unknown"]]], ["completed", 60, undefined]]);
+    assert.equal(typeof calls[0]!.tools![0]!.atMostMs, "number");
+    assert.doesNotMatch(run.onDisk(), /ARGUMENT-TEXT|RESULT-TEXT|call_never_asked/);
+  } finally { run.close(); }
+});
+
+test("tool calls are read from each wire's whole and streamed answers, and anything else is no tool call", () => {
+  const stream = (...events: unknown[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n";
+  assert.deepEqual(toolsAsked(JSON.stringify({ content: [{ type: "text", text: "x" }, { type: "tool_use", id: "u1", name: "read", input: {} }, { type: "server_tool_use", id: "s1", name: "web_search" }] })), [{ use: "u1", name: "read" }]);
+  // Chat Completions streams the id and the name once, on the call's first delta; the arguments follow without either.
+  assert.deepEqual(toolsAsked(stream({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "bash", arguments: "" } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "{}" } }] } }] })), [{ use: "c1", name: "bash" }]);
+  // Responses: an item as it is added, and again whole in the last event.
+  assert.deepEqual(toolsAsked(stream({ type: "response.output_item.added", item: { type: "function_call", call_id: "f1", name: "edit" } },
+    { type: "response.completed", response: { output: [{ type: "function_call", call_id: "f1", name: "edit" }, { type: "message" }] } })), [{ use: "f1", name: "edit" }]);
+  assert.deepEqual([toolsAsked("not an answer"), toolsAsked("{}"), toolsAsked('{"content":[{"type":"tool_use"}]}')], [[], [], []]);
+  assert.deepEqual(toolsAnswered({ input: [{ type: "function_call_output", call_id: "f1", output: "x" }, { type: "message" }] }), [{ use: "f1" }]);
+  assert.deepEqual([toolsAnswered(undefined), toolsAnswered("text"), toolsAnswered({ messages: "x" })], [[], [], []]);
 });

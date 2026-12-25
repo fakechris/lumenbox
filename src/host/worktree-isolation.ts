@@ -11,6 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { dirname, posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { quoteForShell } from "./presets.ts";
+import { recordForkBaseline } from "./fork-verification.ts";
 import { type ProviderProfile, summaryRuntimeFor } from "./provider.ts";
 import type { UsageRecord } from "./usage.ts";
 import { describeWorktree, WORKTREE_TIMEOUT_MS, type WorktreeState, worktreeState } from "./worktree-state.ts";
@@ -274,6 +275,7 @@ export async function provisionForkWorktree(
   };
   const projection = await projectParentChanges(box, worktree, timeoutMs);
   if (projection.notice !== undefined) worktree.projectionNotice = projection.notice;
+  await recordForkBaseline(box, worktree, timeoutMs);
   return {
     worktree,
     occupancy,

@@ -69,6 +69,17 @@ A sum holds ids, names of models and tools, counts and times. No text, argument,
 
 A call whose end was not written before its file was added up stays unknown.
 
+### What a coding engine's run leaves on the record
+
+An engine the host configures reaches its model through the relay (`src/host/model-relay.ts`), so each of its model calls is
+written as it passes: the engine, its job, the turn that started the job, when the call began, how long it took and how it ended.
+A call the provider failed is a row with no tokens, which is unknown and not zero, and no usage row. The tools are read off the same
+traffic by the id the provider gave each call (`src/host/relay-tools.ts`): the answer names the tool, and the engine's next request
+carries its result. Whether it failed is recorded where the wire says so (Anthropic's `is_error`); Chat Completions and Responses
+do not say, and there it is unknown. Nobody times a tool the engine runs, so its row has a ceiling instead of a duration: from
+the end of the answer that asked for it to the arrival of the request that carried the result. Names, ids, states and times only;
+the bytes forwarded either way are unchanged. An engine on its own account never passes the relay and leaves only its start.
+
 ## Who may see it
 
 The page is an Admin's. As on the usage page ([docs/135](135-usage-attribution.md)), being an Admin does not open somebody else's agent: before
@@ -82,4 +93,5 @@ nothing. It is decided at each read, and the page then drops a filter that named
 - Each read goes over the records of its window. For 90 days of 500 turns a weekday, with 480,000 lines of calls behind them, it
   took under a second on a small shared machine. The host does nothing else while it adds up.
 - Calls from before this version that were already dropped are not in it.
-- Work that a coding engine does by itself is one tool call here.
+- Work that a coding engine does by itself is one tool call here. Its own model calls and the tools it ran are on the same
+  record since they pass the host's relay (below), marked with the engine, kept apart in the sums and left out of these figures.

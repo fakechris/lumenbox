@@ -24,7 +24,12 @@ type Purpose = "summarize" | "brief" | "select" | "review" | "pitfall";
 type Scope = Pick<Identity, "agentId" | "conversation"> & { turnId?: string; workId?: string; executionId?: string };
 export type Aside = Scope & { calls?: ModelCalls };
 type Auxiliary = Scope & { turnId: string; purpose: Purpose; model: string; provider: string };
-type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity>) & { id: string; at: number };
+/**
+ * One model call of a delegated engine, as the relay saw it pass (INV-3590): which engine, which job of it, and which call of
+ * that job. It is no turn's own call, so a turn's list leaves it out; `turnId` is the turn that started the job.
+ */
+type Engine = Scope & { turnId: string; engine: string; job?: string; round: number; model: string; provider: string };
+type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity> | Engine & Partial<Identity> & { purpose?: never }) & { id: string; at: number; engine?: string; job?: string };
 type Metrics = {
   prefix?: PrefixReport;
   status: "completed" | "failed" | "cancelled" | "timeout";
@@ -46,6 +51,11 @@ interface ToolCall {
   status?: string;
   /** From start to result, the checks before it included and the time below left out. */
   ms?: number;
+  /**
+   * For a tool an engine ran itself: the most it can have taken, from the end of the answer that asked for it to the arrival
+   * of the request that carried its result. Nobody measured the tool, so this is a ceiling and never added up as a duration.
+   */
+  atMostMs?: number;
   /** Time the call stood still for a person's answer while it ran. */
   waitedMs?: number;
   /** The result as the model gets it. */
@@ -136,10 +146,10 @@ export class ModelCalls {
     }
   }
 
-  start(identity: Identity | Auxiliary) {
+  start(identity: Identity | Auxiliary | Engine) {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start, start);
-    const probe = "purpose" in identity ? undefined : this.prefixes.start(identity);
+    const probe = "purpose" in identity || "engine" in identity ? undefined : this.prefixes.start(identity);
     let closed = false;
     return { id: start.id, observe: probe?.observe, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
       tool: (tool: ToolCall) => this.write({ id: start.id, tool }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
@@ -162,8 +172,8 @@ export class ModelCalls {
     return { ...all, damaged: damaged || this.gaps.size > 0 };
   }
 
-  /** The calls of one turn, or of the whole conversation when no turn is named. */
-  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access) {
+  /** The calls of one turn, or of the whole conversation when no turn is named; or, with `job`, the calls an engine made in that job, which no turn's list has. */
+  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access, job?: string) {
     const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[]; tools?: Map<string, ToolCall> }>();
     const answers = new Map<string, Answer>();
     const lost = (one: string) => { const [agent, thread] = JSON.parse(one) as string[]; return agent === agentId && thread === conversation; };
@@ -192,7 +202,8 @@ export class ModelCalls {
         }
       } catch { partial = true; }
     }
-    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId));
+    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId)
+      && (job === undefined ? row.engine === undefined : row.job === job));
     const related = access && relations(selected, rows.values(), access);
     const calls = selected.map(({ links, reads, tools, ...row }) => ({
       ...row,
