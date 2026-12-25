@@ -35,7 +35,7 @@ for (const locale of ["zh", "en"] as const) {
     assert.equal(line()!.all().find(node => node.tag === "details")!.open, true, "open: it is what the person needs to read");
     // The page that is served has the line in its thread, and the words for it.
     const served = NEXT_PAGE(locale);
-    assert.match(served, /unreadBubbles\(thread, agent\); var cut = interruptedLine\(\); if \(cut\) thread\.appendChild\(cut\);/);
+    assert.match(served, /unreadBubbles\(thread, agent\); var cut = typeof interruptedLine === "function" && interruptedLine\(\); if \(cut\) thread\.appendChild\(cut\);/);
     assert.ok(served.includes(locale === "zh" ? "执行已中断，当前请求仍保留" : "Execution interrupted; request retained"));
   });
 }
