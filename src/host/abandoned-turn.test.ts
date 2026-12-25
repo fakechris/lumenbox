@@ -13,6 +13,7 @@ import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES, TurnLedger } from "./resume.ts";
 import { resourceKey } from "./work-governance.ts";
 import { tempDir } from "../testing/temp-dir.ts";
+import { fakeModel } from "./testing/fake-model.ts";
 
 type Stop = "recovery" | "work";
 
@@ -22,9 +23,9 @@ function cut(attempt = 1, second = false) {
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents")), ledgerPath = join(root, "turns.jsonl");
   const ada = registry.create({ name: "Ada" }), bo = registry.create({ name: "Bo" });
-  const host = (inbox: Inbox<InboundMessage>, stop?: Stop) => {
-    const orch = new Orchestrator({ registry, useBox: false, turns: new TurnLedger(ledgerPath), inbox, tasks: null, mcp: null, hooks: null, extensions: null, pendingWork: null });
-    orch.bus.holdUntil = new Promise(() => {}); // no turn runs: what recovery itself writes is on test
+  const host = (inbox: Inbox<InboundMessage>, stop?: Stop, runs = false) => {
+    const orch = new Orchestrator({ registry, useBox: false, turns: new TurnLedger(ledgerPath), inbox, tasks: null, mcp: null, hooks: null, extensions: null, pendingWork: null, ...(runs ? { client: fakeModel(() => ({ id: "m", type: "message", role: "assistant", model: "claude-opus-5", content: [{ type: "text", text: "done" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }) as never) } : {}) });
+    if (!runs) orch.bus.holdUntil = new Promise(() => {}); // no turn runs: what recovery itself writes is on test
     if (stop) {
       const key = stop === "work" ? resourceKey("work", orch.bus.workAttention!.all()[0]!.id) : resourceKey("recovery", "t1");
       orch.governance.save({ schema: "work-governance/v1", id: "op1", digest: "d", by: "p", at: "2026-01-01T00:00:00.000Z", selections: [{ row: { key, kind: stop, target: {} }, action: "stop" }], results: [] } as never);
@@ -58,7 +59,14 @@ function cut(attempt = 1, second = false) {
     if (archived) writeFileSync(ledgerPath, "");
     new TurnLedger(ledgerPath).begin({ id: "t2", agentId: bo.id, causedBy: [note.id], about: note.text, recoveryOwner: { kind: "person" }, workId: work.id, resumed: note.resumeOf });
   };
-  return { registry, ada, bo, restart, resumedTurnCut, cleanup: () => { delete process.env.AGENTBOX_HOME; rmSync(root, { recursive: true, force: true }); } };
+  /** A start whose resumed turn really runs, through the turn's own start, to its end. Then what the request says, read by a fresh host. */
+  const restartAndRun = async () => {
+    const orch = host(new Inbox<InboundMessage>(join(root, "inbox.jsonl"), () => {}), undefined, true);
+    orch.bus.recover(); const did = orch.resumeInterrupted(); await orch.settle();
+    const request = host(new Inbox<InboundMessage>(join(root, "inbox.jsonl"), () => {})).bus.workAttention!.byId(work.id);
+    return { did, owner: request?.owner, asked: (request?.delegations ?? []).map(item => item.to), peers: request?.peers };
+  };
+  return { registry, ada, bo, restart, restartAndRun, resumedTurnCut, cleanup: () => { delete process.env.AGENTBOX_HOME; rmSync(root, { recursive: true, force: true }); } };
 }
 
 /** The delegation is ended as interrupted, whoever asked has one note that says so, and the request waits for nobody. */
@@ -110,6 +118,17 @@ test("the process ends after whoever asked was told and before the ledger's line
     const seen = kit.restart();
     assert.deepEqual(seen.did, { resumed: 0, abandoned: 1 });
     handedBack(seen, "given-up");
+  } finally { kit.cleanup(); }
+});
+
+test("a member's turn picked up again really starts: the request it was asked in keeps its owner and what it has out", async () => {
+  const kit = cut(1, true);
+  try {
+    const seen = await kit.restartAndRun();
+    assert.equal(seen.did.resumed, 1);
+    assert.equal(seen.owner, kit.ada.id, "the request is still its owner's");
+    assert.deepEqual(seen.asked, [kit.bo.id, kit.bo.id], "both delegations are still on record");
+
   } finally { kit.cleanup(); }
 });
 
