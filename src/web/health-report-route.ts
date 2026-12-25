@@ -20,7 +20,7 @@ const FURTHEST = 92 * DAY;
 
 export function healthSelectionOf(params: URLSearchParams, now = Date.now()): HealthSelection {
   const { from, to, timeZone, filters } = selectionOf(params), agent = filters.agent?.[0];
-  return { from: Math.max(from ?? now - 7 * DAY, now - FURTHEST), ...(to !== undefined ? { to } : {}), timeZone, ...(agent !== undefined ? { agent } : {}) };
+  return { from: Math.min(now, Math.max(from ?? now - 7 * DAY, now - FURTHEST)), ...(to !== undefined ? { to } : {}), timeZone, ...(agent !== undefined ? { agent } : {}) };
 }
 
 type Host = Pick<Orchestrator, "usage" | "turns"> & Parameters<typeof usageWorld>[0];

@@ -54,5 +54,6 @@ test("the report is an Admin's and adds up every ledger; an agent they may not r
 test("a window is a week unless it is said, and never longer than the page asks for", () => {
   const now = Date.parse("2026-12-25T00:00:00Z"), of = (query: string) => healthSelectionOf(new URLSearchParams(query), now);
   assert.deepEqual(of("tz=Nowhere/City"), { from: now - 7 * DAY, timeZone: "UTC" });
+  assert.equal(of("from=1e18").from, now);
   assert.deepEqual(of(`from=5&to=9&f.agent=ada&f.model=m`), { from: now - 92 * DAY, to: 9, timeZone: "UTC", agent: "ada" });
 });

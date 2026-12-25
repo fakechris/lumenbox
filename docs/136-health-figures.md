@@ -18,13 +18,13 @@ comparing two runs are not part of this.
 | Turns finished | Turns that ran to their own end, over all that ended. One that ended by asking a person finished | `turns.jsonl` |
 | Failed | Something went wrong and no retry saved it. Why: the failure class of the turn | the same |
 | Stopped | Ended before it was done without failing: a person, something more urgent, a budget, no answer, given up after a restart | the same |
-| Whole turn | From a turn's beginning to its end. One that went on after an answer is timed without the wait | the same |
+| Whole turn | From a turn's beginning to its end, waits inside it included. One that ended with a question and went on after the answer is timed without that wait | the same |
 | First text | From asking the model to its first words. Calls made for a turn only, not reviews or summaries beside it | `usage.jsonl.calls.jsonl` and its sums |
 | Tool failures | Calls of a tool that failed, over those that ran to an end | the same |
-| Waiting for a person | From the ask until it was answered, refused or expired. Approvals, questions, secrets, a desktop handed over | `policy.jsonl`, `questions.jsonl`, `secret-requests.jsonl`, `handovers.jsonl` |
-| Routines | Runs by the result they recorded. Each retry is a run; a window that was skipped is not | `schedules.jsonl` |
+| Waiting for a person | From the ask until a person answered or refused. What expired is counted, not timed. Approvals, questions, secrets, a desktop handed over | `policy.jsonl`, `questions.jsonl`, `secret-requests.jsonl`, `handovers.jsonl` |
+| Routines | Runs by the result they recorded. Each retry is a run; a window that was skipped is not, and is counted apart | `schedules.jsonl` |
 
-A turn picked up under a new id after a restart is one turn, and how the new one ends is how it ended. A turn that never
+A turn picked up under a new id after a restart is one turn: it began when the first one did, and how the new one ends is how it ended. A turn that never
 started is no turn. An approval the host granted itself, for an agent with full access, asked nobody.
 
 Everything counts in the period it began in. Days are the reader's own.
@@ -42,8 +42,8 @@ With fewer than ten timings there is no slowest tenth to speak of, and the page 
 
 - A turn, call or run with no recorded end is **unknown**. It is in the total and beside it, and in no rate and no time.
 - A rate with nothing under it is a dash. Zero is only shown for something that was counted and was none.
-- A tool call that was refused, is waiting for an answer or never ran is listed as that. It did not fail.
-- A turn the host gave up on after a restart has a reason and no time: the host was down for part of it.
+- A tool call that was refused, ended by asking a person or never ran is listed as that. It did not fail.
+- A turn that a restart cut has no time, whether it was picked up again or given up: when the work before it stopped is on no record.
 - A reason this version has no word for is shown as it was written.
 - A line that cannot be read is said, because the figures may then be too low.
 - The page says from when there are model and tool calls, and whether older ones are gone.

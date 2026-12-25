@@ -46,7 +46,11 @@ export interface ToolSum {
 }
 
 export interface CallSums { calls: CallSum[]; tools: ToolSum[] }
-interface Batch extends CallSums { n: number; of: string; at: string }
+interface Batch extends CallSums {
+  n: number; of: string; at: string;
+  /** A row of that file could not be read, so there may have been more. */
+  damaged?: true;
+}
 
 /** The rows of the record, by the fields read here (model-calls.ts writes them). */
 interface Row {
@@ -109,7 +113,10 @@ export class CallHistory {
     const of = digestOf(oldest);
     this.last ??= existsSync(this.path) ? readRecords<Batch>(this.path, () => {}).at(-1) : undefined;
     if (this.last?.of === of) return;
-    const batch: Batch = { n: (this.last?.n ?? 0) + 1, of, at: new Date().toISOString(), ...sumCalls(readRecords<Row>(oldest, () => {}), readRecords<Row>(newer, () => {})) };
+    let damaged = false;
+    const sums = sumCalls(readRecords<Row>(oldest, () => { damaged = true; }), readRecords<Row>(newer, () => {}));
+    const batch: Batch = { n: (this.last?.n ?? 0) + 1, of, at: new Date().toISOString(), ...(damaged ? { damaged } : {}), ...sums };
+    this.last = undefined; // a write that fails may still have reached the file, so the next try reads it again
     appendLineDurably(this.path, JSON.stringify(batch));
     this.last = { n: batch.n, of };
     if (statSync(this.path).size > this.limit) this.trim();
@@ -119,7 +126,11 @@ export class CallHistory {
   everything(oldest: string, newer: string): CallSums & { cut: boolean; damaged: boolean } {
     let damaged = false;
     const torn = () => { damaged = true; }, read = <T>(path: string) => { try { return readRecords<T>(path, torn); } catch { torn(); return []; } };
-    const batches = read<Batch>(this.path).filter(batch => Array.isArray(batch?.calls) && Array.isArray(batch.tools)), kept = batches.at(-1)?.of;
+    // A line half written and then written again is no loss: the numbers say whether a batch is missing.
+    let written: Batch[] = [];
+    try { written = readRecords<Batch>(this.path, () => {}); } catch { torn(); }
+    const batches = written.filter(batch => Array.isArray(batch?.calls) && Array.isArray(batch.tools)), kept = batches.at(-1)?.of;
+    if (batches.some((batch, i) => batch.damaged || (i > 0 && batch.n !== batches[i - 1]!.n + 1))) torn();
     const covered = kept !== undefined && existsSync(oldest) && digestOf(oldest) === kept;
     const live = sumCalls([...(covered ? [] : read<Row>(oldest)), ...read<Row>(newer)]);
     return { calls: [...batches.flatMap(batch => batch.calls), ...live.calls], tools: [...batches.flatMap(batch => batch.tools), ...live.tools],

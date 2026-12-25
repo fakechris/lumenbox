@@ -50,6 +50,7 @@ test("a turn is counted once, whatever a restart or an archive did to its lines;
   after.end("cut", "resumed", at(300)); begin(after, "cut-again", 301, { resumeOf: "cut" }); after.end("cut-again", "failed", at(311), "timeout");
   begin(after, "waited", 400, { resumeOf: "waited" }); after.end("waited", "done", at(405));
   begin(after, "now", 500);
+  begin(before, "going", 230); after.end("going", "continued", at(28_800)); begin(after, "going", 28_801, { resumeOf: "going" }); after.end("going", "done", at(28_861));
   begin(before, "dropped", 220); after.abandon("dropped", "given-up");
   const { facts, damaged } = turnFacts(path, T0, "boot-2"), seconds = Object.fromEntries(facts.map(fact => [(fact.at - T0) / 1000, [fact.end, fact.why, fact.ms]]));
   assert.deepEqual(seconds, {
@@ -57,11 +58,12 @@ test("a turn is counted once, whatever a restart or an archive did to its lines;
     100: ["finished", undefined, 15_000], // 10 s, then 5 s after the answer: the wait between them is no part of it
     210: ["unknown", undefined, undefined],
     220: ["stopped", "given_up", undefined], // the host was down for part of it, so how long it ran is not known
-    301: ["failed", "timeout", 10_000],
+    230: ["finished", undefined, undefined], // eight hours of it the host was down
+    200: ["failed", "timeout", undefined], // counted when it first began, under whatever id it went on
     500: ["running", undefined, undefined],
   });
   assert.equal(damaged, false);
-  assert.equal(turnFacts(path, T0 + 250_000, "boot-2").facts.length, 2, "a turn counts when it began");
+  assert.equal(turnFacts(path, T0 + 250_000, "boot-2").facts.length, 1, "a turn counts when it began");
 });
 
 test("only the archives a window can be in are read, and a line that cannot be read is said", () => {
@@ -71,6 +73,8 @@ test("only the archives a window can be in are read, and a line that cannot be r
   writeFileSync(path, turn("c", iso(60)));
   assert.deepEqual([turnFacts(path, Date.parse("2026-11-15"), undefined).facts.length, turnFacts(path, Date.parse("2026-11-15"), undefined).damaged], [3, false]);
   assert.equal(turnFacts(path, Date.parse("2026-10-01"), undefined).damaged, true);
+  writeFileSync(join(dir, "torn.jsonl"), '{"id":"x","ev\n');
+  assert.equal(turnFacts(join(dir, "torn.jsonl"), T0, undefined).damaged, true, "also one cut before the word that says what it was");
   assert.deepEqual(turnFacts(join(dir, "none.jsonl"), T0, undefined), { facts: [], damaged: false });
 });
 
@@ -88,9 +92,11 @@ test("a wait ends as the ledgers say: answered, refused, nobody came, taken back
   const secrets = new PersonWaits(paths.secrets, () => {}, () => now);
   secrets.ask({ waitId: "s1", agentId: "ada", at: iso(0) }); now = at(120); secrets.end("s1", { how: "answered", by: "ana" });
   new PersonWaits(paths.desktops).ask({ waitId: "d1", agentId: "ada", at: iso(0) });
+  appendFileSync(paths.questions, lines([{ kind: "asked", id: "q9", at: iso(0), askedAt: T0, agentId: "ada" }, { kind: "settled", id: "q9", at: iso(5), verdict: "answered" }, { kind: "settled", id: "q9", at: iso(60), verdict: "answered" }])); // the sweep settles it once more
   const { facts, damaged } = waitFacts(paths, T0), said = (kind: string) => facts.filter(fact => fact.kind === kind).map(fact => [fact.end, fact.ms]);
   assert.deepEqual(said("approval"), [["answered", 60_000], ["refused", 60_000], ["expired", 3_600_000], ["withdrawn", 50_000], ["waiting", undefined]]);
-  assert.deepEqual(said("question").map(([end]) => end), ["withdrawn", "waiting"]);
+  assert.deepEqual(said("question").map(([end]) => end), ["withdrawn", "waiting", "answered"]);
+  assert.equal(said("question")[2]![1], 5_000, "the answer ended the wait, not the sweep after it");
   assert.deepEqual([said("secret"), said("desktop"), damaged], [[["answered", 120_000]], [["waiting", undefined]], false]);
   assert.doesNotMatch(JSON.stringify(facts), /invoice|Which/, "what was asked is not in a figure");
 });
@@ -101,9 +107,10 @@ test("runs are the ledger's own, two boxes' routines apart, and one cut by a res
     row(-100, "digest", "started", { run: "old" }), row(-90, "digest", "finished", { run: "old", result: "done" }),
     row(0, "digest", "started", { run: "1" }), row(60, "digest", "finished", { run: "1", result: "partial", ms: 60_000 }), row(61, "digest", "execution"),
     row(100, "digest", "started", { run: "2", box: "b2" }), row(101, "digest", "finished", { run: "2", box: "b2", result: "failed", ms: 1_000 }),
-    row(200, "digest", "started", { run: "3" }), row(300, "digest", "started", { run: "4" }), row(400, "digest", "skipped", { box: "b2" }),
+    row(200, "digest", "started", { run: "3" }), row(300, "digest", "started", { run: "4" }), row(400, "digest", "skipped", { box: "b2", windows: 24 }),
   ]));
   const read = (running: boolean) => runFacts(path, T0, ({ slug, boxId }) => (boxId ? `${slug}@${boxId}` : slug), key => running && key === "digest").facts.map(run => [run.routine, run.outcome, run.ms]);
   assert.deepEqual(read(true).sort(), [["digest", "interrupted", undefined], ["digest", "partial", 60_000], ["digest", "running", undefined], ["digest@b2", "failed", 1_000], ["digest@b2", "skipped", undefined]]);
+  assert.equal(runFacts(path, T0, ({ slug }) => slug, () => false).facts.find(run => run.outcome === "skipped")?.windows, 24);
   assert.equal(read(false).filter(([, outcome]) => outcome === "interrupted").length, 2);
 });

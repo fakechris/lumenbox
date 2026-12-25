@@ -34,7 +34,11 @@ export type WaitKind = "approval" | "question" | "secret" | "desktop";
 export type WaitEnd = "answered" | "refused" | "expired" | "withdrawn" | "waiting";
 export interface WaitFact { at: number; agentId: string; kind: WaitKind; end: WaitEnd; /** From the ask to its end. */ ms?: number }
 
-export interface RunFact { at: number; routine: string; agentId?: string; outcome: RoutineRun["outcome"]; ms?: number }
+export interface RunFact {
+  at: number; routine: string; agentId?: string; outcome: RoutineRun["outcome"]; ms?: number;
+  /** How many windows one skip stands for, when the record says. */
+  windows?: number;
+}
 
 export interface Read<T> { facts: T[]; damaged: boolean }
 
@@ -50,7 +54,9 @@ function linesOf<T>(path: string, from: number, wanted: (line: string) => boolea
     let text: string;
     try { text = readFileSync(file, "utf8"); } catch { damaged = true; continue; }
     for (const line of text.split("\n")) {
-      if (line === "" || !wanted(line)) continue;
+      if (line === "") continue;
+      if (!line.endsWith("}")) { damaged = true; continue; } // cut short, maybe before the word that says what it is
+      if (!wanted(line)) continue;
       try { rows.push(JSON.parse(line) as T); } catch { damaged = true; }
     }
   }
@@ -84,7 +90,7 @@ export function endingOf(end: Pick<TurnLine, "how" | "category" | "outcome">): {
 export function turnFacts(path: string, from: number, boot: string | undefined): Read<TurnFact> {
   const { rows, damaged } = linesOf<TurnLine>(path, from, line => line.includes('"event":"begin"') || line.includes('"event":"end"'));
   type Held = { agentId: string; boot?: string; begins: Set<number>; ends: Map<number, TurnLine> };
-  const turns = new Map<string, Held>(), handedOn = new Set<string>();
+  const turns = new Map<string, Held>(), pickedUp = new Map<string, string>();
   for (const row of rows) {
     const at = Date.parse(row.at);
     if (Number.isNaN(at) || typeof row.id !== "string") continue;
@@ -93,18 +99,28 @@ export function turnFacts(path: string, from: number, boot: string | undefined):
       held.begins.add(at); if (row.boot !== undefined) held.boot = row.boot;
       turns.set(row.id, held);
       // Picked up again after a restart under a new id: the new turn is this work going on, and how it ends is how the work ended.
-      if (row.resumeOf !== undefined && row.resumeOf !== row.id) handedOn.add(row.resumeOf);
+      if (row.resumeOf !== undefined && row.resumeOf !== row.id) pickedUp.set(row.id, row.resumeOf);
     } else if (row.event === "end") turns.get(row.id)?.ends.set(at, row);
   }
-  const facts: TurnFact[] = [];
+  const facts: TurnFact[] = [], handedOn = new Set(pickedUp.values());
+  const began = (id: string): number => {
+    let first = id;
+    for (const seen = new Set([id]); ;) {
+      const before = pickedUp.get(first);
+      if (before === undefined || !turns.has(before) || seen.has(before)) return Math.min(...turns.get(first)!.begins);
+      seen.add(before); first = before;
+    }
+  };
   for (const [id, turn] of turns) {
-    const begins = [...turn.begins].sort((a, b) => a - b), at = begins[0]!;
+    const begins = [...turn.begins].sort((a, b) => a - b), at = began(id);
     if (at < from || handedOn.has(id)) continue;
     // A turn goes on in place after an answer it waited for: it begins and ends again under its id, and its last end counts.
     const ends = [...turn.ends].sort(([a], [b]) => a - b), last = ends.at(-1), open = last === undefined || last[0] < begins.at(-1)!;
     const ending = open ? { end: turn.boot !== undefined && turn.boot === boot ? "running" as const : "unknown" as const } : endingOf(last[1]);
     if (ending === undefined) continue;
-    const whole = !open && ending.why !== GIVEN_UP && ends.length === begins.length && begins.every((begin, i) => begin <= ends[i]![0] && (i === 0 || begin >= ends[i - 1]![0]));
+    // "continued" closes what a restart cut or a late answer took up again, when it goes on: nobody knows when the work before it stopped.
+    const whole = !open && !pickedUp.has(id)
+      && !ends.some(([, end]) => end.how === "continued") && ending.why !== GIVEN_UP && ends.length === begins.length && begins.every((begin, i) => begin <= ends[i]![0] && (i === 0 || begin >= ends[i - 1]![0]));
     facts.push({ at, agentId: turn.agentId, ...ending, ...(whole ? { ms: begins.reduce((all, begin, i) => all + ends[i]![0] - begin, 0) } : {}) });
   }
   return { facts, damaged };
@@ -138,7 +154,7 @@ function questionFacts(path: string, from: number): Read<WaitFact> {
   const asked = new Map<string, Asked>(), ends = new Map<string, { at: number; end: WaitEnd }>();
   for (const row of rows) {
     if (row.kind === "asked" && row.agentId !== undefined) asked.set(row.id, { at: row.askedAt ?? Date.parse(row.at), agentId: row.agentId });
-    else if (row.kind === "settled") ends.set(row.id, { at: Date.parse(row.at), end: row.verdict === "answered" ? "answered" : row.verdict === "default" || row.verdict === "skipped" ? "expired" : "withdrawn" });
+    else if (row.kind === "settled" && !ends.has(row.id)) ends.set(row.id, { at: Date.parse(row.at), end: row.verdict === "answered" ? "answered" : row.verdict === "default" || row.verdict === "skipped" ? "expired" : "withdrawn" });
   }
   return { damaged, facts: [...asked].filter(([, one]) => one.at >= from).map(([id, one]) => ended("question", one, ends.get(id))) };
 }
@@ -169,7 +185,11 @@ export function runFacts(path: string, from: number, keyOf: (routine: { slug: st
     const key = keyOf({ slug: row.slug, ...(row.box !== undefined ? { boxId: row.box } : {}) }), held = routines.get(key), keyed = { ...row, slug: key };
     if (held) held.push(keyed); else routines.set(key, [keyed]);
   }
-  const facts = [...routines].flatMap(([routine, records]) => runsOf(records, routine, { limit: Infinity, running: running(routine) })
-    .map((run): RunFact => ({ at: Date.parse(run.at), routine, outcome: run.outcome, ...(run.agent !== undefined ? { agentId: run.agent } : {}), ...(run.ms !== undefined ? { ms: run.ms } : {}) })));
+  const facts = [...routines].flatMap(([routine, records]) => {
+    const missed = new Map(records.filter(row => row.event === "skipped" && row.windows !== undefined).map(row => [row.at, row.windows!]));
+    return runsOf(records, routine, { limit: Infinity, running: running(routine) }).map((run): RunFact => ({ at: Date.parse(run.at), routine, outcome: run.outcome,
+      ...(run.agent !== undefined ? { agentId: run.agent } : {}), ...(run.ms !== undefined ? { ms: run.ms } : {}),
+      ...(run.outcome === "skipped" && missed.has(run.at) ? { windows: missed.get(run.at)! } : {}) }));
+  });
   return { facts: facts.filter(run => run.at >= from), damaged };
 }

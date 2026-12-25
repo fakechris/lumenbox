@@ -49,8 +49,8 @@ test("the time a person took is the answered ones'; what nobody answered is coun
 
 test("a routine's runs are done, partial or failed; a window it did not run in is no run", () => {
   const run = (outcome: HealthFacts["runs"][number]["outcome"]) => ({ at: T0 + 1, routine: "digest", agentId: "ada", outcome, ms: 5_000 });
-  const [row] = healthReport(facts({ runs: (["done", "noop", "partial", "failed", "blocked", "unreported", "interrupted", "skipped", "unchanged", "observed"] as const).map(run) }), window, names).routines.rows;
-  assert.deepEqual([row!.name, row!.runs, row!.done, row!.partial, row!.failed, row!.blocked, row!.unknown, row!.skipped, row!.time.n], ["Morning digest", 7, 2, 1, 1, 1, 2, 1, 7]);
+  const [row] = healthReport(facts({ runs: (["done", "noop", "partial", "failed", "blocked", "unreported", "interrupted", "skipped", "unchanged", "observed"] as const).map<HealthFacts["runs"][number]>(run).concat({ ...run("skipped"), windows: 24 }) }), window, names).routines.rows;
+  assert.deepEqual([row!.name, row!.runs, row!.done, row!.partial, row!.failed, row!.blocked, row!.unknown, row!.skipped, row!.time.n], ["Morning digest", 7, 2, 1, 1, 1, 2, 25, 7]);
 });
 
 test("what a reader may not read stays in every total and loses its names; a connector's tool is such a name, LumenBox's own is not", () => {
@@ -65,5 +65,7 @@ test("what a reader may not read stays in every total and loses its names; a con
   const asked = healthReport(all, { ...window, agent: "bob" }, reader);
   assert.deepEqual([asked.turns.total, asked.tools.all.calls, asked.gone], [0, 0, true], "asking by an id somebody has finds nothing");
   assert.equal(healthReport(all, { ...window, agent: "ada" }, reader).gone, undefined);
+  assert.equal(healthReport(facts(), { ...window, agent: "ada" }, reader).gone, undefined, "an agent with nothing in the window is still the one that was asked for");
+  assert.equal(healthReport(facts(), { ...window, agent: "ada" }, { ...reader, all: true }).gone, undefined);
   assert.match(JSON.stringify(healthReport(all, window, { ...reader, all: true })), /search_payroll.*The payroll/, "who reads everything reads it all");
 });

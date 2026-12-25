@@ -1,7 +1,8 @@
 /** Rotation adds the older calls up instead of dropping them, and counts each once however it is interrupted (docs/136). */
 
 import assert from "node:assert/strict";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -74,6 +75,30 @@ test("an end written after its call's file was set aside still counts, and one t
   const got = history.everything(`${path}.previous`, join(path, "none"));
   assert.deepEqual([counted(got).calls, counted(got).ended], [1, { completed: 1 }]);
   assert.equal(got.damaged, true);
+});
+
+test("a write that failed after its line had reached the file is not written and counted twice", t => {
+  const { path, log } = fresh(), sync = fs.fsyncSync;
+  t.after(() => { fs.fsyncSync = sync; syncBuiltinESMExports(); });
+  run(log, 0, 150);
+  let failed = 0;
+  fs.fsyncSync = fd => { if (failed++ === 0) throw new Error("EIO"); sync(fd); }; syncBuiltinESMExports();
+  run(log, 150, 300);
+  assert.ok(failed > 1);
+  assert.deepEqual(counted(log.sums()), whole);
+  assert.equal(log.sums().damaged, false);
+});
+
+test("a row that could not be read is said for as long as its sums are kept; a batch written again after half a line is no loss", () => {
+  const { path, log } = fresh();
+  appendFileSync(path, '{"id":"torn\n'); run(log, 0, 300);
+  assert.equal(log.sums().damaged, true);
+  const other = fresh();
+  run(other.log, 0, 150); appendFileSync(`${other.path}.history.jsonl`, '{"n":9,"of":"ab\n'); run(other.log, 150, 300);
+  assert.deepEqual(counted(other.log.sums()), whole);
+  assert.equal(other.log.sums().damaged, false);
+  const kept = `${other.path}.history.jsonl`, all = readFileSync(kept, "utf8").split("\n"); fs.writeFileSync(kept, [all[0], ...all.slice(2)].join("\n"));
+  assert.equal(other.log.sums().damaged, true, "a batch that is missing is");
 });
 
 test("past its own limit the oldest sums go, and the record says it is cut", () => {

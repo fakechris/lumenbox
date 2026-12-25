@@ -196,9 +196,9 @@ function healthTables(data) {
     healthTable("reasons", "", ["reason", "turns", "share"], data.why.map(function (one) { return [healthWhy(one.end, one.why), t("ui.health.end." + one.end), one.n, usageShare(one.n, ended)]; })),
     healthTable("models", "modelsHint", ["model", "calls", "failureRate", "firstText", "slowest", "took", "slowest"], data.models.rows.map(function (one) {
       return [one.model, one.provider, one.calls, healthRate(one.rate), healthTime(one.firstText.typical), healthTime(one.firstText.slow), healthTime(one.took.typical), healthTime(one.took.slow)]; }), data.models.rest),
-    healthTable("tools", "toolsHint", ["tool", "calls", "failureRate", "failed", "refused", "noResult", "typical", "slowest"], data.tools.rows.map(function (one) {
+    healthTable("tools", "toolsHint", ["tool", "calls", "failureRate", "failed", "refused", "toolAsked", "notRun", "noResult", "typical", "slowest"], data.tools.rows.map(function (one) {
       return [one.tool === "(hidden)" ? t("ui.usage.hidden") : one.tool === "(not offered)" ? t("ui.health.notOffered") : one.tool, "", one.calls, healthRate(one.rate), one.failed,
-        one.refused, one.unknown + one.notRun, healthTime(one.took.typical), healthTime(one.took.slow)]; }), data.tools.rest),
+        one.refused, one.asked, one.notRun, one.unknown, healthTime(one.took.typical), healthTime(one.took.slow)]; }), data.tools.rest),
     healthTable("waits", "waitsHint", ["askedFor", "asked", "answered", "refusedBy", "expired", "withdrawn", "waiting", "typical", "slowest"], data.waits.rows.map(function (one) {
       return [t("ui.health.wait." + one.kind), "", one.total, one.answered, one.refused, one.expired, one.withdrawn, one.waiting, healthTime(one.time.typical), healthTime(one.time.slow)]; })),
     healthTable("runs", "runsHint", ["routine", "runCount", "done", "partial", "failed", "blocked", "noResult", "skipped", "typical"], data.routines.rows.map(function (one) {

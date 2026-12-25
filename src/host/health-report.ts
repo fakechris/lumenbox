@@ -102,10 +102,11 @@ function waitFigures(waits: readonly WaitFact[]): WaitFigures {
 export interface RunFigures { runs: number; done: number; partial: number; failed: number; blocked: number; unknown: number; running: number; skipped: number; time: Spread }
 function runFigures(facts: readonly RunFact[]): RunFigures {
   const sum = { done: 0, partial: 0, failed: 0, blocked: 0, unknown: 0, running: 0, skipped: 0 }, times: Timings = {};
-  for (const { outcome, ms } of facts) {
+  for (const { outcome, ms, windows } of facts) {
     switch (outcome) {
       case "done": case "noop": sum.done++; break;
-      case "partial": case "failed": case "blocked": case "running": case "skipped": sum[outcome]++; break;
+      case "partial": case "failed": case "blocked": case "running": sum[outcome]++; break;
+      case "skipped": sum.skipped += windows ?? 1; break;
       case "unreported": case "interrupted": sum.unknown++; break;
       case "observed": case "unchanged": case "ended": continue; // no run was due, or it was only watched
     }
@@ -126,7 +127,6 @@ export function healthReport(every: HealthFacts, selection: HealthSelection, nam
   const why = [...grouped(turns.filter(turn => turn.why !== undefined), turn => `${turn.end} ${turn.why}`).values()]
     .map(of => ({ end: of[0]!.end, why: of[0]!.why!, n: of.length })).sort((a, b) => b.n - a.n);
   const agents = [...grouped(timed.turns, turn => turn.agentId)].map(([value, of]) => ({ value, turns: of.length })).sort((a, b) => b.turns - a.turns);
-  const everybody = new Set([...seen.turns, ...seen.calls, ...seen.waits, ...seen.runs].map(fact => fact.agentId));
 
   return {
     turns: turnFigures(turns), why,
@@ -146,7 +146,7 @@ export function healthReport(every: HealthFacts, selection: HealthSelection, nam
       return { routine, ...(name !== undefined ? { name } : {}), ...runFigures(of) };
     }).filter(row => row.runs + row.skipped > 0).sort((a, b) => b.failed - a.failed || b.runs - a.runs), row => row.runs) },
     agents,
-    /** The agent asked for is no longer this reader's to see, or on record nowhere: the page drops it instead of keeping its name. */
-    ...(agent !== undefined && !everybody.has(agent) ? { gone: true as const } : {}),
+    /** The agent asked for is not this reader's to see: the page drops it instead of keeping its name. One with nothing in the window is no such agent. */
+    ...(agent !== undefined && agent !== HIDDEN && !names.all && !names.mayRead(agent) ? { gone: true as const } : {}),
   };
 }

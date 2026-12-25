@@ -37,7 +37,7 @@ const report = (more = {}) => ({
   calls: { calls: 30, failed: 1, cancelled: 0, unknown: 2, rate: 1 / 28, firstText: timed(1_800), took: timed(6_000, 20_000) },
   trend: { step: "day", points: [point("2026-12-20", { finished: 5, turn: timed(40_000, 90_000), firstText: timed(1_500) }), point("2026-12-21"), point("2026-12-22", { finished: 4, stopped: 1, failed: 1, unknown: 1, turn: timed(50_000, 180_000) })] },
   models: { rows: [{ provider: "p", model: "m-1", calls: 30, rate: 1 / 28, firstText: timed(1_800), took: timed(6_000, 20_000) }], rest: { n: 0, count: 0 } },
-  tools: { all: { calls: 5, failed: 0, unknown: 1, rate: undefined }, rows: [{ tool: "(hidden)", calls: 5, failed: 0, refused: 4, asked: 0, notRun: 0, unknown: 1, took: none }], rest: { n: 3, count: 14 } },
+  tools: { all: { calls: 5, failed: 0, unknown: 1, rate: undefined }, rows: [{ tool: "(hidden)", calls: 5, failed: 0, refused: 1, asked: 2, notRun: 1, unknown: 1, took: none }], rest: { n: 3, count: 14 } },
   waits: { all: { total: 0, expired: 0, time: none }, rows: [] },
   routines: { all: { runs: 2, done: 1, partial: 1, failed: 0 }, rows: [{ routine: "ada:digest", name: "Morning digest", runs: 2, done: 1, partial: 1, failed: 0, blocked: 0, unknown: 0, skipped: 3, time: timed(5_000) }], rest: { n: 0, count: 0 } },
   agents: [{ value: "ada", turns: 9 }, { value: "a1b2c3d4e5", turns: 3 }], timeZone: "UTC", record: { callsFrom: Date.parse("2026-12-01T00:00:00Z"), cut: true, damaged: false }, ...more,
@@ -73,7 +73,7 @@ test("the page says how much is known: a rate over what has an end, a dash where
   assert.match(text, /starts .*Older calls were removed and cannot be recovered/);
   assert.deepEqual(row("Timed out"), ["Timed out Failed", "1", "9.1%"]);
   assert.ok(row("a_later_word"), "a reason this page has no word for is shown as it was written");
-  assert.deepEqual(row("Not yours to see"), ["Not yours to see, or not known whose", "5", "–", "0", "4", "1", "–", "–"]);
+  assert.deepEqual(row("Not yours to see"), ["Not yours to see, or not known whose", "5", "–", "0", "1", "2", "1", "1", "–", "–"]);
   assert.match(text, /3 more, 14 times in all/);
   assert.deepEqual(row("Morning digest")?.slice(1, 8), ["2", "1", "1", "0", "0", "0", "3"]);
   assert.doesNotMatch(text, /undefined|NaN/);
