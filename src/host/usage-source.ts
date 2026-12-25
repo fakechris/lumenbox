@@ -37,6 +37,11 @@ export interface UsageSource {
   /** The parent's turn and the tool call in it that started this execution: a fork, a colleague's delegation, an engine's job. */
   turn?: string;
   step?: string;
+  /**
+   * On a shared turn: the pieces of work whose messages it took in, by the ids those messages carry (INV-3588). Each of them
+   * can show the turn; its tokens stay under "shared", once. Absent when the turn serves one piece of work.
+   */
+  works?: string[];
 }
 
 /** The turn a tool is running in and its own call, as whatever it starts keeps them. */
@@ -74,10 +79,12 @@ function answering(input: TurnSourceInput): Delegation | undefined {
 /** The work a message belongs to by the ids it carries. A result kept for a request set aside is that request's, whatever the conversation is on now. */
 const workOfMessage = (message: InboundMessage): string | undefined => messageWorkId(message) ?? message.noticeOf;
 
+const worksOf = (messages: readonly InboundMessage[]): string[] => [...new Set(messages.map(workOfMessage).filter(id => id !== undefined))];
+
 function originOf(input: TurnSourceInput): UsageOrigin | undefined {
   const { run, inbound, requested, unrequested } = input;
   if (run) return run.trigger === "event" ? "event" : "routine";
-  if (new Set(inbound.map(workOfMessage).filter(id => id !== undefined)).size > 1) return "shared";
+  if (worksOf(inbound).length > 1) return "shared";
   // By what the message is a part of, never by who it is signed as: the host speaks in the person's place when it resumes a turn.
   if (requested || inbound.some(message => message.noticeOf !== undefined || message.execution?.source === "person")) return "request";
   if (unrequested && !inbound.some(message => message.jobBatch !== undefined)) return "proactive";
@@ -103,6 +110,7 @@ export function turnSource(input: TurnSourceInput): UsageSource {
     ...(parent ? { parent } : {}),
     ...(started?.id !== undefined ? { execution: started.id } : {}),
     ...(started?.by?.turnId !== undefined ? { turn: started.by.turnId } : {}), ...(started?.by?.step !== undefined ? { step: started.by.step } : {}),
+    ...(origin === "shared" ? { works: worksOf(input.inbound) } : {}),
   };
 }
 
@@ -118,8 +126,10 @@ export class TurnSources {
   /** Messages of other work were taken into the running turn: what it spends from here serves both. */
   join(turnId: string, messages: readonly InboundMessage[]): void {
     const source = this.held.get(turnId);
-    if (source && messages.some(message => { const id = workOfMessage(message); return id !== undefined && id !== source.root; }))
-      this.held.set(turnId, { ...source, origin: "shared" });
+    if (!source) return;
+    // What the turn was on before is its root, or the works it already shares.
+    const before = source.works ?? (source.root === undefined ? [] : [source.root]), works = [...new Set([...before, ...worksOf(messages)])];
+    if (works.length > before.length) this.held.set(turnId, { ...source, origin: "shared", works });
   }
   of(turnId: string | undefined): UsageSource | undefined { return turnId === undefined ? undefined : this.held.get(turnId); }
 }

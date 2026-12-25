@@ -20,6 +20,7 @@ request, a turn or a receipt for the sake of counting.
 |---|---|
 | `call` | This call, once. The same id again is one call reported again, for as long as its row is in the detailed record: the last 5,000 rows or 48 hours, whichever is more. A report that comes after its row was added into the sums counts as a new call. A retry is a new call with an id of its own |
 | `source.origin` | `request`, `routine`, `event`, `proactive` or `shared`. Absent when the turn was only told the root |
+| `source.works` | On a shared turn only: the pieces of work it took in |
 | `source.root` | The request's id, or the routine run's. A turn resumed after a restart is a new turn with the same root |
 | `source.routine` | The scheduler's key, so two routines with one name are two |
 | `source.role` | `main`, `colleague`, `fork` or `delegate` |
@@ -36,7 +37,15 @@ when it resumes a turn. A colleague's result for a request set aside counts to t
 back go through the same relay and are not recorded.
 
 **A turn that took in messages of two pieces of work is shared from there.** It is one figure under "shared", in no
-tree, run or list of calls. It is not split, because no record says how much of a call served which.
+tree, run or list of calls. It is not split, because no record says how much of a call served which. Its rows name the
+pieces of work it took in (`source.works`, by the ids the messages carry), and each of those shows the turn beside its
+tree, marked as shared with a number of others. Which others is never said there: whose they are is their own record's to
+say. The turn's tokens stay under "shared", once, and in neither work's figures.
+
+**A call made beside a turn's rounds is that turn's.** A summary, a memory note, a review or a brief written inside a turn
+carries the turn's id and its source, and is listed with the turn's execution. One made with no turn on record (upkeep of a
+whole conversation or a memory between turns) is listed apart by what it was for, and is counted where it already was:
+under "shared" for upkeep, else not linked.
 
 ## What is not known is said
 

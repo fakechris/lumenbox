@@ -195,6 +195,9 @@ function usageCoverage(data) {
   if (data.unpricedModels.length) say(t("ui.usage.unpriced", { models: data.unpricedModels.join(", ") }));
   if (record.from) say(t("ui.usage.from", { at: usageAt(record.from) }) + (record.cut ? " · " + t("ui.usage.cut") : ""));
   if (record.detailFrom) say(t("ui.usage.detailFrom", { at: usageAt(record.detailFrom) }));
+  if (data.beside.length) say(t("ui.usage.beside", { list: data.beside.map(function (one) {
+    return t("ui.usage.besideOne", { kind: usageWord("kind", one.value), calls: one.calls.toLocaleString(), tokens: usageShort(one.tokens) });
+  }).join("{{ui.usage.besideAnd}}") }));
   if (record.damaged) say(t("ui.usage.damaged"));
   say(t("ui.usage.elsewhere"));
   box.appendChild(list);
@@ -355,7 +358,12 @@ function usageTree(level, path) {
     });
   }
   draw(tree, undefined);
-  return [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree];
+  var parts = [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree], shared = level.got.shared || [];
+  if (shared.length) { var also = el("section"); also.id = "usage-shared"; also.appendChild(el("h3", "", t("ui.usage.sharedTurns"))); also.appendChild(el("p", "", t("ui.usage.sharedHint")));
+    also.appendChild(usageTable(["time", "dim.agent", "sharedWith", "tokens"].map(function (key) { return t("ui.usage." + key); }), shared.map(function (one) {
+      return usageRow(el("span", "", usageAt(one.at)), [usageWord("agent", one.agent), t("ui.usage.sharedOthers", { n: one.others }), usageShort(one.tokens)]);
+    }))); parts.push(also); }
+  return parts;
 }
 function usageCalls(level) {
   var got = level.got, unknown = t("ui.usage.unknown"), node = level.node, parts = [usageFacts(got.totals)];
