@@ -60,8 +60,11 @@ function signInAgainNotice(words) {
 
 function phonesBlock() {
   if (phones.devices === null) { phones.devices = []; loadPhones(); }
-  var box = el("section", "setting"), connect = el("button", "act", t("ui.next.mine.connectPhone")), row = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.mine.phones")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var connect = el("button", "act", t("ui.next.mine.connectPhone")), row = el("div", "acts");
+  left.appendChild(el("h2", "group", t("ui.next.mine.phones")));
+  if (!phones.failed) left.appendChild(el("span", "chip", t("ui.next.mine.phoneCount", { n: phones.devices.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.mine.phonesNote")));
   installationNameLine(box);
   if (phones.again) box.appendChild(signInAgainNotice(phones.again));

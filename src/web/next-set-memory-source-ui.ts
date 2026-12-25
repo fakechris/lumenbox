@@ -51,12 +51,9 @@ function memorySourceInto(agentId, scope, line, text, item) {
   var from = line.from || [];
   if (!from.length) return;
   var learned = el("div", "why", t("ui.next.memory.source.from", { from: from.join(", ") }));
-  learned.style.whiteSpace = "normal"; learned.style.overflowWrap = "anywhere";
   text.appendChild(learned);
   if (line.status !== "live") return;
-  var under = el("div", ""), acts = el("div", "acts"), asking = memorySource.asking;
-  // The line wraps so the source acts sit under it; the words keep sharing the first row with the line's own acts.
-  under.style.flexBasis = "100%"; item.style.flexWrap = "wrap"; text.style.flex = "1 1 0"; text.style.minWidth = "0";
+  var under = el("div", "memory-source-under"), acts = el("div", "acts"), asking = memorySource.asking;
   from.forEach(function (source) {
     var go = el("button", "act", t("ui.next.memory.source.withdraw", { source: source }));
     go.addEventListener("click", function () { memorySourceAsk(agentId, scope, line, source); });

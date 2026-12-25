@@ -1,0 +1,439 @@
+/**
+ * Regression tests for Settings → Team, Audit, Guests and Supervision refactored onto docs/138:
+ *   1. Team renders sub-tabs, auto-routes org-admin deep links, surfaces read errors and links secrets to Secure store.
+ *   2. Audit puts the export strip above the timeline, uses .event-row, shows honest paging and wraps sandbox commands.
+ *   3. Guests renders sub-tabs, surfaces audit errors instead of hiding the block and pages past 60 rows honestly.
+ *   4. Supervision hides the sub-tab bar for drivers, replaces the buried fold with sub-tabs for admins, surfaces permission
+ *      read failures without fake 0 counts, and moves calibration into its own sub-tab.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { tr } from "../i18n/messages.ts";
+import { NEXT_SET_TEAM_JS } from "./next-set-team-ui.ts";
+import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
+import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
+import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
+import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
+import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
+import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
+import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts";
+import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
+import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
+
+class FakeNode {
+  children: FakeNode[] = [];
+  handlers = new Map<string, () => void>();
+  attrs = new Map<string, string>();
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
+  classList = {
+    add: (...names: string[]) => {
+      const cur = new Set(this.className.split(/\s+/).filter(Boolean));
+      for (const n of names) cur.add(n);
+      this.className = [...cur].join(" ");
+    },
+  };
+  id = "";
+  value = "";
+  type = "";
+  checked = false;
+  disabled = false;
+  hidden = false;
+  open = false;
+  rows = 0;
+  placeholder = "";
+  autocomplete = "";
+  inputMode = "";
+  maxLength = 0;
+  max = "";
+  selected = false;
+  href = "";
+  download = "";
+  constructor(readonly tag: string, public className = "", public textContent = "") {}
+  appendChild(child: FakeNode) { this.children.push(child); return child; }
+  replaceChildren(...items: FakeNode[]) { this.children = items; }
+  dispatchEvent() {}
+  replaceWith(other: FakeNode) { void other; }
+  remove() {}
+  focus() {}
+  click() { this.handlers.get("click")?.(); }
+  addEventListener(name: string, fn: () => void) { this.handlers.set(name, fn); }
+  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+  getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+  get childNodes() { return this.children; }
+  all(): FakeNode[] { return [this, ...this.children.flatMap(c => c.all())]; }
+  text(): string { return this.all().map(n => n.textContent).join(" "); }
+}
+
+const el = (tag: string, cls?: string, text?: string) => new FakeNode(tag, cls ?? "", text ?? "");
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+const t = (key: string, args?: Record<string, unknown>) => tr(key, "zh", args as Record<string, string>);
+const tCount = (key: string, n: number) => tr(key, "zh", { n: String(n) });
+
+function baseCtx(overrides: Record<string, unknown>) {
+  return {
+    el,
+    document: { createTextNode: (s: string) => new FakeNode("#text", "", s), body: new FakeNode("body") },
+    URLSearchParams,
+    location: { search: "", href: "http://127.0.0.1/" },
+    history: { replaceState() {} },
+    navigator: {},
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    MSG: new Proxy({}, { get: () => true }),
+    t,
+    tCount,
+    agoText: () => "刚刚",
+    clock: () => "12:00",
+    clip: (s: string, n: number) => String(s || "").slice(0, n),
+    selectOf: (opts: Array<[string, string]>, value: string) => {
+      const s = el("select");
+      s.value = value;
+      for (const [id, label] of opts) {
+        const o = el("option", "", label);
+        o.value = id;
+        o.selected = id === value;
+        s.appendChild(o);
+      }
+      return s;
+    },
+    labelled: (label: string, input: FakeNode) => {
+      const w = el("label", "", label);
+      w.appendChild(input);
+      return w;
+    },
+    fact: (k: string, v: string) => el("div", "fact", `${k} ${v}`),
+    agentName: (id: string) => id === "ada" ? "Ada" : id,
+    canOperateInstallation: () => true,
+    toast: () => {},
+    failed: (e: Error) => { throw e; },
+    refresh: () => {},
+    postJson: () => Promise.resolve({}),
+    boxes: { list: [{ id: "b1", name: "Sandbox 1" }], own: "b1" },
+    chat: { box: "b1" },
+    ...overrides,
+  };
+}
+
+test("Team pane renders 4 sub-tabs, auto-routes org-admin targets, surfaces read errors and links Secure store", async () => {
+  let view = new FakeNode("div");
+  const opened: string[] = [];
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
+    settings: { pane: "team", me: { role: "admin" } },
+    openSettingsPane: (pane: string) => opened.push(pane),
+    removeMemberComputerDialog() {},
+    orgSkills: { offers: [{ id: "o1" }] },
+    limits: { review: { pending: [{ text: "x" }] }, error: "" },
+    organisationPendingTarget: "",
+    focusOrganisationTarget() {},
+    orgSkillsBlock: () => el("section", "setting", "ORG_SKILLS"),
+    limitsBlock: () => el("section", "setting", "LIMITS"),
+    memoryReviewBlock: () => el("section", "setting", "MEM_REVIEW"),
+    helpHookBlock: () => el("section", "setting", "HELP_HOOK"),
+    serviceTokensBlock: () => { const s = el("section", "setting", "TOKENS"); s.id = "org-admin-tokens"; return s; },
+    loadLimits() {},
+    getJson: (path: string) => {
+      if (path === "/api/people") return Promise.resolve({
+        people: [{ id: "ada", name: "Ada", role: "admin", identities: ["web:1"], lastAdmin: true, doors: [], boxes: { held: 0, quota: null } }],
+        installation: { mode: "organisation" },
+        invites: [],
+        disk: { level: "warn", percent: 85, usedBytes: 85e8, freeBytes: 15e8, totalBytes: 100e8, volume: "local" },
+      });
+      if (path === "/api/scopes") return Promise.reject(new Error("scopes boom"));
+      if (path === "/api/vault") return Promise.resolve({ secrets: [{ id: "k1", name: "API Key", grants: [] }] });
+      if (path === "/api/mcp") return Promise.resolve({ servers: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderTeamPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_TEAM_JS, ctx);
+  ctx.render();
+  await settle();
+
+  // Disk alert uses CSS class, never inline borderLeft
+  const disk = view.all().find(n => n.attrs.get("data-disk") === "warn")!;
+  assert.ok(disk.className.includes("setting-alert"));
+  assert.equal(disk.style.borderLeft, undefined);
+
+  // 4 sub-tabs with pending badges on limits (1) and integrations (1)
+  const tabs = view.all().filter(n => n.dataset.teamTab);
+  assert.deepEqual(tabs.map(n => n.dataset.teamTab), ["people", "access", "limits", "integrations"]);
+  assert.match(tabs[2]!.text(), /1/);
+  assert.match(tabs[3]!.text(), /1/);
+  assert.ok(view.all().some(n => n.id === "org-admin-people"));
+
+  // Deep link to org-admin-tokens switches straight to access tab and surfaces scopes read error + Secure store button
+  ctx.organisationPendingTarget = "org-admin-tokens";
+  ctx.render();
+  assert.ok(view.all().some(n => n.id === "org-admin-tokens"));
+  assert.match(view.text(), /scopes boom/);
+  const vaultBtn = view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.team.openVault"))!;
+  vaultBtn.click();
+  assert.deepEqual(opened, ["vault"]);
+
+  // Clicking another tab clears organisationPendingTarget so it doesn't snap back
+  view.all().find(n => n.dataset.teamTab === "integrations")!.click();
+  assert.equal(ctx.organisationPendingTarget, "");
+  assert.match(view.text(), /ORG_SKILLS/);
+});
+
+test("Audit pane places export strip above timeline, uses event-row and honest paging", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "audit", me: { role: "admin" } },
+    getJson: (path: string) => {
+      if (path.startsWith("/api/audit?")) {
+        return Promise.resolve({
+          rows: [{ at: "2026-12-25T04:00:00Z", by: "ada", byName: "Ada", act: "role.change", ledger: "admin" }],
+          next: "cursor-2",
+          kinds: ["role"],
+          people: [{ id: "ada", name: "Ada" }],
+          boxes: [],
+        });
+      }
+      if (path.startsWith("/api/xwatchdog/events?")) {
+        return Promise.resolve({ events: [{ time: "2026-12-25T04:00:00Z", type: "exec", detail: { cmd: "echo ok" } }], next_seq: 2, epoch: "e1" });
+      }
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderAuditPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_ACTIVITY_JS, ctx);
+  vm.runInContext(NEXT_SET_AUDIT_JS, ctx);
+  ctx.render();
+  await settle();
+
+  const sections = view.children.filter(n => n.tag === "section");
+  assert.equal(sections.length, 2);
+  assert.ok(sections[0]!.all().some(n => n.className === "export-strip"), "Export strip precedes timeline");
+  assert.equal(sections[1]!.id, "org-admin-audit");
+  assert.match(sections[1]!.text(), /已加载 1 条（还有更早记录）/);
+  assert.ok(sections[1]!.all().some(n => n.className.includes("event-row")));
+
+  view.all().find(n => n.dataset.auditTab === "sandbox")!.click();
+  await settle();
+  assert.ok(view.all().some(n => n.className === "audit-cmd-row"));
+  assert.match(view.text(), /echo ok/);
+});
+
+test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages past 60 rows", async () => {
+  let view = new FakeNode("div");
+  let failAudit = true;
+  const rows = Array.from({ length: 65 }, (_, i) => ({
+    turnId: `t${i}`,
+    at: "2026-12-25T04:00:00Z",
+    senderLabel: `Guest ${i}`,
+    agentName: "Ada",
+    question: `Q${i}`,
+    answer: `A${i}`,
+    review: i === 0 ? { status: "held", flagged: true, category: "promise", reason: "check" } : { status: "sent" },
+  }));
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
+    settings: { pane: "guests", me: { role: "admin" } },
+    getJson: (path: string) => {
+      if (path === "/api/guests") return Promise.resolve({
+        available: true,
+        agents: { ada: "guests" },
+        collections: [{ id: "general", name: "General" }],
+        knowledge: [],
+        ticks: { ada: ["general"] },
+        perGroupPerDay: 20,
+        window: { exchanges: 5, minutes: 60 },
+      });
+      if (path.startsWith("/api/guests/audit?")) {
+        return failAudit ? Promise.reject(new Error("audit down")) : Promise.resolve({ groups: [], rows });
+      }
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderGuestsPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_GUESTS_JS, ctx);
+  ctx.render();
+  await settle();
+
+  assert.deepEqual(view.all().filter(n => n.dataset.guestsTab).map(n => n.dataset.guestsTab), ["policy", "knowledge", "review"]);
+  assert.match(view.text(), /1\s*个智能体接待访客/);
+
+  // Failed audit fetch renders explicit error instead of hiding the block
+  view.all().find(n => n.dataset.guestsTab === "review")!.click();
+  assert.match(view.text(), /audit down/);
+
+  // Loaded 65 rows discloses first 60 and expands on Show more
+  failAudit = false;
+  vm.runInContext("loadGuestAudit()", ctx);
+  await settle();
+  assert.match(view.text(), /当前显示前\s*60\s*条，共\s*65\s*条/);
+  view.all().find(n => n.tag === "button" && n.textContent.includes("显示更多"))!.click();
+  assert.match(view.text(), /Guest 64/);
+});
+
+test("Supervision pane hides sub-tabs for drivers, removes buried fold for admins and routes calibration to its tab", async () => {
+  let view = new FakeNode("div");
+  let role = "driver";
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
+    settings: { pane: "supervision", me: { role: "driver" } },
+    NATIVE_PANES: {},
+    canOperateInstallation: () => role === "admin",
+    getJson: (path: string) => {
+      if (path === "/api/permissions") return Promise.reject(new Error("perm offline"));
+      if (path === "/api/supervision") return Promise.resolve({
+        settings: { watchdog: { enabled: true, stallMinutes: 10, pausedMinutes: 30 }, supervisor: { provider: "p", model: "m", maxMinutes: 60, maxModelCalls: 10 } },
+        providers: [{ name: "p", label: "P", hasKey: true, defaultModel: "m" }],
+        agents: ["ada"],
+      });
+      if (path === "/api/supervision/runs") return Promise.resolve({
+        runs: Array.from({ length: 22 }, (_, i) => ({ id: `r${i}`, objective: `Obj ${i}`, state: "done", modelCalls: 1 })),
+      });
+      if (path === "/api/calibration") return Promise.resolve({
+        labels: 3,
+        judges: [],
+        sheet: { items: [{ question: "q1", digest: "d1", agent: "Ada", at: "2026-12-25T04:00:00Z", parts: [] }], unshown: 0 },
+      });
+      return Promise.resolve({});
+    },
+    render: () => {
+      view = new FakeNode("div");
+      vm.runInContext("NATIVE_PANES.supervision(view)", Object.assign(ctx, { view }));
+    },
+  }));
+  vm.runInContext(NEXT_SET_PERMISSIONS_JS, ctx);
+  vm.runInContext(NEXT_SET_SUPERVISION_JS, ctx);
+  vm.runInContext(NEXT_CALIBRATION_JS, ctx);
+
+  // Driver sees permissions only (no sub-tabs) and failed fetch never shows fake 0 counts
+  ctx.render();
+  await settle();
+  assert.equal(view.all().filter(n => n.dataset.supervisionTab).length, 0);
+  assert.match(view.text(), /perm offline/);
+  assert.match(view.text(), /计数暂不可用/);
+  assert.doesNotMatch(view.text(), /0 项/);
+
+  // Admin sees 3 sub-tabs; watchdog & runs are directly rendered (no outer <details> wrapper)
+  role = "admin";
+  ctx.settings.me.role = "admin";
+  ctx.render();
+  assert.deepEqual(view.all().filter(n => n.dataset.supervisionTab).map(n => n.dataset.supervisionTab), ["permissions", "watchdog", "calibration"]);
+
+  view.all().find(n => n.dataset.supervisionTab === "watchdog")!.click();
+  await settle();
+  assert.equal(view.all().filter(n => n.tag === "details").length, 0, "watchdog & runs are no longer buried in <details>");
+  assert.match(view.text(), /当前显示前\s*20\s*条，共\s*22\s*次运行/);
+  assert.match(view.text(), /已启用/);
+
+  // Calibration loads inside its own sub-tab
+  view.all().find(n => n.dataset.supervisionTab === "calibration")!.click();
+  await settle();
+  assert.match(view.text(), /待标\s*1/);
+});
+
+test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
+    settings: { pane: "mine", me: { role: "admin" } },
+    skillLinkBlock: () => el("section", "setting", "SKILL_LINK"),
+    recapSetting: () => el("section", "setting", "RECAP"),
+    phonesBlock: () => el("section", "setting", "PHONES"),
+    personalTokensBlock: () => el("section", "setting", "PERSONAL_TOKENS"),
+    consentBlock: () => null,
+    offerSkillBlock: () => null,
+    signInAgainNotice: (m: string) => el("div", "needbox", m),
+    myConsents: { data: { boxes: [{ skills: [{ state: "waiting" }] }] } },
+    getJson: (path: string) => {
+      if (path === "/api/person") return Promise.resolve({ entries: [{ id: "e1", field: "goals", text: "Ship clean UI", source: "agent:ada" }] });
+      if (path === "/api/mcp") return Promise.reject(new Error("mcp down"));
+      if (path === "/api/policy") return Promise.resolve({ standing: [], tierShadow: {} });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderMinePane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MINE_JS, ctx);
+  ctx.render();
+  await settle();
+
+  assert.match(view.text(), /SKILL_LINK/);
+  assert.match(view.text(), /mcp down/);
+  const tabs = view.all().filter(n => n.dataset.mineTab);
+  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "tokens", "approvals"]);
+  assert.match(tabs[3]!.text(), /1/, "waiting consent badge shown on approvals tab");
+  assert.match(view.text(), /Ship clean UI/);
+
+  tabs[3]!.click();
+  assert.match(view.text(), /暂无长期批准/);
+});
+
+test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and surfaces aux read errors", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "model", me: { role: "driver" } },
+    refreshModelReadiness() {},
+    agentConfig: { presets: null },
+    modelReadiness: { agent: "" },
+    getJson: (path: string) => {
+      if (path === "/api/config") return Promise.resolve({
+        effective: { configured: true, provider: "anthropic", label: "Anthropic", model: "claude" },
+        presets: [{ name: "anthropic", label: "Anthropic", model: "claude", defaultModel: "claude", keyPresent: true, keySource: "saved", models: ["claude"] }],
+        config: { provider: "anthropic", model: "claude" },
+        search: { providers: [] },
+      });
+      if (path === "/api/provider/fallbacks") return Promise.reject(new Error("fb err"));
+      if (path === "/api/prompt-parts") return Promise.resolve({ parts: [{ key: "r1", title: "Rule", titleZh: "规则", text: "ok", status: "default" }] });
+      if (path === "/api/jev") return Promise.resolve({ keyPresent: false, points: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderModelPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MODEL_JS, ctx);
+  ctx.render();
+  await settle();
+  assert.equal(view.all().filter(n => n.dataset.modelTab).length, 0, "driver sees modelForm only");
+
+  ctx.settings.me.role = "admin";
+  vm.runInContext("loadModel({ force: true })", ctx);
+  await settle();
+  assert.deepEqual(view.all().filter(n => n.dataset.modelTab).map(n => n.dataset.modelTab), ["provider", "fallbacks", "advanced"]);
+  assert.match(view.text(), /已配置/);
+  assert.ok(view.all().some(n => n.id === "set-provider"));
+  assert.ok(view.all().some(n => n.id === "set-save"));
+
+  view.all().find(n => n.dataset.modelTab === "fallbacks")!.click();
+  assert.match(view.text(), /fb err/);
+  assert.match(view.text(), /当前没有处于冷却中的账号/);
+
+  view.all().find(n => n.dataset.modelTab === "advanced")!.click();
+  assert.match(view.text(), /规则/);
+});
+
+test("Memory pane separates agents, org review and org knowledge with explicit error and empty states", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "memory", me: { role: "admin" } },
+    canOperateInstallation: () => true,
+    getJson: (path: string) => {
+      if (path === "/api/memory") return Promise.resolve({ agents: [{ agentId: "ada", agentName: "Ada", boxId: "b1", live: 2, retracted: 0, held: 0 }], boxes: [{ id: "b1", name: "Box 1" }] });
+      if (path === "/api/org-knowledge/review") return Promise.reject(new Error("review down"));
+      if (path === "/api/memory/org/items") return Promise.resolve({ items: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderMemoryPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MEMORY_JS, ctx);
+  ctx.render();
+  await settle();
+
+  assert.deepEqual(view.all().filter(n => n.dataset.memoryTab).map(n => n.dataset.memoryTab), ["agents", "review", "org"]);
+  assert.match(view.text(), /Ada/);
+
+  view.all().find(n => n.dataset.memoryTab === "review")!.click();
+  assert.match(view.text(), /review down/);
+
+  view.all().find(n => n.dataset.memoryTab === "org")!.click();
+  assert.match(view.text(), /组织知识库暂无条目/);
+});
