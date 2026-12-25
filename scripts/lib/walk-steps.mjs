@@ -398,6 +398,38 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // The turns above are the record it adds up (docs/136).
+    name: "the health page: every turn is in the total once, in the chart and in its table, and nothing unknown reads as a figure",
+    act: async c => {
+      const { page } = c;
+      await page.evaluate(() => navigateView("system"));
+      await page.getByRole("button", { name: c.t("ui.health.open"), exact: true }).click();
+      await page.waitForSelector(".health-page .usage-tiles", { timeout: 10000 });
+      const seen = await page.evaluate(() => {
+        const { turns, trend, calls } = next.health.data, sum = key => trend.points.reduce((all, one) => all + one[key], 0);
+        return { total: turns.total - turns.running, parts: ["finished", "stopped", "failed", "unknown"].reduce((all, one) => all + sum(one), 0), calls: calls.calls,
+          columns: document.querySelectorAll("#health-ends .usage-col").length, points: trend.points.length, line: document.querySelectorAll("#health-turn .typical, #health-turn .health-dot").length };
+      });
+      await page.locator("#health-ends").focus();
+      seen.tip = await page.locator("#health-ends .usage-tip").count();
+      await page.locator("#health-flip").click();
+      seen.rows = await page.locator(".health-page table").first().locator("tbody tr").count();
+      seen.words = await page.locator(".health-page").innerText();
+      await page.locator("#health-flip").click();
+      c.health = seen;
+      await page.evaluate(() => { enterChat(); render(); });
+    },
+    expect: async c => [
+      ...want(c.health.total > 0 && c.health.calls > 0, `nothing on record after real turns: ${JSON.stringify(c.health)}`),
+      ...want(c.health.total <= c.health.parts, `the periods add up to ${c.health.parts}, the total is ${c.health.total}`),
+      ...want(c.health.columns === c.health.points && c.health.rows === c.health.points, `${c.health.points} periods, ${c.health.columns} columns, ${c.health.rows} rows`),
+      ...want(c.health.line > 0 && c.health.tip === 1, "no time is drawn, or a period cannot be read by keyboard"),
+      ...want(!/undefined|NaN|ui\.(health|usage)\./.test(c.health.words), "a missing figure or word is shown raw"),
+    ],
+    note: c => `${c.health.total} turns`,
+    needs: 0,
+  },
+  {
     name: "expired routine approval is an unread receipt and marking it read cannot send it",
     when: c => !!c.meta.expiredRoutine,
     act: async c => {

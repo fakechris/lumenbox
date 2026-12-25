@@ -690,7 +690,7 @@ function measureChatPlace(view) {
 function renderView(view) {
   measureChatPlace(view);
   view.replaceChildren();
-  if (settings.me && (((next.view === "system" || next.view === "usage") && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
+  if (settings.me && ((["system", "usage", "health"].includes(next.view) && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
   document.body.dataset.view = next.view;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
@@ -714,7 +714,7 @@ function renderView(view) {
   else if (next.view === "auto") renderAuto(view);
   else if (next.view === "files") renderFiles(view);
   else if (next.view === "boxes") renderBoxes(view);
-  else if (next.view === "system" || next.view === "usage") { if (canOperateInstallation()) (next.view === "usage" ? renderUsagePage : renderSystem)(view); }
+  else if (["system", "usage", "health"].includes(next.view)) { if (canOperateInstallation()) ({ usage: renderUsagePage, health: renderHealthPage }[next.view] || renderSystem)(view); }
   else renderWork(view);
 }
 
@@ -842,7 +842,7 @@ function writeViewAddress(view, pane, href) {
 
 function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
-  selectView(["work", "inbox", "settings", "auto", "files", "boxes", "system", "usage"].includes(view) ? view : "chat", params.get("pane"));
+  selectView(["work", "inbox", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }

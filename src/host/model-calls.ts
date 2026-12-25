@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
+import { CallHistory } from "./call-history.ts";
 import type { traceAttempts, Tracer } from "./trace.ts";
 
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -61,16 +62,31 @@ export class ModelCalls {
   readonly captures = new ModelCaptures();
   // A failed write has a known owner even when it was the first row of the call.
   private readonly gaps = new Set<string>();
-  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {}
+  /** What rotation took off this record, added up (docs/136). */
+  readonly history: CallHistory;
+  /** After sums could not be kept: the size at which that is tried again. */
+  private rotateAt: number;
+  constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {
+    this.history = new CallHistory(path + ".history.jsonl");
+    this.rotateAt = limit;
+  }
+
+  /** The older file is added up before the newer one takes its place. While the sums cannot be kept nothing is dropped, and the file grows. */
+  private rotate(size: number): void {
+    try {
+      this.history.keep(this.path + ".previous", this.path);
+      renameSync(this.path, this.path + ".previous");
+      this.rotateAt = this.limit;
+    } catch { this.rotateAt = size + this.limit / 4; }
+  }
 
   private write(row: Row, owner?: Start): void {
     try {
       const line = JSON.stringify(row);
       if (Buffer.byteLength(line) > 8192) throw new RangeError("oversize index row");
       mkdirSync(dirname(this.path), { recursive: true });
-      if ((statSync(this.path, { throwIfNoEntry: false })?.size ?? 0) >= this.limit) {
-        renameSync(this.path, this.path + ".previous");
-      }
+      const size = statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
+      if (size >= this.rotateAt) this.rotate(size);
       appendLine(this.path, line);
     } catch {
       if (!owner) return;
@@ -97,6 +113,12 @@ export class ModelCalls {
   /** A person's answer, or its absence, to the approval a tool call ended on. */
   answered(approval: { id: string; requestedAt: string }, how: string) {
     this.write({ approval: approval.id, answer: { how, waitedMs: Math.max(0, Date.now() - Date.parse(approval.requestedAt)) } });
+  }
+
+  /** Every call this record still speaks for, added up. `damaged`: a row could not be written or read, so there may have been more. */
+  sums() {
+    const { damaged, ...all } = this.history.everything(this.path + ".previous", this.path);
+    return { ...all, damaged: damaged || this.gaps.size > 0 };
   }
 
   /** The calls of one turn, or of the whole conversation when no turn is named. */

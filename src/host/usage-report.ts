@@ -217,26 +217,31 @@ function select(facts: readonly Fact[], selection: Selection): Fact[] {
   return facts.filter(({ when }) => Number.isNaN(when) || (when >= (selection.from ?? -Infinity) && when < (selection.to ?? Infinity)));
 }
 
+/** A window cut into hours, days or months by its length, named as they read in one time zone. Every step is there, also one with nothing in it. */
+export function calendar(first: number, last: number, timeZone: string): { step: "hour" | "day" | "month"; names: string[]; nameOf: (time: number) => string } {
+  const days = (last - first) / 86_400_000, step = days <= 2 ? "hour" as const : days <= 120 ? "day" as const : "month" as const;
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit",
+    ...(step === "month" ? {} : { day: "2-digit" }), ...(step === "hour" ? { hour: "2-digit", hourCycle: "h23" } : {}) });
+  const known = new Map<number, string>();
+  const nameOf = (time: number): string => {
+    const quarter = Math.floor(time / 900_000), held = known.get(quarter);
+    if (held !== undefined) return held;
+    const name = format.format(quarter * 900_000).replace(", ", " ");
+    known.set(quarter, name);
+    return name;
+  };
+  const names = new Set<string>();
+  for (let time = first; time <= last; time += step === "hour" ? 1_800_000 : 43_200_000) names.add(nameOf(time));
+  return { step, names: [...names.add(nameOf(last))], nameOf };
+}
+
 /** The trend, each step split by origin. Empty steps are there: a day with nothing is a fact, not a gap. */
 function trend(facts: readonly Fact[], { from, to, timeZone }: Selection) {
   const times = facts.map(fact => fact.when).filter(when => !Number.isNaN(when));
   if (times.length === 0) return { step: "day" as const, points: [] };
   const least = (a: number, b: number) => Math.min(a, b), most = (a: number, b: number) => Math.max(a, b);
-  const first = from ?? times.reduce(least), last = Math.max(first, to === undefined ? times.reduce(most) : to - 1);
-  const days = (last - first) / 86_400_000, step = days <= 2 ? "hour" as const : days <= 120 ? "day" as const : "month" as const;
-  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit",
-    ...(step === "month" ? {} : { day: "2-digit" }), ...(step === "hour" ? { hour: "2-digit", hourCycle: "h23" } : {}) });
-  const names = new Map<number, string>();
-  const nameOf = (time: number): string => {
-    const quarter = Math.floor(time / 900_000), known = names.get(quarter);
-    if (known !== undefined) return known;
-    const name = format.format(quarter * 900_000).replace(", ", " ");
-    names.set(quarter, name);
-    return name;
-  };
-  const points = new Map<string, Record<string, number>>();
-  for (let time = first; time <= last; time += step === "hour" ? 1_800_000 : 43_200_000) if (!points.has(nameOf(time))) points.set(nameOf(time), {});
-  points.set(nameOf(last), points.get(nameOf(last)) ?? {});
+  const first = from ?? times.reduce(least), { step, names, nameOf } = calendar(first, Math.max(first, to === undefined ? times.reduce(most) : to - 1), timeZone);
+  const points = new Map<string, Record<string, number>>(names.map(name => [name, {}]));
   for (const fact of facts) {
     if (Number.isNaN(fact.when)) continue;
     const point = points.get(nameOf(fact.when)) ?? {};
