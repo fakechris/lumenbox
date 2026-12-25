@@ -81,7 +81,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |
 | [manual/templates](manual/templates.md) | Templates | current | 2026-11-29 |
 | [manual/this-computer](manual/this-computer.md) | This computer | current | 2026-11-30 |
-| [manual/usage](manual/usage.md) | Usage | current | 2026-12-24 |
+| [manual/usage](manual/usage.md) | Usage | current | 2026-12-25 |
 
 ## guide
 

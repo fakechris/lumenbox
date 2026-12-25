@@ -402,6 +402,9 @@ function usageDetail() {
   if (Object.keys(spend.filters).length) box.appendChild(el("p", "", t("ui.usage.filtered")));
   var empty = !(level.got.runs || level.got.nodes || level.got.calls || []).length && !(level.got.shared || []).length;
   (empty ? [el("p", "", t("ui.usage.none"))] : level.kind === "runs" ? usageRuns(level, path) : level.kind === "tree" ? usageTree(level, path) : usageCalls(level)).forEach(function (part) { box.appendChild(part); });
+  // The same piece of work on one time axis (INV-3592): who ran when, and who waited.
+  if (!empty && level.kind === "tree" && level.query.root && typeof timelineEntry === "function")
+    timelineEntry("/api/usage-report?" + new URLSearchParams({ root: level.query.root, timeline: "1" })).forEach(function (part) { box.appendChild(part); });
   return box;
 }
 

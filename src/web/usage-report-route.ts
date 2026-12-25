@@ -7,8 +7,9 @@
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { Rates } from "../host/spend.ts";
 import type { Access } from "../host/model-links.ts";
+import { workTimeline } from "../host/work-timeline.ts";
 import type { UsageLog } from "../host/usage.ts";
-import { belowTurn, callsOf, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
+import { belowTurn, callsOf, executionsOf, rootOfTurn, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
 import { readsAll, type Reach, type Reader } from "./reach.ts";
 import { workSources } from "./work-source.ts";
 
@@ -25,11 +26,12 @@ export function selectionOf(params: URLSearchParams): Selection {
   return { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}), timeZone: zoneOf(params.get("tz")), by: params.get("by") === "work" ? "work" : "when", filters };
 }
 
-export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "everything">, world: WorldNames, rates: Rates): unknown {
+export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "everything"> & Partial<Pick<UsageLog, "calls">>, world: WorldNames, rates: Rates): unknown {
   const selection = selectionOf(params), record = usage.everything(selection.from), facts = factsOf([...record.sums, ...record.rows], world, selection.by, rates);
   const priced = Object.keys(rates).length > 0, work = params.get("work"), root = params.get("root"), node = params.get("node");
   // `gone`: no longer this reader's to see, or no longer on record, whatever the filters are. The page closes it instead of keeping its name.
   const gone = (of: (fact: (typeof facts)[number]) => boolean) => (facts.some(of) ? {} : { gone: true as const });
+  if (root !== null && usage.calls && params.get("timeline") === "1") return workTimeline(executionsOf(facts, root), usage.calls);
   if (root !== null) return { ...gone(fact => root !== HIDDEN && ((fact.root === root && (node === null || fact.node === node)) || (node === null && fact.serves?.roots.includes(root) === true))),
     ...(node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced)) };
   if (work !== null) return { ...gone(fact => fact.work === work && work !== HIDDEN), ...runsOfWork(facts, selection, work, priced) };
@@ -62,7 +64,12 @@ export async function usageReportFor(url: URL, host: Pick<Orchestrator, "usage">
  * The calls of one turn, and what ran under it (INV-3591). The list of what ran is read off the usage record with the
  * same facts and the same reader as the usage page's tree, so the two name the same executions under the same parents.
  */
-export function turnCallsOf(usage: Pick<UsageLog, "everything" | "calls">, world: WorldNames, turn: { agentId: string; conversation: string; turnId: string }, reader: { principal?: string } | undefined, access: Access) {
-  const { receipts, ...calls } = usage.calls.read(turn.agentId, turn.conversation, turn.turnId, reader, access), record = usage.everything();
-  return { ...calls, ...belowTurn(factsOf([...record.sums, ...record.rows], world, "when"), turn, receipts) };
+export function turnCallsOf(usage: Pick<UsageLog, "everything" | "calls">, world: WorldNames, turn: { agentId: string; conversation: string; turnId: string },
+  reader: { principal?: string } | undefined, access: Access, timeline = false, job?: string) {
+  const record = usage.everything(), facts = factsOf([...record.sums, ...record.rows], world, "when");
+  // The whole piece of work this turn belongs to, on one time axis (INV-3592). A turn in no work this reader may see has none.
+  if (timeline) return workTimeline(executionsOf(facts, rootOfTurn(facts, turn) ?? HIDDEN), usage.calls);
+  // With `job`: the calls an engine made in that job, which the turn's own list leaves out.
+  const { receipts, ...calls } = usage.calls.read(turn.agentId, turn.conversation, turn.turnId, reader, access, job);
+  return { ...calls, ...belowTurn(facts, turn, receipts) };
 }

@@ -171,7 +171,7 @@ async function walk(lang, browser, words, steps, env) {
       walked.push(entry);
       try { await step.act(c); } catch (error) {
         failures.push({ step: step.name, problems: [String(error.message ?? error).split("\n")[0]] });
-        console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n")[0]}`);
+        console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n").filter(Boolean).slice(0, 12).join("\n         ")}`);
         await page.screenshot({ path: join(outDir(), `${lang}-stuck.png`) }).catch(() => {});
         break;
       }

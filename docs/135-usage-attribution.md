@@ -87,6 +87,21 @@ A result a call read, and a background result a turn was handed, stay facts of t
 (`src/host/model-links.ts`); neither puts an execution under a turn. A guard keeps a second reading from appearing
 (`src/host/architecture-guard.test.ts`).
 
+### One piece of work on one time axis
+
+The same chain can be read with its times (`executionsOf`, then `src/host/work-timeline.ts`): one row per execution, under
+whoever asked for it, with each model call and tool call where it began and for as long as the call record says it took. It
+opens from a turn's call details and from a piece of work on the usage page, and is the same answer from both. The rows and
+the reader are the tree's; the times are the call record's (docs/136), and the three facts above it are the context view's
+own reckoning. Nothing is drawn that is not on record: a call with no end has a start and no length, a tool an engine ran
+itself is a ceiling and looks like one, and an execution whose starting tool call is not on record stands apart, under no
+call. What a reader may not read is a figure and the stretch it covers, with no name, call or step.
+
+Where an execution was started is one lookup (`startsOf`), used by every reading of the chain that shows it: the parent's
+turn and the tool call's id, as the usage record names them, looked for in the parent's own calls. A provider may hand out
+the same call id in two turns, so the id alone names nothing. When that does not single out one tool call, the execution
+has no start on the axis. It is never hung under the nearest or the latest.
+
 ## The record outlives compaction
 
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in
