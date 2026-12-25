@@ -15,9 +15,14 @@ function sameBuild(left, right) {
 function buildLabel(build) {
   return build ? [build.version || "?", build.commit || "?"].join(" · ") : t("ui.versions.unknown");
 }
+function observedText(value) {
+  var at = Date.parse(value);
+  return isNaN(at) ? String(value) : new Date(at).toLocaleString();
+}
 function componentVersions(state, machines, meta) {
   var section = el("section", "setting");
-  section.appendChild(el("h2", "group", t("ui.versions.title")));
+  section.appendChild(el("h2", "group", t("ui.next.system.runtimeTitle")));
+  if (state && state.provider) section.appendChild(fact(t("ui.next.system.model"), String(state.provider)));
   section.appendChild(fact(t("ui.versions.page"), buildLabel(pageBuild)));
   section.appendChild(fact(t("ui.versions.server"), buildLabel(state.build)));
   var matches = sameBuild(pageBuild, state.build), known = knownBuild(pageBuild) && knownBuild(state.build);
@@ -31,8 +36,9 @@ function componentVersions(state, machines, meta) {
     var status = decision === "unknown" ? "unknown" : decision === "upgrade-app" ? "upgradeApp" :
       decision === "upgrade-box" ? "incompatible" : sameBuild(build, state.build) ? "same" :
       knownBuild(build) && knownBuild(state.build) ? "compatible" : "unknown";
-    section.appendChild(fact(box.name, buildLabel(build)));
-    if (identity && identity.observedAt) section.appendChild(fact(t("ui.versions.observed"), identity.observedAt));
+    var conn = typeof box.connected === "boolean" ? t(box.connected ? "ui.next.box.on" : "ui.next.box.off") + " · " : "";
+    section.appendChild(fact(box.name, conn + buildLabel(build)));
+    if (identity && identity.observedAt) section.appendChild(fact(t("ui.versions.observed"), observedText(identity.observedAt)));
     section.appendChild(el("p", "why", t("ui.versions." + status) + " · " + t("ui.versions.protocol") + " " + (protocol === undefined ? "?" : protocol)));
   });
   section.appendChild(el("p", "why", t("ui.versions.clients")));

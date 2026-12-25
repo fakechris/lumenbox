@@ -183,6 +183,16 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     apis: ["/api/boxes"],
     mounted: "rebuilt",
   },
+  {
+    key: "system",
+    title: "System",
+    titleZh: "系统",
+    about: "Runtime and component versions, Usage and Health report gateways, open runtime exceptions, the external event intake ledger, and global execution and archive governance.",
+    aboutZh: "运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本，以及全局运行与内部记录归档治理。",
+    config: [],
+    apis: ["/api/state", "/api/exceptions", "/api/event-ledger", "/api/usage-report", "/api/health-report", "/api/work-management", "/api/tasks/archive"],
+    mounted: "rebuilt",
+  },
 ];
 
 export function settingsPane(key: string): SettingsPane {

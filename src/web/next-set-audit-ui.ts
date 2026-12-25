@@ -12,7 +12,7 @@
  */
 export const NEXT_SET_AUDIT_JS = `
 var auditExport = { busy: false, error: "" };
-var auditView = { person: "", box: "", kind: "", from: "", to: "", rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
+var auditView = { tab: "admin", person: "", box: "", kind: "", from: "", to: "", rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
 
 function auditDay(offset) { var at = new Date(Date.now() + offset * 86400000); return at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); }
 
@@ -145,6 +145,24 @@ function auditExportBlock() {
 }
 
 function renderAuditPane(view) {
+  if (typeof renderSandboxAuditBlock === "function") {
+    var tabs = el("div", "settings-subtabs");
+    [["admin", t("ui.next.audit.tab.admin")], ["sandbox", t("ui.next.audit.tab.sandbox")]].forEach(function (pair) {
+      var btn = el("button", "seg", pair[1]);
+      btn.setAttribute("aria-pressed", String(auditView.tab === pair[0]));
+      btn.addEventListener("click", function () {
+        auditView.tab = pair[0];
+        if (auditView.tab !== "sandbox" && typeof activity !== "undefined") clearTimeout(activity.timer);
+        render();
+      });
+      tabs.appendChild(btn);
+    });
+    view.appendChild(tabs);
+    if (auditView.tab === "sandbox") {
+      view.appendChild(renderSandboxAuditBlock());
+      return;
+    }
+  }
   var timeline = auditTimelineBlock();
   timeline.id = "org-admin-audit"; timeline.setAttribute("tabindex", "-1");
   view.appendChild(timeline); view.appendChild(auditExportBlock());
