@@ -28,6 +28,8 @@ export interface SkillEval {
   files?: Record<string, string>;
   /** For a no-trigger case: the neighbouring skill the request actually belongs to, when there is one. Reported, not required. */
   instead?: string;
+  /** Whether the reply must hold a diagram (`true`) or must not (`false`); not said, not looked at. Scored by the eval runner (src/evals), beside whether the skill was opened. */
+  draws?: boolean;
   /** Why this case cannot be run, when it cannot. Reported as N/A and never counted as passing. */
   na?: string;
 }

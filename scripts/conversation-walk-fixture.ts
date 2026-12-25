@@ -290,8 +290,11 @@ function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[
   const msg = { id: "msg_" + Math.random().toString(36).slice(2), type: "message", role: "assistant", model: "walk", stop_reason: null, stop_sequence: null,
     usage: { input_tokens: 10, output_tokens: 10 } };
   if (body.stream !== true) {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ...msg, content: blocks.map(({ wait: _wait, ...b }) => b), stop_reason: stop }));
+    setTimeout(() => {
+      if (res.destroyed) return;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ...msg, content: blocks.map(({ wait: _wait, ...b }) => b), stop_reason: stop }));
+    }, Math.max(0, ...blocks.map(b => Number(b.wait ?? 0))));
     return;
   }
   res.writeHead(200, { "content-type": "text/event-stream" });

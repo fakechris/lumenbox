@@ -26,6 +26,7 @@ import { tr } from "../i18n/messages.ts";
 import { type ApprovalReply, chatCommand, parseApprovalReply, parseTargetedConsent } from "./commands.ts";
 import type { ApprovalCardState, ChannelAdapter, QuestionCardState } from "./manager.ts";
 import type { PushedApprovals, WrittenAt } from "./pushed-approvals.ts";
+import { asWritten } from "./diagram-words.ts";
 import { CONSENT_GONE, consentFallbackText, consentTitle, questionText, questionTitle } from "./strings.ts";
 
 /** How a wait shown in a chat ended. `gone`: it no longer waits and this process did not see how (it ended while the host was down). */
@@ -140,7 +141,7 @@ export class WaitCards {
     const { agentId, ...drawn } = card;
     const post = to.adapter.postApprovalCard;
     const words = `${drawn.action !== undefined ? `${drawn.action}\n` : ""}${consentFallbackText(drawn.agentName, drawn.description, drawn.approvalId)}${drawn.agentCase !== undefined ? `\n${drawn.agentCase}` : ""}`;
-    this.push(to, { kind: "approval", waitId: drawn.approvalId, agentId, card: drawn }, post !== undefined ? () => post.call(to.adapter, to.identity, drawn, to.chatKey) : undefined, words);
+    this.push({ ...to, adapter: asWritten(to.adapter) }, { kind: "approval", waitId: drawn.approvalId, agentId, card: drawn }, post !== undefined ? () => post.call(to.adapter, to.identity, drawn, to.chatKey) : undefined, words);
   }
 
   /**

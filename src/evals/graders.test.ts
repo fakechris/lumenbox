@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EvalTask, Gold } from "./corpus.ts";
 import { gradeObservation, type Observation, textMatches } from "./graders.ts";
+import { drew } from "./subjects.ts";
 
 const task = (gold: Gold, input: Record<string, unknown> = {}): EvalTask => ({ id: "t", subject: "episode", source: { kind: "scenario", ref: "x" }, failureType: "f", input, gold });
 const seen = (more: Partial<Observation> = {}): Observation => ({ output: "", labels: [], state: {}, ...more });
@@ -55,4 +56,13 @@ test("the teach scorer is the one in teach-evals: its checks come back by name, 
   assert.ok("teach:steps in order" in good && "teach:inputs are {placeholders}" in good);
   assert.equal(teach(JSON.stringify({ skill: `${skill}\nSee open-issue-triage-rubric.`, question: null }))["teach:no rubric echo"], false);
   assert.deepEqual(teach("prose, not the object"), { "teach:parses": false });
+});
+
+test("a reply counts as drawn only when the page would draw it", () => {
+  const block = (svg: string, fence = "```", info = "svg") => `Here:\n\n${fence}${info}\n${svg}\n${fence}\n`;
+  for (const text of [block('<svg viewBox="0 0 680 90"></svg>'), block('<svg width="9" height="9"></svg>', "~~~~", "SVG"), `> \`\`\`svg\n> <svg viewBox='0,0,9,9'></svg>\n> \`\`\``]) assert.equal(drew(text), true, text);
+  for (const text of [
+    block("not a drawing</svg>"), block("<svg><rect/></svg>"), block('<svg width="0" height="10"></svg>'), block('<svg viewBox="0 0 680 0"></svg>'),
+    block('<svg viewBox="0 0 680 90"><rect'), block('<svg viewBox="0 0 9 9"></svg>', "```", "svg-x"), "In words.",
+  ]) assert.equal(drew(text), false, text);
 });

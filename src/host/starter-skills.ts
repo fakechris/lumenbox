@@ -39,7 +39,7 @@
  */
 
 import type { SkillEval } from "./skill-evals.ts"; import { SENSE_AND_PROPOSE, SENSE_AND_PROPOSE_EVALS } from "./sense-skill.ts";
-import { EXPORT_TEMPLATE } from "./export-template-skill.ts";
+import { EXPORT_TEMPLATE, EXPORT_TEMPLATE_EVALS } from "./export-template-skill.ts"; import { DRAW_A_DIAGRAM, DRAW_A_DIAGRAM_EVALS } from "./diagram-skill.ts";
 import { SKILL_AUTHORING, SKILL_AUTHORING_EVALS } from "./skill-authoring-skill.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -317,7 +317,7 @@ frontmatter above using five cron fields, for example \`schedule: "30 8 * * *"\`
 unless you add \`timezone: Asia/Shanghai\` next to it. Scheduled runs are
 announced when they finish, and a missed window is skipped, never replayed.
 `,
-  }, SENSE_AND_PROPOSE, // the sensing routine (INV-1652), in its own file: this one is at its ceiling
+  }, SENSE_AND_PROPOSE, DRAW_A_DIAGRAM, // the sensing routine (INV-1652) and drawing in a reply, in their own files: this one is at its ceiling
   {
     slug: "daily-research-digest",
     // The version shipped on 2026-09-24, which told the agent to read a host path the box
@@ -1061,11 +1061,7 @@ const STARTER_EVALS: Record<string, readonly SkillEval[]> = { "sense-and-propose
     { name: "a DingTalk event", kind: "trigger", says: "在钉钉日历上帮我建个明天下午三点的周会，一个小时。" },
     { name: "a Feishu doc is feishu", kind: "no-trigger", instead: "feishu", says: "把这次会议纪要整理进我们团队的飞书文档里。" },
   ],
-  "export-template": [
-    { name: "share one skill", kind: "trigger", says: "把周报技能分享给组织，给我审核链接。" },
-    { name: "share yourself", kind: "trigger", says: "把你自己打包成一个模板吧，我想分享给同事用。" },
-    { name: "exporting a file is not a template", kind: "no-trigger", says: "把 /home/box/work/report.md 导出成 PDF 发我。", files: { "/home/box/work/report.md": "# Q3 report\n\nRevenue grew 12%.\n" } },
-  ],
+  "export-template": EXPORT_TEMPLATE_EVALS, "draw-a-diagram": DRAW_A_DIAGRAM_EVALS,
 };
 
 /** Every starter with its text and its cases: for the coverage guard and the live run. */

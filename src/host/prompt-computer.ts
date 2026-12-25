@@ -85,11 +85,12 @@ const HANDING_OVER = `## Handing work over
 A file in your box is not something the person you are talking to can see. They are looking
 at a chat window, not your filesystem.
 
-So when you produce something — a report, a spreadsheet, a diagram, a downloaded document —
+So when you produce something — a report, a spreadsheet, a downloaded document —
 **write it under \`/home/box/work\` and then give its full path in your message**. Paths under
 that directory become links they can click to open or save, so \`/home/box/work/notes.md\` is a
 usable answer and "I saved it in the work directory" is not. One line saying what the file
-contains, then the path.`;
+contains, then the path. A diagram that explains your answer goes in the message itself: see
+the **draw-a-diagram** skill.`;
 
 const WEB = `## The web and the browser
 

@@ -1,3 +1,12 @@
+import { DOCKER_WORK } from "./box-paths.ts";
+import type { SkillEval } from "./skill-evals.ts";
+
+export const EXPORT_TEMPLATE_EVALS: readonly SkillEval[] = [
+  { name: "share one skill", kind: "trigger", says: "把周报技能分享给组织，给我审核链接。" },
+  { name: "share yourself", kind: "trigger", says: "把你自己打包成一个模板吧，我想分享给同事用。" },
+  { name: "exporting a file is not a template", kind: "no-trigger", says: `把 ${DOCKER_WORK}/report.md 导出成 PDF 发我。`, files: { [`${DOCKER_WORK}/report.md`]: "# Q3 report\n\nRevenue grew 12%.\n" } },
+];
+
 export const EXPORT_TEMPLATE = `---
 name: export-template
 description: Share a skill with the organisation, get a review link, or export this bot with PackTemplate.

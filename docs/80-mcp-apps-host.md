@@ -2,7 +2,7 @@
      title: MCP Apps 宿主：网页把 MCP 工具自带的 ui:// 界面装进第二 origin 的沙箱（spike 结论）
      family: decision
      status: current
-     updated: 2026-10-19
+     updated: 2026-12-24
 -->
 # 80. MCP Apps 宿主：网页把 MCP 工具自带的 ui:// 界面装进第二 origin 的沙箱（spike 结论）
 
@@ -63,5 +63,6 @@ MCP 服务器（Involute、Linear、Notion 托管端点）没有一个带 `ui://
 ## 5. 不做
 
 - 自由 HTML artifact（agent 写 HTML 放 iframe）：和 MCP Apps 共用沙箱机制但没有可见性与 CSP 声明，
-  仍不做。
+  仍不做。（2026-12-24 补充：指现在。以后真有需要时的条件见 [79](79-genui.md) §12 第 3 条：隔离的框、只有列出的动作、
+  照常审批、飞书有简单版本，代码始终拿不到人的会话。）
 - 飞书/钉钉：MCP App 没有卡片形态，只能给"在网页打开"的链接。

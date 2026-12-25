@@ -210,6 +210,7 @@ test("an aside carries its principal, so a person's total is their work and not 
 const MODEL_CALLS: Record<string, string> = {
   "turn.ts:runRounds": "the turn loop's own usage.record, ~180 lines below the stream",
   "turn.ts:summarise": "meter('summarize'), which runTurn binds to usage.recordAside",
+  "turn.ts:redrawDiagram": "billReview('review'), which counts against the turn's spending line and records the aside",
   "remember.ts:ask": "usage.recordAside('memory')",
   "orchestrator.ts:askCheaply": "billQuestion records selection or review usage",
   "orchestrator.ts:askBounded": "usage.recordAside(request.kind): steward or handoff (INV-1190)",

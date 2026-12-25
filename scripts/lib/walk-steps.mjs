@@ -5,7 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
-import { FILE, SETUP } from "./walk-script.mjs";
+import { DRAWN, FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -43,6 +43,12 @@ const turnEndReads = reads => {
     ...want(wholeWork === 0, `a turn's end read the whole list of work ${wholeWork} time(s), not the rows its events named`),
     ...want(often.length === 0, `a turn's end read a list more than twice: ${often.map(([name, times]) => `${name} × ${times}`).join(", ")}`)];
 };
+
+/** Every drawing in the thread: its source, and whether the browser drew it. */
+const drawings = page => page.evaluate(() => [...document.querySelectorAll(".thread .diagram")].map(node => {
+  const image = node.querySelector("img");
+  return { source: node.querySelector("code")?.textContent ?? "", shown: !!image && image.complete && image.naturalWidth > 0 };
+}));
 
 export const STEPS = [
   {
@@ -3836,5 +3842,29 @@ export const STEPS = [
       ...want((seen.visible.match(/Edition 417/g) || []).length === 1, "the report was lost or duplicated in main"),
     ],
     reload: true,
+  },
+  {
+    // The first drawing's words run out of their box, so the host asks for that drawing again (docs/79 §14). The page has
+    // streamed the first by then: it stands alone until the settled reply takes its place, and the two are never side by side.
+    name: "a drawing in a reply is shown, and its correction takes its place",
+    when: c => !c.t("ui.next.diagram.source").startsWith("«"),
+    act: async c => {
+      c.most = 0;
+      const look = async () => { const found = await drawings(c.page); c.most = Math.max(c.most, found.length); return found; };
+      await c.send(c.w.draw);
+      c.firstShown = await until(c.page, async () => (await look()).some(one => one.shown && one.source.includes(DRAWN[c.lang].tooLong)), 15000, 50);
+      c.corrected = await until(c.page, async () => (await look()).some(one => one.shown && one.source.includes(DRAWN[c.lang].fits + "<")), 15000, 50);
+      await c.idle(); await look();
+    },
+    expect: async (c, seen) => {
+      const found = await drawings(c.page);
+      return [
+        ...want(c.firstShown, "the drawing was not shown while the reply was being finished"),
+        ...want(c.corrected && c.most === 1, `the corrected drawing did not take the first one's place (at most ${c.most} at once)`),
+        ...want(found.length === 1 && found[0].shown && !found[0].source.includes(DRAWN[c.lang].tooLong), `the thread does not end with the one corrected drawing: ${JSON.stringify(found).slice(0, 300)}`),
+        ...want(inc(seen.visible, DRAWN[c.lang].before), "the words around the drawing are gone"),
+      ];
+    },
+    reload: "afterwards",
   },
 ];

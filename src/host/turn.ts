@@ -131,6 +131,7 @@ import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
+import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import { closeDiagrams } from "./diagram.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
@@ -740,6 +741,15 @@ export type Meter = ((
   profile: ProviderProfile,
   usage: Anthropic.Message["usage"]
 ) => void) & { scope?: Aside };
+
+/** Asks for a corrected drawing beside the turn (diagram-repair.ts): no tools and no conversation, over at `until`. */
+async function redrawDiagram(prompt: string, client: Anthropic, profile: ProviderProfile, bill: Meter, until: AbortSignal): Promise<string> {
+  const response = await observeAside(bill.scope, "review", profile, () => client.messages.create({
+    model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
+  }, { signal: until }), until);
+  bill("review", profile, response.usage);
+  return responseText(response);
+}
 
 /** Produces one summary of the given entries, or undefined when the model would not cooperate. */
 async function summarise(
@@ -2183,6 +2193,10 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false, outcomeOnly = false;
+  /** One request for a corrected drawing: inside the turn's call and spending limits, over at a stop or a deadline. */
+  const redraw = (prompt: string): Promise<string> | undefined =>
+    audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit" ? undefined
+      : redrawDiagram(prompt, client, answering, billReview, AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]));
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -2796,6 +2810,14 @@ ${outcome.text}`;
 
     if (toolUses.length === 0) {
       const finalText = responseText(response);
+      /** An answer a gate holds: on the record, where no reply is read from. */
+      const fileDraft = () => registry.appendTranscript(agent.id, {
+        role: "assistant",
+        kind: "blocks",
+        blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
+        at: new Date().toISOString(),
+        turnId, executionId, attempt, textThrough,
+      } satisfies TranscriptEntry, conversation);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -2814,13 +2836,7 @@ ${outcome.text}`;
           console.error(
             `[conduct] ${agent.profile.name}: quote gate — ${report.exact} exact, ${report.near} near, ${report.notLocated} not found`
           );
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({
             role: "user",
             content:
@@ -2843,13 +2859,7 @@ ${outcome.text}`;
           deliverableNudges += 1; sentBack = finalText;
           if (finalText && !quietGoal) emit(delegation.revising(agent.id, round, deliverableNudges));
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({ role: "user", content: `${report}\n\n${NOT_YET_SEEN}` });
           finishing = false;
           continue;
@@ -2866,13 +2876,7 @@ ${outcome.text}`;
         const newer = deps.bus.newerFromPerson?.(agent.id, conversation, roundStartedAt) ?? [];
         if (newer.length > 0) {
           console.error(`[conduct] ${agent.profile.name}: ${newer.length} newer message(s) arrived while answering; one look before delivery`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           const note = newerMessageNote(newer.map(message => message.text), chinese);
           registry.appendTranscript(agent.id, { role: "user", text: note, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
           messages.push({ role: "user", content: note });
@@ -2904,7 +2908,9 @@ ${outcome.text}`;
       if (finalText.trim() || pendingBrief) {
         const suffix = notice.suffix(confirmationPending, chinese,
           delegation.incomplete(pendingBrief, gap, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
-        const answer = answerAfterSendBack(sentBack, finalText) + suffix;
+        const held = answerAfterSendBack(sentBack, finalText);
+        const answer = (quietGoal ? held : closeDiagrams(await repairDiagrams(held, redraw, line => console.error(`[conduct] ${agent.profile.name}: ${line}`)))) + suffix;
+        if (!executionCheck.current()) throw new TurnAborted();
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;

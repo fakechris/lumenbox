@@ -229,7 +229,7 @@ installers with three packages in node_modules and every new user's first launch
    consent allowed once (and after a reload) and one refused with a reason, a result sent back
    and accepted, two messages sent while busy (and after a reload), "Remind me later" and the card
    coming back, three things waiting at once, a command on this computer with its two kinds of
-   "always", and the new-agent panel beside another sandbox's agent. Every step also holds: each
+   "always", a drawing in a reply and its correction, and the new-agent panel beside another sandbox's agent. Every step also holds: each
    typed message is exactly one of the person's bubbles, in order; no `[object …]`, `undefined`,
    `NaN`, raw key or raw JSON outside code; no English sentence on the Chinese cards and lines;
    the waiting entry sits between the thread and the composer under its folded cap with half the

@@ -5,7 +5,7 @@
  * Markdown is a large spec with a long tail — tables, nested emphasis, reference
  * links, loose lists — and every gap in a hand-rolled version shows up as an agent's
  * answer rendered wrong. markdown-it covers the spec, and its renderer rules are the
- * hook that things like Mermaid attach to later, which a bespoke parser never offers.
+ * hook that a diagram in a reply attaches to (next-diagram-ui.ts), which a bespoke parser never offers.
  *
  * The safety property lives in the options rather than in a sanitizer. With
  * html:false, raw HTML in the model's text is escaped instead of parsed, and
