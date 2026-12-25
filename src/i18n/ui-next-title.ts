@@ -36,6 +36,7 @@ export const UI_NEXT_TITLE: Record<string, readonly [string, string]> = {
   "ui.next.title.verification": ["{who}验证了{id}：{title}", "{who} verified {id}: {title}"],
   "ui.next.title.org-review": ["你负责的一条组织知识该复核了（{id}）", "An organisation item you own is due for review ({id})"],
   "ui.next.title.org-stale": ["你负责的一条组织知识已过时：{what}被{kind}（{id}）", "An organisation item you own is stale: {what} was {kind} ({id})"],
+  "ui.next.title.skills-unread": ["有技能或定时任务的文件读不出来：{what}", "Files of skills or automations could not be read: {what}"],
   // An Outbox draft's kind (DRAFT_KINDS), a failure's (EXCEPTION_KINDS), and what happened to an item's evidence (EvidenceChange).
   "ui.next.title.kind.message": ["消息", "message"],
   "ui.next.title.kind.publish": ["发布内容", "publish"],

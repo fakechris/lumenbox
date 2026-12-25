@@ -57,8 +57,9 @@ export type RoutineWork = { run?: string; alertIds?: string[]; code?: string; in
 export type Preserved = boolean | "event";
 
 /** A name-only manual retry cannot restore an event's input, alert scope or an uncertain side effect. */
-export function canRetryException(entry: { kind: string; work?: RoutineWork; outcome?: string; help?: unknown }): boolean {
+export function canRetryException(entry: { kind: string; notice?: true; work?: RoutineWork; outcome?: string; help?: unknown }): boolean {
   if (entry.kind === "job") return false; // A display excerpt has neither a replay recipe nor authorization.
+  if (entry.kind === "box" && entry.notice) return false; // files that could not be read (skills-unread.ts): reading them again is the host's, and automatic
   if (entry.kind !== "routine") return true;
   return !(entry.outcome && !entry.work) && !entry.help && entry.outcome !== "unreported" && !entry.work?.alertIds?.length && !entry.work?.inspect &&
     entry.work?.code !== "interrupted" && entry.work?.code !== "delivery_unconfirmed";

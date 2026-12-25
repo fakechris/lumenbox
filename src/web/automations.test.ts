@@ -164,11 +164,21 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
         const kept = () => new Webhooks(webhooksPath(home)).list().map(({ id, secret, previousSecret, previousUntil }) => ({ id, secret, previousSecret, previousUntil }));
         const records = kept(), hooks = async () => (await (await fetch(base + "/api/hooks", { headers })).json()).hooks as { slug: string; url: string }[];
         const restart = async () => { stop?.(); await start(); };
+        const troubles = async () => (await (await fetch(base + "/api/exceptions", { headers })).json()).groups
+          .flatMap((group: { entries: { kind: string; subject: string; reason: string; resolvedAt?: string }[] }) => group.entries)
+          .filter((entry: { subject: string; resolvedAt?: string }) => entry.subject.startsWith("Skills not read") && !entry.resolvedAt) as { reason: string }[];
         for (const [what, unreadable] of [["its file", path], ["the whole folder", dirname(dirname(path))]] as const) {
           denied.add(unreadable);
           await restart(); // the skill list is cached for seconds: a restart reads it afresh
           assert.deepEqual(await hooks(), [], `${what} cannot be read, so this list is without the routine`);
           assert.deepEqual(kept(), records, `${what} cannot be read: every address stays`);
+          // Said where a person looks, though the file is on no list, and by itself on the exception list (INV-3579).
+          const page = await (await fetch(base + "/api/schedules", { headers })).json(), one = unreadable === path;
+          assert.deepEqual(page.unread.map((row: { slug?: string; path: string; routine?: boolean }) => [row.slug, row.path, row.routine]), [one ? [slug, path, true] : [undefined, unreadable, undefined]]);
+          assert.deepEqual((await (await fetch(base + "/api/skills/health", { headers })).json()).unread.map((row: { path: string }) => row.path), [unreadable]);
+          assert.match((await troubles())[0]!.reason, new RegExp(`${one ? slug : unreadable}$`));
+          const asked = await post("/api/schedules/run", { slug });
+          assert.deepEqual([asked.status, (await asked.json()).code], [409, "routine-unreadable"]);
           const text = files.get(path);
           denied.add(path); // the folder's refusal reaches the file under it
           const again = await post("/api/automations", { name, body: "Something else.", triggerType });
@@ -179,6 +189,7 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
         }
         await restart();
         assert.equal(new URL((await hooks())[0]!.url).pathname, new URL(hook.url).pathname, "readable again: the same address");
+        assert.deepEqual([(await (await fetch(base + "/api/schedules", { headers })).json()).unread, await troubles()], [[], []], "readable again: nothing left to say, and nobody had to clear it");
         for (const secret of [before.secret, hook.secret]) { // the new secret, and the one in its day of grace
           hook.secret = secret;
           assert.match((await (await fire()).json()).error, /missing-routine-test-secret/, "the old address reaches the routine");

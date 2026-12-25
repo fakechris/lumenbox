@@ -7,11 +7,49 @@ import { routineKeyIn } from "../host/routine-ledger.ts";
 import { chatModels } from "../host/chat-model.ts";
 import { effectiveProviderFor } from "../host/provider.ts";
 import { scheduleRows } from "./process-view.ts";
+import { runLookup } from "./routine-runs-routes.ts";
+import { knownRoutine } from "../host/skills-everywhere.ts";
 import { apiError } from "./api-error.ts";
 import { unrecorded } from "./admin-act.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 
 type Access = { mayReadBox(id: string): boolean; mayReadAgent(id: string): boolean; canDrive(id: string): boolean };
+
+/**
+ * What the Automations page cannot list (INV-3579), of the sandboxes this person may read. Whether a file that cannot be
+ * read has a timer is unknown, so each one is given and those the host knows as routines are marked. One that was read and
+ * is not usable is given only when it is a known routine: the skills page has the rest.
+ */
+function unreadRoutines(host: Orchestrator, access: Access) {
+  return host.registry.listBoxes().filter(box => access.mayReadBox(box.id)).flatMap(box =>
+    (host.skillsFor(box.id).current().unread ?? []).flatMap(row => {
+      const routine = row.slug !== undefined && knownRoutine(host, row.slug, box.id);
+      return routine || row.why === "refused" ? [{ ...row, boxId: box.id, boxName: box.name, ...(routine ? { routine } : {}) }] : [];
+    }));
+}
+
+/** *Run now* on the page. The routine's file may be there and unreadable: said to a person who may read its sandbox, to nobody else. */
+export async function runByHand(host: Orchestrator, access: Access, body: Record<string, unknown>) {
+  const { registry, scheduler } = host, home = registry.box.id;
+  const slug = String(body.slug ?? "");
+  // The row's box: two may share a slug (INV-2756).
+  const asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined;
+  const choices = (await scheduler.status()).filter(row =>
+    (row.kind === "schedule" || row.kind === "once") && row.slug === slug && (asked === undefined || (row.boxId ?? home) === asked));
+  if (choices.length > 1) return { status: 400, body: apiError("routine-ambiguous", { slug }) };
+  const entry = choices[0], box = asked ?? entry?.boxId ?? home;
+  if (!access.mayReadBox(box)) return { status: 403, body: apiError("box-not-yours") };
+  if (!entry) {
+    const unread = registry.boxById(box) === undefined ? [] : host.skillsFor(box).current().unread ?? [];
+    return unread.some(row => row.slug === slug || row.slug === undefined)
+      ? { status: 409, body: apiError("routine-unreadable", { slug }) } : { status: 403, body: apiError("box-not-yours") };
+  }
+  const runner = scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
+  if (runner && !access.mayReadAgent(runLookup(registry).agentOf(runner)?.id ?? runner)) return { status: 403, body: apiError("box-not-yours") };
+  const result = await scheduler.runNow(slug, box);
+  return result.ok ? { status: 200, body: { ok: true } } : { status: 400, body: { error: result.reason } };
+}
+
 export async function schedulePage(host: Orchestrator, access: Access, admin: boolean) {
   const { registry, scheduler } = host, home = registry.box.id;
   const rows = scheduleRows(await scheduler.status({ includeListeners: true }), host.routineResults.list(), { ...access, home }, scheduler.reportHistory());
@@ -26,7 +64,7 @@ export async function schedulePage(host: Orchestrator, access: Access, admin: bo
     return { ...row, selectedModel: mapping?.[key] ?? "" };
   });
   return {
-    schedules, modelChoices: Object.fromEntries(choices),
+    schedules, unread: unreadRoutines(host, access), modelChoices: Object.fromEntries(choices),
     boxes: registry.listBoxes().filter(box => access.mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
     defaultBox: home,
     routineTargets: registry.list().filter(agent => {

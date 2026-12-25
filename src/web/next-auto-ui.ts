@@ -86,7 +86,7 @@ function installAutomations(got) {
   auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
   auto.places = got.boxes;
   auto.targets = got.routineTargets;
-  settings.routines = got.schedules || [];
+  settings.routines = got.schedules || []; auto.unread = got.unread || [];
   settings.runnerAgents = got.runnerAgents || [];
 }
 
@@ -554,7 +554,9 @@ function renderAuto(view) {
     view.appendChild(el("h2", "group", pending.place.routine));
     view.appendChild(autoRuns({ slug: pending.place.routine, boxId: pending.place.boxId || auto.home, pastOnly: true }));
   }
-  if (settings.routines.length === 0) { if (!pending) view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
+  var unread = auto.unread || [];
+  if (unread.length) view.appendChild(unreadNotice(unread, "auto", reloadAuto));
+  if (settings.routines.length === 0) { if (!pending && !unread.length) view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
   var list = el("div", "list");
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;

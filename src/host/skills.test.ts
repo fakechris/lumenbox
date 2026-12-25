@@ -19,7 +19,6 @@ import {
   loadSkills,
   parseSkillFile,
   renderSkills,
-  SkillCache,
   skillFrom,
   SKILL_FILENAME,
   SKILLS_DIR,
@@ -28,6 +27,7 @@ import {
   type Skill,
   type SkillSource,
 } from "./skills.ts";
+import { SkillCache } from "./skill-cache.ts";
 import { starterSkillsWithEvals } from "./starter-skills.ts";
 import { Scheduler } from "./schedule.ts";
 import { routinesOf } from "./routine-kinds.ts";

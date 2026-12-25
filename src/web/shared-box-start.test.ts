@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DOCKER_BOX_PATHS } from "../host/box-paths.ts";
-import { SkillCache } from "../host/skills.ts";
+import { SkillCache } from "../host/skill-cache.ts";
 import { CATALOG_EXPERTS } from "../host/catalog.ts";
 import { catalogTemplate } from "../host/template.ts";
 import { SharedBoxStart } from "./shared-box-start.ts";
