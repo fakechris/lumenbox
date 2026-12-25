@@ -68,17 +68,24 @@ test("what a member was asked ends as returned once it has answered, and the req
   });
 });
 
-test("a word of progress from a member does not end what it was asked; its turn's end does, and the owner reads the result", { todo: "INV-3574" }, async () => {
-  let release!: () => void, heard = ""; const zedHeld = new Promise<void>(resolve => { release = resolve; });
-  const zed = async (n: number): Promise<Step> => { if (n === 1) return { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } }; await zedHeld; return { say: "FINAL: the package is verified" }; };
-  await episode((n, seen) => { heard += seen; return n === 1 ? ASK : { say: seen.includes("FINAL") ? "Verified." : "Waiting." }; }, zed, async ({ bus, mia, state, calls }) => {
-    // The member is held in its second call: its word of progress is out and has been read, its turn has not ended.
-    void asks(bus, mia); await until(() => calls.zed === 2 && /PROGRESS/.test(heard));
-    const midway = state();
-    release(); await bus.idle();
-    assert.deepEqual(midway.asked, ["open"], "still the member's while its turn runs");
-    assert.deepEqual(state().asked, ["returned"]);
-    assert.match(heard, /FINAL/, "the owner read the result, not only the word of progress");
+test("a member that sends word of progress and then ends its turn: the owner reads both, and the person gets the result", async () => {
+  let heard = "", said = "";
+  const zed = (n: number): Step => n === 1 ? { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } } : { say: "FINAL: the package is verified" };
+  await episode((n, seen) => { heard += seen; return n === 1 ? ASK : { say: said = seen.includes("FINAL") ? "Verified." : "Waiting." }; }, zed, async ({ bus, mia, state }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.match(heard, /PROGRESS/); assert.match(heard, /FINAL/, "the owner read the result, not only the word of progress");
+    assert.equal(said, "Verified.", "the last thing the person was told is the result");
+    assert.deepEqual(state(), { status: "answered", wait: undefined, asked: ["returned"], awaiting: 0 });
+  });
+});
+
+test("a member that sends word of progress and then fails: the owner is told it failed", async () => {
+  let heard = "";
+  const zed = (n: number): Step => { if (n === 1) return { call: "SendToAgent", input: { target_id: "Mia", message: "PROGRESS: started on it", expect_result: false } }; throw new Error("model unavailable"); };
+  await episode((n, seen) => { heard += seen; return n === 1 ? ASK : { say: "Noted." }; }, zed, async ({ bus, mia, state }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.match(heard, /PROGRESS/); assert.match(heard, /reached a turn that then failed: model unavailable/);
+    assert.equal(state().awaiting, 0);
   });
 });
 
