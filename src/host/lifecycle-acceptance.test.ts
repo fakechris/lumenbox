@@ -186,16 +186,18 @@ test("an owner whose turn fails while a member still has what it asked: the requ
 });
 
 test("an owner whose turn fails after it asked the person: the request still waits on their answer, the conversation says the turn failed and why, and their answer is taken up", async () => {
-  const said = await episode(n => { if (n === 1) return { call: "AskUser", input: { question: "Which directory?", default: "Use /opt/app." } }; if (n === 2) throw new Error("model unavailable"); return { say: "Installed in /srv." }; }, () => undefined, async ({ bus, mia, state, page }) => {
+  const said = await episode((n, read) => { if (n === 1) return { call: "AskUser", input: { question: "Which directory?", default: "Use /opt/app." } }; if (n === 2) throw new Error("model unavailable"); return { say: read.includes("Use /srv") ? "Installed in /srv." : "No answer was given." }; }, () => undefined, async ({ bus, mia, focus, state, page }) => {
     await asks(bus, mia); await bus.idle();
     assert.deepEqual(state(), { status: "waiting", wait: "confirmation", asked: [], awaiting: 0 }, "the question is still the person's to answer");
     const rows = page(), question = rows.findIndex(row => JSON.stringify(row).includes("Which directory?")), failed = rows.findIndex(row => row.kind === "status" && row.what === "failed");
     assert.ok(question >= 0 && failed > question, "the page draws the question, and after it a line saying the turn failed");
     assert.match(rows[failed]!.text ?? "", /model unavailable/, "with the reason the host kept");
+    const request = focus.get(mia, "main")!.id;
     bus.sendFromUser(mia, "Use /srv", fixtureAdmission({ messageId: "second" })); await bus.wake(mia); await bus.idle();
     assert.equal(state().status, "answered");
+    assert.equal(focus.get(mia, "main")!.id, request, "the answer went on with the same request, not a new one");
   });
-  assert.deepEqual(said, ["Installed in /srv."]);
+  assert.deepEqual(said, ["Installed in /srv."], "and the turn that took it up read the answer");
 });
 
 test("continued after a failure and it fails again: the request says so again, and the person can still go on with it", async () => {
