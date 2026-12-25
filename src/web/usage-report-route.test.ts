@@ -8,6 +8,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { scheduleLogPath } from "../host/schedule.ts";
 import type { UsageRecord } from "../host/usage.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import type { Reader } from "./reach.ts";
 import { startWebServer } from "./server.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
 import { selectionOf, usageReportOf, usageWorld } from "./usage-report-route.ts";
@@ -60,8 +61,8 @@ test("a request is its owner's and its task's to show, and a run its agent's, wh
     bus: { workAttention: { byId: (id: string) => (id === "ask-secret" ? { id, owner: "bob" } : undefined) } } } as unknown as Parameters<typeof usageWorld>[0];
   let allowed = true;
   const mayRead = (id: string) => id === "ada" || allowed;
-  const get = async (query: string) => usageReportOf(new URLSearchParams(query), { everything: () => ({ sums: [], rows, cut: false, damaged: false }) },
-    await usageWorld(host, { agent: mayRead, task: one => mayRead(one.assigneeId!) }), {}) as any;
+  const get = async (query: string, who: Reader | undefined = { personId: "p-ana", known: true }) => usageReportOf(new URLSearchParams(query), { everything: () => ({ sums: [], rows, cut: false, damaged: false }) },
+    await usageWorld(host, who, { agent: mayRead, task: one => mayRead(one.assigneeId!) }), {}) as any;
   const open = ["root=ask-secret", "root=run-secret", "work=routine:bob:payroll", "root=ask-secret&node=at:ada/dm/bob"], filter = "f.work=root:ask-secret&f.agent=ada";
   assert.match(JSON.stringify(await get("")), /Salary review.*Payroll|Payroll.*Salary review/);
   for (const query of open) assert.equal((await get(query)).gone, undefined, query);
@@ -72,6 +73,13 @@ test("a request is its owner's and its task's to show, and a run its agent's, wh
   assert.doesNotMatch(JSON.stringify(after), /secret|salary|payroll/i);
   for (const query of open) { const got = await get(query); assert.equal(got.gone, true, query); assert.equal(got.totals.tokens, 0); assert.doesNotMatch(JSON.stringify(got), /secret|salary|payroll/i); }
   assert.deepEqual((await get(filter)).goneFilters, ["work"], "and the page is told which filter to drop");
+  const owner = await get("", { personId: "p-ana", known: true, owner: true });
+  assert.match(JSON.stringify(owner.ranking), /Salary review/, "the Owner of a single machine reads all of it");
+  // Work with no record left, by an agent that was removed: nobody else's to see, and the Owner's under the name it had.
+  rows.push({ ...rows[0]!, seq: 3, agentId: "removed", agentName: "Old helper", turnId: "t3", source: { origin: "request", root: "ask-old", role: "colleague" } } as UsageRecord);
+  assert.doesNotMatch(JSON.stringify(await get("")), /Old helper|ask-old/);
+  const kept = await get("", { personId: "p-ana", known: true, owner: true });
+  assert.deepEqual([kept.names.removed, kept.ranking.some((one: { value: string }) => one.value === "root:ask-old")], ["Old helper", true]);
 });
 
 test("what cannot be read in a query is left out, never an error", () => {

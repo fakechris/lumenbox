@@ -67,6 +67,8 @@ export interface Figures {
 }
 
 export interface WorldNames {
+  /** This reader reads everything: what no record says the owner of is theirs to see as well. */
+  all?: boolean;
   /** Whether this reader may read the agent. An agent that no longer exists is not known to be readable. */
   mayRead: (agentId: string) => boolean;
   /** What the records of runs and requests say a root is, and whether this reader may read it there: absent when the record does not say whose it is. */
@@ -131,6 +133,7 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
     if ((source?.role === "main" && source.root === root) || root === row.turnId) leads.set(root, (leads.get(root) ?? new Set()).add(row.agentId));
   }
   const seesWork = new Map([...roots].map(root => {
+    if (world.all) return [root, true] as const;
     const record = find(root), led = [...(leads.get(root) ?? [])];
     return [root, record?.mayRead !== false && led.every(mayRead) && (record?.mayRead === true || led.length > 0)] as const;
   }));
@@ -288,6 +291,8 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     }))),
     ...firstOf("ranking", ranking),
     options,
+    /** What each agent was called when it was last used, for one the page no longer has. */
+    names: Object.fromEntries(chosen.filter(fact => !fact.hidden).sort((a, b) => a.at - b.at).map(fact => [fact.agent, fact.row.agentName])),
   };
 }
 

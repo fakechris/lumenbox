@@ -118,7 +118,7 @@ function usageSet(change) { change(); loadUsage(); }
 /** What a value of a dimension is called. A value the server holds back has one name, whichever it was. */
 function usageWord(dimension, value) {
   if (value === "(hidden)") return t("ui.usage.hidden");
-  if (dimension === "agent") return agentName(value);
+  if (dimension === "agent") return next.agents[value] ? agentName(value) : spend.data && spend.data.names[value] || value;
   if (value === "") return t(dimension === "engine" ? "ui.usage.unknown" : "ui.usage.unlabelled");
   if (dimension === "origin" || dimension === "role" || dimension === "kind") { var key = "ui.usage." + dimension + "." + value; return MSG[key] === undefined ? value : t(key); }
   return value;

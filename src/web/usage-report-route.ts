@@ -5,12 +5,11 @@
  */
 
 import type { Orchestrator } from "../host/orchestrator.ts";
-import { readRunLedger } from "../host/routine-runs.ts";
-import { scheduleLogPath } from "../host/schedule.ts";
 import type { Rates } from "../host/spend.ts";
-import type { Task } from "../host/tasks.ts";
 import type { UsageLog } from "../host/usage.ts";
 import { callsOf, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
+import { readsAll, type Reach, type Reader } from "./reach.ts";
+import { workSources } from "./work-source.ts";
 
 function zoneOf(asked: string | null): string {
   try { return new Intl.DateTimeFormat("en", { timeZone: asked || "UTC" }).resolvedOptions().timeZone; } catch { return "UTC"; }
@@ -43,32 +42,17 @@ export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "ev
 }
 
 /** Names and links for a report, each only of what this reader may see. The scheduler's list is asked once per read. */
-export async function usageWorld(host: Pick<Orchestrator, "scheduler" | "tasks" | "bus" | "pendingWork">,
-  reader: { agent: (id: string) => boolean; task: (task: Task) => boolean }): Promise<WorldNames> {
+export async function usageWorld(host: Pick<Orchestrator, "scheduler" | "tasks" | "bus" | "pendingWork">, who: Reader | undefined, reach: Pick<Reach, "agent" | "task">): Promise<WorldNames> {
   const routines = new Map((await host.scheduler.status({ includeListeners: true }).catch(() => [])).map(row => [host.scheduler.keyOf(row), row.name]));
-  let runs: Map<string, { routine: string; event: boolean; agent?: string }> | undefined;
-  const runOf = (id: string) => {
-    if (runs === undefined) {
-      runs = new Map();
-      for (const row of readRunLedger(scheduleLogPath())) {
-        if (row.run === undefined) continue;
-        const held = runs.get(row.run), agent = row.agent ?? held?.agent; // the run's lines name each other; not every one names its agent
-        runs.set(row.run, { routine: row.slug, event: held?.event === true || row.trigger === "event", ...(agent !== undefined ? { agent } : {}) });
-      }
-    }
-    return runs.get(id);
-  };
-  const tasks = new Map((host.tasks?.list() ?? []).flatMap(task => (task.workRoot ? [[task.workRoot.state.id, task] as const] : [])));
+  const all = readsAll(who), mayRead = (id: string) => all || reach.agent(id);
+  const find = workSources(host, { agent: mayRead, task: task => all || reach.task(task) });
   return {
-    mayRead: reader.agent,
-    find: root => {
-      const run = runOf(root);
-      if (run) return { origin: run.event ? "event" : "routine", routine: run.routine, ...(run.agent !== undefined ? { mayRead: reader.agent(run.agent) } : {}) };
-      const request = host.bus.workAttention?.byId(root), task = tasks.get(root);
-      if (!request && !task) return undefined;
-      return { origin: "request", mayRead: (!request || reader.agent(request.owner)) && (!task || reader.task(task)) };
-    },
+    all, mayRead, find,
     forkParent: (agentId, conversation) => host.pendingWork?.forks?.byChildConversation(agentId, conversation)?.parent,
-    workName: ({ root, routine }) => (routine !== undefined ? routines.get(routine) ?? routine : tasks.get(root ?? "")?.title),
+    workName: ({ root, routine }) => (routine !== undefined ? routines.get(routine) ?? routine : root === undefined ? undefined : find(root)?.title),
   };
+}
+
+export async function usageReportFor(url: URL, host: Pick<Orchestrator, "usage"> & Parameters<typeof usageWorld>[0], who: Reader | undefined, reach: Parameters<typeof usageWorld>[2], rates: Rates): Promise<unknown> {
+  return usageReportOf(url.searchParams, host.usage, await usageWorld(host, who, reach), rates);
 }

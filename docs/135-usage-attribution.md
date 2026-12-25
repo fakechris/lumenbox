@@ -76,4 +76,6 @@ then drops the open details and the filters that named it.
 
 Whose a piece of work is comes from its own record (the request's owner and task, the run's agent) and from the agent of a
 recorded main turn; every one of them must be readable. A colleague, fork or engine that helped says nothing about it: when
-that is all there is, the work keeps its tokens and has no name. This page only reads. It changes nobody's rights and no run.
+that is all there is, the work keeps its tokens and has no name. The rule is one function, `src/web/work-source.ts`,
+shared with `GET /api/spend`. The operator and the Owner of a single machine read everything, also what names a removed
+agent. This page only reads. It changes nobody's rights and no run.

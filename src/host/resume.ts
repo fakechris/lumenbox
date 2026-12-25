@@ -77,7 +77,7 @@ interface BeginRecord {
   /** Who the turn was for, by roster id, as admitted: a resumed turn keeps them, whoever holds the sign-in now (INV-3378). */
   personId?: string;
   chatModel?: string;
-  causedBy?: string[];
+  causedBy?: string[]; /** On a turn that resumes another: the messages the first turn was opened by, carried with it (abandoned-turn.ts). */ asked?: string[];
   id: string;
   event: "begin";
   executionId?: string;
@@ -243,7 +243,7 @@ export interface ResumeMarker {
   attempt: number;
   recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
-  workId?: string;
+  workId?: string; asked?: string[];
   personCanAnswer?: true;
   continues?: true;
   /** How the turn was ending when it was cut, when its closing had begun: `done` is finished, not run again. */
@@ -259,7 +259,7 @@ export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "pers
   audit?: AuditContext;
   taskBinding?: TaskBinding;
   personCanAnswer?: true;
-  causedBy?: string[];
+  causedBy?: string[]; asked?: string[];
   id: string;
   agentId: string;
   at: string;
@@ -332,7 +332,7 @@ export class TurnLedger {
     agentId: string;
     about: string;
     id: string;
-    resumeOf?: string;
+    resumeOf?: string; /** The marker the resume note carried: the turn it goes on from, the attempt, and what that turn was asked. */ resumed?: ResumeMarker;
     recoveryOwner?: RecoveryOwner;
     routineRunId?: string;
     workId?: string;
@@ -364,12 +364,12 @@ export class TurnLedger {
       ...(options.causedBy !== undefined ? { causedBy: [...options.causedBy] } : {}),
       agentId: options.agentId,
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
-      ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
+      ...((options.resumed?.id ?? options.resumeOf) !== undefined ? { resumeOf: options.resumed?.id ?? options.resumeOf } : {}), ...(options.resumed?.asked ? { asked: options.resumed.asked } : {}),
       ...(options.recoveryOwner ? { recoveryOwner: options.recoveryOwner } : {}),
       ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
-      attempt: options.attempt ?? 1,
+      attempt: options.resumed?.attempt ?? options.attempt ?? 1,
       about: options.about.replace(/\s+/g, " ").trim().slice(0, 200),
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
       ...(options.model !== undefined ? { model: options.model } : {}),
@@ -464,10 +464,10 @@ export class TurnLedger {
    * the process ended under is ended here as given up, superseded or its agent gone, with no bus event to say so. `resumed`
    * and `continued` hand the turn on instead of ending its work (a turn continued in place keeps its id, bus.ts).
    */
-  onEnd?: (id: string, how: string) => void;
+  onEnd?: (id: string, how: string) => void; /** Before a turn is given up, still on record (abandoned-turn.ts). */ onAbandon?: (id: string, why: string) => void;
 
   /** The host gives up a turn the process stopped under: interrupted by the host, its word for why as the reason. A turn handed on (resumed, continued) is ended with `end`. */
-  abandon(id: string, why: string): void { this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
+  abandon(id: string, why: string): void { this.onAbandon?.(id, why); this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
   /** Records that a turn is over, however it ended. */
   end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string, said?: TurnSaid): void {
     this.append({
@@ -555,7 +555,7 @@ export class TurnLedger {
         open.set(record.id, {
           id: record.id, ...(record.audit ? { audit: record.audit } : {}),
           ...resumeSelection(record),
-          ...(record.causedBy !== undefined ? { causedBy: record.causedBy } : {}),
+          ...(record.causedBy !== undefined ? { causedBy: record.causedBy } : {}), ...(record.asked ? { asked: record.asked } : {}),
           agentId: record.agentId,
           at: record.at,
           about: record.about,

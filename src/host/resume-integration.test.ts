@@ -127,7 +127,7 @@ test("a turn belonging to a deleted agent is closed, not resurrected", () => {
   try {
     ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: "an-agent-that-is-gone", about: "whatever it was" });
     const orch = orchestrator();
-    assert.deepEqual(orch.resumeInterrupted(), { resumed: 0, abandoned: 0 });
+    assert.deepEqual(orch.resumeInterrupted(), { resumed: 0, abandoned: 1 }, "counted with the other turns not picked up again");
     assert.deepEqual(ledger().interrupted(), [], "closed rather than retried forever");
   } finally {
     cleanup();
