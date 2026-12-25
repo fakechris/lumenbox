@@ -35,6 +35,14 @@ test("a ledger past its limit keeps every token: the old rows as sums, the lates
   assert.ok(sums.some(one => !one.known.write), "and one that was not stays unknown");
 });
 
+test("a call reported again is known for as long as its row is kept, also after a restart", () => {
+  const path = join(tempDir("usage-history-"), "usage.jsonl"), log = new UsageLog(path), at = (i: number) => new Date(T0 + i * 60_000);
+  for (let i = 1; i <= 60; i++) log.record({ ...row(i), call: `c${i}` }, at(i));
+  const kept = readFileSync(path, "utf8").trim().split("\n").map(line => (JSON.parse(line) as UsageRecord).call!), before = counted(log);
+  for (const one of [log, new UsageLog(path)]) for (const id of kept) one.record({ ...row(1), call: id }, at(61));
+  assert.deepEqual(counted(new UsageLog(path)), before);
+});
+
 test("a host stopped between keeping the sums and cutting the ledger counts nothing twice", () => {
   const dir = tempDir("usage-history-"), path = join(dir, "usage.jsonl"), log = filled(path, 20), before = join(dir, "before");
   copyFileSync(path, before);

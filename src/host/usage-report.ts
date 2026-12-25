@@ -69,8 +69,8 @@ export interface Figures {
 export interface WorldNames {
   /** Whether this reader may read the agent. An agent that no longer exists is not known to be readable. */
   mayRead: (agentId: string) => boolean;
-  /** What a root found by id in the records of runs and requests is; only asked for rows with no source of their own. */
-  find: (root: string) => { origin: UsageOrigin; routine?: string } | undefined;
+  /** What the records of runs and requests say a root is, and whether this reader may read it there: absent when the record does not say whose it is. */
+  find: (root: string) => { origin: UsageOrigin; routine?: string; mayRead?: boolean } | undefined;
   forkParent: (agentId: string, conversation: string) => string | undefined;
   /** A name for a routine or request the reader may see. */
   workName: (work: { root?: string; routine?: string }) => string | undefined;
@@ -96,14 +96,14 @@ function roleOf(row: UsageRecord | UsageSum): UsageRole {
 export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldNames, by: Selection["by"], rates?: Rates): Fact[] {
   const used = rows.filter(row => isUse(row as UsageRecord));
   // A root's origin is said by its own main turns, the earliest first; a colleague or an engine was only told the root.
-  const roots = new Map<string, { at: string; origin: UsageOrigin; routine?: string; main: boolean }>(), turns = new Map<string, UsageSource>();
+  const origins = new Map<string, { at: string; origin: UsageOrigin; routine?: string; main: boolean }>(), turns = new Map<string, UsageSource>();
   for (const { source, at, turnId } of used) {
     if (!source) continue;
     if (turnId !== undefined) turns.set(turnId, source);
     if (source.root === undefined || source.origin === undefined || source.origin === "shared") continue;
-    const held = roots.get(source.root), main = source.role === "main";
+    const held = origins.get(source.root), main = source.role === "main";
     if (!held || (main && !held.main) || (main === held.main && at < held.at))
-      roots.set(source.root, { at, origin: source.origin, main, ...(source.routine ?? held?.routine ? { routine: source.routine ?? held!.routine! } : {}) });
+      origins.set(source.root, { at, origin: source.origin, main, ...(source.routine ?? held?.routine ? { routine: source.routine ?? held!.routine! } : {}) });
   }
   const found = new Map<string, ReturnType<WorldNames["find"]>>(), readable = new Map<string, boolean>();
   const find = (root: string) => { if (!found.has(root)) found.set(root, world.find(root)); return found.get(root); };
@@ -111,22 +111,29 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
 
   const linked = used.map(row => {
     const source = row.source ?? (row.turnId === undefined ? undefined : turns.get(row.turnId)), root = source?.root ?? row.workId;
-    const told = root === undefined ? undefined : roots.get(root), looked = told || root === undefined ? undefined : find(root), known = told ?? looked;
+    const told = root === undefined ? undefined : origins.get(root), looked = told || root === undefined ? undefined : find(root), known = told ?? looked;
     const origin: Origin = source?.origin === "shared" ? "shared" : known?.origin ?? source?.origin
       ?? (row.kind === "guest" ? "request" : root === undefined && row.turnId === undefined && SHARED_KINDS.has(row.kind ?? "") ? "shared" : "unlinked");
     const basis: Basis = origin === "unlinked" ? "none" : source || told ? "recorded" : "found";
-    return { row, source, origin, basis, role: roleOf(row), ...(origin === "unlinked" ? {} : { root: root ?? row.turnId }), routine: source?.routine ?? known?.routine };
+    // What serves several pieces of work belongs to none of them: it has no root, so no tree, run or list of calls can take it in.
+    const own = origin === "unlinked" || origin === "shared" ? {} : { root: root ?? row.turnId };
+    return { row, source, origin, basis, role: roleOf(row), ...own, routine: "root" in own ? source?.routine ?? known?.routine : undefined };
   });
 
-  // A piece of work is the reader's to see when they may read whoever leads it; with no leading turn on file, everyone in it.
-  const leads = new Map<string, Set<string>>(), all = new Map<string, Set<string>>(), began = new Map<string, number>();
-  for (const { row, root, role } of linked) {
+  // Whose a piece of work is, is said by its own record or by a turn the host wrote down as its main one. Somebody who only
+  // helped with it says nothing about that: with neither on file, nobody is shown whose it is.
+  const leads = new Map<string, Set<string>>(), roots = new Set<string>(), began = new Map<string, number>();
+  for (const { row, source, root } of linked) {
     if (root === undefined) continue;
     const at = Date.parse(row.at);
+    roots.add(root);
     if (!(began.get(root)! <= at)) began.set(root, at);
-    for (const into of role === "main" ? [leads, all] : [all]) into.set(root, (into.get(root) ?? new Set()).add(row.agentId));
+    if ((source?.role === "main" && source.root === root) || root === row.turnId) leads.set(root, (leads.get(root) ?? new Set()).add(row.agentId));
   }
-  const seesWork = new Map([...all].map(([root, agents]) => [root, [...(leads.get(root) ?? agents)].every(mayRead)] as const));
+  const seesWork = new Map([...roots].map(root => {
+    const record = find(root), led = [...(leads.get(root) ?? [])];
+    return [root, record?.mayRead !== false && led.every(mayRead) && (record?.mayRead === true || led.length > 0)] as const;
+  }));
 
   return linked.map(({ row, source, origin, basis, role, root, routine }) => {
     const conversation = row.conversation ?? "", seen = mayRead(row.agentId), workSeen = root === undefined ? seen : seesWork.get(root) === true;
@@ -137,7 +144,7 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
       row, at, when: by === "work" && root !== undefined ? began.get(root)! : at, calls: row.kind === "anomaly" ? 0 : summed ? row.calls : 1,
       origin, basis, role, hidden: !seen, agent: seen ? row.agentId : HIDDEN,
       ...(root !== undefined ? { root: workSeen ? root : HIDDEN } : {}),
-      work: !workSeen ? HIDDEN : routine !== undefined ? `routine:${routine}` : root !== undefined && origin !== "shared" ? `root:${root}` : `origin:${origin}`,
+      work: !workSeen ? HIDDEN : routine !== undefined ? `routine:${routine}` : root !== undefined ? `root:${root}` : `origin:${origin}`,
       node: !seen ? HIDDEN : role === "delegate" ? `job:${source?.job ?? "unknown"}` : placeOf(row.agentId, conversation),
       ...(seen && from ? { parent: mayRead(from.agentId) ? placeOf(from.agentId, from.conversation) : HIDDEN } : {}),
       known: "known" in row ? row.known : { read: cacheKnown(row, "cacheRead"), write: cacheKnown(row, "cacheWrite") },
@@ -237,7 +244,19 @@ function trend(facts: readonly Fact[], { from, to, timeZone }: Selection) {
 }
 
 const RANKED = 50;
+const RUNS = 100;
 const CALLS = 200;
+
+/** A list cut to what is drawn, and what was cut: how many, and their tokens, so the rows and the rest are the total. */
+function firstOf<K extends string, T extends { tokens: number }>(name: K, rows: T[], most = RANKED) {
+  const rest = rows.slice(most);
+  return { [name]: rows.slice(0, most), [`${name}Rest`]: { n: rest.length, tokens: rest.reduce((all, row) => all + row.tokens, 0) } } as Record<K, T[]> & Record<`${K}Rest`, { n: number; tokens: number }>;
+}
+
+/** The filters whose value nothing this reader may see has any more: what they named was taken from them, or its records are gone. */
+export function goneFilters(facts: readonly Fact[], filters: Filters): Dimension[] {
+  return DIMENSIONS.filter(dimension => filters[dimension]?.some(value => !facts.some(fact => valueIn(fact, dimension) === value)));
+}
 
 export function usageReport(facts: readonly Fact[], selection: Selection, group: Dimension, world: WorldNames, priced: boolean) {
   const inTime = select(facts, selection), chosen = inTime.filter(matches(selection.filters));
@@ -251,7 +270,6 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     return { ...line(work, own), ...(name ? { name } : {}), origin: work === HIDDEN ? "" : lead.origin, agent: work === HIDDEN ? HIDDEN : lead.agent,
       last: own.reduce((latest, fact) => Math.max(latest, fact.at), 0), ...(each ? { each } : {}) };
   }));
-  const rest = ranking.slice(RANKED);
   const linked = chosen.filter(fact => fact.origin !== "unlinked"), each = spread(chosen);
   // Each filter's own choices ignore that filter, or picking one value would take the others away.
   const options = Object.fromEntries(DIMENSIONS.filter(dimension => dimension !== "work").map(dimension =>
@@ -264,12 +282,11 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     summed: chosen.filter(fact => "calls" in fact.row).reduce((all, fact) => all + fact.calls, 0),
     unpricedModels: priced ? [...new Set(chosen.filter(fact => fact.money === undefined && tokensOf(fact.row) > 0).map(fact => fact.row.model))].sort() : [],
     trend: trend(chosen, selection),
-    group, groups: heaviest([...grouped(chosen, fact => valueIn(fact, group))].map(([value, own]) => {
+    group, ...firstOf("groups", heaviest([...grouped(chosen, fact => valueIn(fact, group))].map(([value, own]) => {
       const name = group === "work" ? nameOf(value, own) : undefined;
       return { ...line(value, own), ...(name ? { name } : {}) };
-    })).slice(0, RANKED),
-    ranking: ranking.slice(0, RANKED),
-    ...(rest.length > 0 ? { rest: { works: rest.length, tokens: rest.reduce((all, row) => all + row.tokens, 0) } } : {}),
+    }))),
+    ...firstOf("ranking", ranking),
     options,
   };
 }
@@ -277,7 +294,8 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
 /** The runs of one routine in the selection, latest first. One request is one run, and has no list. */
 export function runsOfWork(facts: readonly Fact[], selection: Selection, work: string, priced: boolean) {
   const own = select(facts, selection).filter(matches(selection.filters)).filter(fact => fact.work === work && work !== HIDDEN && fact.root !== undefined);
-  return [...grouped(own, fact => fact.root!)].map(([root, of]) => ({ root, at: of.reduce((first, fact) => Math.min(first, fact.at), Infinity), ...figures(of, priced) })).sort((a, b) => b.at - a.at);
+  const runs = [...grouped(own, fact => fact.root!)].map(([root, of]) => ({ root, at: of.reduce((first, fact) => Math.min(first, fact.at), Infinity), ...figures(of, priced) }));
+  return { total: runs.length, totals: figures(own, priced), ...firstOf("runs", runs.sort((a, b) => b.at - a.at), RUNS) };
 }
 
 export interface TreeNode {
@@ -292,7 +310,7 @@ export interface TreeNode {
 /** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
 export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures } {
   // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
-  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root && fact.origin !== "shared"), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
+  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
   const members = grouped(every, fact => fact.node), up = new Map<string, string>();
   const lead = every.find(fact => fact.role === "main" && !fact.hidden)?.node;
   for (const [id, own] of members) {
@@ -323,7 +341,7 @@ export function treeOf(facts: readonly Fact[], selection: Selection, root: strin
 export function callsOf(facts: readonly Fact[], selection: Selection, root: string, node: string, priced: boolean) {
   const own = root === HIDDEN || node === HIDDEN ? [] : select(facts, selection).filter(matches(selection.filters)).filter(fact => fact.root === root && fact.node === node);
   own.sort((a, b) => b.at - a.at);
-  return { total: own.length, calls: own.slice(0, CALLS).map(({ row, at, calls, known, money }) => ({
+  return { total: own.length, totals: figures(own, priced), calls: own.slice(0, CALLS).map(({ row, at, calls, known, money }) => ({
     at, calls, summed: "calls" in row, kind: row.kind === "anomaly" ? "outside" : row.kind ?? "", provider: row.provider, model: row.model,
     ...(row.turnId !== undefined ? { turn: row.turnId } : {}), ...("round" in row ? { round: row.round } : {}), ...(row.source?.step ? { step: row.source.step } : {}),
     input: row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens, output: row.outputTokens, tokens: tokensOf(row),

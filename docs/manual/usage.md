@@ -49,7 +49,8 @@ a count, and where the record starts.
 - Usage from before this version is only partly linked to its work. The rest reads *Not linked*.
 - A coding engine that uses an account of its own is listed as started; its tokens are not known here.
 - Older usage is kept as sums, without the single calls.
-- Agents you may not read are in the totals without their names.
+- Agents and work you may not read, or whose owner is not on record, are in the totals without their names.
+- A routine's list shows its latest 100 runs, and says how many there are and what the others used.
 - Money appears only for models with a configured rate, and the page says how many tokens have none.
 
 ## Next

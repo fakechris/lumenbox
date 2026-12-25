@@ -10,7 +10,7 @@ import { scheduleLogPath } from "../host/schedule.ts";
 import type { Rates } from "../host/spend.ts";
 import type { Task } from "../host/tasks.ts";
 import type { UsageLog } from "../host/usage.ts";
-import { callsOf, DIMENSIONS, factsOf, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
+import { callsOf, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
 
 function zoneOf(asked: string | null): string {
   try { return new Intl.DateTimeFormat("en", { timeZone: asked || "UTC" }).resolvedOptions().timeZone; } catch { return "UTC"; }
@@ -28,11 +28,14 @@ export function selectionOf(params: URLSearchParams): Selection {
 export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "everything">, world: WorldNames, rates: Rates): unknown {
   const selection = selectionOf(params), record = usage.everything(), facts = factsOf([...record.sums, ...record.rows], world, selection.by, rates);
   const priced = Object.keys(rates).length > 0, work = params.get("work"), root = params.get("root"), node = params.get("node");
-  if (root !== null) return node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced);
-  if (work !== null) return { runs: runsOfWork(facts, selection, work, priced).slice(0, 100) };
+  // `gone`: no longer this reader's to see, or no longer on record, whatever the filters are. The page closes it instead of keeping its name.
+  const gone = (of: (fact: (typeof facts)[number]) => boolean) => (facts.some(of) ? {} : { gone: true as const });
+  if (root !== null) return { ...gone(fact => fact.root === root && root !== HIDDEN && (node === null || fact.node === node)),
+    ...(node !== null ? callsOf(facts, selection, root, node, priced) : treeOf(facts, selection, root, priced)) };
+  if (work !== null) return { ...gone(fact => fact.work === work && work !== HIDDEN), ...runsOfWork(facts, selection, work, priced) };
   const starts = facts.map(fact => fact.at).filter(at => !Number.isNaN(at)), detail = Date.parse(record.rows[0]?.at ?? "");
   return {
-    ...usageReport(facts, selection, dimension(params.get("group")), world, priced), timeZone: selection.timeZone,
+    ...usageReport(facts, selection, dimension(params.get("group")), world, priced), timeZone: selection.timeZone, goneFilters: goneFilters(facts, selection.filters),
     /** Where the record starts, where single calls start, and whether anything before it is gone for good. */
     record: { ...(starts.length > 0 ? { from: starts.reduce((a, b) => Math.min(a, b)) } : {}), ...(record.sums.length > 0 && !Number.isNaN(detail) ? { detailFrom: detail } : {}),
       cut: record.cut, damaged: record.damaged },
@@ -43,20 +46,29 @@ export function usageReportOf(params: URLSearchParams, usage: Pick<UsageLog, "ev
 export async function usageWorld(host: Pick<Orchestrator, "scheduler" | "tasks" | "bus" | "pendingWork">,
   reader: { agent: (id: string) => boolean; task: (task: Task) => boolean }): Promise<WorldNames> {
   const routines = new Map((await host.scheduler.status({ includeListeners: true }).catch(() => [])).map(row => [host.scheduler.keyOf(row), row.name]));
-  let runs: Map<string, { routine: string; event: boolean }> | undefined;
+  let runs: Map<string, { routine: string; event: boolean; agent?: string }> | undefined;
   const runOf = (id: string) => {
-    runs ??= new Map(readRunLedger(scheduleLogPath()).flatMap(row => (row.run === undefined ? [] : [[row.run, { routine: row.slug, event: row.trigger === "event" }] as const])));
+    if (runs === undefined) {
+      runs = new Map();
+      for (const row of readRunLedger(scheduleLogPath())) {
+        if (row.run === undefined) continue;
+        const held = runs.get(row.run), agent = row.agent ?? held?.agent; // the run's lines name each other; not every one names its agent
+        runs.set(row.run, { routine: row.slug, event: held?.event === true || row.trigger === "event", ...(agent !== undefined ? { agent } : {}) });
+      }
+    }
     return runs.get(id);
   };
-  const names = new Map((host.tasks?.list() ?? []).filter(reader.task).flatMap(task => (task.workRoot ? [[task.workRoot.state.id, task.title] as const] : [])));
+  const tasks = new Map((host.tasks?.list() ?? []).flatMap(task => (task.workRoot ? [[task.workRoot.state.id, task] as const] : [])));
   return {
     mayRead: reader.agent,
     find: root => {
       const run = runOf(root);
-      if (run) return { origin: run.event ? "event" : "routine", routine: run.routine };
-      return host.bus.workAttention?.byId(root) ? { origin: "request" } : undefined;
+      if (run) return { origin: run.event ? "event" : "routine", routine: run.routine, ...(run.agent !== undefined ? { mayRead: reader.agent(run.agent) } : {}) };
+      const request = host.bus.workAttention?.byId(root), task = tasks.get(root);
+      if (!request && !task) return undefined;
+      return { origin: "request", mayRead: (!request || reader.agent(request.owner)) && (!task || reader.task(task)) };
     },
     forkParent: (agentId, conversation) => host.pendingWork?.forks?.byChildConversation(agentId, conversation)?.parent,
-    workName: ({ root, routine }) => (routine !== undefined ? routines.get(routine) ?? routine : names.get(root ?? "")),
+    workName: ({ root, routine }) => (routine !== undefined ? routines.get(routine) ?? routine : tasks.get(root ?? "")?.title),
   };
 }

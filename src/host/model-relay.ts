@@ -33,6 +33,12 @@ export const RELAY_LEASE_MS = 30 * 60_000;
 export const RELAY_CEILING_MS = 12 * 60 * 60_000;
 const IN_FLIGHT_LIMIT = 8;
 const BODY_LIMIT_BYTES = 32 * 1024 * 1024;
+/**
+ * Whether a request asks a model for work, and so is a model call to count. Reading the list of models or an answer already
+ * given, counting a prompt and cancelling go the same way and use nothing. Any other POST counts, with no figure if none came.
+ */
+const asksModel = (method: string | undefined, suffix: string) =>
+  method === "POST" && !/\/(models|count_tokens|input_tokens|cancel)(\/|$)/.test(suffix.split("?")[0]!);
 /** What an engine may call. Anything else on the provider is not the engine's business. */
 const ALLOWED_SUFFIX = /^\/(v1\/)?(messages|chat\/completions|responses|models)(\/.*)?$/;
 
@@ -298,7 +304,8 @@ export class ModelRelay {
     const controller=new AbortController(), requests=this.requests.get(route.key) ?? new Set<AbortController>();requests.add(controller);this.requests.set(route.key,requests);
     const forget=()=>{requests.delete(controller);if(!requests.size)this.requests.delete(route.key);};
     route.inFlight += 1;
-    route.calls += 1;
+    const asked = asksModel(req.method, suffix);
+    if (asked) route.calls += 1;
     const doFetch = this.deps.fetch ?? fetch;
     let response: Response;
     try {
@@ -351,7 +358,7 @@ export class ModelRelay {
       forget();route.inFlight -= 1;
       const counted = countUsage(seen.join(""), officialOpenAIAddress(profile.baseUrl));
       const usage = this.deps.usage?.();
-      if (usage !== undefined && response.status < 400) {
+      if (asked && usage !== undefined && response.status < 400) {
         usage.record({
           kind: "delegate", engine: route.preset,
           ...(binding.authorized ? { workerModel: profile.customModelSlot } : {}),

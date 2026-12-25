@@ -82,7 +82,7 @@ test("two routines with one name are two pieces of work, and each keeps its runs
   const { facts, selection, report } = read(log, { world: { ...openWorld, workName: () => "Daily" } });
   assert.deepEqual(report.ranking.map(row => [row.value, row.name, row.tokens, row.works]), [["routine:ada:daily", "Daily", 40, 2], ["routine:bob:daily", "Daily", 5, 1]]);
   assert.deepEqual(report.ranking[0]!.each, { median: 20, p90: 30, most: 30 });
-  assert.deepEqual(runsOfWork(facts, selection, "routine:ada:daily", false).map(run => run.tokens).sort(), [10, 30]);
+  assert.deepEqual(runsOfWork(facts, selection, "routine:ada:daily", false).runs.map(run => run.tokens).sort(), [10, 30]);
 });
 
 test("engines started side by side from one turn are two starts under the same execution", () => {
@@ -135,6 +135,13 @@ test("shared, unlinked, unmetered and broken links each show as what they are, a
   const { facts, selection, report } = read(log);
   assert.deepEqual(Object.fromEntries(report.groups.map(row => [row.value, row.tokens])), { shared: 23, routine: 17, unlinked: 5 });
   assert.equal(report.linked.tokens, 40);
+  // One turn took 40 for its request and then 10 for that request and another: the 10 is in the total, and in nobody's tree or calls.
+  const turn = fresh(), at = { conversation: "main", turnId: "t-1" };
+  turn.record(call(40, { origin: "request", root: "ask-1", role: "main" }, at), new Date(T0));
+  turn.record(call(10, { origin: "shared", root: "ask-1", role: "main", routine: "ada:daily" }, at), new Date(T0 + 1));
+  const both = read(turn), opened = treeOf(both.facts, both.selection, "ask-1", false), listed = callsOf(both.facts, both.selection, "ask-1", opened.nodes[0]!.id, false);
+  assert.deepEqual([both.report.totals.tokens, opened.totals.tokens, listed.totals.tokens, total(listed.calls), listed.total], [50, 40, 40, 40, 1]);
+  assert.deepEqual(both.report.ranking.map(row => [row.value, row.tokens]), [["root:ask-1", 40], ["origin:shared", 10]]);
   assert.deepEqual([report.totals.outside, report.totals.calls], [1, 5], "an engine outside the host is a start, not a call");
   const loose = treeOf(facts, selection, "r1", false).nodes.find(node => node.role === "fork");
   assert.equal(loose?.loose, true, "nobody recorded who forked it");
@@ -144,7 +151,7 @@ test("older rows are linked only by an id on record, and the report says how muc
   const log = fresh();
   log.record(call(10, undefined, { workId: "run-old", conversation: "sched/daily" }), new Date(T0));
   log.record(call(6, undefined, { workId: "nobody-knows" }), new Date(T0));
-  const { report } = read(log, { world: { ...openWorld, find: root => (root === "run-old" ? { origin: "routine", routine: "ada:daily" } : undefined) } });
+  const { report } = read(log, { world: { ...openWorld, find: root => (root === "run-old" ? { origin: "routine", routine: "ada:daily", mayRead: true } : undefined) } });
   assert.deepEqual(report.groups.map(row => [row.value, row.tokens]), [["routine", 10], ["unlinked", 6]]);
   assert.equal(report.linked.found, 10);
 });
@@ -190,4 +197,29 @@ test("what a reader may not see is in the total and has no name, id, option, fil
   assert.deepEqual(treeOf(facts, selection, "ask-secret", false).nodes, []);
   assert.equal(callsOf(facts, selection, "run-1", "at:bob-private/dm/ada", false).total, 0);
   assert.equal(callsOf(facts, selection, "run-1", HIDDEN, false).total, 0);
+});
+
+test("a colleague's calls do not say whose the work is: only its own record or its main turn does, and with neither it has no name", () => {
+  const log = fresh(), helped: UsageSource = { origin: "request", root: "ask-secret", role: "colleague", parent: { agentId: "bob-private", conversation: "topic/salary" } };
+  log.record(call(9, helped, { conversation: "dm/bob", turnId: "t-c" }), new Date(T0)); // the main run left no row; Ada, who helped, is readable
+  const seen = (mayRead: boolean | undefined, recorded = true) => {
+    const world: WorldNames = { ...openWorld, mayRead: id => id !== "bob-private", workName: () => "Salary review",
+      find: () => (recorded ? { origin: "request", ...(mayRead !== undefined ? { mayRead } : {}) } : undefined) };
+    const { facts, selection, report } = read(log, { world });
+    assert.equal(report.totals.tokens, 9, "the total never depends on it");
+    return { text: JSON.stringify(report), nodes: treeOf(facts, selection, "ask-secret", false).nodes.length };
+  };
+  for (const hidden of [seen(false), seen(undefined), seen(undefined, false)]) {
+    assert.doesNotMatch(hidden.text, /secret|salary/i);
+    assert.equal(hidden.nodes, 0);
+  }
+  assert.match(seen(true).text, /Salary review/);
+});
+
+test("a list that is cut says how many there are and what the rest used", () => {
+  const log = fresh();
+  for (let i = 1; i <= 101; i++) { const { main, more } = routine(`r${i}`); log.record(call(i, main, more), new Date(T0 + i * 1_000)); }
+  const { facts, selection, report } = read(log), list = runsOfWork(facts, selection, "routine:ada:daily", false);
+  assert.deepEqual([list.total, list.runs.length, list.runsRest], [101, 100, { n: 1, tokens: 1 }]);
+  assert.equal(total(list.runs) + list.runsRest.tokens, report.ranking[0]!.tokens);
 });

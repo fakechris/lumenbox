@@ -1,14 +1,16 @@
 /** `GET /api/usage-report` on the real server: whose it is to read, and that what opens from a row adds up to the row (INV-3563). */
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
+import { scheduleLogPath } from "../host/schedule.ts";
+import type { UsageRecord } from "../host/usage.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { startWebServer } from "./server.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
-import { selectionOf } from "./usage-report-route.ts";
+import { selectionOf, usageReportOf, usageWorld } from "./usage-report-route.ts";
 
 useTempDirCleanup();
 
@@ -34,13 +36,42 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   const { status, body } = await get("tz=Asia/Shanghai&group=agent");
   assert.equal(status, 200);
   assert.equal(body.totals.tokens, 50);
-  assert.doesNotMatch(JSON.stringify(body), /gone/);
+  assert.doesNotMatch(JSON.stringify(body), /(agent|ask)-gone/);
   assert.equal(body.record.cut, false);
   const line = body.ranking.find((one: { value: string }) => one.value === "root:ask-1"), tree = (await get("root=ask-1")).body, node = tree.nodes.find((one: { parent?: string }) => !one.parent);
   assert.deepEqual([line.tokens, node.within.tokens, node.own.tokens], [42, 42, 40]);
   assert.equal((await get(`root=ask-1&node=${encodeURIComponent(node.id)}`)).body.calls[0].tokens, 40);
   assert.equal((await get("root=ask-1&f.role=fork")).body.totals.tokens, 2);
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
+});
+
+test("a request is its owner's and its task's to show, and a run its agent's, whoever else helped; a right taken away closes what was open", async t => {
+  const home = tempDir("usage-world-"), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
+  mkdirSync(dirname(scheduleLogPath()), { recursive: true });
+  writeFileSync(scheduleLogPath(), `${JSON.stringify({ at: "2026-12-20T09:00:00.000Z", slug: "bob:payroll", run: "run-secret", agent: "bob", trigger: "cron", outcome: "started" })}\n`);
+  // Only the helper's calls are on file, and the helper is somebody this reader may read.
+  const helped = (seq: number, root: string) => ({ seq, at: "2026-12-20T10:00:00.000Z", kind: "turn", agentId: "ada", agentName: "Ada", conversation: "dm/bob", provider: "p", model: "m", round: 0, metering: "complete",
+    inputTokens: 5, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turnId: `t${seq}`, source: { root, role: "colleague", parent: { agentId: "bob", conversation: "main" } } });
+  const rows = [helped(1, "ask-secret"), helped(2, "run-secret")] as unknown as UsageRecord[];
+  const task = { title: "Salary review", assigneeId: "bob", requester: "p-bo", workRoot: { state: { id: "ask-secret" } } };
+  const host = { scheduler: { status: async () => [{ name: "Payroll" }], keyOf: () => "bob:payroll" }, tasks: { list: () => [task] }, pendingWork: undefined,
+    bus: { workAttention: { byId: (id: string) => (id === "ask-secret" ? { id, owner: "bob" } : undefined) } } } as unknown as Parameters<typeof usageWorld>[0];
+  let allowed = true;
+  const mayRead = (id: string) => id === "ada" || allowed;
+  const get = async (query: string) => usageReportOf(new URLSearchParams(query), { everything: () => ({ sums: [], rows, cut: false, damaged: false }) },
+    await usageWorld(host, { agent: mayRead, task: one => mayRead(one.assigneeId!) }), {}) as any;
+  const open = ["root=ask-secret", "root=run-secret", "work=routine:bob:payroll", "root=ask-secret&node=at:ada/dm/bob"], filter = "f.work=root:ask-secret&f.agent=ada";
+  assert.match(JSON.stringify(await get("")), /Salary review.*Payroll|Payroll.*Salary review/);
+  for (const query of open) assert.equal((await get(query)).gone, undefined, query);
+  assert.deepEqual((await get(filter)).goneFilters, []);
+  allowed = false;
+  const after = await get("");
+  assert.equal(after.totals.tokens, 10);
+  assert.doesNotMatch(JSON.stringify(after), /secret|salary|payroll/i);
+  for (const query of open) { const got = await get(query); assert.equal(got.gone, true, query); assert.equal(got.totals.tokens, 0); assert.doesNotMatch(JSON.stringify(got), /secret|salary|payroll/i); }
+  assert.deepEqual((await get(filter)).goneFilters, ["work"], "and the page is told which filter to drop");
 });
 
 test("what cannot be read in a query is left out, never an error", () => {

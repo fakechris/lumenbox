@@ -311,15 +311,12 @@ const KEEP_ON_COMPACT = envNumber("AGENTBOX_USAGE_KEEP", 5_000);
  */
 const RETAIN_MS = envNumber("AGENTBOX_USAGE_RETAIN_HOURS", 48) * 3_600_000;
 
-/** How many of the latest calls are known by id, for telling a repeated report from a new call. */
-const CALLS_HELD = 5_000;
-
 export class UsageLog {
   readonly calls: ModelCalls;
   readonly sources = new TurnSources();
   readonly history: UsageHistory;
   private readonly labels = usageLabels(process.env);
-  /** The calls already written, by id: a call reported again is not a call made again. */
+  /** Every call still on file, by id: one reported again is not made again. Once compaction has added a call up, its id is gone, and a report of it that late counts as new. */
   private readonly written = new Map<string, number>();
   private compactAt = COMPACT_AT;
   private nextSeq = 1;
@@ -357,7 +354,7 @@ export class UsageLog {
     try {
       const lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "");
       this.lines = lines.length;
-      for (const line of lines.slice(-CALLS_HELD)) {
+      for (const line of lines) {
         try { const { call, seq } = JSON.parse(line) as UsageRecord; if (call !== undefined) this.written.set(call, seq); } catch { /* torn: below */ }
       }
       for (let at = lines.length - 1; at >= 0; at--) {
@@ -387,7 +384,6 @@ export class UsageLog {
     const source = entry.source ?? this.sources.of(entry.turnId), labels = Object.keys(this.labels).length > 0 ? this.labels : undefined;
     const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), call: randomUUID(), ...entry, ...(source ? { source } : {}), ...(labels ? { labels } : {}) };
     this.written.set(full.call!, full.seq);
-    if (this.written.size > CALLS_HELD) this.written.delete(this.written.keys().next().value!);
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendLine(this.path, JSON.stringify(full));
@@ -768,6 +764,7 @@ export class UsageLog {
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.map(record => `${JSON.stringify(record)}\n`).join(""), "utf8");
       renameSync(temp, this.path);
+      for (const [call, seq] of this.written) if (seq < (kept[0]?.seq ?? Infinity)) this.written.delete(call);
       this.lines = kept.length;
       this.onWarn(`usage: compacted to the most recent ${kept.length} records`);
     } catch (error) {

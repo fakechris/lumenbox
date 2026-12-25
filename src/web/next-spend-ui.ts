@@ -83,16 +83,35 @@ function usageQuery(more) {
 function loadUsage() {
   var asked = ++spend.asked;
   spend.error = "";
-  getJson(usageQuery({ group: spend.group })).then(function (got) { if (asked === spend.asked) { spend.data = got; usagePaint(); } },
-    function (error) { if (asked === spend.asked) { spend.data = null; spend.error = error.message; usagePaint(); } });
+  getJson(usageQuery({ group: spend.group })).then(function (got) {
+    if (asked !== spend.asked) return;
+    // A filter on something that is no longer this reader's to see would keep its name on the page, over figures of nothing.
+    if (got.goneFilters.length) { got.goneFilters.forEach(function (one) { delete spend.filters[one]; }); loadUsage(); return; }
+    spend.data = got; usagePaint();
+  }, function (error) {
+    if (asked !== spend.asked) return;
+    spend.data = null; spend.error = error.message;
+    if (error.status === 401 || error.status === 403) { spend.filters = {}; spend.path = []; }
+    usagePaint();
+  });
+  if (spend.path.length && spend.path[0].kind === "gone") spend.path = [];
   if (spend.path.length) usageRead(spend.path[spend.path.length - 1]);
   usagePaint();
 }
 function usageRead(level) {
   var asked = level.asked = (level.asked || 0) + 1;
-  getJson(usageQuery(level.query)).then(function (got) { if (asked === level.asked) { level.got = got; level.error = ""; usagePaint(); } },
-    function (error) { if (asked === level.asked) { level.error = error.message; usagePaint(); } });
+  getJson(usageQuery(level.query)).then(function (got) {
+    if (asked !== level.asked || spend.path.indexOf(level) < 0) return;
+    if (got.gone) usageGone(); else { level.got = got; level.error = ""; }
+    usagePaint();
+  }, function (error) {
+    if (asked !== level.asked || spend.path.indexOf(level) < 0) return;
+    if (error.status === 401 || error.status === 403) usageGone(); else level.error = error.message;
+    usagePaint();
+  });
 }
+/** What was open is no longer this reader's to see, or no longer on record: every name on the way to it goes too. */
+function usageGone() { spend.path = [{ kind: "gone", name: t("ui.usage.detail") }]; }
 function usageOpen(level, path) { spend.path = (path || []).concat([level]); usageRead(level); usagePaint("usage-detail"); }
 function usageSet(change) { change(); loadUsage(); }
 
@@ -259,8 +278,11 @@ function usageGroups(data) {
     first.appendChild(press); usageMeter(first, one.tokens, data.groups[0].tokens, dimension === "origin" ? one.value : "");
     return usageRow(first, [usageShort(one.tokens), usageShare(one.tokens, data.totals.tokens), one.calls.toLocaleString(), usageShort(one.output), cachePercent(one.hit)].concat(money ? [one.money.toFixed(2)] : []));
   })));
+  usageRest(box, "groupsRest", data.groupsRest);
   return box;
 }
+/** What a list does not draw, in the same figures: the rows and this line are the total. */
+function usageRest(box, key, rest) { if (rest.n) box.appendChild(el("p", "", t("ui.usage." + key, { n: rest.n.toLocaleString(), tokens: usageShort(rest.tokens) }))); }
 /** Whether a ranked row opens: a named piece of work does; what is hidden, shared or unlinked has no one thing to open. */
 function usageLevelOf(row) {
   if (row.value.indexOf("routine:") === 0) return { kind: "runs", name: usageWorkName(row), query: { work: row.value }, of: row.value };
@@ -279,7 +301,7 @@ function usageRanking(data) {
     if (level && one.value === open) row.dataset.on = "1";
     return row;
   })));
-  if (data.rest) box.appendChild(el("p", "", t("ui.usage.rest", { n: data.rest.works, tokens: usageShort(data.rest.tokens) })));
+  usageRest(box, "rest", data.rankingRest);
   return box;
 }
 
@@ -321,7 +343,7 @@ function usageTree(level, path) {
   return [usageFacts(level.got.totals), el("h3", "", t("ui.usage.tree")), el("p", "", t("ui.usage.treeHint")), tree];
 }
 function usageCalls(level) {
-  var got = level.got, unknown = t("ui.usage.unknown"), node = level.node, parts = [usageFacts(node.own)];
+  var got = level.got, unknown = t("ui.usage.unknown"), node = level.node, parts = [usageFacts(got.totals)];
   if (node.conversation && node.agent !== "(hidden)" && next.agents[node.agent]) { var go = usageButton(t("ui.usage.goto"), function () { showConversation(node.agent, node.conversation); }, "act");
     go.style.marginTop = "12px"; parts.push(go); }
   parts.push(el("h3", "", t("ui.usage.callList")));
@@ -335,7 +357,10 @@ function usageCalls(level) {
   return parts;
 }
 function usageRuns(level, path) {
-  return [el("h3", "", t("ui.usage.runList")), usageTable(["time", "tokens", "calls", "output"].map(function (key) { return t("ui.usage." + key); }), level.got.runs.map(function (run) {
+  var got = level.got, rest = el("div");
+  if (got.runsRest.n) rest.appendChild(el("p", "", t("ui.usage.runsShown", { n: got.runs.length, total: got.total.toLocaleString() })));
+  usageRest(rest, "runsRest", got.runsRest);
+  return [usageFacts(got.totals), el("h3", "", t("ui.usage.runList")), rest, usageTable(["time", "tokens", "calls", "output"].map(function (key) { return t("ui.usage." + key); }), got.runs.map(function (run) {
     return usageRow(usageButton(usageAt(run.at), function () { usageOpen({ kind: "tree", name: t("ui.usage.runAt", { at: usageAt(run.at) }), query: { root: run.root }, of: level.of }, path); }, "usage-name"),
       [usageShort(run.tokens), run.calls.toLocaleString(), usageShort(run.output)]);
   }))];
@@ -347,6 +372,7 @@ function usageDetail() {
     function () { spend.path = path.slice(0, -1); usageRead(spend.path[spend.path.length - 1]); usagePaint("usage-detail"); }));
   var close = usageButton("×", function () { spend.path = []; usagePaint(); }); close.id = "usage-close"; close.setAttribute("aria-label", t("ui.usage.close")); close.classList.add("usage-end"); line.appendChild(close);
   box.appendChild(line); box.appendChild(el("h2", "", level.name));
+  if (level.kind === "gone") { box.appendChild(el("p", "", t("ui.usage.gone"))); return box; }
   if (path.length > 1) box.appendChild(el("p", "", path[0].name));
   if (level.error) { box.appendChild(el("p", "", t("ui.usage.failed", { why: level.error }))); return box; }
   if (!level.got) { box.appendChild(el("p", "", t("ui.usage.reading"))); return box; }

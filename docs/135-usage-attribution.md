@@ -18,7 +18,7 @@ request, a turn or a receipt for the sake of counting.
 
 | Field | Meaning |
 |---|---|
-| `call` | This call, once. The same id again is one call reported again. A retry is a new call with an id of its own |
+| `call` | This call, once. The same id again is one call reported again, for as long as its row is in the detailed record: the last 5,000 rows or 48 hours, whichever is more. A report that comes after its row was added into the sums counts as a new call. A retry is a new call with an id of its own |
 | `source.origin` | `request`, `routine`, `event`, `proactive` or `shared`. Absent when the turn was only told the root |
 | `source.root` | The request's id, or the routine run's. A turn resumed after a restart is a new turn with the same root |
 | `source.routine` | The scheduler's key, so two routines with one name are two |
@@ -30,8 +30,11 @@ request, a turn or a receipt for the sake of counting.
 **Origin is read off what a message belongs to, never off who it is signed as.** The host speaks in the person's place
 when it resumes a turn. A colleague's result for a request set aside counts to that request, whatever the conversation is on now.
 
-**A turn that took in messages of two pieces of work is shared from there.** It is one figure under "shared". It is not split,
-because no record says how much of a call served which.
+**Only a request that asks a model for work is a call.** An engine's list of models, a prompt count and reading an answer
+back go through the same relay and are not recorded.
+
+**A turn that took in messages of two pieces of work is shared from there.** It is one figure under "shared", in no
+tree, run or list of calls. It is not split, because no record says how much of a call served which.
 
 ## What is not known is said
 
@@ -61,8 +64,16 @@ everything it handed out; a filter takes away numbers, never the way up to the t
 
 A call counts when it happened, or, when asked, all of a piece of work counts at the moment it began. Both count a call once.
 
+Every list that is cut (50 groups or pieces of work, 100 runs, 200 calls) says how many there are, and what stands in
+it plus what is left out is the total above it.
+
 ## Who may see it
 
 The page is an Admin's. Being an Admin does not open somebody else's agent, so before anything is added up, whatever the
 reader may not read loses its names and ids and keeps its tokens. No option, filter or id made after that can say what
-was hidden, and asking by its id finds nothing. It is decided at each read, so a right taken away is gone at the next one.
+was hidden, and asking by its id finds nothing. It is decided at each read, so a right taken away is gone at the next one, and the page
+then drops the open details and the filters that named it.
+
+Whose a piece of work is comes from its own record (the request's owner and task, the run's agent) and from the agent of a
+recorded main turn; every one of them must be readable. A colleague, fork or engine that helped says nothing about it: when
+that is all there is, the work keeps its tokens and has no name. This page only reads. It changes nobody's rights and no run.
