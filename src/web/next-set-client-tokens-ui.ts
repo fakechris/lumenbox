@@ -156,13 +156,17 @@ function clientTokenList(box, tokens, withHolder) {
 /** Settings → Mine: the person's own personal tokens. */
 function personalTokensBlock() {
   if (clientTokens.list === null) { clientTokens.list = []; loadClientTokens(); }
-  var box = el("section", "setting"), acts = el("div", "acts"), issue = el("button", "act-primary", t("ui.next.mine.issue"));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var own = clientTokens.list.filter(function (token) { return token.mine && token.kind === "personal"; });
+  var acts = el("div", "acts"), issue = el("button", "act-primary", t("ui.next.mine.issue"));
   box.setAttribute("data-tokens", "");
-  box.appendChild(el("h2", "group", t("ui.next.apitok.personal")));
+  left.appendChild(el("h2", "group", t("ui.next.apitok.personal")));
+  if (!clientTokens.failed) left.appendChild(el("span", "chip", t("ui.next.mine.tokenCount", { n: own.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.apitok.personalNote")));
   if (clientTokens.again) box.appendChild(signInAgainNotice(clientTokens.again));
   var once = clientIssuedBlock("personal"); if (once) box.appendChild(once);
-  clientTokenList(box, clientTokens.list.filter(function (token) { return token.mine && token.kind === "personal"; }), false);
+  clientTokenList(box, own, false);
   clientTokenFields(box, "personal", clientTokens.scopes);
   issue.addEventListener("click", function () { issueClientToken("personal"); });
   acts.appendChild(issue); box.appendChild(acts);

@@ -8,18 +8,20 @@
 import { NEXT_SET_MEMORY_SOURCE_JS } from "./next-set-memory-source-ui.ts";
 
 export const NEXT_SET_MEMORY_JS = `
-var memory = { agents: null, boxes: {}, error: "", open: "", lines: null, review: null, items: null, editing: "" };
+var memory = { agents: null, boxes: {}, error: "", open: "", lines: null, review: null, reviewError: "", items: null, itemsError: "", editing: "", tab: "agents" };
 
 function loadMemory() {
   getJson("/api/memory").then(function (got) {
     memory.agents = got.agents || []; memory.error = ""; memory.boxes = {};
     (got.boxes || []).forEach(function (box) { memory.boxes[box.id] = box; });
-  }, function (error) { memory.agents = []; memory.error = error.message; })
+  }, function (error) { memory.agents = []; memory.error = (error && error.message) || String(error); })
     .then(function () { if (next.view === "settings") render(); });
   if (canOperateInstallation()) getJson("/api/org-knowledge/review").then(function (got) {
-    memory.review = got.pending || []; if (next.view === "settings") render();
-  }, function () { memory.review = null; });
-  getJson("/api/memory/org/items").then(function (got) { memory.items = got.items || []; if (next.view === "settings") render(); }, function () { memory.items = null; });
+    memory.review = got.pending || []; memory.reviewError = ""; if (next.view === "settings") render();
+  }, function (error) { memory.review = null; memory.reviewError = (error && error.message) || String(error); if (next.view === "settings") render(); });
+  getJson("/api/memory/org/items").then(function (got) {
+    memory.items = got.items || []; memory.itemsError = ""; if (next.view === "settings") render();
+  }, function (error) { memory.items = null; memory.itemsError = (error && error.message) || String(error); if (next.view === "settings") render(); });
 }
 function loadMemoryOf(agentId) {
   getJson("/api/memory/agent?agent=" + encodeURIComponent(agentId)).then(function (got) { if (memory.open === agentId) { memory.lines = got; render(); } }, function (error) {
@@ -68,65 +70,81 @@ function memoryLine(agentId, scope, line) {
 }
 
 function agentMemoryBlock() {
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.next.memory.agents")));
-  if (memory.error) { box.appendChild(el("p", "why", memory.error)); return box; }
-  if (!memory.agents.length) box.appendChild(el("p", "why", t("ui.next.memory.none")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), list = el("div", "setting-list");
+  left.appendChild(el("h2", "group", t("ui.next.memory.agents")));
+  if (!memory.error) left.appendChild(el("span", "chip", t("ui.next.memory.agentCount", { n: memory.agents.length })));
+  head.appendChild(left); box.appendChild(head);
+  if (memory.error) { box.appendChild(el("p", "setting-error", memory.error)); return box; }
+  if (!memory.agents.length) { box.appendChild(el("p", "empty", t("ui.next.memory.none"))); return box; }
   memory.agents.forEach(function (row) {
-    var head = el("button", "fact");
+    var card = el("div", "sup-run-card"), trigger = el("button", "sup-run-head");
     var label = el("span", "", row.agentName), home = memory.boxes[row.boxId];
     if (home) label.appendChild(el("span", "why", " · " + [home.name, home.owner].filter(Boolean).join(" · ")));
-    head.appendChild(label);
-    head.appendChild(el("span", "why", t("ui.next.memory.counts", { live: row.live || 0, withdrawn: row.retracted || 0, held: row.held || 0 })));
-    head.addEventListener("click", function () {
+    trigger.appendChild(label);
+    trigger.appendChild(el("span", "chip", t("ui.next.memory.counts", { live: row.live || 0, withdrawn: row.retracted || 0, held: row.held || 0 })));
+    trigger.addEventListener("click", function () {
       memory.open = memory.open === row.agentId ? "" : row.agentId; memory.lines = null; memory.editing = "";
       if (memory.open) loadMemoryOf(row.agentId);
       render();
     });
-    box.appendChild(head);
-    if (memory.open !== row.agentId) return;
-    var body = el("div", "fold-body");
-    if (!memory.lines) body.appendChild(el("p", "why", t("ui.next.auto.reading")));
-    else if (memory.lines.error) body.appendChild(el("p", "why", memory.lines.error));
-    else [["own", t("ui.next.memory.own")], ["shared", t("ui.next.memory.shared")]].forEach(function (pair) {
-      var lines = memory.lines[pair[0]] || [];
-      if (!lines.length) return;
-      body.appendChild(el("h2", "group", pair[1] + " · " + lines.length));
-      lines.forEach(function (line) { body.appendChild(memoryLine(row.agentId, pair[0], line)); });
-    });
-    box.appendChild(body);
+    card.appendChild(trigger);
+    if (memory.open === row.agentId) {
+      var body = el("div", "fold-body");
+      if (!memory.lines) body.appendChild(el("p", "empty", t("ui.next.auto.reading")));
+      else if (memory.lines.error) body.appendChild(el("p", "setting-error", memory.lines.error));
+      else [["own", t("ui.next.memory.own")], ["shared", t("ui.next.memory.shared")]].forEach(function (pair) {
+        var lines = memory.lines[pair[0]] || [];
+        if (!lines.length) return;
+        body.appendChild(el("h3", "group", pair[1] + " · " + lines.length));
+        var groupList = el("div", "memory-list");
+        lines.forEach(function (line) { groupList.appendChild(memoryLine(row.agentId, pair[0], line)); });
+        body.appendChild(groupList);
+      });
+      card.appendChild(body);
+    }
+    list.appendChild(card);
   });
+  box.appendChild(list);
   return box;
 }
 
 /** What somebody proposed the whole organisation should know: read, then let in or refused. */
 function orgReviewBlock() {
-  if (!memory.review || !memory.review.length) return null;
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.next.memory.review", { n: memory.review.length })));
-  memory.review.forEach(function (item) {
-    var line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts");
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var items = memory.review || [];
+  left.appendChild(el("h2", "group", t("ui.next.memory.review", { n: items.length })));
+  head.appendChild(left); box.appendChild(head);
+  if (memory.reviewError) { box.appendChild(el("p", "setting-error", t("ui.next.memory.reviewFailed", { error: memory.reviewError }))); return box; }
+  if (!items.length) { box.appendChild(el("p", "empty", t("ui.next.memory.noReview"))); return box; }
+  var list = el("div", "setting-list");
+  items.forEach(function (item) {
+    var line = el("div", "memory-item-card"), text = el("div", ""), acts = el("div", "acts");
     text.appendChild(el("div", "", item.text));
     text.appendChild(el("div", "why", [item.ownerName, item.source, (item.evidence || []).join("; "), item.replaces ? t("ui.next.memory.replaces", { text: clip(item.replaces.text, 60) }) : ""].filter(Boolean).join(" · ")));
     [["approved", t("ui.next.act.approve")], ["rejected", t("ui.next.act.deny")]].forEach(function (pair) {
-      var go = el("button", "act", pair[1]);
+      var go = el("button", pair[0] === "approved" ? "act-primary" : "act", pair[1]);
       go.addEventListener("click", function () {
         postJson("/api/org-knowledge/review/decide", { version: item.version, decision: pair[0], pinned: false }).then(loadMemory, function (error) { failed(error); loadMemory(); });
       });
       acts.appendChild(go);
     });
-    line.appendChild(text); line.appendChild(acts); box.appendChild(line);
+    line.appendChild(text); line.appendChild(acts); list.appendChild(line);
   });
+  box.appendChild(list);
   return box;
 }
 
 /** What the organisation holds. A correction needs its reason; replacing a line needs the new words. */
 function orgItemsBlock() {
-  if (!memory.items || !memory.items.length) return null;
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.next.memory.org", { n: memory.items.length })));
-  memory.items.forEach(function (item) {
-    var line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts"), under = el("div", "under"), may = item.may || {};
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var items = memory.items || [];
+  left.appendChild(el("h2", "group", t("ui.next.memory.org", { n: items.length })));
+  head.appendChild(left); box.appendChild(head);
+  if (memory.itemsError) { box.appendChild(el("p", "setting-error", t("ui.next.memory.orgFailed", { error: memory.itemsError }))); return box; }
+  if (!items.length) { box.appendChild(el("p", "empty", t("ui.next.memory.noOrgItems"))); return box; }
+  var list = el("div", "setting-list");
+  items.forEach(function (item) {
+    var line = el("div", "memory-item-card"), text = el("div", ""), acts = el("div", "acts"), under = el("div", "under"), may = item.may || {};
     var state = MSG["ui.next.memory.state." + item.state] ? t("ui.next.memory.state." + item.state) : item.state;
     text.appendChild(el("div", "", item.text));
     text.appendChild(el("div", "why", [state, item.ownerName, item.scopeName, item.correction ? item.correction.byName + ": " + item.correction.reason : ""].filter(Boolean).join(" · ")));
@@ -147,13 +165,32 @@ function orgItemsBlock() {
     if (may.unverify) correct("unverify", t("ui.next.memory.unverify"), false);
     if (may.supersede) correct("supersede", t("ui.next.memory.supersede"), true);
     if (may.retract) correct("retract", t("ui.next.mine.retract"), false);
-    line.className = "row memory-correction"; line.appendChild(text); line.appendChild(acts); line.appendChild(under); box.appendChild(line);
+    line.appendChild(text); if (acts.childNodes.length) line.appendChild(acts); line.appendChild(under); list.appendChild(line);
   });
+  box.appendChild(list);
   return box;
 }
 
 function renderMemoryPane(view) {
   if (memory.agents === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMemory(); return; }
-  [orgReviewBlock(), agentMemoryBlock(), orgItemsBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  var admin = canOperateInstallation(), active = memory.tab || "agents";
+  if (!admin && active === "review") active = "agents";
+  var pending = Array.isArray(memory.review) ? memory.review.length : 0;
+  var choices = [["agents", t("ui.next.memory.tab.agents"), 0]];
+  if (admin) choices.push(["review", t("ui.next.memory.tab.review"), pending]);
+  choices.push(["org", t("ui.next.memory.tab.org"), 0]);
+  var tabs = el("div", "settings-subtabs");
+  choices.forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    if (btn.dataset) btn.dataset.memoryTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () { memory.tab = entry[0]; render(); });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+  if (active === "agents") view.appendChild(agentMemoryBlock());
+  else if (active === "review") view.appendChild(orgReviewBlock());
+  else view.appendChild(orgItemsBlock());
 }
 ${NEXT_SET_MEMORY_SOURCE_JS}`;

@@ -12,6 +12,7 @@ var model = {
   defaultsDraft: null, defaultsRev: 0, defaultsDirty: false,
   fallbackDraft: null, fallbackRev: 0, fallbackDirty: false,
   refreshing: false, refreshHint: null, refreshedModels: {},
+  tab: "provider", auxErrors: {},
 };
 
 function loadModel(options) {
@@ -46,17 +47,26 @@ function loadModel(options) {
     if (next.view === "settings") render();
   });
   // An admin's to read: for anybody else these simply are not shown. Only redraw once the main config has landed.
-  var readAux = function (path, take, empty) {
+  var readAux = function (key, path, take, empty) {
     getJson(path).then(function (got) {
       if (seq !== model.loadSeq) return;
+      if (model.auxErrors) delete model.auxErrors[key];
       take(got);
       if (next.view === "settings" && model.config !== null) render();
-    }, function () { if (seq === model.loadSeq) empty(); });
+    }, function (error) {
+      if (seq !== model.loadSeq) return;
+      empty();
+      var admin = typeof settings !== "undefined" && settings.me && settings.me.role === "admin";
+      if (admin && model.auxErrors && (!error || Number(error.status) !== 403)) {
+        model.auxErrors[key] = (error && error.message) || String(error);
+      }
+      if (next.view === "settings" && model.config !== null) render();
+    });
   };
-  readAux("/api/provider/fallbacks", function (got) { model.fallbacks = got; }, function () { model.fallbacks = null; });
-  readAux("/api/provider/rests", function (got) { model.rests = got; }, function () { model.rests = null; });
-  readAux("/api/prompt-parts", function (got) { model.parts = got.parts || []; }, function () { model.parts = null; });
-  readAux("/api/jev", function (got) { model.jev = got; }, function () { model.jev = null; });
+  readAux("fallbacks", "/api/provider/fallbacks", function (got) { model.fallbacks = got; }, function () { model.fallbacks = null; });
+  readAux("rests", "/api/provider/rests", function (got) { model.rests = got; }, function () { model.rests = null; });
+  readAux("parts", "/api/prompt-parts", function (got) { model.parts = got.parts || []; }, function () { model.parts = null; });
+  readAux("jev", "/api/jev", function (got) { model.jev = got; }, function () { model.jev = null; });
 }
 
 /** What a save sends for the model settings. An empty model or address clears it; a key is sent only when one was typed. */
@@ -137,9 +147,13 @@ function modelPicker(label, input, listId) {
 
 function modelForm() {
   var config = model.config, presets = config.presets || [], saved = config.config || {}, search = (config.search || {}).providers || [];
-  var box = el("section", "setting"), admin = settings.me && settings.me.role === "admin", effective = config.effective || {};
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var admin = settings.me && settings.me.role === "admin", effective = config.effective || {};
   box.dataset.ownState = "1";
-  box.appendChild(el("h2", "group", t("ui.next.model.title")));
+  left.appendChild(el("h2", "group", t("ui.next.model.title")));
+  var statusChip = el("span", "chip", t(effective.configured ? "ui.next.model.statusReady" : "ui.next.model.statusMissing"));
+  statusChip.classList.add(effective.configured ? "done" : "need");
+  left.appendChild(statusChip); head.appendChild(left); box.appendChild(head);
   var running = effective.customModelSlot ? Object.assign({}, effective, { label: effective.label + " / " + effective.customModelSlot }) : effective;
   box.appendChild(el("p", "why", effective.configured ? t("ui.next.model.now", running) : t("ui.next.model.notConfigured")));
   if (!admin) { box.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return box; }
@@ -387,11 +401,15 @@ function modelForm() {
       customModelSlot: activeSlot || slotName.value.trim(), createCustomModelSlot: !activeSlot,
     };
   };
+  var modelGrid = el("div", "settings-grid-2");
+  modelGrid.appendChild(labelled(t("ui.next.model.vision"), vision));
+  modelGrid.appendChild(summaryPicker.row);
+  modelGrid.appendChild(labelled(t("ui.next.model.search"), searchProvider));
+  modelGrid.appendChild(labelled(t("ui.next.model.searchKey"), searchKey));
   [labelled(t("ui.next.config.provider"), provider), el("p", "why", t("ui.next.model.providerSavedNote")),
     slotLabel, slotNameLabel, slotHint, removeSlot, picker.row, refreshList, hint, advanced,
     addressLabel, addressWhy, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
-    labelled(t("ui.next.model.vision"), vision), summaryPicker.row, labelled(t("ui.next.model.search"), searchProvider),
-    labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote"))].forEach(function (node) { box.appendChild(node); });
+    modelGrid, labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote"))].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
   var revision = 0;
   var edited = function (event) {
@@ -537,13 +555,17 @@ function sharedModelEditor(box, data, picks, fbDraft) {
 
 function fallbackBlock() {
   if (!model.fallbacks) return null;
-  var box = el("section", "setting"), data = model.fallbacks, picks = [], save = el("button", "act", t("ui.next.settings.save"));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var data = model.fallbacks, picks = [], save = el("button", "act-primary", t("ui.next.settings.save"));
   box.dataset.ownState = "1";
   var fbDraft = model.fallbackDraft || (model.fallbackDraft = {
     names: [(data.names || [])[0] || "", (data.names || [])[1] || "", (data.names || [])[2] || ""],
     shared: (data.sharedModels || []).slice(), shareSource: "", shareModel: null,
   });
-  box.appendChild(el("h2", "group", t("ui.next.model.fallbacks")));
+  var activeFb = fbDraft.names.filter(Boolean).length;
+  left.appendChild(el("h2", "group", t("ui.next.model.fallbacks")));
+  left.appendChild(el("span", "chip", t("ui.next.model.fallbackCount", { n: activeFb })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.model.fallbacksNote")));
   [0, 1, 2].forEach(function (index) {
     var rows = [["", t("ui.next.model.noFallback")]].concat((data.presets || []).map(function (preset) {
@@ -592,8 +614,10 @@ function restsBlock() {
  */
 function rulesBlock() {
   if (!model.parts || !model.parts.length) return null;
-  var box = el("section", "setting"), zh = "{{@locale}}" === "zh";
-  box.appendChild(el("h2", "group", t("ui.next.model.rules")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), zh = "{{@locale}}" === "zh";
+  left.appendChild(el("h2", "group", t("ui.next.model.rules")));
+  left.appendChild(el("span", "chip", t("ui.next.model.ruleCount", { n: model.parts.length })));
+  head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.model.rulesNote")));
   model.parts.forEach(function (part) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), text = el("textarea"), acts = el("div", "acts"), save = el("button", "act", t("ui.next.settings.save"));
@@ -623,8 +647,12 @@ function rulesBlock() {
 /** The small model that makes yes-or-no judgements for the host, point by point: off, watching only, or deciding. */
 function judgeBlock() {
   if (!model.jev) return null;
-  var box = el("section", "setting"), key = el("input"), keep = el("button", "act", t("ui.next.settings.save")), row = el("div", "acts");
-  box.appendChild(el("h2", "group", t("ui.next.model.judge")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  var key = el("input"), keep = el("button", "act", t("ui.next.settings.save")), row = el("div", "model-key-row");
+  left.appendChild(el("h2", "group", t("ui.next.model.judge")));
+  var kChip = el("span", "chip", t(model.jev.keyPresent ? "ui.next.model.keySet" : "ui.next.model.keyMissing"));
+  kChip.classList.add(model.jev.keyPresent ? "done" : "need");
+  left.appendChild(kChip); head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.model.judgeNote") + " " + t(model.jev.keyPresent ? "ui.next.model.keySet" : "ui.next.model.keyMissing")));
   (model.jev.points || []).forEach(function (point) {
     var pick = selectOf((point.modes || []).map(function (mode) { return [mode, t("ui.next.model.judge." + mode)]; }), point.mode), change = {};
@@ -645,7 +673,52 @@ function judgeBlock() {
 
 function renderModelPane(view) {
   if (model.config === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!model.loading) loadModel(); return; }
-  if (model.error) { view.appendChild(el("p", "why", model.error)); return; }
-  [restsBlock(), modelForm(), modelDefaultsBlock(), fallbackBlock(), rulesBlock(), judgeBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  if (model.error) { view.appendChild(el("p", "setting-error", model.error)); return; }
+  var admin = typeof settings !== "undefined" && settings.me && settings.me.role === "admin";
+  var rests = typeof restsBlock === "function" ? restsBlock() : null;
+  if (rests) view.appendChild(rests);
+  if (!admin) {
+    view.appendChild(modelForm());
+    return;
+  }
+  var active = model.tab || "provider";
+  var restingCount = model.rests && Array.isArray(model.rests.rests) ? model.rests.rests.length : 0;
+  var tabs = el("div", "settings-subtabs");
+  [
+    ["provider", t("ui.next.model.tab.provider"), 0],
+    ["fallbacks", t("ui.next.model.tab.fallbacks"), restingCount],
+    ["advanced", t("ui.next.model.tab.advanced"), 0],
+  ].forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.modelTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () { model.tab = entry[0]; render(); });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+  var errs = model.auxErrors || {};
+  if (active === "provider") {
+    [modelForm(), typeof modelDefaultsBlock === "function" ? modelDefaultsBlock() : null].forEach(function (b) { if (b) view.appendChild(b); });
+  } else if (active === "fallbacks") {
+    if (errs.fallbacks) view.appendChild(el("p", "setting-error", t("ui.next.model.auxFailed", { part: t("ui.next.model.fallbacks"), error: errs.fallbacks })));
+    var fb = typeof fallbackBlock === "function" ? fallbackBlock() : null;
+    if (fb) view.appendChild(fb);
+    else if (!errs.fallbacks) view.appendChild(el("p", "empty", t("ui.next.model.noFallbacks")));
+    if (!rests) {
+      var noRest = el("section", "setting");
+      noRest.appendChild(el("h2", "group", t("ui.next.model.resting")));
+      noRest.appendChild(el("p", "empty", t("ui.next.model.noResting")));
+      view.appendChild(noRest);
+    }
+  } else {
+    var rb = typeof rulesBlock === "function" ? rulesBlock() : null;
+    var jb = typeof judgeBlock === "function" ? judgeBlock() : null;
+    if (errs.parts) view.appendChild(el("p", "setting-error", t("ui.next.model.auxFailed", { part: t("ui.next.model.rules"), error: errs.parts })));
+    if (errs.jev) view.appendChild(el("p", "setting-error", t("ui.next.model.auxFailed", { part: t("ui.next.model.judge"), error: errs.jev })));
+    if (rb) view.appendChild(rb);
+    if (jb) view.appendChild(jb);
+    if (!rb && !jb && !errs.parts && !errs.jev) view.appendChild(el("p", "empty", t("ui.next.model.noAdvanced")));
+  }
 }
 `;

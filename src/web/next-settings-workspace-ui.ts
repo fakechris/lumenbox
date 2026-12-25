@@ -18,9 +18,14 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .settings-stage-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .settings-stage .setting { max-width: none; }
 .settings-stage > .setting { border: none; border-bottom: 1px solid var(--border); border-radius: 0; background: none; padding: 8px 0 20px; margin: 0; }
-.settings-stage .setting label.tool { flex-direction: row; align-items: center; gap: 8px; width: auto; cursor: pointer; }
-.settings-stage .setting label.tool input[type="checkbox"] { width: auto; margin: 0; padding: 0; flex: none; }
+.settings-stage .setting label.tool, .settings-stage .setting label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; width: auto; cursor: pointer; }
+.settings-stage .setting label.tool input[type="checkbox"], .settings-stage .setting label:has(> input[type="checkbox"]) > input[type="checkbox"] { width: auto; margin: 0; padding: 0; flex: none; }
 .settings-stage .setting .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; align-items: end; margin: 10px 0; }
+.settings-stage .setting .settings-grid-2 { align-items: end; margin: 10px 0; }
+.settings-stage .setting .settings-grid-2 input:not([type="checkbox"]), .settings-stage .setting .settings-grid-2 select { width: 100%; min-width: 0; }
+.settings-stage .setting .model-picker { align-items: flex-end; gap: 8px; }
+.settings-stage .setting .model-picker > label { flex: 1 1 auto; min-width: 0; }
+.settings-stage .setting .model-picker > select { width: auto; flex: none; max-width: 150px; }
 .settings-stage > .setting > .group { font-size: 15px; color: var(--text); letter-spacing: 0; }
 .settings-stage > .setting > .list > button.row { margin: 0; padding: 11px 8px; border: 0; border-radius: 8px; background: transparent; }
 .settings-stage > .setting > .list > button.row::after { content: "›"; color: var(--muted); font-size: 18px; }
@@ -100,6 +105,14 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .calib-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); display: flex; flex-direction: column; gap: 4px; }
 .calib-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .calib-item { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.memory-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.memory-list > .fact { flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.memory-list > .fact > span:first-child { flex: 1 1 260px; min-width: 0; }
+.memory-list > .fact .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.memory-source-under { flex-basis: 100%; }
+.memory-item-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.model-key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.model-key-row input { flex: 1 1 220px; width: auto; }
 @media (max-width: 860px) {
   .settings-shell { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: 1px solid var(--border); gap: 4px; }

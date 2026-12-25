@@ -5969,7 +5969,7 @@ test("model pane deduplicates initial load, isolates per-form drafts, keeps edit
     return Promise.reject(Object.assign(new Error("Saved, not applied"), { data: { saved: true } }));
   };
   nodes = getFormNodes();
-  const defaultsSection = renderedView!.kids[1]!;
+  const defaultsSection = renderedView!.kids.find(n => texts(n).includes("ui.next.model.defaultsTitle"))!;
   const defaultsSave = all(defaultsSection).findLast(n => texts(n).includes("ui.next.settings.save"))!;
   defaultsSave.press!();
   await new Promise(resolve => setImmediate(resolve));

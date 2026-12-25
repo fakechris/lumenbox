@@ -248,8 +248,10 @@ function diskSize(size) { return size >= 1073741824 ? (size / 1073741824).toFixe
 function diskBlock() {
   var disk = team.disk;
   if (!disk || (disk.level !== "warn" && disk.level !== "critical")) return null;
-  var box = el("section", "setting"); box.classList.add("setting-alert"); box.setAttribute("data-disk", disk.level);
-  var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level)); title.classList.add("alert-title");
+  var box = el("section", "setting"); box.setAttribute("data-disk", disk.level);
+  if (box.classList) box.classList.add("setting-alert");
+  var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level));
+  if (title.classList) title.classList.add("alert-title");
   box.appendChild(title);
   box.appendChild(el("p", "guidance", t("ui.next.team.disk.use", { percent: disk.percent, used: diskSize(disk.usedBytes), free: diskSize(disk.freeBytes), total: diskSize(disk.totalBytes) })));
   if (disk.level === "critical") box.appendChild(el("p", "guidance", t("ui.next.team.disk.critical", { free: diskSize(disk.freeBytes) })));

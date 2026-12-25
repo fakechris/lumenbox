@@ -17,6 +17,9 @@ import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
 import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
+import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts";
+import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
+import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 
 class FakeNode {
   children: FakeNode[] = [];
@@ -49,6 +52,8 @@ class FakeNode {
   download = "";
   constructor(readonly tag: string, public className = "", public textContent = "") {}
   appendChild(child: FakeNode) { this.children.push(child); return child; }
+  replaceChildren(...items: FakeNode[]) { this.children = items; }
+  dispatchEvent() {}
   replaceWith(other: FakeNode) { void other; }
   remove() {}
   focus() {}
@@ -324,4 +329,111 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   view.all().find(n => n.dataset.supervisionTab === "calibration")!.click();
   await settle();
   assert.match(view.text(), /待标\s*1/);
+});
+
+test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
+    settings: { pane: "mine", me: { role: "admin" } },
+    skillLinkBlock: () => el("section", "setting", "SKILL_LINK"),
+    recapSetting: () => el("section", "setting", "RECAP"),
+    phonesBlock: () => el("section", "setting", "PHONES"),
+    personalTokensBlock: () => el("section", "setting", "PERSONAL_TOKENS"),
+    consentBlock: () => null,
+    offerSkillBlock: () => null,
+    signInAgainNotice: (m: string) => el("div", "needbox", m),
+    myConsents: { data: { boxes: [{ skills: [{ state: "waiting" }] }] } },
+    getJson: (path: string) => {
+      if (path === "/api/person") return Promise.resolve({ entries: [{ id: "e1", field: "goals", text: "Ship clean UI", source: "agent:ada" }] });
+      if (path === "/api/mcp") return Promise.reject(new Error("mcp down"));
+      if (path === "/api/policy") return Promise.resolve({ standing: [], tierShadow: {} });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderMinePane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MINE_JS, ctx);
+  ctx.render();
+  await settle();
+
+  assert.match(view.text(), /SKILL_LINK/);
+  assert.match(view.text(), /mcp down/);
+  const tabs = view.all().filter(n => n.dataset.mineTab);
+  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "tokens", "approvals"]);
+  assert.match(tabs[3]!.text(), /1/, "waiting consent badge shown on approvals tab");
+  assert.match(view.text(), /Ship clean UI/);
+
+  tabs[3]!.click();
+  assert.match(view.text(), /暂无长期批准/);
+});
+
+test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and surfaces aux read errors", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "model", me: { role: "driver" } },
+    refreshModelReadiness() {},
+    agentConfig: { presets: null },
+    modelReadiness: { agent: "" },
+    getJson: (path: string) => {
+      if (path === "/api/config") return Promise.resolve({
+        effective: { configured: true, provider: "anthropic", label: "Anthropic", model: "claude" },
+        presets: [{ name: "anthropic", label: "Anthropic", model: "claude", defaultModel: "claude", keyPresent: true, keySource: "saved", models: ["claude"] }],
+        config: { provider: "anthropic", model: "claude" },
+        search: { providers: [] },
+      });
+      if (path === "/api/provider/fallbacks") return Promise.reject(new Error("fb err"));
+      if (path === "/api/prompt-parts") return Promise.resolve({ parts: [{ key: "r1", title: "Rule", titleZh: "规则", text: "ok", status: "default" }] });
+      if (path === "/api/jev") return Promise.resolve({ keyPresent: false, points: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderModelPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MODEL_JS, ctx);
+  ctx.render();
+  await settle();
+  assert.equal(view.all().filter(n => n.dataset.modelTab).length, 0, "driver sees modelForm only");
+
+  ctx.settings.me.role = "admin";
+  vm.runInContext("loadModel({ force: true })", ctx);
+  await settle();
+  assert.deepEqual(view.all().filter(n => n.dataset.modelTab).map(n => n.dataset.modelTab), ["provider", "fallbacks", "advanced"]);
+  assert.match(view.text(), /已配置/);
+  assert.ok(view.all().some(n => n.id === "set-provider"));
+  assert.ok(view.all().some(n => n.id === "set-save"));
+
+  view.all().find(n => n.dataset.modelTab === "fallbacks")!.click();
+  assert.match(view.text(), /fb err/);
+  assert.match(view.text(), /当前没有处于冷却中的账号/);
+
+  view.all().find(n => n.dataset.modelTab === "advanced")!.click();
+  assert.match(view.text(), /规则/);
+});
+
+test("Memory pane separates agents, org review and org knowledge with explicit error and empty states", async () => {
+  let view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "memory", me: { role: "admin" } },
+    canOperateInstallation: () => true,
+    getJson: (path: string) => {
+      if (path === "/api/memory") return Promise.resolve({ agents: [{ agentId: "ada", agentName: "Ada", boxId: "b1", live: 2, retracted: 0, held: 0 }], boxes: [{ id: "b1", name: "Box 1" }] });
+      if (path === "/api/org-knowledge/review") return Promise.reject(new Error("review down"));
+      if (path === "/api/memory/org/items") return Promise.resolve({ items: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderMemoryPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_MEMORY_JS, ctx);
+  ctx.render();
+  await settle();
+
+  assert.deepEqual(view.all().filter(n => n.dataset.memoryTab).map(n => n.dataset.memoryTab), ["agents", "review", "org"]);
+  assert.match(view.text(), /Ada/);
+
+  view.all().find(n => n.dataset.memoryTab === "review")!.click();
+  assert.match(view.text(), /review down/);
+
+  view.all().find(n => n.dataset.memoryTab === "org")!.click();
+  assert.match(view.text(), /组织知识库暂无条目/);
 });

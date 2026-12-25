@@ -58,4 +58,38 @@ export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]
   "ui.next.sup.showMore": ["显示更多（+{n}）", "Show more (+{n})"],
   "ui.next.sup.countsUnavailable": ["读取失败，计数暂不可用", "Unavailable (load failed)"],
   "ui.next.cal.badge": ["待标{n}", "{n} to label"],
+
+  // Mine sub-tabs & cards
+  "ui.next.mine.tab.profile": ["关于我", "About me"],
+  "ui.next.mine.tab.devices": ["手机与设备", "Phones & devices"],
+  "ui.next.mine.tab.tokens": ["个人令牌", "API & MCP tokens"],
+  "ui.next.mine.tab.approvals": ["长期批准与技能", "Approvals & skills"],
+  "ui.next.mine.entryCount": ["{n}条记录", "{n} entries"],
+  "ui.next.mine.phoneCount": ["{n}台设备", "{n} devices"],
+  "ui.next.mine.tokenCount": ["{n}个令牌", "{n} tokens"],
+  "ui.next.mine.noStanding": ["暂无长期批准或待观察的拦截记录。", "No standing approvals or shadow checks yet."],
+  "ui.next.mine.partialFailed": ["部分个人设置读取失败：{error}", "Some personal settings could not be read: {error}"],
+
+  // Model sub-tabs & cards
+  "ui.next.model.tab.provider": ["主模型与搜索", "Primary model & search"],
+  "ui.next.model.tab.fallbacks": ["备用与冷却", "Fallbacks & rests"],
+  "ui.next.model.tab.advanced": ["系统规则与决策模型", "Rules & judge"],
+  "ui.next.model.statusReady": ["已配置", "Configured"],
+  "ui.next.model.statusMissing": ["待配置", "Not configured"],
+  "ui.next.model.fallbackCount": ["{n}个备用", "{n} configured"],
+  "ui.next.model.ruleCount": ["{n}项规则", "{n} rules"],
+  "ui.next.model.noFallbacks": ["暂无备用模型或需要管理员权限读取。", "No fallback providers configured yet."],
+  "ui.next.model.noResting": ["当前没有处于冷却中的账号。", "No accounts are currently resting."],
+  "ui.next.model.noAdvanced": ["当前没有可编辑的内置规则或决策模型。", "No editable built-in rules or judge model available."],
+  "ui.next.model.auxFailed": ["{part}读取失败：{error}", "Could not read {part}: {error}"],
+
+  // Memory sub-tabs & cards
+  "ui.next.memory.tab.agents": ["智能体记忆", "Agent memories"],
+  "ui.next.memory.tab.review": ["组织知识审核", "Knowledge review"],
+  "ui.next.memory.tab.org": ["组织知识库", "Organisation knowledge"],
+  "ui.next.memory.agentCount": ["{n}个智能体", "{n} agents"],
+  "ui.next.memory.noReview": ["当前没有待审核的组织知识提议。", "No organisation knowledge proposals waiting for review."],
+  "ui.next.memory.noOrgItems": ["组织知识库暂无条目。", "No organisation knowledge items yet."],
+  "ui.next.memory.reviewFailed": ["组织知识审核队列读取失败：{error}", "Could not read knowledge review queue: {error}"],
+  "ui.next.memory.orgFailed": ["组织知识库读取失败：{error}", "Could not read organisation knowledge: {error}"],
 };
