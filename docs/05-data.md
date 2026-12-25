@@ -864,7 +864,7 @@ LEDGER_KIND" -- src`), and the table names the first of each kind, not all of th
 | `record` | move a line to an archive, never lose one | `ingress.jsonl`, `turns.jsonl`, `policy.jsonl` |
 | `queue` | drop what is settled; that was its job | `inbox.jsonl`, `deliveries.jsonl`, `turn-steps.jsonl` |
 | `state` | keep one line per key; older ones are noise | `conversations`, `sent-roots`, `cards`, `claims`, `tasks` |
-| `feed` | let old lines fall off the back | `usage.jsonl`, `activity`, `changes.jsonl` |
+| `feed` | let old lines fall off the back | `usage.jsonl`, `usage.jsonl.history.jsonl`, `activity`, `changes.jsonl` |
 
 A `record` archives to `<name>.<yyyy-mm>.jsonl` beside itself, append-only and never compacted in
 turn. Two things had been quietly losing history. The catch-up sweep asks whether a message was
@@ -966,6 +966,16 @@ Append-only, one record per model round:
 is a collector that remembers an offset: one reading by timestamp either double-counts or skips,
 depending on which way its clock is wrong. Past 20,000 records it is compacted to the last 5,000 or
 everything from the last 48 hours, whichever holds more (`src/host/usage.ts`), preserving sequence numbers.
+
+A row also says which call it is (`call`; the same id again is the same call reported again), whose work it was
+(`source`: where the work came from, its root id, the routine, who in it made the call and who asked for that) and,
+when the process has them, its `labels` (environment, experiment, arm). [docs/135](135-usage-attribution.md) says what each means.
+No message text, tool argument or credential is in it.
+
+**`usage.jsonl.history.jsonl`** holds what compaction took off, added up: one line per compaction, naming the sequence
+numbers it stands for, with one sum for each quarter of an hour, turn and combination of the fields above
+(`src/host/usage-history.ts`). A total over the whole record is the same before and after. It is a feed with its own limit
+of 32 MB, past which the oldest half goes. It is not in the audit export, which carries the rows themselves.
 
 No prices. A record says tokens; what a token costs belongs to whoever bills and would be wrong in
 a file nobody remembers to update.

@@ -330,6 +330,51 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // The turns above were real ones: what they used is the record this page reads (INV-3563).
+    name: "the usage page: every cut adds up to the total, and a piece of work opens to how it ran and to its calls, and back",
+    act: async c => {
+      const { page } = c, number = text => Number(text.replace(/[^\d]/g, "")), aside = page.locator(".usage-detail");
+      await page.evaluate(() => { spend.data = null; navigateView("system"); });
+      await page.getByRole("button", { name: c.t("ui.usage.open"), exact: true }).click();
+      await page.waitForSelector(".usage-tiles", { timeout: 10000 });
+      const total = number(await page.locator(".usage-tile b").first().getAttribute("title"));
+      const cuts = {};
+      for (const by of ["origin", "agent", "role", "kind", "model"]) {
+        await page.locator("#usage-group").selectOption(by);
+        await until(page, () => page.evaluate(want => spend.data?.group === want, by));
+        cuts[by] = await page.evaluate(() => [spend.data.groups.reduce((all, one) => all + one.tokens, 0), spend.data.totals.tokens, document.querySelectorAll(".usage-main table")[0].rows.length - 1 === spend.data.groups.length]);
+      }
+      const row = page.locator(".usage-main section").last().locator("tbody tr").filter({ has: page.locator("button.usage-name") }).first();
+      await row.locator("button.usage-name").click();
+      if (await until(page, () => aside.locator("tbody button.usage-name").count(), 3000)) await aside.locator("tbody button.usage-name").first().click(); // a routine opens on its runs first
+      await aside.locator(".usage-tree").waitFor({ timeout: 10000 });
+      const facts = async () => number(await aside.locator(".usage-facts dd").first().innerText());
+      const ran = await page.evaluate(() => { const got = spend.path[spend.path.length - 1].got; return { total: got.totals.tokens, tops: got.nodes.filter(one => !one.parent).reduce((all, one) => all + one.within.tokens, 0) }; });
+      const treeTotal = await facts();
+      await aside.locator(".usage-tree button.usage-name").first().click();
+      await aside.locator("table").waitFor({ timeout: 10000 });
+      const own = await facts(), listed = await page.evaluate(() => spend.path[spend.path.length - 1].got.calls.reduce((all, one) => all + one.tokens, 0));
+      await page.evaluate(() => render()); // an event redraws the view: what is open stays open
+      const kept = await aside.locator("table").count();
+      await aside.getByRole("button", { name: c.t("ui.usage.toTree"), exact: true }).click();
+      await aside.locator(".usage-tree").waitFor({ timeout: 10000 });
+      const words = await page.locator(".usage-page").innerText();
+      await page.locator("#usage-close").click();
+      c.usage = { total, cuts, ran, treeTotal, own, listed, kept, closed: await aside.count(), words };
+      await page.evaluate(() => { enterChat(); render(); });
+    },
+    expect: async c => [
+      ...want(c.usage.total > 0, "the page shows no usage after real turns"),
+      ...Object.entries(c.usage.cuts).flatMap(([by, [sum, all, drawn]]) => want(sum === all && drawn, `by ${by}: the rows add up to ${sum}, the total is ${all}, all drawn: ${drawn}`)),
+      ...want(c.usage.ran.total === c.usage.treeTotal && c.usage.ran.tops === c.usage.ran.total, `the tree: ${JSON.stringify(c.usage.ran)}, shown ${c.usage.treeTotal}`),
+      ...want(c.usage.own === c.usage.listed, `the calls add up to ${c.usage.listed}, the execution says ${c.usage.own}`),
+      ...want(c.usage.kept === 1 && c.usage.closed === 0, "a redraw closed the open calls, or closing left them open"),
+      ...want(!/undefined|NaN|ui\.usage\./.test(c.usage.words), "a missing figure or word is shown raw"),
+    ],
+    note: c => `${c.usage.total} tokens`,
+    needs: 0,
+  },
+  {
     name: "expired routine approval is an unread receipt and marking it read cannot send it",
     when: c => !!c.meta.expiredRoutine,
     act: async c => {

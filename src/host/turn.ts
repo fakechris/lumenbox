@@ -160,6 +160,7 @@ import {
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { forwardedFor } from "./fork-handoff.ts";
+import { turnSource } from "./usage-source.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-policy.ts";
@@ -1484,6 +1485,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     throw new Error("The originating routine is no longer active.");
   const routineContext = openingRun?.id === workId;
   const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
+  // Whose work this turn's calls are, on every ledger row it writes (usage-source.ts).
+  deps.usage?.sources.open(turnId, turnSource({
+    agentId: agent.id, conversation, inbound, requested: work !== undefined, lineage: executionCheck.lineage,
+    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), ...(activeFork ? { fork: activeFork } : {}),
+    ...(rootRun ? { run: { ...openingRun, id: rootRun } } : {}),
+  }));
   const currentTools = () => buildTools(
     box !== undefined,
     provider.vision,
@@ -2240,6 +2247,7 @@ ${outcome.text}`;
         personCanAnswer = true;
         silenceOffered = false;
       }
+      deps.usage?.sources.join(turnId, steered);
       delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
       const steer = turnOpener(steered);
       observed?.said(steer);
@@ -2577,6 +2585,7 @@ ${outcome.text}`;
       );
     }
     const usageRow: Omit<UsageRecord, "seq" | "at"> = {
+      ...(call ? { call: call.id } : {}),
       agentId: agent.id,
       agentName: agent.profile.name,
       // The turn loop's own spend. Was never set here, so every turn row read as

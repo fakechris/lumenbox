@@ -77,7 +77,7 @@ import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_TH
 import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_USAGE_CSS, NEXT_USAGE_HTML, NEXT_USAGE_JS } from "./next-usage-ui.ts";
-import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_SPEND_CSS, NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_CSS, NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -646,6 +646,7 @@ ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_USAGE_CSS}
+${NEXT_SPEND_CSS}
 ${NEXT_SIDE_TABS_CSS}
 ${NEXT_BESIDE_CSS}
 ${NEXT_BESIDE_SAY_CSS}
