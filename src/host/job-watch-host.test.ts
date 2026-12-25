@@ -37,7 +37,7 @@ function host(box: () => JobWatchBox | undefined, scheduler?: Parameters<typeof 
   const bus = {
     workAttention: attention, relatedPending: () => 0, isActive: () => active, wake: async (agentId: string) => { woken.push(agentId); }, withdrawJobReceipt: () => {},
     sendFromUser: (_agent: string, text: string) => { sent.push(text); }, runExclusive: async () => {},
-    deliverSystem: (agent: string, text: string, conversation: string, related?: WorkStamp) => { noted.push({ agent, text, conversation, request: related?.id }); return { how: "queued" }; },
+    deliverSystem: (agent: string, text: string, conversation: string, related?: WorkStamp | string) => { noted.push({ agent, text, conversation, request: typeof related === "string" ? related : related?.id }); return { how: "queued" }; },
   };
   const watch = createJobWatch({
     ...(scheduler ? { scheduler } : {}),

@@ -128,7 +128,7 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
           // elsewhere. The end is still the request's, so its owner is given it as a notice of that request; one already over keeps nothing.
           const name = host.registry.tryGet(agent)?.profile.name ?? agent;
           const whose = agent === work.owner ? "" : `A background command ${name} started under this request ended after ${name} had left it. Nobody is acting on it.\n\n`;
-          host.bus.deliverSystem(work.owner, whose + text, work.conversation, work);
+          host.bus.deliverSystem(work.owner, whose + text, work.conversation, work.id); // by id: the request as it is now, set aside or taken up again
           void host.bus.wake(work.owner);
           return;
         }
