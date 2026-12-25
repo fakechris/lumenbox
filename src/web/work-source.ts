@@ -15,6 +15,8 @@ export interface WorkSource {
   origin: "request" | "routine" | "event";
   /** The scheduler's key, for a run. */
   routine?: string;
+  /** The task's, for a request that is one. Only for a reader who may read it. */
+  title?: string;
   /** Absent when the record does not say whose it is. */
   mayRead?: boolean;
 }
@@ -38,6 +40,6 @@ export function workSources(host: Pick<Orchestrator, "bus" | "tasks">, reader: P
     tasks ??= new Map((host.tasks?.list() ?? []).flatMap(task => (task.workRoot ? [[task.workRoot.state.id, task] as const] : [])));
     const request = host.bus.workAttention?.byId(id), task = tasks.get(id);
     if (!request && !task) return undefined;
-    return { origin: "request", mayRead: (!request || reader.agent(request.owner)) && (!task || reader.task(task)) };
+    return { origin: "request", mayRead: (!request || reader.agent(request.owner)) && (!task || reader.task(task)), ...(task ? { title: task.title } : {}) };
   };
 }

@@ -7,13 +7,14 @@
  */
 
 import type { IncomingMessage } from "node:http";
+import type { Orchestrator } from "../host/orchestrator.ts";
 import { costOfTasks, dayOf, spendByDay, summariseSpend, type Rates } from "../host/spend.ts";
 import type { Task, TaskStore } from "../host/tasks.ts";
 import type { UsageLog } from "../host/usage.ts";
 import { tr } from "../i18n/messages.ts";
 import { apiError } from "./api-error.ts";
 import { requestLocaleOf } from "./page-locale.ts";
-import type { Reach, Reader } from "./reach.ts";
+import { readsAll, type Reach, type Reader } from "./reach.ts";
 import { workSources } from "./work-source.ts";
 
 const runsOf = (task: { history: { run?: string }[] }) => [...new Set(task.history.map(change => change.run).filter(run => run !== undefined))];
@@ -27,9 +28,8 @@ export interface SpendReader {
   hidden: string;
 }
 
-/** The operator, and the Owner of a single-machine installation, read all of it: also what names an agent that was removed. */
-export function spendReader(who: Reader | undefined, reach: Pick<Reach, "agent" | "task">, host: Parameters<typeof workSources>[0], req: IncomingMessage): SpendReader {
-  const all = who === undefined || who.owner === true, sourceOf = workSources(host, reach);
+function spendReader(who: Reader | undefined, reach: Pick<Reach, "agent" | "task">, host: Parameters<typeof workSources>[0], req: IncomingMessage): SpendReader {
+  const all = readsAll(who), sourceOf = workSources(host, reach);
   return { agent: id => all || reach.agent(id), task: task => all || reach.task(task), work: id => all || sourceOf(id)?.mayRead === true,
     hidden: tr("ui.app.spend-not-yours", requestLocaleOf(req)) };
 }
@@ -76,4 +76,8 @@ export function spendResponse(url: URL, usage: Pick<UsageLog, "since" | "compact
     // Not this reader's: how many, and what they used in the same window. The total above has it.
     ...(others.length > 0 ? { tasksRestricted: { n: others.length, totals: summariseSpend(inDay, { turnIds: others.flatMap(runsOf), rates }).totals } } : {}),
   } };
+}
+
+export function spendFor(url: URL, host: Pick<Orchestrator, "usage" | "tasks" | "bus">, who: Reader | undefined, reach: Pick<Reach, "agent" | "task">, rates: Rates, req: IncomingMessage): { status: number; body: unknown } {
+  return spendResponse(url, host.usage, host.tasks, rates, spendReader(who, reach, host, req));
 }

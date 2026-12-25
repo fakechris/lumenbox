@@ -24,6 +24,9 @@ import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ModelCalls } from "./model-calls.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { UsageHistory, type UsageSum } from "./usage-history.ts";
+import { TurnSources, usageLabels, type UsageLabels, type UsageSource } from "./usage-source.ts";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -39,8 +42,9 @@ export type UsageKind = "brief" | "turn" | "summarize" | "memory" | "select" | "
  * `empty_output`: a turn ended with no text and no `NothingToSay` call — silence the runtime
  * cannot tell from a decision. One per turn, on a zero-token row of kind `anomaly`, so a
  * model that does this often shows up in the same ledger as what it costs.
+ * `unmetered_delegate`: a delegated engine was started whose model calls do not pass this host, so what it uses is not known (INV-3563).
  */
-export type UsageAnomaly = "empty_output" | "prompt_cache_low";
+export type UsageAnomaly = "empty_output" | "prompt_cache_low" | "unmetered_delegate";
 
 /**
  * How many consecutive turns must open with a poor cache read share, and what "poor" is, before
@@ -66,7 +70,7 @@ export interface ReportedUsage { input?: number; cacheRead?: number; cacheWrite?
  * Whether a row's cache read, and its write, is a count the provider gave. Rows since INV-3556 carry what was reported.
  * On an older `cache_unknown` row a count above zero was reported and a zero may be either, so the zero stays unknown.
  */
-function cacheKnown(row: UsageRecord, field: "cacheRead" | "cacheWrite"): boolean {
+export function cacheKnown(row: UsageRecord, field: "cacheRead" | "cacheWrite"): boolean {
   if (row.metering === undefined || row.metering === "complete") return true;
   if (row.metering === "missing" || row.metering === "invalid") return false;
   const counted = row[`${field}Tokens`];
@@ -91,6 +95,11 @@ export interface CacheFigures {
 /** Whether a row is a call that used tokens, and not a refusal or a note about one. */
 export function isCall(row: UsageRecord): boolean {
   return row.kind !== "anomaly" && row.rejection === undefined && row.model !== "rejected";
+}
+
+/** A row a report over the whole record counts: a call, or a delegation whose calls are known not to be here. */
+export function isUse(row: UsageRecord): boolean {
+  return row.kind !== "switch" && (isCall(row) || row.anomaly === "unmetered_delegate");
 }
 
 /** The one cache hit rate, with how much of the record it speaks for. */
@@ -187,6 +196,12 @@ export interface UsageRecord {
    * field existed keep replaying, and they should read as unattributed rather than as a group.
    */
   workId?: string;
+  /** This call, once: the id its details are kept under (model-calls.ts), or one of its own. The same id again is the same call reported again. */
+  call?: string;
+  /** Whose work it was, and who in that work made the call (usage-source.ts). Absent on rows from before 2026-12-24. */
+  source?: UsageSource;
+  /** Set for the whole process: which environment, which arm of which experiment. */
+  labels?: UsageLabels;
   /** Which thread it ran in. A fork child has its own, which is what makes one costable. */
   conversation?: string;
   /** The fork ledger id (`pw-…`) and execution mode when this turn ran inside a fork child (INV-2605). */
@@ -298,6 +313,12 @@ const RETAIN_MS = envNumber("AGENTBOX_USAGE_RETAIN_HOURS", 48) * 3_600_000;
 
 export class UsageLog {
   readonly calls: ModelCalls;
+  readonly sources = new TurnSources();
+  readonly history: UsageHistory;
+  private readonly labels = usageLabels(process.env);
+  /** Every call still on file, by id: one reported again is not made again. Once compaction has added a call up, its id is gone, and a report of it that late counts as new. */
+  private readonly written = new Map<string, number>();
+  private compactAt = COMPACT_AT;
   private nextSeq = 1;
   private lines = 0;
   /**
@@ -323,6 +344,7 @@ export class UsageLog {
     private readonly onWarn: (message: string) => void = () => {}
   ) {
     this.calls = new ModelCalls(path + ".calls.jsonl");
+    this.history = new UsageHistory(path + ".history.jsonl");
     this.load();
   }
 
@@ -332,6 +354,9 @@ export class UsageLog {
     try {
       const lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "");
       this.lines = lines.length;
+      for (const line of lines) {
+        try { const { call, seq } = JSON.parse(line) as UsageRecord; if (call !== undefined) this.written.set(call, seq); } catch { /* torn: below */ }
+      }
       for (let at = lines.length - 1; at >= 0; at--) {
         try {
           const record = JSON.parse(lines[at]!) as UsageRecord;
@@ -354,12 +379,16 @@ export class UsageLog {
   }
 
   record(entry: Omit<UsageRecord, "seq" | "at">, now = new Date()): UsageRecord {
-    const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), ...entry };
+    const before = entry.call === undefined ? undefined : this.written.get(entry.call);
+    if (before !== undefined) return { ...entry, seq: before, at: now.toISOString() };
+    const source = entry.source ?? this.sources.of(entry.turnId), labels = Object.keys(this.labels).length > 0 ? this.labels : undefined;
+    const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), call: randomUUID(), ...entry, ...(source ? { source } : {}), ...(labels ? { labels } : {}) };
+    this.written.set(full.call!, full.seq);
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendLine(this.path, JSON.stringify(full));
       this.lines++;
-      if (this.lines > COMPACT_AT) this.compact();
+      if (this.lines > this.compactAt) this.compact();
     } catch (error) {
       // Never fail a turn over accounting. A lost record is a billing question; a failed turn is
       // the user's work.
@@ -394,6 +423,14 @@ export class UsageLog {
       this.onWarn(`usage: cannot read ${this.path} (${detail})`);
       return [];
     }
+  }
+
+  /** The whole record: what compaction added up, then the rows still on file, each call in one of the two (usage-history.ts). */
+  everything(): { sums: UsageSum[]; rows: UsageRecord[]; cut: boolean; damaged: boolean } {
+    let past: ReturnType<UsageHistory["read"]> = { rows: [], covered: 0, damaged: true };
+    try { past = this.history.read(); } catch (error) { this.onWarn(`usage: cannot read the history of ${this.path} (${String(error)})`); }
+    const rows = this.since(past.covered, Number.MAX_SAFE_INTEGER), first = past.from ?? rows[0]?.seq ?? 1;
+    return { sums: past.rows, rows, cut: first !== 1, damaged: past.damaged || this.unavailableReason !== undefined };
   }
 
   /**
@@ -713,13 +750,21 @@ export class UsageLog {
       const oldestKept = byCount.length > 0 ? Date.parse(byCount[0]!.at) : now;
       // If the count-tail already reaches past the horizon, it is enough; otherwise widen to the
       // horizon so no in-window record is lost.
-      const kept =
-        Number.isFinite(oldestKept) && oldestKept <= horizon
-          ? byCount
-          : all.filter((record, index) => index >= all.length - KEEP_ON_COMPACT || Date.parse(record.at) >= horizon);
+      const recent = all.findIndex((record, index) => index >= all.length - KEEP_ON_COMPACT || Date.parse(record.at) >= horizon);
+      // One cut, the older side summed and the newer kept, so a clock set back in between leaves no row on both sides or neither.
+      const kept = Number.isFinite(oldestKept) && oldestKept <= horizon ? byCount : all.slice(Math.max(0, recent));
+      try {
+        this.history.keep(all.slice(0, all.length - kept.length));
+      } catch (error) {
+        // Rows nobody added up are not dropped. The ledger grows a little and this is tried again.
+        this.compactAt = this.lines + 1_000;
+        throw error;
+      }
+      this.compactAt = COMPACT_AT;
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.map(record => `${JSON.stringify(record)}\n`).join(""), "utf8");
       renameSync(temp, this.path);
+      for (const [call, seq] of this.written) if (seq < (kept[0]?.seq ?? Infinity)) this.written.delete(call);
       this.lines = kept.length;
       this.onWarn(`usage: compacted to the most recent ${kept.length} records`);
     } catch (error) {

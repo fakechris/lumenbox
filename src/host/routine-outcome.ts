@@ -124,6 +124,7 @@ export interface RoutineRunMarks extends AuthorityCarrier {
   id?: string;
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
+  readonly key?: string;
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
   resumedFrom?: string;
   reconcile?: boolean;
