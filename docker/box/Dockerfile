@@ -17,7 +17,7 @@
 # copied by content from `system`, so a Chromium or desktop update never reruns an engine install
 # and the engine layers a user already has stay byte-identical.
 # Verify /etc/os-release in the pinned image when reviewing a digest update.
-FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS debian-base
+FROM debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c AS debian-base
 
 FROM debian-base AS system
 
