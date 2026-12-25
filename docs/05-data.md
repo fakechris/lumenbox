@@ -1759,10 +1759,13 @@ timeout, 5xx, 408 or 429), the batch is written to `trace-spool/` and sent again
 including after a restart and while no new spans arrive. A permanent 4xx drops the batch and
 counts it. The queue holds at most 256 files or 16 MiB; past that the oldest batches are dropped.
 
-Each file is `{ url, body }`: the collector endpoint the batch was meant for, and the OTLP JSON
-body. The body can contain conversation text (`gen_ai.content`) when span content capture
+Each file is `{ target, body }`: `target` is an irreversible SHA-256 digest of the collector URL
+and the auth identity (`AGENTBOX_TRACE_AUTH`) the batch was meant for, and `body` is the OTLP JSON
+body. Neither the credentials nor the collector URL, which may itself carry credentials, is stored. The body can contain conversation text (`gen_ai.content`) when span content capture
 (`AGENTBOX_TRACE_MESSAGES`) is enabled. The directory is mode 0700 and files are mode 0600.
 A batch is removed after the collector accepts it, so a crash between that response and the
-removal can send the same batch once more (at-least-once). A batch whose `url` is not the
-current collector is left in place and never sent elsewhere. When `AGENTBOX_TRACE_URL` is unset,
+removal can send the same batch once more (at-least-once). A batch whose digest does not match the
+current collector URL and auth identity, or that is in an older format, is dropped and counted when
+the queue is drained, and is never sent to the new destination. Drops are logged by reason: queue
+bound, permanent rejection by the collector, or destination mismatch. When `AGENTBOX_TRACE_URL` is unset,
 no tracer runs, nothing is written, and nothing is sent.

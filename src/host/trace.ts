@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -16,12 +16,30 @@ interface SpoolEntry {
 /**
  * A bounded, disk-backed queue of OTLP request bodies the collector did not accept (INV-3584).
  * Oldest batches are dropped first when a bound is reached, and every drop is counted.
- * Each file is an envelope `{ url, body }`: `url` is the collector endpoint the batch was meant
- * for, so a later change of AGENTBOX_TRACE_URL never sends it somewhere else. The directory is
- * 0700 and each file 0600, because span events may carry conversation text (gen_ai.content).
+ * Each file is an envelope `{ target, body }`: `target` is a SHA-256 digest of the collector
+ * endpoint and the auth identity the batch was meant for. Neither the URL (which may embed
+ * credentials) nor the credentials themselves are written. A batch whose digest is not the
+ * current destination's, or that is not in this format, is dropped rather than sent.
+ * The directory is 0700 and each file 0600, because span events may carry conversation text
+ * (gen_ai.content).
  */
+
+/** Why a spooled batch was dropped. Counted separately so one reason is never reported as another. */
+export interface SpoolDrops {
+  /** The queue exceeded its file or byte bound; the oldest batches went first. */
+  capacity: number;
+  /** The collector rejected the batch permanently (a 4xx other than 408 and 429). */
+  rejected: number;
+  /** The batch was stored for another collector URL or auth identity, or is not in the current format. */
+  mismatch: number;
+}
+
 class TraceSpool {
-  dropped = 0;
+  readonly drops: SpoolDrops = { capacity: 0, rejected: 0, mismatch: 0 };
+
+  get dropped(): number {
+    return this.drops.capacity + this.drops.rejected + this.drops.mismatch;
+  }
   private seq = 0;
   constructor(
     readonly dir: string,
@@ -51,7 +69,7 @@ class TraceSpool {
   async put(body: string): Promise<boolean> {
     const bytes = Buffer.byteLength(body);
     if (bytes > this.maxBytes) {
-      this.dropped += 1;
+      this.drops.capacity += 1;
       return false;
     }
     try {
@@ -82,13 +100,16 @@ class TraceSpool {
       }
       count -= 1;
       total -= entry.bytes;
-      this.dropped += 1;
+      this.drops.capacity += 1;
     }
   }
 
-  /** Stored batches, oldest first, with the endpoint each was meant for. Unreadable files are dropped and counted. */
-  async list(): Promise<{ name: string; url: string; body: string }[]> {
-    const out: { name: string; url: string; body: string }[] = [];
+  /**
+   * Stored batches, oldest first. A batch stored for another destination, or not in the current
+   * format, is removed and counted as a mismatch.
+   */
+  async list(target: string): Promise<{ name: string; body: string }[]> {
+    const out: { name: string; body: string }[] = [];
     for (const entry of await this.entries()) {
       let text: string;
       try {
@@ -96,17 +117,18 @@ class TraceSpool {
       } catch {
         continue; // Removed concurrently.
       }
+      let parsed: { target?: unknown; body?: unknown } | undefined;
       try {
-        const parsed = JSON.parse(text) as { url?: unknown; body?: unknown };
-        if (typeof parsed.url === "string" && typeof parsed.body === "string") {
-          out.push({ name: entry.name, url: parsed.url, body: parsed.body });
-          continue;
-        }
+        parsed = JSON.parse(text) as { target?: unknown; body?: unknown };
       } catch {
-        // Not an envelope.
+        parsed = undefined;
+      }
+      if (parsed !== undefined && typeof parsed.target === "string" && typeof parsed.body === "string" && parsed.target === target) {
+        out.push({ name: entry.name, body: parsed.body });
+        continue;
       }
       await this.remove(entry.name);
-      this.dropped += 1;
+      this.drops.mismatch += 1;
     }
     return out;
   }
@@ -329,6 +351,20 @@ export function tracesEndpoint(base: string): string {
 /** Truncate to a byte-safe length so a single message event does not blow up the OTLP payload. */
 const MESSAGE_CONTENT_LIMIT = 32_768;
 
+/**
+ * Irreversible identity of where batches go: the collector endpoint (including any userinfo or
+ * query it carries) and the Authorization value. Only this digest is written to the spool.
+ */
+export function traceDestinationDigest(endpoint: string, auth: string | undefined): string {
+  let canonical = endpoint;
+  try {
+    canonical = new URL(endpoint).href;
+  } catch {
+    // Not a URL: hash it as given.
+  }
+  return createHash("sha256").update(JSON.stringify([canonical, auth ?? ""])).digest("hex");
+}
+
 class ExportError extends Error {
   constructor(message: string, readonly permanent: boolean) {
     super(message);
@@ -342,6 +378,7 @@ class ExportError extends Error {
  */
 export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer {
   const endpoint = tracesEndpoint(baseUrl);
+  const destination = traceDestinationDigest(endpoint, options?.auth);
   const fetchImpl = options?.fetchImpl ?? fetch;
   const log = options?.log ?? (() => {});
   const flushAt = options?.flushAt ?? 32;
@@ -366,7 +403,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   const retryBaseMs = options?.retryBaseMs ?? 1_000;
   let retryDelayMs = retryBaseMs;
   let nextRetryAt = 0;
-  let reportedDrops = 0;
+  const reportedDrops: SpoolDrops = { capacity: 0, rejected: 0, mismatch: 0 };
 
   const timer = setInterval(() => {
     if (queue.length > 0) {
@@ -416,11 +453,27 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     const now = Date.now();
     if (now - lastFailureLog <= 60_000) return;
     lastFailureLog = now;
-    const drops = spool !== undefined && spool.dropped > reportedDrops ? `; ${spool.dropped - reportedDrops} queued batch(es) dropped by the disk queue bound` : "";
-    if (spool !== undefined) reportedDrops = spool.dropped;
+    const drops = spool !== undefined ? dropSummary() : "";
     log(
       `${stored ? "queued on disk" : "dropped"} ${count} span(s): ${error instanceof Error ? error.message : String(error)}${drops}`
     );
+  }
+
+  /** Drop counts by reason since the last failure log, or "" when nothing new was dropped. */
+  function dropSummary(): string {
+    if (spool === undefined) return "";
+    const parts: string[] = [];
+    const reasons: [keyof SpoolDrops, string][] = [
+      ["capacity", "dropped by the disk queue bound"],
+      ["rejected", "rejected permanently by the collector"],
+      ["mismatch", "stored for another collector or auth identity, or in an older format"],
+    ];
+    for (const [reason, text] of reasons) {
+      const delta = spool.drops[reason] - reportedDrops[reason];
+      if (delta > 0) parts.push(`${delta} queued batch(es) ${text}`);
+      reportedDrops[reason] = spool.drops[reason];
+    }
+    return parts.length > 0 ? `; ${parts.join("; ")}` : "";
   }
 
   function backoff(): void {
@@ -431,18 +484,20 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   /** Sends stored batches oldest first, while the collector accepts them and the backoff allows. */
   async function drainSpool(force: boolean): Promise<void> {
     if (spool === undefined) return;
-    const entries = await spool.list();
+    const mismatchedBefore = spool.drops.mismatch;
+    const entries = await spool.list(destination);
+    if (spool.drops.mismatch > mismatchedBefore) {
+      log(`dropped ${spool.drops.mismatch - mismatchedBefore} stored trace batch(es): stored for another collector or auth identity, or in an older format`);
+    }
     for (const entry of entries) {
-      // Meant for another collector: leave it on disk, never send it here, and do not block later batches.
-      if (entry.url !== endpoint) continue;
       if (!(force || Date.now() >= nextRetryAt)) return;
       try {
         await post(entry.body);
       } catch (error) {
         if (isPermanent(error)) {
           await spool.remove(entry.name);
-          spool.dropped += 1;
-          log(`dropped 1 stored trace batch: ${error instanceof Error ? error.message : String(error)}`);
+          spool.drops.rejected += 1;
+          log(`dropped 1 stored trace batch, rejected permanently: ${error instanceof Error ? error.message : String(error)}`);
           continue;
         }
         backoff();
@@ -481,9 +536,9 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           // without one it is dropped, so a dead collector never piles spans up without bound.
           let stored = false;
           if (spool !== undefined && isPermanent(error)) {
-            spool.dropped += 1;
+            spool.drops.rejected += 1;
           } else if (spool !== undefined) {
-            stored = await spool.put(JSON.stringify({ url: endpoint, body }));
+            stored = await spool.put(JSON.stringify({ target: destination, body }));
             backoff();
           }
           noteFailure(batch.length, error, stored);

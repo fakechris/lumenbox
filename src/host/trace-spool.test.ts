@@ -1,7 +1,7 @@
 /** INV-3584: failed OTLP exports wait in a bounded disk queue and are retried with backoff. */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -176,7 +176,7 @@ test("INV-3584: a stored batch the collector rejects with 400 is dropped and doe
   await reader.flush();
   assert.deepEqual(posted.flatMap(spanNames), ["good"], "the batch behind the rejected one was sent");
   assert.equal(spoolFiles(dir).length, 0, "rejected batch removed");
-  assert.ok(logged.some(l => /dropped 1 stored trace batch: collector returned 400/.test(l)), logged.join("\n"));
+  assert.ok(logged.some(l => /dropped 1 stored trace batch, rejected permanently: collector returned 400/.test(l)), logged.join("\n"));
 });
 
 test("INV-3584: 429, 408 and 5xx stay queued for retry", async () => {
@@ -207,23 +207,70 @@ test("INV-3584: spool directory is 0700 and spool files are 0600", { skip: proce
   assert.equal(statSync(join(dir, files[0]!)).mode & 0o777, 0o600);
 });
 
-test("INV-3584: a batch stored for one collector is not sent to a different collector URL", async () => {
+test("INV-3584: a batch stored for one collector is not sent to a different collector URL, and is dropped", async () => {
   const dir = join(tempDir(), "spool");
   const writer = otlpTracer("http://collector-a:4318", { fetchImpl: collector({ up: false }, []), spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000 });
   writer.start("for-a").end();
   await writer.flush();
   assert.equal(spoolFiles(dir).length, 1);
+  const stored = readFileSync(join(dir, spoolFiles(dir)[0]!), "utf8");
+  assert.doesNotMatch(stored, /collector-a/, "the collector URL is not written to disk");
 
   const postedB: unknown[] = [];
-  const other = otlpTracer("http://collector-b:4318", { fetchImpl: collector({ up: true }, postedB), spoolDir: dir, flushIntervalMs: 20 });
+  const other = otlpTracer("http://collector-b:4318", { fetchImpl: collector({ up: true }, postedB), spoolDir: dir, flushIntervalMs: 60_000 });
   await other.flush();
-  await sleep(60);
   assert.equal(postedB.length, 0, "not delivered to the other collector");
-  assert.equal(spoolFiles(dir).length, 1, "kept for its own collector");
+  assert.equal(spoolFiles(dir).length, 0, "mismatched batch dropped rather than kept");
+});
 
-  const postedA: unknown[] = [];
-  const same = otlpTracer("http://collector-a:4318", { fetchImpl: collector({ up: true }, postedA), spoolDir: dir, flushIntervalMs: 60_000 });
-  await same.flush();
-  assert.deepEqual(postedA.flatMap(spanNames), ["for-a"]);
-  assert.equal(spoolFiles(dir).length, 0);
+test("INV-3584: same collector URL, different account credentials: the old account's batch is not sent and is dropped", async () => {
+  const dir = join(tempDir(), "spool");
+  const secretA = "Basic account-a-secret";
+  const secretB = "Basic account-b-secret";
+  const down = (async () => { throw new Error("connection refused"); }) as unknown as typeof fetch;
+  const accountA = otlpTracer("https://collector.example:4318", {
+    auth: secretA, fetchImpl: down, spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000,
+    features: { tools: false, messages: true },
+  });
+  const span = accountA.start("llm.account-a");
+  span.addEvent("gen_ai.content", { "gen_ai.content": "account A private conversation" });
+  span.end();
+  await accountA.flush();
+  assert.equal(spoolFiles(dir).length, 1);
+  const stored = readFileSync(join(dir, spoolFiles(dir)[0]!), "utf8");
+  assert.match(stored, /account A private conversation/, "content was spooled");
+  assert.doesNotMatch(stored, /account-a-secret|collector\.example/, "neither credentials nor the collector URL are stored");
+  const envelope = JSON.parse(stored) as { target?: string; url?: string };
+  assert.match(envelope.target ?? "", /^[0-9a-f]{64}$/);
+  assert.equal(envelope.url, undefined);
+
+  // Restart with the same URL and account B's credentials.
+  const received: { auth: string | undefined; body: string }[] = [];
+  const collectorB = (async (_input: unknown, init?: { body?: unknown; headers?: Record<string, string> }) => {
+    received.push({ auth: init?.headers?.["authorization"], body: String(init?.body) });
+    return new Response(null, { status: 200 });
+  }) as unknown as typeof fetch;
+  const logged: string[] = [];
+  const accountB = otlpTracer("https://collector.example:4318", {
+    auth: secretB, fetchImpl: collectorB, spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 20, log: l => logged.push(l),
+  });
+  await accountB.flush();
+  await sleep(80); // timer path too
+  assert.equal(received.filter(r => r.body.includes("account A private conversation")).length, 0, "account B received nothing from account A");
+  assert.equal(spoolFiles(dir).length, 0, "account A's batch deleted");
+
+  // The drop is reported as a destination mismatch, not as the queue bound.
+  assert.ok(logged.some(l => /dropped 1 stored trace batch\(es\): stored for another collector or auth identity/.test(l)), logged.join("\n"));
+  assert.ok(!logged.some(l => /disk queue bound/.test(l)), logged.join("\n"));
+
+  // Account B's own batches still spool and resend normally.
+  const bDown = (async () => { throw new Error("connection refused"); }) as unknown as typeof fetch;
+  const bWriter = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: bDown, spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000 });
+  bWriter.start("llm.account-b").end();
+  await bWriter.flush();
+  assert.equal(spoolFiles(dir).length, 1);
+  const bReader = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: collectorB, spoolDir: dir, flushIntervalMs: 60_000 });
+  await bReader.flush();
+  assert.equal(received.length, 1, "same account resends its own batch");
+  assert.equal(received[0]!.auth, secretB);
 });
