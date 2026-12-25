@@ -102,7 +102,9 @@ export class Webhooks {
    * The hook for a routine, made on first sight and stable afterwards.
    *
    * Stable is the point: the URL goes into somebody's phone, and a URL that changed when the
-   * skill file was edited would break every shortcut built on it.
+   * skill file was edited would break every shortcut built on it. So a record outlives its
+   * routine's file: nothing here can tell a deleted file from one that cannot be read just now,
+   * and a record whose routine is gone starts nothing.
    */
   ensure(boxId: string, slug: string): WebhookRecord {
     this.reload();
@@ -159,15 +161,6 @@ export class Webhooks {
     delete row.previousUntil;
     this.save();
     return { ...row };
-  }
-
-  /** Forgets hooks whose routine is gone, so the list matches the skills directory. */
-  prune(live: readonly { boxId: string; slug: string }[]): void {
-    this.reload();
-    const wanted = new Set(live.map(entry => `${entry.boxId} ${entry.slug}`));
-    const before = this.rows.length;
-    this.rows = this.rows.filter(row => wanted.has(`${row.boxId} ${row.slug}`));
-    if (this.rows.length !== before) this.save();
   }
 
   record(id: string, result: NonNullable<WebhookRecord["lastResult"]>): void {

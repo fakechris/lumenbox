@@ -3829,7 +3829,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const hooked = await orchestrator.webhookRoutines();
           // Minted on sight rather than at save time: a routine's URL exists because the routine
-          // does, and there is no separate act of creation for a person to forget.
+          // does, and there is no separate act of creation for a person to forget. Never dropped here:
+          // a routine missing from this read may only be unreadable, or its box away (INV-3578).
           const rows = hooked.filter(row => mayReadBox(row.boxId ?? registry.box.id)).map(routine => {
             const record = webhooks.ensure(routine.boxId ?? orchestrator.registry.box.id, routine.slug);
             return {
@@ -3844,7 +3845,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               lastResult: record.lastResult ?? null,
             };
           });
-          webhooks.prune(hooked.map(routine => ({ boxId: routine.boxId ?? orchestrator.registry.box.id, slug: routine.slug })));
           send(res, 200, { hooks: rows, reachable: process.env.AGENTBOX_PUBLIC_URL !== undefined });
           return;
         }

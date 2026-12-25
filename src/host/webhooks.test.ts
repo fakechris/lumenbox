@@ -130,9 +130,6 @@ test("the store survives a restart, reloads same-time secret changes, and forget
     assert.equal(secretMatches(original.secret, latest.secret), false);
     assert.equal(reopened.byId(id)?.secret, updated.secret);
 
-    reopened.prune([{ boxId: "box-1", slug: "file-it" }]);
-    assert.equal(reopened.list().length, 1);
-    assert.equal(new Webhooks(path).list().length, 1, "the pruning was written down");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
