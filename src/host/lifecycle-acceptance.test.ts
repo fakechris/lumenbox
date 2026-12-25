@@ -11,8 +11,12 @@
  * between is not: they may be closed at once or later. Cancelling a whole piece of work through its own entry is
  * covered where that entry is built (work-control.test.ts).
  *
- * Not here yet: a member acting after what it was asked has ended, a turn interrupted twice by restarts, a member
- * that cannot be started, and a job the computer says it does not have. The restart ones need the whole host.
+ * Kept elsewhere and not repeated here: a turn cut off by restarts, more than once, and what it may run again
+ * (resume-integration.test.ts); a member whose turn began and is then given up (abandoned-turn.test.ts); a job the
+ * computer says it does not have, and one end told once across a restart (job-watch.test.ts).
+ *
+ * Not kept anywhere yet: a member whose turn fails to start the very first time, and whether whoever asked is told
+ * (to come with INV-3572).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -44,14 +48,14 @@ async function until(what: () => boolean, ms = 3_000): Promise<void> {
   assert.ok(what(), "the episode did not get there");
 }
 const gate = () => new PolicyGate({ path: join(tempDir("lifecycle-policy-"), "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
-interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void }
+interface Kit { bus: AgentBus; mia: string; focus: WorkAttention; state: () => ReturnType<typeof read>; calls: { mia: number; zed: number }; files: Map<string, unknown>; /** The Stop a person presses on Mia (host/stop.ts). */ stop: () => void }
 /** The person asks Mia; `mia` and `zed` say what each does at its nth model call, given what it can read. */
 async function episode(mia: (n: number, read: string) => Step | Promise<Step>, zed: (n: number) => Step | Promise<Step>, drive: (kit: Kit) => Promise<void>): Promise<void> {
   const focus = new WorkAttention(), calls = { mia: 0, zed: 0 }, policy = gate();
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia" }, { name: "Zed" }], says: [], policy,
     script: ({ agent, messages }: ScriptContext) => agent === "Zed" ? zed(++calls.zed) : mia(++calls.mia, JSON.stringify(messages)),
-    drive: ({ bus, frontId }) => drive({ bus, mia: frontId, focus, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); } }),
+    drive: ({ bus, frontId, files }) => drive({ bus, mia: frontId, focus, files, state: () => read(focus, frontId), calls, stop: () => { stopAgent(policy, bus, frontId); } }),
   });
   run.cleanup();
 }
@@ -109,6 +113,19 @@ test("after a person's Stop nothing goes on by itself: word of what became of it
     assert.equal(calls.mia, ran, "the owner did not run again until the person said so");
   });
 });
+
+for (const stopped of [false, true]) {
+  test(`a member still at work when the person stops the owner ${stopped ? "carries out nothing more of it" : "— and, not stopped, carries it out"}`, async () => {
+    let release!: () => void; const zedHeld = new Promise<void>(resolve => { release = resolve; });
+    const zed = async (n: number): Promise<Step> => { if (n === 1) { await zedHeld; return { call: "bash", input: { command: "echo sent > /home/box/work/sent.txt" } }; } return { say: "FINAL: sent" }; };
+    await episode(n => n === 1 ? ASK : { say: "Noted." }, zed, async ({ bus, mia, calls, files, stop }) => {
+      void asks(bus, mia); await until(() => calls.zed === 1);
+      if (stopped) stop();
+      release(); await bus.idle();
+      assert.equal(files.has("/home/box/work/sent.txt"), !stopped);
+    });
+  });
+}
 
 test("after a person's Stop what was there is still there, and their next word goes on with it", async () => {
   let letGo!: () => void, last = ""; const miaHeld = new Promise<void>(resolve => { letGo = resolve; });
