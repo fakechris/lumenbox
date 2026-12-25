@@ -1496,8 +1496,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Whose work this turn's calls are, on every ledger row it writes (usage-source.ts).
   deps.usage?.sources.open(turnId, turnSource({
     agentId: agent.id, conversation, inbound, requested: work !== undefined, lineage: executionCheck.lineage,
-    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), ...(activeFork ? { fork: activeFork } : {}),
-    ...(rootRun ? { run: { ...openingRun, id: rootRun } } : {}),
+    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), fork: activeFork,
+    run: rootRun ? { ...openingRun, id: rootRun } : undefined, delegations: work && bus.workAttention?.byId(work.id)?.delegations, resumed: deps.resumeOf?.asked,
   }));
   const currentTools = () => buildTools(
     box !== undefined,

@@ -577,7 +577,7 @@ export class WorkAttention {
   kept(message: InboundMessage, to: string): void {
     const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work) : undefined;
     if (message.settles) this.settled(message.settles, message.id);
-    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt); this.save(); }
+    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt, message.sentBy); this.save(); }
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. Asked directly, what it asks for is a delegation at once; the bus records it from the message, once kept (`kept`). */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true, id?: string): WorkStamp | undefined {
