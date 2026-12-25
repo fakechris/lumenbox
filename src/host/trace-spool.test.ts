@@ -130,3 +130,100 @@ test("INV-3584: export failure never throws to the caller, even when the spool p
   tracer.start("x").end();
   await assert.doesNotReject(tracer.flush());
 });
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+test("INV-3584: the timer resends spooled batches while idle, with no new spans and no manual flush", async () => {
+  const dir = join(tempDir(), "spool");
+  const state = { up: false };
+  const first = otlpTracer("http://collector:4318", { fetchImpl: collector(state, []), spoolDir: dir, flushIntervalMs: 60_000 });
+  first.start("left-on-disk").end();
+  await first.flush();
+  assert.equal(spoolFiles(dir).length, 1);
+
+  // Restart while the collector is still down, then it recovers and nothing new is traced.
+  const posted: unknown[] = [];
+  otlpTracer("http://collector:4318", { fetchImpl: collector(state, posted), spoolDir: dir, retryBaseMs: 20, flushIntervalMs: 25 });
+  await sleep(80);
+  assert.equal(posted.length, 0, "still down: nothing delivered");
+  assert.equal(spoolFiles(dir).length, 1);
+  state.up = true;
+  for (let i = 0; i < 40 && spoolFiles(dir).length > 0; i++) await sleep(25);
+  assert.deepEqual(posted.flatMap(spanNames), ["left-on-disk"], "timer drained the disk queue while idle");
+  assert.equal(spoolFiles(dir).length, 0);
+});
+
+test("INV-3584: a stored batch the collector rejects with 400 is dropped and does not block the next batch", async () => {
+  const dir = join(tempDir(), "spool");
+  const state = { up: false };
+  const writer = otlpTracer("http://collector:4318", { fetchImpl: collector(state, []), spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000 });
+  writer.start("bad").end();
+  await writer.flush();
+  await sleep(3);
+  writer.start("good").end();
+  await writer.flush();
+  assert.equal(spoolFiles(dir).length, 2);
+
+  const posted: unknown[] = [];
+  const logged: string[] = [];
+  const rejecting = (async (_input: unknown, init?: { body?: unknown }) => {
+    const body = JSON.parse(String(init?.body));
+    if (spanNames(body).includes("bad")) return new Response(null, { status: 400 });
+    posted.push(body);
+    return new Response(null, { status: 200 });
+  }) as unknown as typeof fetch;
+  const reader = otlpTracer("http://collector:4318", { fetchImpl: rejecting, spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000, log: l => logged.push(l) });
+  await reader.flush();
+  assert.deepEqual(posted.flatMap(spanNames), ["good"], "the batch behind the rejected one was sent");
+  assert.equal(spoolFiles(dir).length, 0, "rejected batch removed");
+  assert.ok(logged.some(l => /dropped 1 stored trace batch: collector returned 400/.test(l)), logged.join("\n"));
+});
+
+test("INV-3584: 429, 408 and 5xx stay queued for retry", async () => {
+  for (const status of [429, 408, 503]) {
+    const dir = join(tempDir(), "spool");
+    const failing = (async () => new Response(null, { status })) as unknown as typeof fetch;
+    const tracer = otlpTracer("http://collector:4318", { fetchImpl: failing, spoolDir: dir, retryBaseMs: 60_000, flushIntervalMs: 60_000 });
+    tracer.start(`retry-${status}`).end();
+    await tracer.flush();
+    assert.equal(spoolFiles(dir).length, 1, String(status));
+  }
+  const dir = join(tempDir(), "spool");
+  const bad = (async () => new Response(null, { status: 401 })) as unknown as typeof fetch;
+  const tracer = otlpTracer("http://collector:4318", { fetchImpl: bad, spoolDir: dir, flushIntervalMs: 60_000 });
+  tracer.start("unauthorized").end();
+  await tracer.flush();
+  assert.equal(spoolFiles(dir).length, 0, "a permanent 401 is not queued");
+});
+
+test("INV-3584: spool directory is 0700 and spool files are 0600", { skip: process.platform === "win32" }, async () => {
+  const dir = join(tempDir(), "spool");
+  const tracer = otlpTracer("http://collector:4318", { fetchImpl: collector({ up: false }, []), spoolDir: dir, flushIntervalMs: 60_000 });
+  tracer.start("private").end();
+  await tracer.flush();
+  const files = spoolFiles(dir);
+  assert.equal(files.length, 1);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(join(dir, files[0]!)).mode & 0o777, 0o600);
+});
+
+test("INV-3584: a batch stored for one collector is not sent to a different collector URL", async () => {
+  const dir = join(tempDir(), "spool");
+  const writer = otlpTracer("http://collector-a:4318", { fetchImpl: collector({ up: false }, []), spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000 });
+  writer.start("for-a").end();
+  await writer.flush();
+  assert.equal(spoolFiles(dir).length, 1);
+
+  const postedB: unknown[] = [];
+  const other = otlpTracer("http://collector-b:4318", { fetchImpl: collector({ up: true }, postedB), spoolDir: dir, flushIntervalMs: 20 });
+  await other.flush();
+  await sleep(60);
+  assert.equal(postedB.length, 0, "not delivered to the other collector");
+  assert.equal(spoolFiles(dir).length, 1, "kept for its own collector");
+
+  const postedA: unknown[] = [];
+  const same = otlpTracer("http://collector-a:4318", { fetchImpl: collector({ up: true }, postedA), spoolDir: dir, flushIntervalMs: 60_000 });
+  await same.flush();
+  assert.deepEqual(postedA.flatMap(spanNames), ["for-a"]);
+  assert.equal(spoolFiles(dir).length, 0);
+});

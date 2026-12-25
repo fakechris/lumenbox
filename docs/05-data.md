@@ -48,6 +48,7 @@ activity.jsonl              recent activity for the feed
 auto-review.jsonl           one verdict per reviewed tool call (auto-review.ts; shadow or enforce)
 skill-provenance.jsonl      which agent the host saw write each skill (skill-provenance.ts)
 hooks.json                  lifecycle hooks in Claude Code's dialect (hooks.ts); read on mtime
+trace-spool/                OTLP trace batches the collector did not accept, resent later (trace.ts, INV-3584); 0700, files 0600
 org-knowledge.jsonl         the organisation's knowledge, L1: one extended memory record per line (org-knowledge.ts, INV-1726)
 memory-conflicts.jsonl      pairs of items of different layers that disagree, by version (memory-conflicts.ts, INV-1732)
 activations.jsonl           an organisation's admissions: who an Admin activated, who asked to join, who left (activations.ts, INV-2202, INV-2220)
@@ -1750,3 +1751,18 @@ fixed the same way (INV-803). On the first sync after a box (re)appears the host
 nothing is lost, because the id-keyed mirror is rewritten in full from the host record. A write the box refuses
 is a `[memory-mirror]` log line and nothing else — the host record is unaffected, and the file
 is rewritten on the next change or connect. Unchanged files are not rewritten.
+
+### `trace-spool/` — trace batches waiting to be resent (INV-3584)
+
+When `AGENTBOX_TRACE_URL` is set and the collector does not accept a batch (a network error,
+timeout, 5xx, 408 or 429), the batch is written to `trace-spool/` and sent again with backoff,
+including after a restart and while no new spans arrive. A permanent 4xx drops the batch and
+counts it. The queue holds at most 256 files or 16 MiB; past that the oldest batches are dropped.
+
+Each file is `{ url, body }`: the collector endpoint the batch was meant for, and the OTLP JSON
+body. The body can contain conversation text (`gen_ai.content`) when span content capture
+(`AGENTBOX_TRACE_MESSAGES`) is enabled. The directory is mode 0700 and files are mode 0600.
+A batch is removed after the collector accepts it, so a crash between that response and the
+removal can send the same batch once more (at-least-once). A batch whose `url` is not the
+current collector is left in place and never sent elsewhere. When `AGENTBOX_TRACE_URL` is unset,
+no tracer runs, nothing is written, and nothing is sent.

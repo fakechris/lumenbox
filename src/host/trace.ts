@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -16,6 +16,9 @@ interface SpoolEntry {
 /**
  * A bounded, disk-backed queue of OTLP request bodies the collector did not accept (INV-3584).
  * Oldest batches are dropped first when a bound is reached, and every drop is counted.
+ * Each file is an envelope `{ url, body }`: `url` is the collector endpoint the batch was meant
+ * for, so a later change of AGENTBOX_TRACE_URL never sends it somewhere else. The directory is
+ * 0700 and each file 0600, because span events may carry conversation text (gen_ai.content).
  */
 class TraceSpool {
   dropped = 0;
@@ -52,10 +55,12 @@ class TraceSpool {
       return false;
     }
     try {
-      await mkdir(this.dir, { recursive: true });
+      await mkdir(this.dir, { recursive: true, mode: 0o700 });
+      await chmod(this.dir, 0o700).catch(() => undefined);
       const name = `${String(Date.now()).padStart(15, "0")}-${String(this.seq++).padStart(8, "0")}-${randomBytes(3).toString("hex")}${SPOOL_SUFFIX}`;
       const tmp = join(this.dir, `${name}.tmp`);
-      await writeFile(tmp, body);
+      await writeFile(tmp, body, { mode: 0o600 });
+      await chmod(tmp, 0o600);
       await rename(tmp, join(this.dir, name));
     } catch {
       return false;
@@ -81,16 +86,33 @@ class TraceSpool {
     }
   }
 
-  /** The oldest stored batch, or undefined when the queue is empty. */
-  async oldest(): Promise<{ name: string; body: string } | undefined> {
+  /** Stored batches, oldest first, with the endpoint each was meant for. Unreadable files are dropped and counted. */
+  async list(): Promise<{ name: string; url: string; body: string }[]> {
+    const out: { name: string; url: string; body: string }[] = [];
     for (const entry of await this.entries()) {
+      let text: string;
       try {
-        return { name: entry.name, body: await readFile(join(this.dir, entry.name), "utf8") };
+        text = await readFile(join(this.dir, entry.name), "utf8");
       } catch {
-        // Removed concurrently.
+        continue; // Removed concurrently.
       }
+      try {
+        const parsed = JSON.parse(text) as { url?: unknown; body?: unknown };
+        if (typeof parsed.url === "string" && typeof parsed.body === "string") {
+          out.push({ name: entry.name, url: parsed.url, body: parsed.body });
+          continue;
+        }
+      } catch {
+        // Not an envelope.
+      }
+      await this.remove(entry.name);
+      this.dropped += 1;
     }
-    return undefined;
+    return out;
+  }
+
+  async pending(): Promise<boolean> {
+    return (await this.entries()).length > 0;
   }
 
   async remove(name: string): Promise<void> {
@@ -307,6 +329,12 @@ export function tracesEndpoint(base: string): string {
 /** Truncate to a byte-safe length so a single message event does not blow up the OTLP payload. */
 const MESSAGE_CONTENT_LIMIT = 32_768;
 
+class ExportError extends Error {
+  constructor(message: string, readonly permanent: boolean) {
+    super(message);
+  }
+}
+
 /**
  * A minimal OTLP/HTTP tracer. Spans are buffered and posted in batches; every
  * failure is logged (throttled, so a dead endpoint does not spam one line per
@@ -331,7 +359,6 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     ...(options?.resource ?? {}),
   });
   const queue: FinishedSpan[] = [];
-  let sending = false;
   let lastFailureLog = 0;
   const spool = options?.spoolDir !== undefined
     ? new TraceSpool(options.spoolDir, options.spoolMaxFiles ?? SPOOL_MAX_FILES, options.spoolMaxBytes ?? SPOOL_MAX_BYTES)
@@ -342,7 +369,14 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   let reportedDrops = 0;
 
   const timer = setInterval(() => {
-    if (queue.length > 0) void flush();
+    if (queue.length > 0) {
+      void flush();
+      return;
+    }
+    // Idle: still resend batches left on disk after a recovery or a restart, once backoff allows.
+    if (spool !== undefined && Date.now() >= nextRetryAt) {
+      void spool.pending().then(pending => { if (pending) void flush(); }).catch(() => undefined);
+    }
   }, options?.flushIntervalMs ?? 5_000);
   timer.unref?.();
 
@@ -357,7 +391,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
       ],
     });
 
-  /** Posts one OTLP body; throws on any failure. */
+  /** Posts one OTLP body; throws on any failure. A 4xx other than 408 and 429 is permanent. */
   async function post(body: string): Promise<void> {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (auth) headers["authorization"] = auth;
@@ -368,8 +402,14 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok) {
-      throw new Error(`collector returned ${response.status}`);
+      const status = response.status;
+      const permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
+      throw new ExportError(`collector returned ${status}`, permanent);
     }
+  }
+
+  function isPermanent(error: unknown): boolean {
+    return error instanceof ExportError && error.permanent;
   }
 
   function noteFailure(count: number, error: unknown, stored: boolean): void {
@@ -391,12 +431,20 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   /** Sends stored batches oldest first, while the collector accepts them and the backoff allows. */
   async function drainSpool(force: boolean): Promise<void> {
     if (spool === undefined) return;
-    while (force || Date.now() >= nextRetryAt) {
-      const entry = await spool.oldest();
-      if (entry === undefined) return;
+    const entries = await spool.list();
+    for (const entry of entries) {
+      // Meant for another collector: leave it on disk, never send it here, and do not block later batches.
+      if (entry.url !== endpoint) continue;
+      if (!(force || Date.now() >= nextRetryAt)) return;
       try {
         await post(entry.body);
-      } catch {
+      } catch (error) {
+        if (isPermanent(error)) {
+          await spool.remove(entry.name);
+          spool.dropped += 1;
+          log(`dropped 1 stored trace batch: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
         backoff();
         return;
       }
@@ -407,11 +455,19 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     }
   }
 
-  async function flush(): Promise<void> {
-    // A send already in flight owns the queue's contents; draining here too would post them twice.
-    if (sending) return;
+  let inFlight: Promise<void> | undefined;
+
+  /** Flushes after any flush already running, so a caller that awaits flush() sees its own batch handled. */
+  function flush(): Promise<void> {
+    const previous = inFlight;
+    const run = (previous ?? Promise.resolve()).then(() => flushOnce(), () => flushOnce());
+    inFlight = run;
+    void run.finally(() => { if (inFlight === run) inFlight = undefined; });
+    return run;
+  }
+
+  async function flushOnce(): Promise<void> {
     if (queue.length === 0 && spool === undefined) return;
-    sending = true;
     try {
       if (queue.length > 0) {
         const batch = queue.splice(0, queue.length);
@@ -424,8 +480,10 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           // With a disk queue the batch is kept, bounded, and retried with backoff (INV-3584);
           // without one it is dropped, so a dead collector never piles spans up without bound.
           let stored = false;
-          if (spool !== undefined) {
-            stored = await spool.put(body);
+          if (spool !== undefined && isPermanent(error)) {
+            spool.dropped += 1;
+          } else if (spool !== undefined) {
+            stored = await spool.put(JSON.stringify({ url: endpoint, body }));
             backoff();
           }
           noteFailure(batch.length, error, stored);
@@ -435,10 +493,11 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
       await drainSpool(false);
     } catch {
       // Exporting never throws into the caller.
-    } finally {
-      sending = false;
     }
   }
+
+  // After a restart, resend what the previous process left on disk even if no new span arrives.
+  if (spool !== undefined) void flush();
 
   return {
     start(name, attributes, opts) {
