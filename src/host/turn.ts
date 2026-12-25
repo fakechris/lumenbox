@@ -742,6 +742,15 @@ export type Meter = ((
   usage: Anthropic.Message["usage"]
 ) => void) & { scope?: Aside };
 
+/** Asks for a corrected drawing beside the turn (diagram-repair.ts): no tools and no conversation, over at `until`. */
+async function redrawDiagram(prompt: string, client: Anthropic, profile: ProviderProfile, bill: Meter, until: AbortSignal): Promise<string> {
+  const response = await observeAside(bill.scope, "review", profile, () => client.messages.create({
+    model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
+  }, { signal: until }), until);
+  bill("review", profile, response.usage);
+  return responseText(response);
+}
+
 /** Produces one summary of the given entries, or undefined when the model would not cooperate. */
 async function summarise(
   entries: readonly HistoryEntry[],
@@ -2184,14 +2193,10 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false, outcomeOnly = false;
-  /** One request for a corrected drawing (diagram-repair.ts): no tools, inside the turn's call and spending limits, over at a stop or a deadline. */
-  const redraw = (prompt: string): Promise<string> | undefined => {
-    if (audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit") return undefined;
-    const until = AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]), profile = answering;
-    return observeAside(meter.scope, "review", profile, () => client.messages.create({
-      model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
-    }, { signal: until }), until).then(response => { billReview("review", profile, response.usage); return responseText(response); });
-  };
+  /** One request for a corrected drawing: inside the turn's call and spending limits, over at a stop or a deadline. */
+  const redraw = (prompt: string): Promise<string> | undefined =>
+    audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit" ? undefined
+      : redrawDiagram(prompt, client, answering, billReview, AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]));
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
