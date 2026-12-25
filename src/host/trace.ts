@@ -365,8 +365,22 @@ export function traceDestinationDigest(endpoint: string, auth: string | undefine
   return createHash("sha256").update(JSON.stringify([canonical, auth ?? ""])).digest("hex");
 }
 
+/**
+ * A bounded description of an export failure for the log. Never the error's own message: fetch,
+ * URL and Headers errors can quote a URL with embedded credentials or an Authorization value.
+ */
+function exportFailureCategory(error: unknown): string {
+  if (error instanceof ExportError && error.status !== undefined) return `collector returned ${error.status}`;
+  const name = error instanceof Error ? error.name : "";
+  if (name === "TimeoutError" || name === "AbortError") return "timeout or aborted";
+  const message = error instanceof Error ? error.message : "";
+  if (/credentials|invalid header|ByteString|parse URL|Invalid URL/i.test(message)) return "invalid header or request";
+  if (message === "fetch failed") return "network error";
+  return "export error";
+}
+
 class ExportError extends Error {
-  constructor(message: string, readonly permanent: boolean) {
+  constructor(message: string, readonly permanent: boolean, readonly status?: number) {
     super(message);
   }
 }
@@ -441,7 +455,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     if (!response.ok) {
       const status = response.status;
       const permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
-      throw new ExportError(`collector returned ${status}`, permanent);
+      throw new ExportError(`collector returned ${status}`, permanent, status);
     }
   }
 
@@ -455,7 +469,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     lastFailureLog = now;
     const drops = spool !== undefined ? dropSummary() : "";
     log(
-      `${stored ? "queued on disk" : "dropped"} ${count} span(s): ${error instanceof Error ? error.message : String(error)}${drops}`
+      `${stored ? "queued on disk" : "dropped"} ${count} span(s): ${exportFailureCategory(error)}${drops}`
     );
   }
 
@@ -497,7 +511,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
         if (isPermanent(error)) {
           await spool.remove(entry.name);
           spool.drops.rejected += 1;
-          log(`dropped 1 stored trace batch, rejected permanently: ${error instanceof Error ? error.message : String(error)}`);
+          log(`dropped 1 stored trace batch, rejected permanently: ${exportFailureCategory(error)}`);
           continue;
         }
         backoff();

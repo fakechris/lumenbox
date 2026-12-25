@@ -265,12 +265,40 @@ test("INV-3584: same collector URL, different account credentials: the old accou
 
   // Account B's own batches still spool and resend normally.
   const bDown = (async () => { throw new Error("connection refused"); }) as unknown as typeof fetch;
-  const bWriter = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: bDown, spoolDir: dir, retryBaseMs: 1, flushIntervalMs: 60_000 });
+  // Its own directory: the earlier accountB tracer's 20 ms timer still runs and must not drain this one.
+  const dirB = join(tempDir(), "spool-b");
+  const bWriter = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: bDown, spoolDir: dirB, retryBaseMs: 1, flushIntervalMs: 60_000 });
   bWriter.start("llm.account-b").end();
   await bWriter.flush();
-  assert.equal(spoolFiles(dir).length, 1);
-  const bReader = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: collectorB, spoolDir: dir, flushIntervalMs: 60_000 });
+  assert.equal(spoolFiles(dirB).length, 1);
+  const bReader = otlpTracer("https://collector.example:4318", { auth: secretB, fetchImpl: collectorB, spoolDir: dirB, flushIntervalMs: 60_000 });
   await bReader.flush();
   assert.equal(received.length, 1, "same account resends its own batch");
   assert.equal(received[0]!.auth, secretB);
+});
+
+test("INV-3584: export failure logs never contain credentials from the collector URL or the Authorization header", async () => {
+  const secrets = /fakeuser|supersecret-url-pass|supersecret-auth-token/;
+
+  const urlLogs: string[] = [];
+  const urlDir = join(tempDir(), "spool");
+  const withUserinfo = otlpTracer("https://fakeuser:supersecret-url-pass@collector.example:4318", {
+    spoolDir: urlDir, retryBaseMs: 1, flushIntervalMs: 60_000, log: l => urlLogs.push(l),
+  });
+  withUserinfo.start("llm.url").end();
+  await withUserinfo.flush();
+  assert.ok(urlLogs.length > 0, "the failed export was logged");
+  assert.ok(urlLogs.every(l => !secrets.test(l)), urlLogs.join("\n"));
+  assert.match(urlLogs[0]!, /invalid header or request|export error|network error/);
+
+  for (const bad of ["supersecret-auth-token\r\n", "supersecret-auth-token\u0000"]) {
+    const logs: string[] = [];
+    const tracer = otlpTracer("http://127.0.0.1:4318", {
+      auth: bad, spoolDir: join(tempDir(), "spool"), retryBaseMs: 1, flushIntervalMs: 60_000, log: l => logs.push(l),
+    });
+    tracer.start("llm.auth").end();
+    await tracer.flush();
+    assert.ok(logs.length > 0, "the failed export was logged");
+    assert.ok(logs.every(l => !secrets.test(l)), logs.join("\n"));
+  }
 });
