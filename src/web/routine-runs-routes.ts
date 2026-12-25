@@ -81,6 +81,13 @@ export async function routineRunsRoute(
     const boxId = typeof body.boxId === "string" && body.boxId ? body.boxId : undefined;
     if (!by || !deps.mayReadBox(boxId)) return { status: 403, body: apiError("box-not-yours") };
     const key = scheduler.keyOf({ slug: String(body.slug ?? ""), boxId });
+    if ("leaveUnknown" in body) {
+      const closed = scheduler.incidents.leaveUnknown(key, body.leaveUnknown, by, agent => {
+        const member = deps.agentOf(agent, boxId);
+        return !!member && mayConfirm(member.id, by);
+      });
+      return closed ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
+    }
     if (body.verifiedStopped === true) {
       const pending = scheduler.isolationPending(key), agent = pending?.agent && deps.agentOf(pending.agent, boxId)?.id;
       if (!deps.operator?.() || !agent || !deps.mayReadAgent(agent)) return { status: 403, body: apiError("box-not-yours") };

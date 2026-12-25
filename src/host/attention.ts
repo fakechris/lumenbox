@@ -815,12 +815,13 @@ export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<
  * the inbox and an agent's row cannot each word one their own way (architecture-guard.test.ts).
  */
 export const listedItem = {
-  receiptReview: (key: string, member: { id: string; name: string }, count: number): AttentionItem => {
+  receiptReview: (key: string, member: { id: string; name: string }, count: number, effectsOnly = false): AttentionItem => {
     const { slug, boxId } = routineOfKey(key);
     return {
-      kind: "exception", ref: "verify:" + JSON.stringify([key, member.id]), agentId: member.id, with: member.name, ignored: { code: "stays-open" },
+      kind: "exception", decision: !effectsOnly, ref: "verify:" + JSON.stringify([key, member.id]), agentId: member.id, with: member.name, ignored: { code: "stays-open" },
       title: slug + " has unverified actions (" + count + ")",
-      detail: "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification.",
+      detail: effectsOnly ? "Review these actions together in Automations or leave their outcome unknown. Manual reruns wait for review."
+        : "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification.",
       place: { view: "auto", routine: slug, ...(boxId ? { boxId } : {}) }, receiptCheck: { routine: slug, count },
     };
   },

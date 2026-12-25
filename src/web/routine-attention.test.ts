@@ -1,9 +1,15 @@
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Scheduler } from "../host/schedule.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RoutineIncidents } from "../host/routine-incidents.ts";
 import { routineAttention, type Viewer } from "./decisions.ts";
 import { RoutineExecutions } from "../host/routine-execution.ts";
 import { RoutineHolds, type RunRecord } from "../host/routine-runs.ts";
+
+useTempDirCleanup();
 
 test("receipt holds survive a restart independently of help cards, scoped to the person, agent and Box", () => {
   const records: RunRecord[] = [];
@@ -38,4 +44,37 @@ test("receipt holds survive a restart independently of help cards, scoped to the
     if (run === "first") assert.ok(replay().confirm("watch@box", run, receipt.id, true, "alice", id => id === "ada"));
   }
   assert.deepEqual(notices(), []);
+});
+
+test("leaving a batch unknown checks ownership before writes, survives replay and never confirms a send (INV-3600)", async () => {
+  const { routineRunsRoute } = await import("./routine-runs-routes.ts");
+  const path = join(tempDir("review-batch-"), "runs.jsonl");
+  const append = (record: RunRecord) => appendFileSync(path, JSON.stringify({ ...record, box: "east" }) + "\n");
+  const records = (): RunRecord[] => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const add = (run: string, agent = "ada") => append({ slug: "watch", agent, run, at: new Date().toISOString(), event: "finished", effect: "unknown" });
+  const replay = () => new Scheduler({ path, homeBox: () => "home", due: async () => [], defaultAgent: () => "ada",
+    run: async () => { throw new Error("closing a review must not execute anything"); } });
+  const ids = () => replay().incidents.waiting("watch@east").map(item => item.receipt.id);
+  add("first"); add("second"); add("private", "bea");
+  const batch = ids().slice(0, 2);
+  add("later");
+  append({ slug: "watch", agent: "ada", run: "send", at: new Date().toISOString(), event: "receipt",
+    alertIds: [], receipt: { kind: "send", id: "delivery", status: "pending", attempt: "send" } });
+  const post = async (leaveUnknown: string[], boxId = "east") => {
+    const scheduler = replay();
+    const result = await routineRunsRoute("POST /api/schedules/receipt", new URL("https://example.org"), scheduler, {
+      readJson: async () => ({ slug: "watch", boxId, leaveUnknown }), by: () => "alice", refused: () => false,
+      mayReadBox: box => box !== "closed", mayReadAgent: () => true, agentOf: id => ({ id, name: id }),
+      owner: id => id === "ada" ? "alice" : "bob", conversationOf: () => "main",
+    });
+    return result?.status;
+  };
+  assert.equal(await post(batch, "closed"), 403);
+  assert.equal(await post(batch, "west"), 409);
+  for (const invalid of [[], [...batch, batch[0]!], [...batch, "delivery"], [...batch, ids()[2]!]]) assert.equal(await post(invalid), 409);
+  assert.equal(records().length, 5);
+  assert.equal(await post(batch), 200);
+  assert.deepEqual(records().slice(5).map(r => [r.receipt?.status, r.receipt?.by]), [["left-unknown", "alice"], ["left-unknown", "alice"]]);
+  assert.equal(await post(batch), 409);
+  assert.deepEqual(replay().incidents.waiting("watch@east").map(row => row.run).sort(), ["later", "private", "send"]);
 });

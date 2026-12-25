@@ -183,12 +183,12 @@ export function routineAttention(
     routinesHeld: async () => (await scheduler.status({ includeListeners: true })).flatMap(entry => entry.hold && !entry.leftOff ? [{ // switched off by hand as well: nobody is waiting for it (INV-3416)
       slug: entry.slug, name: entry.name, ...entry.hold, ...(entry.boxId ? { boxId: entry.boxId } : {}), ...(entry.agent ? { agentId: entry.agent } : {}),
     }] : []),
-    receiptReviews: viewer => scheduler.incidents.reviewCounts().flatMap(({ key, agent, count }) => {
+    receiptReviews: viewer => scheduler.incidents.reviewCounts().flatMap(({ key, agent, count, effectsOnly }) => {
       const { boxId } = routineOfKey(key), member = agentOf(agent);
       if (!member || !viewer.sees.box(boxId ?? home()) || !viewer.sees.agent(member.id)) return [];
       const responsible = owner(member.id);
       if (!viewer.all && (responsible ? viewer.principalId !== responsible : viewer.role !== "admin")) return [];
-      return [listedItem.receiptReview(key, member, count)];
+      return [listedItem.receiptReview(key, member, count, effectsOnly)];
     }),
   };
 }
