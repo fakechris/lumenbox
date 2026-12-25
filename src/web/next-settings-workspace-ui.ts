@@ -22,6 +22,41 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .settings-stage > .setting > .list > button.row { margin: 0; padding: 11px 8px; border: 0; border-radius: 8px; background: transparent; }
 .settings-stage > .setting > .list > button.row::after { content: "›"; color: var(--muted); font-size: 18px; }
 .settings-stage > .setting > .list > button.row:hover { background: var(--rail); }
+.settings-subtabs { display: inline-flex; gap: 2px; background: var(--rail); border-radius: 9px; padding: 3px; align-self: flex-start; flex-wrap: wrap; }
+.setting-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.setting-head > h2.group { margin: 0; font-size: 15px; color: var(--text); letter-spacing: 0; }
+.setting-head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.setting-head-left > h2.group { margin: 0; font-size: 15px; color: var(--text); letter-spacing: 0; }
+.settings-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+.gateway-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; font-variant-numeric: tabular-nums; }
+.gateway-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.gateway-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--text); }
+.gateway-kpi { font-size: 22px; font-weight: 600; letter-spacing: -.02em; color: var(--text); line-height: 1.25; }
+.gateway-meta { font-size: 12.5px; color: var(--soft); line-height: 1.45; }
+.gateway-scope { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0; }
+.gateway-foot { margin-top: auto; padding-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.setting-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-width: none; }
+.settings-stage > .setting > .acts, .settings-stage > .setting > .fold { margin-top: 10px; }
+.exception-row, .event-row { align-items: flex-start; flex-wrap: wrap; }
+.exception-row .body .title, .exception-row .body .why, .event-row .body .title, .event-row .body .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.exception-row details { margin-top: 6px; }
+.exception-row pre.said {
+  margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg);
+  font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto;
+}
+.event-words { margin-top: 5px; padding: 6px 10px; border-radius: 8px; background: var(--bg); color: var(--soft); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.event-steps { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.gov-subcard { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.gov-subcard .why, .settings-stage > .setting > .why, .settings-stage .fold-body > .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.search-shell { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.search-shell > .setting { max-width: none; }
+.search-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.search-bar input[type="search"] { flex: 1 1 260px; min-width: 200px; width: auto; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
+.search-shell label.tool { flex-direction: row; align-items: center; gap: 8px; width: auto; margin: 10px 0 6px; cursor: pointer; }
+.search-shell label.tool input[type="checkbox"] { width: auto; margin: 0; padding: 0; }
+.search-hit { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.search-hit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.search-hit-snippet { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
 @media (max-width: 860px) {
   .settings-shell { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: 1px solid var(--border); gap: 4px; }
@@ -30,6 +65,9 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
   .settings-item { width: auto; padding: 6px 10px; }
   .settings-stage-head { flex-wrap: wrap; }
   .settings-stage > .setting > .list > button.row { flex-wrap: nowrap; }
+}
+@media (max-width: 680px) {
+  .settings-grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
 `;
 
@@ -107,7 +145,7 @@ function renderMemberBoxesSummary(view) {
 }
 
 function returnFromSettings() {
-  var target = settings.returnView && settings.returnView !== "settings" ? settings.returnView : "chat";
+  var target = settings.returnView && settings.returnView !== "settings" && settings.returnView !== "system" ? settings.returnView : "chat";
   if (target === "chat" && chat && chat.agentId && typeof openChat === "function") {
     openChat(chat.agentId);
     return;
@@ -117,15 +155,21 @@ function returnFromSettings() {
 
 function settingsShortcutStart() {
   document.addEventListener("keydown", function (event) {
+    if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
+      event.preventDefault();
+      navigateView("search");
+      setTimeout(function () { var input = document.querySelector('[data-global-search="1"]'); if (input) input.focus(); }, 20);
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && event.key === ",") {
       if (!canDriveAgents()) return;
       event.preventDefault();
-      if (next.view === "settings") { returnFromSettings(); return; }
+      if (next.view === "settings" || next.view === "system") { returnFromSettings(); return; }
       settings.returnView = next.view || "chat";
       openSettingsPane(settings.pane || "");
       return;
     }
-    if (event.key === "Escape" && next.view === "settings") {
+    if (event.key === "Escape" && (next.view === "settings" || next.view === "system")) {
       if ($("panel") && !$("panel").hidden) return;
       if ($("member") && !$("member").hidden) return;
       if ($("need-focus") && !$("need-focus").hidden) return;

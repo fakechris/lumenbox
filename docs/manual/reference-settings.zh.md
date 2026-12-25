@@ -11,7 +11,7 @@
 [English](reference-settings.md) · 中文。本页由 `scripts/docs-reference.mjs` 生成，来源：`SETTINGS_PANES`（src/web/settings-registry.ts），设置对话框按它渲染标签页。
 本页与来源不一致时 `npm test` 会失败；改来源，然后运行 `node scripts/docs-reference.mjs --write`。
 
-15 个面板。**配置**是面板在 `~/.agentbox/config.json` 里改的项；**API** 是它背后的路由。由脚本挂载的面板，在那个脚本加载后才出现。
+16 个面板。**配置**是面板在 `~/.agentbox/config.json` 里改的项；**API** 是它背后的路由。由脚本挂载的面板，在那个脚本加载后才出现。
 
 | key | 面板 | 用途 | 配置 | API | 挂载 |
 |---|---|---|---|---|---|
@@ -30,3 +30,4 @@
 | `skills` | 技能 | 沙盒中可用的技能、连接授权与环境就绪状态，以及组织下发和共享的技能。 | — | `/api/org-skills` | 只在新页面 |
 | `vault` | 密码与密钥保险箱 | 安全保存网站登录凭据与接口密钥，供智能体在授权范围内使用且不在对话中暴露明文。 | — | `/api/vault` | 只在新页面 |
 | `topology` | 成员、沙盒与机器拓扑 | 组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图与自身沙盒状态，管理员管理资源与交接。 | — | `/api/boxes` | 只在新页面 |
+| `system` | 系统 | 运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本，以及全局运行与内部记录归档治理。 | — | `/api/state`, `/api/exceptions`, `/api/event-ledger`, `/api/usage-report`, `/api/health-report`, `/api/work-management`, `/api/tasks/archive` | 只在新页面 |

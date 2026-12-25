@@ -113,9 +113,18 @@ function manageBody(body) {
   if (more.childNodes.length) body.appendChild(more);
 }
 
-function manageBlock2() {
+function systemGovernanceBlock() {
   var box = el("section", "setting");
-  box.appendChild(systemFold(t("ui.next.manage.all"), "manage", manageBody));
+  box.appendChild(el("h2", "group", t("ui.next.system.govTitle")));
+  box.appendChild(el("p", "guidance", t("ui.next.system.govAbout")));
+  var body = el("div", "fold-body");
+  manageBody(body);
+  box.appendChild(body);
+  if (typeof systemArchivePanel === "function") box.appendChild(systemArchivePanel());
   return box;
+}
+
+function manageBlock2() {
+  return systemGovernanceBlock();
 }
 ${NEXT_MANAGE_OPERATION_JS}`;

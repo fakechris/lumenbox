@@ -20,6 +20,9 @@ export const NEXT_SIDEBAR_COLLAPSE_CSS = `
 .side-toggle:hover { background: var(--surface); color: var(--text); }
 .side-links button[data-nav] { display: flex; align-items: center; gap: 10px; }
 .side-links button[data-nav]::before { content: ""; width: 17px; height: 17px; flex: none; background: currentColor; opacity: .78; -webkit-mask: var(--nav-ico) center / contain no-repeat; mask: var(--nav-ico) center / contain no-repeat; }
+.side-links button[data-nav="search"] {
+  --nav-ico: url("${navIcon("M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm10 2-4.35-4.35")}");
+}
 .side-links button[data-nav="work"] {
   --nav-ico: url("${navIcon("M3 6l1.6 1.6L8 4M11 6h10M3 16l1.6 1.6L8 14M11 16h10")}");
 }
@@ -118,7 +121,7 @@ function toggleSideCollapse() {
 function syncSideCollapseForContext() {
   var width = typeof window !== "undefined" && typeof window.innerWidth === "number" ? window.innerWidth : 1440;
   var mediumDesktop = width > 720 && width < 1280;
-  var inSettings = typeof next !== "undefined" && next.view === "settings";
+  var inSettings = typeof next !== "undefined" && (next.view === "settings" || next.view === "system");
   var wideRightOpen = ($("screen") && !$("screen").hidden) || ($("member") && !$("member").hidden);
   sideState.auto = !!(mediumDesktop && (inSettings || wideRightOpen));
   applySideCollapse();

@@ -1,15 +1,20 @@
 /**
- * Reviewing what an agent learned from being shown, on the rebuilt page (INV-1825). After a person
- * hands a desktop back, the agent drafts a skill from what it watched; nothing it drafted is used
- * until an admin has read it here and published it. A draft may come with a question: answering it
- * makes a new draft. A draft that carries an operation can be tried on its cases first.
+ * Reviewing what an agent learned from being shown (INV-1825, docs/138).
+ *
+ * Lives under Settings → Skills so drafted skills are reviewed, tried and published where all skills
+ * are managed. Publishing or rolling back refreshes the Skills health grid in place.
  */
 export const NEXT_TEACH_JS = `
-var teach = { drafts: null, error: "", open: "", versions: null, busy: false };
+var teach = { drafts: null, loading: false, error: "", open: "", versions: null, busy: false };
 
 function loadTeach() {
+  if (teach.loading) return;
+  teach.loading = true;
   getJson("/api/teaching-drafts").then(function (got) { teach.drafts = got.drafts || []; teach.error = ""; }, function (error) { teach.drafts = []; teach.error = error.message; })
-    .then(function () { if (next.view === "system") render(); });
+    .then(function () {
+      teach.loading = false;
+      if (next.view === "system" || (next.view === "settings" && settings.pane === "skills")) render();
+    });
 }
 
 /** Whether a draft carries an operation, which can be run on its cases before it is published. */
@@ -18,8 +23,10 @@ function teachHasOperation(draft) { return !!(draft.files && draft.files["operat
 /** One decision on a draft: said to the server with the digest that was read, so a draft changed meanwhile is not decided blind. */
 function teachDecide(draft, action, extra, done) {
   teach.busy = true; render();
-  postJson("/api/teaching-drafts/" + action, Object.assign({ id: draft.id, digest: draft.digest }, extra || {})).then(function () { toast(done); }, failed)
-    .then(function () { teach.busy = false; teach.versions = null; loadTeach(); });
+  postJson("/api/teaching-drafts/" + action, Object.assign({ id: draft.id, digest: draft.digest }, extra || {})).then(function () {
+    toast(done);
+    if (action === "approve" && typeof skillsUi !== "undefined") { skillsUi.data = null; if (typeof loadSkillsUi === "function") loadSkillsUi(); }
+  }, failed).then(function () { teach.busy = false; teach.versions = null; loadTeach(); });
 }
 
 function teachDetail(draft) {
@@ -61,7 +68,6 @@ function teachDetail(draft) {
       teach.versions = [];
       getJson("/api/teaching-drafts/versions?id=" + encodeURIComponent(draft.id)).then(function (got) { teach.versions = got.versions || []; if (teach.open === draft.id) render(); }, function () {});
     }
-    // Going back is offered for every version but the one in use, whichever way the list is ordered.
     var newest = Math.max.apply(null, teach.versions.map(function (version) { return version.version; }));
     teach.versions.forEach(function (version) {
       var line = el("div", "fact");
@@ -69,7 +75,11 @@ function teachDetail(draft) {
       if (version.version !== newest) {
         var back = el("button", "act", t("ui.next.config.restore"));
         back.addEventListener("click", function () {
-          postJson("/api/teaching-drafts/rollback", { id: draft.id, version: version.version }).then(function () { toast(t("ui.next.config.restored", { n: version.version })); teach.versions = null; render(); }, failed);
+          postJson("/api/teaching-drafts/rollback", { id: draft.id, version: version.version }).then(function () {
+            toast(t("ui.next.config.restored", { n: version.version })); teach.versions = null;
+            if (typeof skillsUi !== "undefined") { skillsUi.data = null; if (typeof loadSkillsUi === "function") loadSkillsUi(); }
+            render();
+          }, failed);
         });
         line.appendChild(back);
       }
@@ -79,21 +89,44 @@ function teachDetail(draft) {
   return box;
 }
 
+function drawTeachRows(body) {
+  if (teach.error) { body.appendChild(el("p", "why", teach.error)); return; }
+  if (!teach.drafts || !teach.drafts.length) { body.appendChild(el("p", "why", t("ui.next.teach.none"))); return; }
+  teach.drafts.slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }).forEach(function (draft) {
+    var line = el("button", "fact"), state = MSG["ui.next.teach.status." + draft.status] ? t("ui.next.teach.status." + draft.status) : draft.status;
+    line.appendChild(el("span", "", agentName(draft.agentId) + " · " + new Date(draft.createdAt).toLocaleString()));
+    line.appendChild(el("span", draft.status === "draft" ? "warn" : "why", draft.question ? t("ui.next.teach.asks") : state));
+    line.addEventListener("click", function () { teach.open = teach.open === draft.id ? "" : draft.id; teach.versions = null; render(); });
+    body.appendChild(line);
+    if (teach.open === draft.id) body.appendChild(teachDetail(draft));
+  });
+}
+
+function teachPendingCount() {
+  return (teach.drafts || []).filter(function (draft) { return draft.status === "draft"; }).length;
+}
+
+function renderSkillsTeachingSection(view) {
+  if (!canOperateInstallation()) return;
+  if (teach.drafts === null && !teach.loading) loadTeach();
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), pending = teachPendingCount();
+  left.appendChild(el("h2", "group", t("ui.next.teach.skillsTitle")));
+  if (pending > 0) {
+    var pendingChip = el("span", "chip", t("ui.next.teach.pendingBadge", { n: pending }));
+    pendingChip.classList.add("need");
+    left.appendChild(pendingChip);
+  }
+  head.appendChild(left);
+  box.appendChild(head);
+  box.appendChild(el("p", "guidance", t("ui.next.teach.skillsAbout")));
+  if (teach.drafts === null) box.appendChild(el("p", "why", t("ui.next.auto.reading")));
+  else drawTeachRows(box);
+  view.appendChild(box);
+}
+
 function teachBlock() {
   var box = el("section", "setting");
-  box.appendChild(systemFold(t("ui.next.teach.title"), "teach", function (body) {
-    if (teach.drafts === null) { body.appendChild(el("p", "why", t("ui.next.auto.reading"))); loadTeach(); return; }
-    if (teach.error) { body.appendChild(el("p", "why", teach.error)); return; }
-    if (!teach.drafts.length) body.appendChild(el("p", "why", t("ui.next.teach.none")));
-    teach.drafts.slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }).forEach(function (draft) {
-      var line = el("button", "fact"), state = MSG["ui.next.teach.status." + draft.status] ? t("ui.next.teach.status." + draft.status) : draft.status;
-      line.appendChild(el("span", "", agentName(draft.agentId) + " · " + new Date(draft.createdAt).toLocaleString()));
-      line.appendChild(el("span", draft.status === "draft" ? "warn" : "why", draft.question ? t("ui.next.teach.asks") : state));
-      line.addEventListener("click", function () { teach.open = teach.open === draft.id ? "" : draft.id; teach.versions = null; render(); });
-      body.appendChild(line);
-      if (teach.open === draft.id) body.appendChild(teachDetail(draft));
-    });
-  }));
+  drawTeachRows(box);
   return box;
 }
 `;
