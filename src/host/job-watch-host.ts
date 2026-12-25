@@ -125,10 +125,14 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
         if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
         if (work && !host.bus.workAttention?.valid(work, agent)) {
           // Whoever started it is no longer at the request: what it was asked ended and the request was set aside, or the focus is
-          // elsewhere. The end is still the request's, so its owner is given it as a notice of that request; one already over keeps nothing.
+          // elsewhere. The end is still the request's, so its owner is told under it; a request already over keeps nothing. Its own
+          // job, the owner reads whole. Somebody else's, only that it ended and how: what it ran and printed may hold what was
+          // that agent's alone, and the note written for its starter tells the reader to go on with the work.
           const name = host.registry.tryGet(agent)?.profile.name ?? agent;
-          const whose = agent === work.owner ? "" : `A background command ${name} started under this request ended after ${name} had left it. Nobody is acting on it.\n\n`;
-          host.bus.deliverSystem(work.owner, whose + text, work.conversation, work.id); // by id: the request as it is now, set aside or taken up again
+          const ends = (receipts ?? []).map(receipt => `- ${receipt.jobId}: ${receipt.brief ?? "how it ended is not known here"}`).join("\n");
+          const told = agent === work.owner ? text : `[Background work ${name} started under this request has ended after ${name} had left it. Nobody is acting on it.]\n${ends}\n\n` +
+            `What it ran and what it printed are not passed on. If the outcome matters, check what it was meant to produce or ask ${name}; nothing has been retried.`;
+          host.bus.deliverSystem(work.owner, told, work.conversation, work.id); // by id: the request as it is now, set aside or taken up again
           void host.bus.wake(work.owner);
           return;
         }

@@ -91,12 +91,12 @@ test("a job that ends quietly ends the work that waited on it, at once, and a pe
   h.watch.stop();
 });
 
-test("a job a member left running ends after what the member was asked has ended and the request was set aside: its end is kept for the owner under that request, and the member is not started on it", async () => {
+test("a job a member left running ends after what the member was asked has ended and the request was set aside: the owner is told under that request that it ended and how, with nothing of what it ran or printed, and the member is not started on it", async () => {
   let release: () => void = () => {};
-  const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 0, log_path: "/jobs/job-9.log", tail: "built", reason: "exited" }); }), killJob: async () => {} }));
+  const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 3, log_path: "/jobs/MARK-PATH/job-9.log", tail: "token=MARK-OUTPUT", reason: "exited" }); }), killJob: async () => {} }));
   const { stamp } = h.request("m1");
   const asked = h.attention.link(stamp, "mia", "zed", true, "ask-1")!;
-  h.watch.watch({ agentId: "zed", conversation: "peer", jobId: "job-9", command: "npm run build", onEnd: "wake", work: asked });
+  h.watch.watch({ agentId: "zed", conversation: "peer", jobId: "job-9", command: "deploy --key MARK-COMMAND", onEnd: "wake", work: asked });
   h.attention.settled({ request: stamp.id, delegations: ["ask-1"], why: "ended" }, "note-1"); // Zed's turn ended with nothing said
   h.waits(stamp);
   h.attention.begin("mia", "main", [{ id: "m2", admissionKind: "person", fromId: "user", fromName: "user", text: "something else first", priority: false, receivedAt: T0.toISOString(), conversation: "main", principalId: PERSON, workRelation: "new", steerable: false } as never]);
@@ -107,7 +107,10 @@ test("a job a member left running ends after what the member was asked has ended
   await until(() => h.noted.length > 0 || h.sent.length > 0);
   assert.deepEqual(h.sent, [], "Zed is not started on a request it is no longer at");
   assert.deepEqual(h.noted.map(note => [note.agent, note.conversation, note.request]), [["mia", "main", stamp.id]], "the owner is told, once, under the request the job was started for");
-  assert.match(h.noted[0]!.text, /Zed/); assert.match(h.noted[0]!.text, /job-9/); assert.match(h.noted[0]!.text, /npm run build/);
+  const told = h.noted[0]!.text;
+  assert.match(told, /Zed/); assert.match(told, /job-9: exit 3/, "who, which job, and how it ended");
+  // Written for Zed, the full note holds what was Zed's: none of it crosses to another agent, nor the order to go on with the work.
+  assert.doesNotMatch(told, /MARK-|deploy|\/jobs\/|Last output|Continue any unfinished work/);
   h.watch.stop();
 });
 
