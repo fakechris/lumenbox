@@ -78,6 +78,9 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const local = calls.read(ada.id, traces[0]!["agentbox.conversation"]!, traces[0]!["agentbox.turn_id"]!).calls;
     assert.deepEqual(local.map(row => [row.model, row.result?.status, row.id]),
       [[primary.model, "failed", traces[0]!["agentbox.call_id"]], [backup.model, "completed", traces[1]!["agentbox.call_id"]]]);
+    // What was said is filed under the attempt that said it (INV-3587): the one that failed in the same round has nothing under it.
+    const said = (registry.readTranscript(ada.id) as { role?: string; text?: string; callId?: string }[]).filter(entry => entry.role === "assistant");
+    assert.deepEqual(said.map(entry => [entry.text, entry.callId]), [["Done on the backup.", local[1]!.id]]);
     assert.equal(traces[1]!["gen_ai.usage.input_tokens"], "19");
     assert.equal(local[1]?.result?.input, 3);
     assert.deepEqual(rows[0], { ...rows[0], inputTokens: 3, cacheReadTokens: 11, cacheWriteTokens: 5 }, "the ledger still prices each token class separately");
