@@ -114,5 +114,6 @@ ${DIAGRAM_EXAMPLE}
 ## Before you send
 
 Does every line of text fit its box? Does every arrow start and end at a box? Is H big enough? Is every tag closed?
+The drawing is checked before the person sees it. If something is wrong you are told what, and send back only the drawing.
 `,
 };

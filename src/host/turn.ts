@@ -131,6 +131,7 @@ import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
+import { DiagramRepair, MAX_DIAGRAM_REPAIRS } from "./diagram-repair.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
@@ -1369,6 +1370,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   /** The quote gate fires at most once: it is a check, not a negotiation. */
   let quotesChecked = false;
+  const drawings = new DiagramRepair();
 
   let ended = false, endedHow: string | undefined, yieldedToPerson = false;
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
@@ -2788,7 +2790,15 @@ ${outcome.text}`;
     }
 
     if (toolUses.length === 0) {
-      const finalText = responseText(response);
+      const finalText = drawings.settle(responseText(response));
+      /** An answer a gate holds: on the record, where no reply is read from. */
+      const fileDraft = () => registry.appendTranscript(agent.id, {
+        role: "assistant",
+        kind: "blocks",
+        blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
+        at: new Date().toISOString(),
+        turnId, executionId, attempt, textThrough,
+      } satisfies TranscriptEntry, conversation);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -2807,13 +2817,7 @@ ${outcome.text}`;
           console.error(
             `[conduct] ${agent.profile.name}: quote gate — ${report.exact} exact, ${report.near} near, ${report.notLocated} not found`
           );
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({
             role: "user",
             content:
@@ -2836,13 +2840,7 @@ ${outcome.text}`;
           deliverableNudges += 1; sentBack = finalText;
           if (finalText && !quietGoal) emit(delegation.revising(agent.id, round, deliverableNudges));
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           messages.push({ role: "user", content: `${report}\n\n${NOT_YET_SEEN}` });
           finishing = false;
           continue;
@@ -2859,13 +2857,7 @@ ${outcome.text}`;
         const newer = deps.bus.newerFromPerson?.(agent.id, conversation, roundStartedAt) ?? [];
         if (newer.length > 0) {
           console.error(`[conduct] ${agent.profile.name}: ${newer.length} newer message(s) arrived while answering; one look before delivery`);
-          registry.appendTranscript(agent.id, {
-            role: "assistant",
-            kind: "blocks",
-            blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-            at: new Date().toISOString(),
-            turnId, executionId, attempt, textThrough,
-          } satisfies TranscriptEntry, conversation);
+          fileDraft();
           const note = newerMessageNote(newer.map(message => message.text), chinese);
           registry.appendTranscript(agent.id, { role: "user", text: note, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
           messages.push({ role: "user", content: note });
@@ -2876,6 +2868,17 @@ ${outcome.text}`;
           if (round === MAX_ROUNDS - 1) round -= 1;
           continue;
         }
+      }
+
+      // A diagram the page could not show as it was meant (diagram-repair.ts): only the drawing is asked for again.
+      const redraw = quietGoal || confirmationPending || round === MAX_ROUNDS - 1 ? undefined : drawings.ask(finalText);
+      if (redraw !== undefined) {
+        console.error(`[conduct] ${agent.profile.name}: diagram sent back (${drawings.rounds}/${MAX_DIAGRAM_REPAIRS})`);
+        fileDraft();
+        emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: "\n\n" }); // the new drawing starts a line of its own on the live page
+        messages.push({ role: "user", content: redraw });
+        finishing = false;
+        continue;
       }
 
       if (!finalText.trim() && personOpened && !silenceOffered && guardsEnabled() && !closingNudged && !questionDelivered) {

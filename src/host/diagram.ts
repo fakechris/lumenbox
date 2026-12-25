@@ -78,13 +78,27 @@ function wordsOf(svg: string, tag: "title" | "desc"): string {
   return inner.replace(/&(\w+);/g, (whole, name: string) => ENTITIES[name] ?? whole).replace(/\s+/g, " ").trim();
 }
 
-/** A diagram's block in a message, whole or — the message being written, or cut — without its end. */
-const BLOCK = new RegExp(`^[ \\t]*(\`{3,}|~{3,})[ \\t]*${DIAGRAM_LANGUAGE}\\b[^\\n]*(?:\\n([\\s\\S]*?)(?:\\n[ \\t]*\\1[\`~]*[ \\t]*$|$(?![\\s\\S]))|$(?![\\s\\S]))`, "gim");
+/** A diagram's block in a message, whole or — the message being written, or cut — without its end: its opening line, its source, its closing line. */
+const BLOCK = new RegExp(`^([ \\t]*(\`{3,}|~{3,})[ \\t]*${DIAGRAM_LANGUAGE}\\b[^\\n]*)(?:\\n([\\s\\S]*?)(\\n[ \\t]*\\2[\`~]*[ \\t]*$|$(?![\\s\\S]))|$(?![\\s\\S]))`, "gim");
+
+/** The source of every diagram in a message, in order. */
+export function diagramsIn(text: string): string[] {
+  return [...text.matchAll(BLOCK)].map(match => match[3] ?? "");
+}
+
+/** The same message with each diagram's source replaced by what `draw` gives for it; a block that was cut is closed. */
+export function withDiagrams(text: string, draw: (source: string, index: number) => string): string {
+  let index = 0;
+  return text.replace(BLOCK, (_whole, opening: string, fence: string, source: string | undefined, closing: string | undefined) => {
+    const drawn = draw(source ?? "", index++);
+    return drawn === "" ? "" : `${opening}\n${drawn}${closing || `\n${fence}`}`;
+  });
+}
 
 /**
  * The same message for a reader that cannot draw: each diagram's block replaced by what `say` makes of its
  * title and description. The rest of the message is untouched.
  */
 export function withoutDrawings(text: string, say: (title: string, desc: string) => string): string {
-  return text.replace(BLOCK, (_whole, _fence: string, svg: string | undefined) => say(wordsOf(svg ?? "", "title"), wordsOf(svg ?? "", "desc")));
+  return text.replace(BLOCK, (_whole, _opening: string, _fence: string, svg: string | undefined) => say(wordsOf(svg ?? "", "title"), wordsOf(svg ?? "", "desc")));
 }
