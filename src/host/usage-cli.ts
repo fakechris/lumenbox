@@ -75,7 +75,13 @@ export async function cmdUsageExport(argv: string[], deps: Omit<Deps, "home">): 
   if (!reply.ok) { deps.err(String(body.error ?? `The server answered ${reply.status}.`)); return 1; }
   if (body.gone || typeof body.file !== "string" || !body.left) { deps.err(`No piece of work ${work} that is yours to read. Nothing was written.`); return 1; }
   const path = resolve(named ?? `${work.replace(/[^A-Za-z0-9._-]+/g, "_")}.atif.jsonl`);
-  writeFileSync(path, body.file);
+  // Only its writer reads it by default, and a file already there is somebody's: it is never written over.
+  try { writeFileSync(path, body.file, { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    deps.err(`${path} is already there. Nothing was written. Name another file with --out, or move that one away first.`);
+    return 1;
+  }
   out(deps, `Wrote ${path}`);
   for (const line of describeLeft(body.left)) out(deps, line);
   return 0;

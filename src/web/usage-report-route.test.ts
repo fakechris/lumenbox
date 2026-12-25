@@ -1,7 +1,7 @@
 /** `GET /api/usage-report` on the real server: whose it is to read, and that what opens from a row adds up to the row (INV-3563). */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -66,8 +66,11 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   const said: string[] = [], deps = { base, token: () => TOKEN, out: (line: string) => said.push(line), err: (line: string) => said.push(line) }, to = join(home, "out", "one.atif.jsonl"), none = join(home, "out", "none.atif.jsonl");
   mkdirSync(dirname(to));
   assert.deepEqual([await cmdUsageExport(["ask-1", "--out", to], deps), await cmdUsageExport(["ask-none", "--out", none], deps), await cmdUsageExport([], deps)], [0, 1, 1]);
-  assert.deepEqual([readFileSync(to, "utf8").trim().split("\n").length, existsSync(none)], [written.length, false]);
-  assert.match(said.join("\n"), /2 execution\(s\), 0 model call\(s\)[^\n]*0 of 42 tokens[\s\S]*no starting tool call on record[\s\S]*No piece of work ask-none that is yours to read\. Nothing was written\.[\s\S]*Usage: agentbox usage export/);
+  assert.deepEqual([readFileSync(to, "utf8").trim().split("\n").length, existsSync(none), statSync(to).mode & 0o777], [written.length, false, 0o600], "for its writer to read, and nobody else");
+  // A file already there is not written over, by the same work or another.
+  writeFileSync(to, "kept\n");
+  assert.deepEqual([await cmdUsageExport(["ask-1", "--out", to], deps), readFileSync(to, "utf8")], [1, "kept\n"]);
+  assert.match(said.join("\n"), /2 execution\(s\), 0 model call\(s\)[^\n]*0 of 42 tokens[\s\S]*no starting tool call on record[\s\S]*No piece of work ask-none that is yours to read\. Nothing was written\.[\s\S]*Usage: agentbox usage export[\s\S]*is already there\. Nothing was written\./);
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
   assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });

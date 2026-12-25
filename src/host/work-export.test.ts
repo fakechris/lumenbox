@@ -2,12 +2,13 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { useTempDirCleanup } from "../testing/temp-dir.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { episode, root, S, T } from "../testing/work-episode.ts";
 import { executionsOf, factsOf, treeOf, type WorldNames } from "./usage-report.ts";
-import type { UsageLog } from "./usage.ts";
+import { UsageLog } from "./usage.ts";
 import { describeLeft, exportWork, EXPORT_NAMESPACE } from "./work-export.ts";
 
 useTempDirCleanup();
@@ -65,9 +66,12 @@ test("the work of the time axis's scenario is a valid file: every execution unde
   const actions = of("step").flatMap(line => line.step.actions ?? []);
   assert.deepEqual(actions.filter(action => !(action.start_time && action.end_time)).map(action => [action.name, action.end_time, action.extensions[EXPORT_NAMESPACE].at_most_ms]), [["bash", undefined, 700]],
     "the engine's own tool has a ceiling and no end");
+  // An execution whose every call and tool ended has an end and a length. The engine's own tool may have outlasted its last call, so the engine has neither, and so the work has neither.
+  const span = (line: Line) => [line.trajectory?.end_time ?? line.session?.end_time, (line.trajectory ?? line.session).final_metrics.total_duration_ms];
+  assert.deepEqual([span(of("trajectory")[0]!), span(of("trajectory")[2]!), span(of("session")[0]!), left.open], [[new Date(T + 12.3 * S).toISOString(), 12.3 * S], [undefined, undefined], [undefined, undefined], ["job:j-1"]]);
   // The numbers are the usage page's.
   const tokens = (metrics: Line) => (metrics.total_input_tokens ?? 0) + (metrics.total_output_tokens ?? 0), page = treeOf(facts(log, open), { timeZone: "UTC", by: "when", filters: {} }, root, false).totals.tokens;
-  assert.deepEqual([of("step").reduce((all, line) => all + line.step.metrics.input_tokens + line.step.metrics.output_tokens, 0), tokens(of("session")[0]!.session.final_metrics), left.tokens], [page, page, { file: page, record: page }]);
+  assert.deepEqual([of("step").reduce((all, line) => all + line.step.metrics.input_tokens + line.step.metrics.output_tokens, 0), tokens(of("session")[0]!.session.final_metrics), left.tokens], [page, page, { file: page, listed: page, record: page }]);
   assert.equal(page, 103);
   // What it could not say is listed, in the file and for the person.
   assert.deepEqual([left.noStart, left.noEnd, left.ceilings, left.short, left.hidden], [["at:ada/fork/old"], { steps: 0, actions: 0 }, 1, [], undefined]);
@@ -80,10 +84,14 @@ test("what is not on record is absent, and what the reader may not read is in no
   const running = made(episode()), step = running.lines.find(line => line.type === "step" && line.trajectory_id === "at:bob/dm/ada")!.step;
   assert.deepEqual(document(running.lines), []);
   assert.deepEqual([step.end_time, step.metrics, step.stop_reason, running.left.noEnd.steps, running.left.short], [undefined, undefined, undefined, 1, [{ id: "at:bob/dm/ada", file: 0, record: 9 }]]);
+  // Its execution has a start and no end, and no length: not an end at its start and a length of nothing.
+  const bob = running.lines.find(line => line.type === "trajectory" && line.trajectory_id === "at:bob/dm/ada" && line.trajectory.extensions)!.trajectory;
+  assert.deepEqual([bob.start_time, bob.end_time, bob.final_metrics.total_duration_ms, running.left.open], [new Date(T + 8.5 * S).toISOString(), undefined, undefined, ["job:j-1", "at:bob/dm/ada"]]);
+  assert.match(describeLeft(running.left).join("\n"), /2 execution\(s\) with no end written, and so no length: job:j-1, at:bob\/dm\/ada/);
   // A reader who may not read the colleague: its figures are counted apart, and nothing of it is in the file.
   const part = made(episode(), { ...open, mayRead: id => id !== "bob" });
   assert.deepEqual(document(part.lines), []);
-  assert.deepEqual([part.left.hidden, part.left.executions, part.left.tokens], [{ calls: 1, tokens: 9 }, 4, { file: 94, record: 103 }]);
+  assert.deepEqual([part.left.hidden, part.left.executions, part.left.tokens], [{ calls: 1, tokens: 9 }, 4, { file: 94, listed: 103, record: 103 }]);
   assert.doesNotMatch(JSON.stringify(part.lines), /"bob"|dm\/ada|"cb"|d-1|t-b/, "the asking call of the one who may be read stays; nothing of the other does");
   // A reader who may not see the work gets a file with no trajectory: the door refuses before writing one.
   assert.equal(made(episode(), { ...open, mayRead: () => false }).left.executions, 0);
@@ -91,4 +99,25 @@ test("what is not on record is absent, and what the reader may not read is in no
   const allowed = new Set(["content", "arguments", "output"]), all = running.lines.filter(line => line.type === "step");
   assert.ok(all.every(line => !("content" in line.step) && line.step.modified_fields.content.redactions[0].strategy === "omitted"));
   assert.ok(all.flatMap(line => line.step.actions ?? []).every(action => !("arguments" in action) && !("output" in action) && Object.keys(action.modified_fields).every(key => allowed.has(key))));
+});
+
+test("a call id used again in a later turn starts only what that turn started; a list cut short does not pass for the whole work", () => {
+  // The parent's second turn is handed the first turn's fork call id again, and one id in two of its calls.
+  const { lines, left } = made(episode(true)), by = Object.fromEntries(lines.filter(line => line.type === "trajectory").map(line => [line.trajectory_id, line.trajectory]));
+  assert.deepEqual(document(lines), []);
+  assert.deepEqual(["f-1", "f-2", "f-3"].map(fork => [by[`at:ada/fork/${fork}`].parent_action_id, by[`at:ada/fork/${fork}`].parent_step_id]), [["s-fork", 1], ["c3:s-fork", 3], [undefined, undefined]],
+    "each by the call of its own turn; the one whose id names two calls by neither");
+  assert.deepEqual(left.noStart, ["at:ada/fork/old", "at:ada/fork/f-3"]);
+  const main = lines.filter(line => line.type === "step" && line.trajectory_id === "at:ada/main").map(line => [line.step.step_id, line.step.extensions[EXPORT_NAMESPACE].turn, (line.step.actions ?? []).map((action: Line) => action.action_id)]);
+  assert.deepEqual(main, [[1, "t-1", ["s-fork", "s-pi"]], [2, "t-1", ["s-bob", "s-ask"]], [3, "t-2", ["c3:s-fork", "s-twice"]], [4, "t-2", ["c4:s-twice"]]], "and the file's actions are those calls");
+  // 105 executions: the main one and 104 forks. The file lists 100; the work's total stays the work's.
+  const path = join(tempDir("work-export-"), "usage.jsonl"), row = (seq: number, tokens: number, more: object) => JSON.stringify({ seq, at: new Date(T + seq * S).toISOString(), kind: "turn", agentId: "ada", agentName: "Ada",
+    provider: "p", model: "m", round: 0, metering: "complete", inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, ...more });
+  writeFileSync(path, [row(1, 40, { conversation: "main", turnId: "t-1", source: { origin: "request", root, role: "main" } }),
+    ...Array.from({ length: 104 }, (_, i) => row(i + 2, 30, { conversation: `fork/f-${i}`, turnId: `t-f${i}`, source: { root, role: "fork", parent: { agentId: "ada", conversation: "main" }, execution: `f-${i}`, turn: "t-1" } }))].join("\n") + "\n");
+  const log = new UsageLog(path), cut = made(log), page = treeOf(facts(log, open), { timeZone: "UTC", by: "when", filters: {} }, root, false).totals.tokens;
+  assert.deepEqual(document(cut.lines), []);
+  assert.deepEqual([cut.left.executions, cut.left.truncated, cut.left.tokens, page], [100, true, { file: 0, listed: 3_010, record: 3_160 }, 3_160]);
+  assert.equal(cut.lines.find(line => line.type === "session")!.session.end_time, undefined, "nor is the last listed call the work's end");
+  assert.match(describeLeft(cut.left).join("\n"), /0 of 3160 tokens on the usage record for this piece of work[\s\S]*which hold 3010 of its 3160 tokens; the rest are left out/);
 });

@@ -114,7 +114,10 @@ define says what a complete chain is; the test validates a file against its publ
 The file holds structure, times and counts, and no text: each step and action says its content was left out. What is not on
 record is absent, never a default, and the file ends with a list of what that was (and the command prints it): executions
 with no starting tool call, calls with no end, tools an engine ran itself and nobody measured, executions whose calls are
-not all on the call record, and what the reader may not read, which is counted and in no trajectory. Our own fields sit
+not all on the call record, and what the reader may not read, which is counted and in no trajectory. An execution has an
+end and a length only when everything of it has an end on record, or is known to have ended by then; the work has one only
+when every execution does and the file holds them all. A file lists at most a hundred executions. Past that it says so, and
+gives the usage record's total for the whole work beside the total of what it lists, so the part is never read as the whole. Our own fields sit
 under `io.lumenbox` in the format's `extensions`. How an approval ended is there too, and not in the format's own approval
 field: that field must say who decided, and the call record does not hold it.
 
