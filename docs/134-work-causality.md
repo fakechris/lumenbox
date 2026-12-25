@@ -22,7 +22,7 @@ up again, answered, or stopped. That is one situation. The three paths give it t
 | What comes back | Request set aside | Request taken up again since | Record after |
 |---|---|---|---|
 | A colleague's answer | kept under the request, read later | kept, opens a turn under the request | delegation settled by the kept message |
-| A fork's report | **the fork is cut off; a notice arrives saying it said nothing** (INV-3505, real path) | **the same, and the note is dropped as superseded** (INV-3505, real path) | fork ledger closed |
+| A fork's report | kept under the request, read later; nobody is run for it. Until INV-3529's first batch: **the fork was cut off, and a notice arrived saying it said nothing** (INV-3505, real path) | kept, opens a turn under the request as it is now. Until then: **dropped as superseded** | fork ledger closed |
 | A background command's end | **nothing is sent** | **nothing is sent** | **ledger says told** (INV-3486, reviewer's probe) |
 
 These are not three delivery defects. One rule has no single place to live, because one value —
@@ -107,7 +107,7 @@ One function decides this for every path. Its inputs are host observations only.
 |---|---|---|---|---|---|---|---|---|
 | 1 | standing | same | open | on it | held | under the request | yes, by the kept message | a turn under the request at its current generation |
 | 2 | standing | same | open | on it, taken up again since issue | held | under the request | yes | the same as row 1 — the generation at issue is not consulted |
-| 3 | standing | same | open | elsewhere | — | under the request, as a notice | yes | nothing; a notice carries no tools. The owner reads it when the request has the focus again |
+| 3 | standing | same | open | elsewhere | — | under the request, as a notice | yes | nothing; a notice carries no tools, and the turn that keeps it ends before any model call (`noticeKept`). The owner reads it when the request has the focus again |
 | 4 | standing | same | open | on it | withdrawn (stop, withdrawn mandate, routine run no longer taken) | under the request, as a notice | yes — that the work came back is a fact | nothing, with the reason recorded where the request can read it |
 | 5 | standing | same | settled before | any | any | no second copy | no | nothing: a replay is the same message |
 | 6 | standing | same | not named, or not this request's | any | any | yes, when it comes from a member to the owner; readable | **no** | row 1 or row 3 by focus, for reading only what it says |
@@ -173,7 +173,7 @@ everywhere would hand a fork child, or a late notice, whatever the request may d
 |---|---|---|
 | The owner's turn | the request, current generation, focus on it | as today (`valid` for owner and members) |
 | A member answering a delegation | the open delegation | the delegation is open, wherever the focus is and whatever the generation (shipped, #1673) |
-| A fork child, a watched command | its open obligation, as the one it was issued to | the obligation is open, it is this participant's to run, and the request stands; with at most what `issued` gave, narrowed by what the holder has now. Today a fork child loses this the moment the focus moves: two gates (`lineageCurrent`, the box guard) ask `valid` at the stamp's generation |
+| A fork child, a watched command | its open obligation, as the one it was issued to | the obligation is open, it is this participant's to run, and the request stands; with at most what `issued` gave, narrowed by what the holder has now. A fork child has this since INV-3529's first batch (`mayAct`, asked by `lineageCurrent` and the box guard): its obligation is the open ledger record of this agent whose own conversation the turn runs in, kept for this request. A turn started in this process also names its fork and the two must agree; one picked up after a restart names the interrupted turn, so the conversation is the fact both have. A watched command does not have it yet |
 | A turn opened by a returned result | the request, current generation | row 1 or 2 only; under row 3 or 4 there is no such turn |
 | Anything whose request was stopped, or whose epoch passed | — | never |
 
@@ -185,8 +185,8 @@ matrix INV-3505 and INV-3486 share; each fix adds its path's column, not its own
 | | A member's answer | A fork's report | A command's end |
 |---|---|---|---|
 | **Worked, must still work** (row 1) | answer named for an open delegation, request has the focus: kept, settled, owner's turn opens | fork reports while the parent request has the focus: kept, ledger closed, parent's turn opens | command ends while its request has the focus: note sent, ledger closed as told |
-| **Must work, fails today** (row 2) | — (works since #1673) | request set aside, then taken up again, then the fork reports: kept and a turn opens (today: superseded) | request taken up again, then the command ends: note sent (today: nothing sent, ledger told) |
-| **Must work, fails today** (row 3) | — (works since #1673) | request set aside while the fork runs: the fork goes on, and its report is kept as a notice (today: the fork's next step is refused and the notice says it said nothing) | request set aside, command ends: kept as a notice, ledger closed by that message (today: nothing sent, ledger told) |
+| **Must work, fails today** (row 2) | — (works since #1673) | request set aside, then taken up again, then the fork reports: kept and a turn opens (holds since INV-3529's first batch) | request taken up again, then the command ends: note sent (today: nothing sent, ledger told) |
+| **Must work, fails today** (row 3) | — (works since #1673) | request set aside while the fork runs: the fork goes on, and its report is kept as a notice (holds since INV-3529's first batch) | request set aside, command ends: kept as a notice, ledger closed by that message (today: nothing sent, ledger told) |
 | **Must be refused** (row 8) | answer after the person stopped the request: nothing queued, no turn | report after the request was cancelled: nothing queued, no turn, fork child stopped | command ends after cancel: no note, ledger closed as gone |
 | **Must be refused** (row 6) | an answer naming no delegation settles none, though two are open | a report whose fork id the ledger does not hold settles none | a receipt for a job the ledger does not hold settles none |
 | **Must be refused** (row 4) | — | report while the routine run that owns it is no longer taken: no turn | end note while the owning run is no longer taken: no turn |

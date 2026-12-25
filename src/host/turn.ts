@@ -86,7 +86,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts"; import { personSpokeAt } from "./person-stops.ts";
+import { laneOf } from "../agents/bus.ts"; import { noticeKept } from "../agents/late-result.ts"; import { inboundChannel } from "./model-text.ts"; import { personSpokeAt } from "./person-stops.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -1382,7 +1382,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let quotesChecked = false;
 
   let ended = false, endedHow: string | undefined, yieldedToPerson = false;
-  let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
+  let stoppedBy: GoalTurnReport["stopReason"], keptForPerson = false; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
   let turnCost = 0; // weighed call by call: a sum of tokens no longer says which cache reads were unverified
@@ -1416,7 +1416,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
         (carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done") || answeredAndRun(carrier) ? undefined : carrier, conversation);
       const owed = owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [] }, current, workId);
       const decision = requestOutcome({
-        work: current, how: waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed),
+        work: current, how: keptForPerson ? "aborted" : waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed), // kept only: interrupted, not over (person-stops.ts)
         confirmation: confirmationPending, lacking: blockedCapability ?? current.unavailable?.[0]?.tool,
         owed: owedCount(owed) > 0, unfinished, now: Date.now(),
         requested: quietGoal || (nextStep === "continue" && how === "done" && !signal.aborted),
@@ -2266,6 +2266,7 @@ ${outcome.text}`;
     const unprepared = await delegation.beforeTools(deps.tasks, taskBinding?.taskId, reviewWork, signal);
     const pendingBrief = !isForkConversation(conversation) && !confirmationPending && unprepared?.("finish", {});
     const gap = !confirmationPending && !isForkConversation(conversation) && taskBinding ? deliveryGap(deps.tasks?.get(taskBinding.taskId), true) : undefined;
+    if (round === 0 && steered.length === 0 && noticeKept(registry, bus.workAttention, agent.id, conversation, inbound, { turnId, executionId, attempt, textThrough })) return; // nobody is run for it
     const permitted = deps.policy?.check({
       kind: "model-call",
       agentId: agent.id,
@@ -2275,6 +2276,7 @@ ${outcome.text}`;
     });
     if (permitted !== undefined && !permitted.allow) {
       stoppedBy = deps.policy?.isStopped(agent.id) || deps.policy?.waitsForPerson(agent.id, conversation) ? "person" : "spend_limit";
+      keptForPerson = stoppedBy === "person" && !deps.policy?.isStopped(agent.id);
       registry.appendTranscript(agent.id, {
         role: "assistant",
         text: permitted.reason,

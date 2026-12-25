@@ -12,7 +12,11 @@ export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by
   if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId, sendNow.personId);
   // Read before the interrupt: the turns it runs for a person are the work being stopped. A scheduled run also ends
   // now, and its conversation does not wait: nobody speaks there, so the next run would never start.
-  policy.stop(agentId, by, bus.personTurnsOf(agentId, true));
+  // A request with something still running under it — a fork in the background, after the turn that started it ended —
+  // is work being stopped too, though no turn of the person's is in flight in its conversation: what ends with the stop
+  // reports there, and that report must not start the work again by itself (INV-3598).
+  const held = bus.workAttention?.all().filter(work => work.owner === agentId && (work.holds?.length ?? 0) > 0 && work.status !== "answered" && work.status !== "cancelled").map(work => work.conversation) ?? [];
+  policy.stop(agentId, by, [...bus.personTurnsOf(agentId, true), ...held]);
   bus.interruptAgents([agentId], "stopped", "person");
   return true;
 }

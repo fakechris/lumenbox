@@ -5,7 +5,7 @@ import type {AgentBus} from "../agents/bus.ts";
 import type {WorkStamp,StopResource} from "../agents/work-attention.ts";
 import type {PendingWork} from "./pending-work.ts";
 
-import { currentExecution } from "./derived-execution.ts";
+import { currentExecution, mayAct } from "./derived-execution.ts";
 const rawBoxes=new WeakMap<object,object>();
 /** Native supervision only: cleanup must remain possible after execution authority is revoked. */
 export function cleanupBox<T extends object>(box:T):T {return (rawBoxes.get(box) ?? box) as T;}
@@ -21,7 +21,7 @@ export function workBox(box: BoxClient | undefined, work: WorkStamp | undefined,
     const value=Reflect.get(target,name,target);
     if(typeof value!=="function")return value;
     return async(...args:unknown[])=>{
-      if((work && !bus.workAttention?.valid(work,agentId)) || !currentExecution(check, tool))throw new Error("Work cancelled or superseded before execution");
+      if((work && !mayAct({bus,pendingWork:pending},work,agentId,{conversation})) || !currentExecution(check, tool))throw new Error("Work cancelled or superseded before execution");
       // A verified Box service belongs to the agent, not the opening request.
       if(name==="startJob" && serviceLaunch(args[1] as object)) return value.apply(target,args);
       let recorded: string|undefined;

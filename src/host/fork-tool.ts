@@ -4,7 +4,7 @@
  * isolation, and durable ledger settlement (INV-2603, INV-2605, docs/116).
  */
 
-import { closeNote } from "./system-delivery.ts";
+import { handOver } from "./system-delivery.ts";
 import { posix } from "node:path";
 import type { Pause } from "../agents/pause.ts";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -383,9 +383,8 @@ export function reportWhenDone(
       context.pendingWork?.commit([{ id: target.id, how: "late" }]);
       return;
     }
-    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
-      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id });
-    context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
+    handOver(context, { ...target, agentId: agent.id, status }, () => bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
+      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id }));
   };
   if (context.work) bus.workAttention?.hold(context.work, target.child);
   return bus
@@ -858,15 +857,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         }
         if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
-        const delivery = context.bus.deliverSystem(
+        handOver(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, () => context.bus.deliverSystem(
           context.agent.id,
           parentWakeMessage(forkId, status, text, false),
           parent,
           context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
-        );
-        if (forkId !== undefined) {
-          context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
-        }
+        ));
       });
     }
     const idNote =
@@ -948,15 +944,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       const forkId = ids[index];
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
       const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
-      const delivery = context.bus.deliverSystem(
+      handOver(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, () => context.bus.deliverSystem(
         context.agent.id,
         parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
         context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
-      );
-      if (forkId !== undefined) {
-        context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
-      }
+      ));
     });
   }
   const cutShort = typeof outcome === "object"

@@ -13,8 +13,7 @@
  * Keeping what came back never runs anybody: a turn with no tools is still a reply nobody asked for. And what a command
  * did is read off the box, not off what a model was shown.
  *
- * Whose a result is and what may run because of it are two questions. A scenario marked `todo` is a promise main does
- * not keep yet; the change that keeps it removes the mark. Stop is `stopAgent` (host/stop.ts) and cancel is
+ * Whose a result is and what may run because of it are two questions. Stop is `stopAgent` (host/stop.ts) and cancel is
  * `WorkControl.cancel` (host/work-control.ts): the entries the page calls. Taking a request up again is
  * `WorkAttention.resumePlan`, which the work card's Resume reaches through the goal loop; that loop needs a paused
  * plan of its own and is not built here.
@@ -40,7 +39,6 @@ import type { CurrentWork } from "../agents/work-attention.ts";
 
 useTempDirCleanup();
 
-const STEP4 = "INV-3529 step 4, first batch";
 const RESULT = "FORK_RESULT: revenue was 1.2M.", MADE = "/home/box/work/numbers.txt";
 async function until(done: () => boolean, ms = 4000): Promise<boolean> {
   for (const end = Date.now() + ms; !done() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 10));
@@ -139,7 +137,7 @@ test("nobody moves: the fork finishes, its report opens one turn under the reque
   assert.equal(seen.first?.status, "answered");
 });
 
-test("the person switches to something else: the fork goes on, its result is kept with its request without starting Ada, and is read when the request is taken up again", { timeout: 60_000, todo: STEP4 }, async () => {
+test("the person switches to something else: the fork goes on, its result is kept with its request without starting Ada, and is read when the request is taken up again", { timeout: 60_000 }, async () => {
   const seen = await forkEpisode("switches", "Back to the numbers");
   assert.equal(seen.ran, true, "the fork's command ran: what it was started for is still its to do");
   assert.equal(seen.byItself, 0, "keeping what it brought back did not run Ada: no reply nobody asked for, nothing spent, the other topic left alone");
@@ -148,7 +146,7 @@ test("the person switches to something else: the fork goes on, its result is kep
   assert.match(seen.readAfter, /FORK_RESULT/, "taken up again, what the fork found is there to read");
 });
 
-test("the person switches and then takes the request up again: the fork's report is read under the request as it is now", { timeout: 60_000, todo: STEP4 }, async () => {
+test("the person switches and then takes the request up again: the fork's report is read under the request as it is now", { timeout: 60_000 }, async () => {
   const seen = await forkEpisode("switches and takes it up again");
   assert.equal(seen.ran, true, "the fork's command ran");
   assert.equal(seen.reports.length, 1, "the report is not lost to the request having moved on a generation");
@@ -156,7 +154,7 @@ test("the person switches and then takes the request up again: the fork's report
   assert.deepEqual([seen.reports[0]!.work?.id, seen.reports[0]!.work?.generation], [seen.first?.id, seen.first?.generation], "under the request as it is now");
 });
 
-test("the person presses Stop: the fork's command has no effect and nothing starts by itself; at their next word what became of the fork can be read, and the work may go on", { timeout: 60_000, todo: "INV-3598" }, async () => {
+test("the person presses Stop: the fork's command has no effect and nothing starts by itself; at their next word what became of the fork can be read, and the work may go on", { timeout: 60_000 }, async () => {
   const seen = await forkEpisode("presses Stop", "What became of the numbers?");
   // Before the person speaks again.
   assert.equal(seen.ran, false, "the fork's command had no effect in the box");
@@ -220,7 +218,7 @@ test("two forks of one agent, the person stops one: that one runs nothing more, 
   episode.cleanup();
 });
 
-test("a fork that finished, whose report could not be handed over: it stays finished and is not run again; the person can learn it was not delivered, and what it found can still be read", { timeout: 60_000, todo: STEP4 }, async () => {
+test("a fork that finished, whose report could not be handed over: it stays finished and is not run again; the person can learn it was not delivered, and what it found can still be read", { timeout: 60_000 }, async () => {
   const dir = tempDir("work-return-undelivered-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl")); pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   let forked = false, rounds = 0, refused = 0, lastRead = ""; const told: string[] = [];

@@ -5,7 +5,10 @@
  * starts, so the turn that was running ends. And the conversations it was working in wait for that person: until
  * they speak there again nothing else starts the work — not word of what became of a colleague's part, not a job's
  * end, not an approval, not a restart. A turn the host opens there ends at its first model call, with what arrived
- * kept in the conversation for the person's next word to read. Other conversations of the agent, its schedule among
+ * kept in the conversation for the person's next word to read; such a turn did nothing, so the request it opened under is
+ * not over by it: it reads as interrupted and waits for them (INV-3598). A conversation waits also when no turn of the
+ * person's was in flight there but a request of it still had something running — a fork in the background — because what
+ * ends with the stop reports there (stop.ts). Other conversations of the agent, its schedule among
  * them, are not the work that was stopped and go on.
  *
  * A third thing ends with the stop and is not kept here: what the person had allowed once and the agent had not used
