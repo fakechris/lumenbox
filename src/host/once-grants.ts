@@ -47,6 +47,16 @@ export class OnceGrants {
     return removed;
   }
 
+  /** Every unused grant of one agent, taken away: a person stopped it, and what they had allowed before does not outlast that. */
+  revokeAgent(agentId: string): PendingApproval[] {
+    const removed: PendingApproval[] = [];
+    for (const [key, {approval}] of this.held) if (approval.agentId === agentId) {
+      this.held.delete(key);
+      removed.push(approval);
+    }
+    return removed;
+  }
+
   get size(): number {
     return this.held.size;
   }

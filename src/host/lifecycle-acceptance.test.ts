@@ -103,7 +103,7 @@ test("a member whose turn fails hands back what it was asked, and the owner goes
   });
 });
 
-test("after a person's Stop nothing goes on by itself: word of what became of its member's work does not start the owner", { todo: "INV-3573" }, async () => {
+test("after a person's Stop nothing goes on by itself: word of what became of its member's work does not start the owner", async () => {
   let release!: () => void, letGo!: () => void; const zedHeld = new Promise<void>(resolve => { release = resolve; }), miaHeld = new Promise<void>(resolve => { letGo = resolve; });
   await episode(async n => { if (n === 1) return ASK; if (n === 2) await miaHeld; return { say: "Verified." }; }, async () => { await zedHeld; return { say: "FINAL: the package is verified" }; }, async ({ bus, mia, state, calls, stop }) => {
     void asks(bus, mia); await until(() => calls.mia === 2 && calls.zed === 1);
@@ -173,7 +173,7 @@ test("continued after a failure and it fails again: the request says so again, a
   });
 });
 
-test("a call the person approved before their Stop is not carried out after it: not when the host wakes the agent, not when the person speaks again", { todo: "INV-3573" }, async () => {
+test("a call the person approved before their Stop is not carried out after it: not when the host wakes the agent, not when the person speaks again", async () => {
   const policy = gate(), focus = new WorkAttention(), command = "echo sent > /home/box/work/sent.txt"; let tries = 0;
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia", toolPermissions: { tools: { bash: "ask" } } }], says: [], policy,
@@ -196,6 +196,29 @@ test("a call the person approved before their Stop is not carried out after it: 
       assert.ok(tries > before, "the person's word starts the agent, and it tries the call again");
       assert.equal(files.has("/home/box/work/sent.txt"), false, "the old approval does not carry the call");
       assert.equal(policy.pending().length, 1, "it is asked for again");
+    },
+  });
+  run.cleanup();
+});
+
+test("a person's Stop while the agent is also on a scheduled run leaves the schedule alone: the next run starts", async () => {
+  const policy = gate(), patrols: string[] = []; let chatting = 0, letChat!: () => void, letPatrol!: () => void;
+  const chatHeld = new Promise<void>(resolve => { letChat = resolve; }), patrolHeld = new Promise<void>(resolve => { letPatrol = resolve; });
+  const run = await runEpisode({
+    workAttention: new WorkAttention(), team: [{ name: "Mia" }], says: [], policy,
+    script: async ({ opened }: ScriptContext) => {
+      if (!opened.includes("PATROL")) { chatting++; await chatHeld; return { say: "Hello." }; }
+      patrols.push(opened); if (patrols.length === 1) await patrolHeld;
+      return { say: "All quiet." };
+    },
+    drive: async ({ bus, frontId }) => {
+      const patrol = (run: string) => { bus.sendFromUser(frontId, `PATROL ${run}`, fixtureAdmission({ messageId: run, conversation: "routine:patrol", synthetic: true })); return bus.wake(frontId); };
+      bus.sendFromUser(frontId, "Hello", fixtureAdmission()); void bus.wake(frontId); void patrol("run-1");
+      await until(() => chatting === 1 && patrols.length === 1);
+      stopAgent(policy, bus, frontId); letChat(); letPatrol(); await bus.idle();
+      await patrol("run-2"); await bus.idle();
+      assert.equal(patrols.length, 2, "the next scheduled run started");
+      assert.equal(policy.waitsForPerson(frontId, "routine:patrol"), false);
     },
   });
   run.cleanup();

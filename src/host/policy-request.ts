@@ -12,7 +12,7 @@ import type { RunLaterFinding } from "./run-later-paths.ts";
 
 export type PolicyRequest =
   /** About to call the model. Asked once per round. */
-  | { kind: "model-call"; agentId: string; agentName: string; round: number; principalId?: string }
+  | { kind: "model-call"; agentId: string; agentName: string; round: number; principalId?: string; /** Where the turn runs: work a person stopped there waits for their word (INV-3573). */ conversation?: string }
   /** Before delivering a wake. Only the host marks a bounded Goal continuation. */
   | { kind: "wake"; agentId: string; agentName: string; targetId: string; targetName: string; goal?: true }
   /** About to run a tool. Asked with the tool's real input, before anything happens. */

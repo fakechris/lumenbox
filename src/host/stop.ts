@@ -10,7 +10,9 @@ import type { PolicyGate } from "./policy.ts";
  */
 export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined; personId?: string | undefined }): boolean {
   if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId, sendNow.personId);
-  policy.stop(agentId, by);
+  // Read before the interrupt: the turns it runs for a person are the work being stopped. A scheduled run also ends
+  // now, and its conversation does not wait: nobody speaks there, so the next run would never start.
+  policy.stop(agentId, by, bus.personTurnsOf(agentId, true));
   bus.interruptAgents([agentId], "stopped", "person");
   return true;
 }

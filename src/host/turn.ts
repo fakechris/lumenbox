@@ -86,7 +86,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
+import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts"; import { personSpokeAt } from "./person-stops.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -1641,14 +1641,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let system = [identity()];
   if (!volatileInTail) system.push({ type: "text", text: promptParts.volatile + forkLine, ...cache });
 
-  // A stop belongs to the turn that was running. Clearing it as the next turn starts means a
-  // person's next instruction is not silently refused — which would read as the agent having broken
-  // rather than having been stopped.
-  //
-  // Here, at the top, rather than after the history is assembled. Compaction can wait on a
-  // summariser for several seconds, and a stop pressed during that wait was cleared by this line
-  // moments later: one flag meant both "stop the turn that was running" and "stop the turn that is
-  // starting", and clearing the first threw away the second. The Stop button did nothing, silently.
+  // A stop belongs to the turn that was running: cleared as the next one starts, or the person's next instruction is
+  // refused in silence. Here at the top, not after the history is assembled: a stop pressed while compaction waited
+  // on a summariser was cleared moments later, and the button did nothing. What it stopped waits for them (person-stops.ts).
+  deps.policy?.personSpoke(agent.id, conversation, personSpokeAt(inbound));
   if (!goal) deps.policy?.resume(agent.id);
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
@@ -2275,11 +2271,11 @@ ${outcome.text}`;
       kind: "model-call",
       agentId: agent.id,
       agentName: agent.profile.name,
-      round,
+      round, conversation,
       ...(personOf(deps.caller) !== undefined ? { principalId: personOf(deps.caller)! } : {}), // only the per-person spend cap reads it: one person, one cap, however they signed in (INV-3378)
     });
     if (permitted !== undefined && !permitted.allow) {
-      stoppedBy = deps.policy?.isStopped(agent.id) ? "person" : "spend_limit";
+      stoppedBy = deps.policy?.isStopped(agent.id) || deps.policy?.waitsForPerson(agent.id, conversation) ? "person" : "spend_limit";
       registry.appendTranscript(agent.id, {
         role: "assistant",
         text: permitted.reason,

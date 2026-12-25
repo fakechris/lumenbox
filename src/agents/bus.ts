@@ -742,7 +742,7 @@ export class AgentBus {
   /** What a conversation an urgent event cut off waits on before it goes on; undefined when none did. */
   cutOffUntil(agentId: string, conversation: string): Promise<unknown> | undefined { return this.cutOff.get(workerKey(agentId, conversation)); }
   /** The conversations where a person's own turn is in flight: what an urgent event leaves alone. */
-  personTurnsOf(agentId: string): string[] { return this.activeConversationsOf(agentId).filter(conversation => this.active.get(workerKey(agentId, conversation))?.userDriven === true); }
+  personTurnsOf(agentId: string, own = false): string[] { return this.activeConversationsOf(agentId).filter(c => { const t = this.active.get(workerKey(agentId, c)); return t?.userDriven === true || (own && t?.forPerson === true); }); }
 
   /** How many turns are in flight across every agent (INV-1538). */
   activeCount(): number {
