@@ -14,6 +14,7 @@
  * at start settles its own again, so a process that ended between the two leaves neither a lost result nor a debt nobody can pay.
  */
 import type { InboundMessage } from "./admitted-message.ts";
+import type { Inbox } from "./inbox.ts";
 import type { AgentRegistry } from "./registry.ts";
 import { SYSTEM_SENDER } from "./senders.ts";
 import { noticeHistory, type WorkAttention, type WorkReturning, type WorkStamp } from "./work-attention.ts";
@@ -81,17 +82,26 @@ export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undef
  * the focus may have moved. It is dropped, as a message for work that is over or replaced must be. Except what the host carried
  * back to a request's owner — a fork's report, a command's end — while the request had the focus, and which was not read before
  * the person turned to something else. That result is the request's and the request still stands, so it stays: as a notice of
- * it with nothing to act with, exactly what it would have been had it arrived a moment later (INV-3529). Taken up again before
- * it was read, it is read at the request as it is now.
+ * it with nothing to act with, exactly what it would have been had it arrived a moment later (INV-3529). Whose it is, is read
+ * from the request it carries, not from where it was queued: a fork's command ends in the fork's conversation, and its request
+ * is in the owner's, where the notice goes. Only what is the owner's own is moved this way; nothing is passed from one agent
+ * to another here. Taken up again before it was read, it is read where it is, at the request as it is now.
  */
 export function queuedOnceStale(focus: WorkAttention, agent: string, message: InboundMessage): InboundMessage | undefined {
   const conversation = message.conversation ?? message.work?.conversation ?? "";
   if (message.informational || !message.work || focus.admittedPerson(agent, conversation, message) || focus.valid(message.work, agent)) return message;
-  const own = message.fromId === SYSTEM_SENDER || (message.fromId === "user" && message.synthetic === true) ? focus.noteOf(message.work, agent, conversation) : undefined;
+  const own = message.fromId === SYSTEM_SENDER || (message.fromId === "user" && message.synthetic === true) ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
   if (!own) return undefined;
   if (!own.aside) return { ...message, work: own.work, ...(message.childScope ? { childScope: atRequest(message.childScope, own.work) } : {}) };
   const { work, childScope: _scope, routineRunId: _run, jobBatch: _batch, ...kept } = message;
-  return { ...kept, execution: { kind: "host", source: "notice" }, noticeOf: work.id, toolScope: [], steerable: false };
+  return { ...kept, conversation: work.conversation, execution: { kind: "host", source: "notice" }, noticeOf: work.id, toolScope: [], steerable: false };
+}
+
+/** The durable record of what the cleanup decided: gone, or kept in the form it has now, so a restart finds the notice and not the message it was. */
+export function writtenAs(inbox: Inbox<InboundMessage> | undefined, agent: string, was: InboundMessage, stays: InboundMessage | undefined): InboundMessage[] {
+  if (!stays) { inbox?.drop(was.admission); return []; }
+  if (stays !== was && was.admission !== undefined) try { inbox?.revise(was.admission, agent, stays, was.receivedAt); } catch { /* not written: it is kept in this process as it is queued */ }
+  return [stays];
 }
 
 /** What a host note keeps when it becomes a notice of a request set aside: what it is found by and how long it may be. Nothing that lets it act. */

@@ -105,3 +105,26 @@ test("what the host kept for a request while it had the focus — a command's en
   assert.equal(h.inbox.pending().length, 0, "and gone once the request is stopped");
   h.watch.stop();
 });
+
+// Whose the end is does not depend on where the command was started or on when the person turned away: by the owner or by a
+// fork of it, before the command ended or after its notice was queued and not yet read. A fork's command is queued in the
+// fork's conversation, and the request it belongs to is in the owner's.
+for (const where of ["main", "fork/main-1"] as const) for (const when of ["before the command ends", "after its notice is queued and before it is read"] as const) {
+  test(`a command started in ${where}, the person turns to something else ${when}: its end is kept with the request`, async () => {
+    const h = host(), focus = h.attention;
+    const first = focus.begin("mia", "main", [person("m1")])!;
+    h.watch.watch({ agentId: "mia", conversation: where, jobId: "job-build", command: "make", onEnd: "wake", work: first });
+    focus.settle(first, "waiting", "waiting for related work", "dependency");
+    const away = () => { focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })]); h.real.discardRevoked(); };
+    if (when === "before the command ends") away();
+    h.end();
+    await until(() => h.owed().length === 0, "the owed notice is settled");
+    if (when !== "before the command ends") { assert.equal(h.inbox.pending().length, 1, "queued while the request had the focus"); away(); }
+    const queued = ((h.real as unknown as { pending: Map<string, InboundMessage[]> }).pending.get("mia") ?? []).filter(message => message.id !== "m2");
+    assert.deepEqual(queued.map(message => [/job-build[\s\S]*built/.test(message.text), message.noticeOf, message.conversation ?? "main", message.work, message.toolScope]),
+      [[true, first.id, "main", undefined, []]], "one notice of the request, in the request's conversation, with nothing to act with");
+    assert.deepEqual(h.inbox.pending().filter(row => row.message.id !== "m2").map(row => [row.message.noticeOf, row.message.conversation ?? "main", row.message.work]), [[first.id, "main", undefined]], "and that is what the durable record holds, for a restart to find");
+    assert.equal(h.closed().at(-1), "done", "told, and it was");
+    h.watch.stop();
+  });
+}

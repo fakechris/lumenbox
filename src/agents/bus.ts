@@ -4,7 +4,7 @@ import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, queuedOnceStale, unfinishedFor } from "./late-result.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, queuedOnceStale, unfinishedFor, writtenAs } from "./late-result.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
@@ -685,8 +685,7 @@ export class AgentBus {
     const queue = this.pending.get(agentId) ?? [];
     const kept = queue.flatMap(message => {
       const stays = !this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message) ? undefined : this.workAttention ? queuedOnceStale(this.workAttention, agentId, message) : message;
-      if (!stays) this.inbox?.drop(message.admission);
-      return stays ? [stays] : [];
+      return writtenAs(this.inbox, agentId, message, stays);
     });
     if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
   }
