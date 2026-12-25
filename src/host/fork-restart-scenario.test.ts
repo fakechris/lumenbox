@@ -429,3 +429,45 @@ for (const pausedWhen of ["before the fork starts", "in the middle of the fork's
     }
   });
 }
+
+test("a fork picked up after a restart reports to its request after that request was set aside and taken up again", { todo: "INV-3529 step 4, first batch" }, async () => {
+  const f = home();
+  try {
+    let forkRounds = 0;
+    const first = await f.start(request => {
+      if (isFork(request)) {
+        forkRounds += 1;
+        return forkRounds === 1 ? call("bash", { command: "grep -r alpha ." }, "Alpha is defined in two files; reading both.") : never();
+      }
+      return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up alpha"], background: true });
+    });
+    void first.prompt(f.ada.id, "Look up alpha.", undefined, fixturePrompt(undefined, {}));
+    await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
+    const [fork] = forksOf(first, f.ada.id);
+    assert.ok(fork, "the fork is on record");
+
+    // After the restart the fork reports by message. Before it does, the person starts something else and then the first
+    // request is taken up again: the same request at a later generation, and the fork's report is still its own.
+    let release!: () => void, forkBack = false;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const second = await f.start(async request => {
+      if (isFork(request)) { forkBack = true; await gate; return say('alpha is 42.\nHANDOFF: {"status":"done","reason":"found"}'); }
+      return say("Noted.");
+    });
+    await settled(() => forkBack, "the fork is running again");
+    const focus = second.bus.workAttention!, before = focus.get(f.ada.id, "main")!;
+    await second.prompt(f.ada.id, "Something else entirely.", undefined, fixturePrompt(undefined, { workRelation: "new" }));
+    assert.notEqual(focus.get(f.ada.id, "main")!.id, before.id, "the conversation is on another request");
+    assert.ok(focus.resumePlan(before));
+    assert.ok(focus.byId(before.id)!.generation > before.generation, "the same request, at a later generation");
+    release();
+    await settled(() => second.pendingWork!.open().length === 0, "the fork settled");
+    await second.settle(5_000);
+
+    assert.equal(forksOf(second, f.ada.id)[0]!.status, "done");
+    assert.equal(finishedNotes(f.parentSaw.at(-1)!, fork.id), 1, "its parent was told once, under the request as it is now");
+    assert.equal(count(f.parentSaw.at(-1)!, "alpha is 42."), 1);
+  } finally {
+    f.cleanup();
+  }
+});
