@@ -24,8 +24,11 @@ export function withSurfaceCalls<T extends { kind: string }>(answer: readonly T[
     calls.push({ call: toolUseId ?? `${(entry as { at?: string }).at ?? ""}#${calls.length}`, draw: surface }); // a record from before calls were named: its time and place name it
     made.set(surface.surfaceId, calls);
   }
-  const callsOf = (surfaceId: string): SurfaceCall[] => (made.get(surfaceId) ?? []).slice(-SURFACE_CALLS_KEPT)
-    .map(({ call, draw }, index) => ({ call, messages: index === 0 ? draw.messages : draw.moves ?? draw.messages }));
+  const callsOf = (surfaceId: string): SurfaceCall[] => {
+    const calls = made.get(surfaceId) ?? [], sent = calls.slice(-SURFACE_CALLS_KEPT), began = calls[0]?.call;
+    return sent.map(({ call, draw }, index) => index > 0 ? { call, messages: draw.moves ?? draw.messages }
+      : { call, ...(began !== undefined && began !== call ? { began } : {}), messages: draw.messages });
+  };
   return answer.map((entry, index) => {
     if (!drawn(entry).some(tool => tool.surface !== undefined)) return entry;
     const tools = drawn(entry), final = new Map(tools.flatMap((tool, at) => tool.surface !== undefined && last.get(tool.surface.surfaceId) === index ? [[tool.surface.surfaceId, at] as const] : []));

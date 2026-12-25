@@ -61,8 +61,8 @@ function page(storage = new Map<string, string>(), me: unknown = { principalId: 
     sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); }, removeItem: (key: string) => { storage.delete(key); } },
     vendorReady: (run: () => void) => run(), cardComments: () => ({}), setTimeout: () => 0, pressSurface() {},
   };
-  const own = pageFunctions(["surfaceItem", "recordedSurface", "liveSurface", "showSurface", "surfaceBegins", "surfaceCalls", "mountSurface", "startSurface", "takeSurfaceCalls",
-    "surfaceEntries", "enterSurface", "entriesKey", "keptEntries", "keepEntries"], globals);
+  const own = pageFunctions(["surfaceItem", "recordedSurface", "liveSurface", "showSurface", "surfaceBegins", "surfaceBegan", "surfaceCalls", "mountSurface", "startSurface", "takeSurfaceCalls",
+    "surfaceData", "surfaceEntries", "enterSurface", "entriesKey", "surfaceHides", "keptEntries", "keepEntries"], globals);
   const item = () => Object.values(cards.surfaces)[0]!;
   return {
     own, item, settings, storage,
@@ -136,6 +136,36 @@ test("a page that missed a call while its stream was down takes it from the reco
   tab.read(ada.read());
   assert.deepEqual(tab.data().steps.map(step => step.status), ["done", "doing"]);
   assert.equal(tab.data().form.name, "Mia");
+});
+
+test("a missed call that set the field the person was filling in wins over what they typed before it was known; their other entries stay", async () => {
+  for (const missed of [{ patch: [{ path: "/form/name", value: "Bo" }] }, { data: { ...DATA, form: { name: "Bo", seat: [] } } }]) {
+    const ada = agent(), tab = page();
+    await ada.call({ components: FORM, data: DATA });
+    await ada.call(missed);
+    await ada.call({ patch: [{ path: "/steps/1/status", value: "doing" }] });
+    tab.live(ada.events[0]!);
+    tab.enter("/form/name", "Mia"); tab.enter("/form/seat", ["w"]);
+    tab.live(ada.events[2]!);
+    assert.deepEqual(tab.read(ada.read()).data().form, { name: "Bo", seat: ["w"] });
+  }
+});
+
+test("entries outlast more moves than the page is sent, over a reload and on a page whose stream was down; not a card begun again since", async () => {
+  const ada = agent(), move = async () => { for (let n = 0; n <= SURFACE_CALLS_KEPT; n += 1) await ada.call({ patch: [{ path: "/steps/0/label", value: `step ${n}` }] }); };
+  await ada.call({ components: FORM, data: DATA });
+  const tab = page().read(ada.read()), asleep = page().read(ada.read());
+  for (const each of [tab, asleep]) { each.enter("/form/name", "Mia"); each.enter("/form/seat", ["w"]); }
+  await move();
+  await ada.call({ patch: [{ path: "/form/seat", value: ["a"] }] });
+  await move();
+  for (const shown of [tab.reload().read(ada.read()), asleep.read(ada.read())]) {
+    assert.deepEqual([shown.data().form, shown.data().steps[0]!.label], [{ name: "Mia", seat: ["a"] }, `step ${SURFACE_CALLS_KEPT}`]);
+  }
+  await ada.call({ close: true });
+  await ada.call({ components: FORM, data: DATA });
+  await move();
+  for (const shown of [tab.reload().read(ada.read()), asleep.read(ada.read())]) assert.equal(shown.data().form.name, "", "another card with the same id");
 });
 
 test("a move the answer leaves out still counts: one folded away as somebody else's work, and one of a card drawn further back than the page reads", async () => {
@@ -214,6 +244,17 @@ test("what was entered is kept for the person who entered it, and never where th
   tab.enter("/pin", "4711");
   assert.equal((tab.reload().read(hidden.read()).data() as unknown as { pin: string }).pin, "");
   assert.equal(tab.storage.size, 0);
+
+  // A card that came to hide its field while the page was away does not get what was typed before.
+  const later = enter();
+  await ada.call({ components: FORM.map(part => part.id === "name" ? { ...part, variant: "obscured" } : part), data: DATA });
+  assert.equal(later.reload().read(ada.read()).data().form.name, "");
+  // The word in a card's data hides nothing.
+  const plain = agent();
+  await plain.call({ components: FORM, data: { ...DATA, steps: [{ label: "obscured", status: "todo", variant: "obscured" }] } });
+  const typed = page().read(plain.read());
+  typed.enter("/form/name", "Mia");
+  assert.equal(typed.reload().read(plain.read()).data().form.name, "Mia");
 });
 
 test("whatever the record holds, what the page is sent draws on its own processor", async () => {

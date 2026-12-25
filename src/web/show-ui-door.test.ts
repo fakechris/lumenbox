@@ -30,11 +30,12 @@ async function chat() {
   const path = join(tempDir("show-ui-door-"), "surfaces.jsonl"), tasks = new TaskStore(null), focus = new WorkAttention(undefined, () => 0, tasks.workRoots);
   let surfaces = new SurfaceLedger(path), generation = 0;
   const posted: { buttons: Button[] }[] = [], said: string[] = [], ran: { taskId?: string; text: string }[] = [];
-  let inbound: ((message: InboundMessage) => Promise<string | undefined>) | undefined;
+  let down = false, inbound: ((message: InboundMessage) => Promise<string | undefined>) | undefined;
   const adapter = {
     name: "feishu", start: async (onMessage: typeof inbound) => { inbound = onMessage; }, stop() {}, send: async (_identity: string, text: string) => { said.push(text); },
     sendToChat: async (_chat: string, text: string) => { said.push(text); },
     postSurfaceCard: async (_identity: string, card: SurfaceCardState, chatKey?: string) => {
+      if (down) throw new Error("feishu delivery unconfirmed");
       // Through JSON, as the wire carries it.
       const drawn = JSON.parse(JSON.stringify(renderSurfaceCard(card, chatKey))) as { elements: { tag: string; actions?: { value: Button }[] }[] };
       posted.push({ buttons: (drawn.elements.find(element => element.tag === "action")?.actions ?? []).map(action => action.value) });
@@ -76,7 +77,10 @@ async function chat() {
     show: async (work: CurrentWork, call: Record<string, unknown>) => {
       const shown = await door()({ agentId: "ada", agentName: "Ada", conversation: "main", surface: "confirm", work, ...call });
       assert.ok("where" in shown, JSON.stringify(shown));
+      return shown.where;
     },
+    /** Whether Feishu takes what is posted. */
+    offline(is: boolean) { down = is; },
     /** The first button of a card in the chat, by its place there. */
     press: async (card: number) => {
       const press = surfacePress(posted[card]!.buttons[0])!;
@@ -150,5 +154,19 @@ test("a card posted before drawings had names keeps working until it is drawn ag
   assert.deepEqual([c.ran.length, c.refused()], [1, ["superseded"]]);
   await c.press(1);
   assert.equal(c.ran.length, 2);
+  c.stop();
+});
+
+test("an update the chat did not get is told to the agent, as the card before it no longer acts; shown again, it does", async () => {
+  const c = await chat(), work = c.work("Buy the tickets");
+  assert.equal(await c.show(work, { components: COMPONENTS, data: { what: "Buy for 100" } }), "feishu:ou_1");
+  c.offline(true);
+  assert.match(await c.show(work, { data: { what: "Buy for 200" } }), /in the app \(their chat did not get it.*call ShowUI again/);
+  await c.press(0);
+  assert.deepEqual([c.ran.length, c.refused()], [0, ["superseded"]]);
+  c.offline(false);
+  assert.equal(await c.show(work, { data: { what: "Buy for 200" } }), "feishu:ou_1");
+  await c.press(1);
+  assert.equal(c.ran.length, 1);
   c.stop();
 });

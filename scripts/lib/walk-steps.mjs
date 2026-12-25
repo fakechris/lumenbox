@@ -1800,7 +1800,12 @@ export const STEPS = [
       try {
         await c.send(c.w.card); await c.idle();
         await field.fill(words.entered, { timeout: 8000 });
-        await c.page.evaluate(() => loadThread()); await c.page.waitForTimeout(600);
+        // The answer has to be in and drawn before the look, or the look is at the card from before it.
+        const read = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/transcript");
+        await c.page.evaluate(() => loadThread());
+        await (await read).finished();
+        await c.page.waitForFunction(() => chat.loading === "", undefined, { timeout: 8000 });
+        await c.page.waitForTimeout(100);
         c.cardRead = await look();
         await c.page.reload(); await c.idle();
         c.cardReloaded = await look();

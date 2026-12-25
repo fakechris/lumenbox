@@ -972,6 +972,8 @@ export class ChannelManager {
     title?: string;
     messages: readonly A2uiMessage[];
     close?: boolean;
+    /** Told whether the chat got it, for a caller that has to know: false when the send failed. */
+    delivery?: (reached: Promise<boolean>) => void;
   }): string | undefined {
     const asker = input.conversation !== undefined
       ? this.questionAskers.get(JSON.stringify([input.agentId, input.conversation, input.principalId]))
@@ -984,12 +986,14 @@ export class ChannelManager {
       : asker.chatKey !== undefined && asker.adapter.sendToChat !== undefined
         ? asker.adapter.sendToChat(asker.chatKey, surfaceText(card))
         : asker.adapter.send(asker.identity, surfaceText(card));
-    void push.catch((error: unknown) => {
+    const reached = push.then(() => true, (error: unknown) => {
       // The web page shows it too, so a failed push is not a lost card — but it is a line in
       // the log, because a card that never reached the chat looks exactly like one nobody pressed.
       const detail = error instanceof Error ? error.message : String(error);
       this.deps.log(`channel ${asker.adapter.name}: card ${input.surfaceId} not delivered (${detail})`);
+      return false;
     });
+    input.delivery?.(reached);
     return asker.identity;
   }
 

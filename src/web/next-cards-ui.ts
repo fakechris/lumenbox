@@ -263,6 +263,9 @@ function showSurface(item) {
 /** Whether a call begins the card: what came before it is over. */
 function surfaceBegins(row) { return !!(row.messages[0] && row.messages[0].createSurface); }
 
+/** Which card this is, among those that had its id: the call that began it, also where the record gives only its last calls. */
+function surfaceBegan(row) { return row.began || row.call; }
+
 /** The calls that make the card what it is now: what the record holds, then what happened since, from where it last began. */
 function surfaceCalls(item) {
   var calls = item.calls.concat(item.live), from = 0;
@@ -274,6 +277,8 @@ function surfaceCalls(item) {
  * Brings a card to its calls. Usually the ones it has not taken come after those it has, and are given to it. When it
  * missed one in between, or the page was loaded again, it is built from the start, and what the person entered goes back
  * in where it was: after the last call they had seen, so a value the agent has changed since is the agent's (INV-3340).
+ * A call they had not seen may stand before that one, or the record may no longer reach back to it: an entry then goes in
+ * only where the agent's value is still the one it was entered over.
  */
 function mountSurface(item) {
   if (!window.A2UI) return;
@@ -286,11 +291,12 @@ function mountSurface(item) {
   if ((missing.length || again) && item.refused !== tried) {
     if (item.processor && !again && !missing.some(surfaceBegins) && want.slice(after).every(fresh)) broke = takeSurfaceCalls(item, missing);
     else if (surfaceBegins(want[0])) {
-      var was = { processor: item.processor, agent: item.agent, surface: item.surface, taken: seen, closed: item.closed };
-      var entered = item.processor && !again ? { call: seen[seen.length - 1], entries: surfaceEntries(item) } : keptEntries(item), at = -1;
+      var was = { processor: item.processor, agent: item.agent, surface: item.surface, taken: seen, closed: item.closed, began: item.began };
+      var entered = item.processor && !again ? { began: item.began, call: seen[seen.length - 1], entries: surfaceEntries(item) } : keptEntries(item);
       // The newest call the entries were made after; none when the card has begun again since: they were for another card.
+      var at = entered.began === surfaceBegan(want[0]) ? 0 : -1;
       want.forEach(function (row, index) { if (row.call === entered.call || (!again && !fresh(row))) at = index; });
-      startSurface(item); item.early = !settings.me;
+      startSurface(item); item.began = surfaceBegan(want[0]); item.early = !settings.me;
       broke = takeSurfaceCalls(item, want.slice(0, at + 1));
       if (at >= 0) enterSurface(item, entered.entries);
       broke = takeSurfaceCalls(item, want.slice(at + 1)) || broke;
@@ -298,7 +304,7 @@ function mountSurface(item) {
       if (broke && was.surface && !was.closed) {
         console.warn("card " + item.id + " kept as drawn: its record does not draw (" + broke.message + ")");
         item.refused = tried; broke = null; missing = [];
-        item.processor = was.processor; item.agent = was.agent; item.surface = was.surface; item.taken = was.taken; item.closed = was.closed;
+        item.processor = was.processor; item.agent = was.agent; item.surface = was.surface; item.taken = was.taken; item.closed = was.closed; item.began = was.began;
       }
     }
   }
@@ -337,19 +343,23 @@ function takeSurfaceCalls(item, calls) {
   return broke;
 }
 
-/** What the person has entered on a card: where its data is not what the agent's calls left. */
+/** What a card's data holds at a path, as one of its two processors has it. */
+function surfaceData(item, processor, path) { var surface = processor.getSurface(item.id); return surface && surface.dataModel ? surface.dataModel.get(path) : undefined; }
+
+/** What the person has entered on a card, where its data is not what the agent's calls left, and the agent's value it was entered over. */
 function surfaceEntries(item) {
-  var data = function (processor) { var surface = processor.getSurface(item.id); return surface && surface.dataModel ? surface.dataModel.get("/") : undefined; }, out = [];
+  var out = [];
   (function walk(agents, now, path) {
     var both = agents && now && typeof agents === "object" && typeof now === "object" && Array.isArray(agents) === Array.isArray(now) && (!Array.isArray(now) || now.length === agents.length);
     if (both) Object.keys(now).forEach(function (key) { if (key !== "") walk(agents[key], now[key], path + "/" + key.replace(/~/g, "~0").replace(/\\//g, "~1")); });
-    else if (path && now !== undefined && JSON.stringify(agents) !== JSON.stringify(now)) out.push({ path: path, value: now });
-  })(data(item.agent), data(item.processor), "");
+    else if (path && now !== undefined && JSON.stringify(agents) !== JSON.stringify(now)) out.push({ path: path, value: now, over: agents });
+  })(surfaceData(item, item.agent, "/"), surfaceData(item, item.processor, "/"), "");
   return out;
 }
 
 function enterSurface(item, entries) {
   entries.forEach(function (entry) {
+    if (JSON.stringify(surfaceData(item, item.agent, entry.path)) !== JSON.stringify(entry.over)) return;
     try { item.processor.processMessages([{ version: "v0.9", updateDataModel: { surfaceId: item.id, path: entry.path, value: entry.value } }]); }
     catch (error) { console.warn("card " + item.id + ": an entry has no place on it now (" + error.message + ")"); }
   });
@@ -358,8 +368,15 @@ function enterSurface(item, entries) {
 /** Where a card's entries wait while this tab loads the page again. */
 function entriesKey(item) { return "lumen-card:" + JSON.stringify([item.agentId, item.conversation, item.id]); }
 
+/** Whether a card hides what is typed on it: such a card's entries are not kept, nor put on one that came to hide them. */
+function surfaceHides(item) {
+  return surfaceCalls(item).some(function (row) {
+    return row.messages.some(function (message) { return !!message.updateComponents && message.updateComponents.components.some(function (part) { return part.variant === "obscured"; }); });
+  });
+}
+
 function keptEntries(item) {
-  try { var kept = JSON.parse(sessionStorage.getItem(entriesKey(item))); if (kept && Array.isArray(kept.entries) && settings.me && kept.who === (settings.me.principalId || "")) return kept; } catch (error) {}
+  try { var kept = JSON.parse(sessionStorage.getItem(entriesKey(item))); if (kept && Array.isArray(kept.entries) && settings.me && kept.who === (settings.me.principalId || "") && !surfaceHides(item)) return kept; } catch (error) {}
   return { call: "", entries: [] };
 }
 
@@ -368,9 +385,9 @@ function keepEntries() {
   Object.keys(cards.surfaces).forEach(function (key) {
     var item = cards.surfaces[key];
     if (!item.processor || item.early) return;
-    var hides = surfaceCalls(item).some(function (row) { return JSON.stringify(row.messages).indexOf('"obscured"') >= 0; }), entries = item.closed || hides ? [] : surfaceEntries(item);
+    var entries = item.closed || surfaceHides(item) ? [] : surfaceEntries(item);
     try {
-      if (entries.length) sessionStorage.setItem(entriesKey(item), JSON.stringify({ who: (settings.me && settings.me.principalId) || "", call: item.taken[item.taken.length - 1], entries: entries }));
+      if (entries.length) sessionStorage.setItem(entriesKey(item), JSON.stringify({ who: (settings.me && settings.me.principalId) || "", began: item.began, call: item.taken[item.taken.length - 1], entries: entries }));
       else sessionStorage.removeItem(entriesKey(item));
     } catch (error) {}
   });
