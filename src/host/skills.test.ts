@@ -664,6 +664,21 @@ test("structured outbound declarations parse cleanly and prose or wildcards are 
   assert.ok("problem" in prose, "prose outbound declaration is refused");
 });
 
+test("a SKILL.md the sandbox may not read is reported, and a folder without one is not", async () => {
+  const source: SkillSource = {
+    async listDir(path: string) {
+      return { entries: path === SKILLS_DIR ? ["locked", "just-files"].map(name => ({ name, type: "directory" })) : [] };
+    },
+    async readFile(path: string) {
+      throw new Error(path.includes("/locked/") ? `/fs/read: EACCES: permission denied, open '${path}'` : `/fs/read: ENOENT: no such file or directory, open '${path}'`);
+    },
+  };
+  const loaded = await loadSkills(source);
+  assert.equal(loaded.skills.length, 0);
+  assert.equal(loaded.problems.length, 1);
+  assert.match(loaded.problems[0]!, /^locked: not loaded .*locked\/SKILL\.md/);
+});
+
 test("a synchronous root lookup failure leaves the next forced discovery free to read", async () => {
   let attempts = 0, reads = 0;
   const source: SkillSource = {

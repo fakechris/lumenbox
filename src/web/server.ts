@@ -307,7 +307,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import type { Rates } from "../host/spend.ts"; import { spendFor } from "./spend-route.ts"; import { usageReportFor } from "./usage-report-route.ts";
+import type { Rates } from "../host/spend.ts"; import { adminReport, isAdminReport } from "./admin-reports.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -3604,14 +3604,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        if (route === "GET /api/usage-report") {
+        if (isAdminReport(route)) { // admin-reports.ts
           if (refusedRole("admin")) return;
-          send(res, 200, await usageReportFor(url, orchestrator, reader(), readable, configuredRates()));
-          return;
-        }
-        if (route === "GET /api/spend") { // spend-route.ts
-          if (refusedRole("admin")) return;
-          const got = spendFor(url, orchestrator, reader(), readable, configuredRates(), req);
+          const got = await adminReport(route, url, orchestrator, reader(), readable, configuredRates(), req);
           send(res, got.status, got.body);
           return;
         }

@@ -7,6 +7,7 @@
 import { constants, lstat, open, rename, unlink } from "node:fs/promises";
 import { UPLOAD_PART_MAX_BYTES, type UploadPartRequest, type UploadPartResult } from "../protocol/upload-part.ts";
 import { uploadTarget } from "./fs-service.ts";
+import { writable } from "./own-workspace.ts";
 
 /** The daemon's own bound on one file written in parts, above any host's policy (the host decides what a person may send). */
 export const UPLOAD_PARTS_MAX_TOTAL = 1024 * 1024 * 1024;
@@ -32,7 +33,7 @@ export async function uploadPart(request: UploadPartRequest): Promise<UploadPart
   if (has !== offset) throw new Error(`part at ${offset} refused: the partial file holds ${has ?? "nothing"}`);
   try {
     const flags = constants.O_WRONLY | constants.O_NOFOLLOW | (offset === 0 ? constants.O_CREAT | constants.O_TRUNC : 0);
-    const handle = await open(partial, flags, 0o644);
+    const handle = await writable(partial, () => open(partial, flags, 0o644));
     try {
       // A write may take less than it was given (a disk filling up): the rest is written, or the part fails — never published short.
       for (let done = 0; done < bytes.length;) {

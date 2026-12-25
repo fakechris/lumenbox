@@ -13,6 +13,7 @@ on:
       - scripts/build-image.mjs
       - scripts/box-apt.mjs
       - scripts/box-browser-check.sh
+      - scripts/box-owners-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -35,6 +36,7 @@ on:
       - scripts/build-image.mjs
       - scripts/box-apt.mjs
       - scripts/box-browser-check.sh
+      - scripts/box-owners-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -119,6 +121,8 @@ jobs:
         run: |
           docker run --rm --init --network none -i -u box -e HOME=/home/box \
             --entrypoint xvfb-run "$AGENTBOX_IMAGE_REPO:latest" -a sh <scripts/box-browser-check.sh
+      - name: Give back to box what root leaves in the workspace
+        run: bash scripts/box-owners-check.sh "$AGENTBOX_IMAGE_REPO:latest"
       - name: Check out the stable host client (v0.5.19, the release this one upgrades from)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

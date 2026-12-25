@@ -78,6 +78,7 @@ import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-se
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_USAGE_CSS, NEXT_USAGE_HTML, NEXT_USAGE_JS } from "./next-usage-ui.ts";
 import { NEXT_SPEND_CSS, NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_HEALTH_CSS, NEXT_HEALTH_JS } from "./next-health-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_CSS, NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -649,6 +650,7 @@ ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_USAGE_CSS}
 ${NEXT_SPEND_CSS}
+${NEXT_HEALTH_CSS}
 ${NEXT_SIDE_TABS_CSS}
 ${NEXT_BESIDE_CSS}
 ${NEXT_BESIDE_SAY_CSS}
@@ -964,6 +966,7 @@ ${NEXT_SET_ORGANISATION_JS}
 ${NEXT_SET_SHELL_JS}
 ${NEXT_SET_THIS_COMPUTER_JS}
 ${NEXT_SPEND_JS}
+${NEXT_HEALTH_JS}
 ${NEXT_USAGE_JS}
 ${NEXT_COMPOSER_JS}
 ${NEXT_MEMBER_JS}

@@ -58,6 +58,7 @@ chat. A dash means there is no entry there yet.
 | team memory review | Settings → Team → Team memory | — | — | waiting · approved · rejected | [memory](memory.md) |
 | task | Work; the work's panel | `看板`, `可以`, `停`, `/continue`, `/recover` | `agentbox usage --task tN` | open · doing · blocked · review · done · dropped | [tasks and records](tasks-and-records.md) |
 | usage | Settings → System → Usage | — | `agentbox usage` | — | [usage](usage.md) |
+| health | Settings → System → Health | — | — | — | [health](health.md) |
 | deliverable | task detail → Deliverables | the file arrives in the chat | MCP `fetch_deliverable` | delivered | [tasks and records](tasks-and-records.md) |
 | division of work | task detail → Division of work; forks under their thread | — | — | sent · started · fenced · reported · merged · dropped | [tasks and records](tasks-and-records.md) |
 | record | the work panel's Technical detail fold | — | `agentbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |

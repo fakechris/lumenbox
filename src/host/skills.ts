@@ -802,8 +802,9 @@ export async function loadSkills(
         const inside = await source.listDir(`${root}/${entry.name}`);
         hasOrgUpstream = !fromOrg(root) && inside.entries.some(f => f.type === "file" && f.name === ".org-upstream.json");
         helpers = inside.entries.filter(f => f.type === "file" && f.name !== SKILL_FILENAME && !f.name.startsWith(".")).map(f => f.name);
-      } catch {
-        // A directory under skills/ with no readable SKILL.md is a directory, not a broken skill.
+      } catch (error) {
+        // No SKILL.md: a directory, not a broken skill. One that is there and refused is a skill gone missing.
+        if (/\b(?:EACCES|EPERM)\b/.test(String(error))) problems.push(`${entry.name}: not loaded — the sandbox may not read ${root}/${entry.name}/${SKILL_FILENAME}. Its owner or mode is wrong.`);
         continue;
       }
       // Earlier roots win, and the box's own is first: a skill you wrote beats one you
