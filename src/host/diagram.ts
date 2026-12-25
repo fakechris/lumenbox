@@ -1,5 +1,5 @@
 /**
- * A diagram in a reply: an `svg` code block the page draws where it stands.
+ * A diagram in a reply: an `svg` code block the page draws where it stands (docs/79 §14).
  *
  * What the agent that writes one and the page that draws it have to agree on, with no Node in it: the block's
  * language, the classes a drawing may use and what each looks like in the light and the dark page. The guide an
