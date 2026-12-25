@@ -40,7 +40,9 @@ back go through the same relay and are not recorded.
 tree, run or list of calls. It is not split, because no record says how much of a call served which. Its rows name the
 pieces of work it took in (`source.works`, by the ids the messages carry), and each of those shows the turn beside its
 tree, marked as shared with a number of others. Which others is never said there: whose they are is their own record's to
-say. The turn's tokens stay under "shared", once, and in neither work's figures.
+say. The turn's tokens stay under "shared", once, and in neither work's figures. A piece of work with no call of
+its own, served only by such turns, is still listed for whoever may read it, with no figure, so the turn can be found
+from it.
 
 **A call made beside a turn's rounds is that turn's.** A summary, a memory note, a review or a brief written inside a turn
 carries the turn's id and its source, and is listed with the turn's execution. One made with no turn on record (upkeep of a

@@ -48,6 +48,7 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   assert.equal((await get(`root=ask-1&node=${encodeURIComponent(node.id)}`)).body.calls[0].tokens, 40);
   assert.equal((await get("root=ask-1&f.role=fork")).body.totals.tokens, 2);
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
+  assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });
 
 test("a request is its owner's and its task's to show, and a run its agent's, whoever else helped; a right taken away closes what was open", async t => {

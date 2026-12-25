@@ -129,7 +129,9 @@ export function factsOf(rows: readonly (UsageRecord | UsageSum)[], world: WorldN
   // Whose a piece of work is, is said by its own record or by a turn the host wrote down as its main one. Somebody who only
   // helped with it says nothing about that: with neither on file, nobody is shown whose it is.
   const leads = new Map<string, Set<string>>(), roots = new Set<string>(), began = new Map<string, number>();
-  for (const { row, source, root } of linked) {
+  for (const { row, source, root, origin } of linked) {
+    // A piece of work a shared turn took in is on record by that alone, with no call of its own (INV-3588).
+    if (origin === "shared") for (const work of source?.works ?? []) roots.add(work);
     if (root === undefined) continue;
     const at = Date.parse(row.at);
     roots.add(root);
@@ -284,6 +286,14 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
     return { ...line(work, own), ...(name ? { name } : {}), origin: work === HIDDEN ? "" : lead.origin, agent: work === HIDDEN ? HIDDEN : lead.agent,
       last: own.reduce((latest, fact) => Math.max(latest, fact.at), 0), ...(each ? { each } : {}) };
   }));
+  // Work this reader may see that only shared turns served: it has no figure of its own, and is listed so it can be opened.
+  const own = new Set(chosen.map(fact => fact.root)), served = new Map<string, Fact[]>();
+  for (const fact of chosen) for (const root of fact.serves?.roots ?? []) if (!own.has(root)) served.set(root, [...(served.get(root) ?? []), fact]);
+  const sharedOnly = [...served].map(([root, of]): (typeof ranking)[number] & { sharedOnly: true } => {
+    const name = world.workName({ root });
+    return { ...line(`root:${root}`, []), ...(name ? { name } : {}), origin: world.find(root)?.origin ?? "", agent: of[0]!.agent,
+      last: of.reduce((latest, fact) => Math.max(latest, fact.at), 0), sharedOnly: true };
+  });
   const linked = chosen.filter(fact => fact.origin !== "unlinked"), each = spread(chosen);
   // Each filter's own choices ignore that filter, or picking one value would take the others away.
   const options = Object.fromEntries(DIMENSIONS.filter(dimension => dimension !== "work").map(dimension =>
@@ -303,7 +313,7 @@ export function usageReport(facts: readonly Fact[], selection: Selection, group:
       const name = group === "work" ? nameOf(value, own) : undefined;
       return { ...line(value, own), ...(name ? { name } : {}) };
     }))),
-    ...firstOf("ranking", ranking),
+    ...firstOf<"ranking", (typeof ranking)[number] & { sharedOnly?: true }>("ranking", [...ranking, ...sharedOnly]),
     options,
     /** What each agent was called when it was last used, for one the page no longer has. */
     names: Object.fromEntries(chosen.filter(fact => !fact.hidden).sort((a, b) => a.at - b.at).map(fact => [fact.agent, fact.row.agentName])),

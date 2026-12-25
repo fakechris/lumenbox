@@ -313,7 +313,7 @@ function usageRanking(data) {
   box.appendChild(usageTable(["dim.work", "tokens", "share", "runs", "each", "last"].map(function (key) { return t("ui.usage." + key); }), data.ranking.map(function (one) {
     var level = usageLevelOf(one), first = el("div"), name = usageWorkName(one), who = one.value.indexOf("origin:") === 0 || one.value === "(hidden)" ? "" : usageWord("origin", one.origin) + " · " + usageWord("agent", one.agent);
     first.appendChild(level ? usageButton(name, function () { usageOpen(level); }, "usage-name") : el("span", "usage-name", name));
-    if (who) first.appendChild(el("span", "usage-sub", who));
+    if (who) first.appendChild(el("span", "usage-sub", who + (one.sharedOnly ? " · " + t("ui.usage.sharedOnly") : "")));
     var row = usageRow(first, [usageShort(one.tokens), usageShare(one.tokens, data.totals.tokens), one.works ? one.works.toLocaleString() : "–",
       one.each && one.works > 1 ? usageShort(Math.round(one.each.median)) : "–", usageAt(one.last)]);
     if (level && one.value === open) row.dataset.on = "1";
@@ -400,7 +400,7 @@ function usageDetail() {
   if (level.error) { box.appendChild(el("p", "", t("ui.usage.failed", { why: level.error }))); return box; }
   if (!level.got) { box.appendChild(el("p", "", t("ui.usage.reading"))); return box; }
   if (Object.keys(spend.filters).length) box.appendChild(el("p", "", t("ui.usage.filtered")));
-  var empty = !(level.got.runs || level.got.nodes || level.got.calls || []).length;
+  var empty = !(level.got.runs || level.got.nodes || level.got.calls || []).length && !(level.got.shared || []).length;
   (empty ? [el("p", "", t("ui.usage.none"))] : level.kind === "runs" ? usageRuns(level, path) : level.kind === "tree" ? usageTree(level, path) : usageCalls(level)).forEach(function (part) { box.appendChild(part); });
   return box;
 }

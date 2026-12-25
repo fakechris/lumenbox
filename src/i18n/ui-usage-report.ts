@@ -118,6 +118,7 @@ export const UI_USAGE_REPORT: Record<string, readonly [string, string]> = {
   "ui.usage.startsCalls": ["启动{starts}次 · 调用{calls}次", "{starts} started · {calls} calls"],
   "ui.usage.sharedTurns": ["与其他工作共用的回合", "Turns shared with other work"],
   "ui.usage.sharedHint": ["这些回合同时接了几件工作的消息。它们的词元只记在“多件工作共用”里一次，不在上面这件工作的数字里：没有记录说明一次调用为哪件工作花了多少。", "These turns took in messages of several pieces of work. Their tokens are counted once, under “Shared by several”, and are not in the figures above: no record says how much of a call served which."],
+  "ui.usage.sharedOnly": ["只有与其他工作共用的回合", "Only turns shared with other work"],
   "ui.usage.sharedWith": ["共用", "Shared with"],
   "ui.usage.sharedOthers": ["另外{n}件工作", "{n} other"],
   "ui.usage.beside": ["不在任何回合里的调用，按用途：{list}", "Calls made outside any turn, by purpose: {list}"],
