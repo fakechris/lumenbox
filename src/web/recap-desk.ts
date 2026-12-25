@@ -8,8 +8,8 @@
  */
 
 import {
-  type EndedRun, readRecap, type Recap, RECAP_MAX_TOKENS, RECAP_ROWS, RECAP_TIMEOUT_MS, type RecapRun, recapDue, recapPrompt, recapRuns,
-  recapStands, recapSystem, recapText, RUNS_BACK_MS, type Said, writeRecap,
+  type EndedRun, forgotten, type PageRecap, pageRecap, readRecap, type Recap, RECAP_MAX_TOKENS, RECAP_TIMEOUT_MS, type RecapRun, recapDue, recapPrompt, recapRuns,
+  recapStands, recapSystem, recapText, rowsHeld, RUNS_BACK_MS, type Said, writeRecap,
 } from "../host/recap.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { type AgentRegistry, MAIN_CONVERSATION } from "../agents/registry.ts";
@@ -46,24 +46,28 @@ interface Ledgers {
 }
 
 /** Every run of this agent that ended after `since`, with what it reported and who was told of it. */
-export function endedRunsOf(ledgers: Ledgers, agent: { id: string; boxId: string }, since: string): EndedRun[] {
-  const after = Date.parse(since), ended: EndedRun[] = [];
+export function endedRunsOf(ledgers: Ledgers, agent: { id: string; boxId: string }, since: number): EndedRun[] {
+  const ended: EndedRun[] = [];
   let results: readonly RoutineResultRecord[] | undefined;
-  for (const last of ledgers.scheduler.reportHistory()) {
-    if (last.event !== "finished" || !(Date.parse(last.at) > after)) continue;
-    const place = ledgers.placeOf(last.slug);
+  for (const { slug: key } of ledgers.scheduler.reportHistory()) {
+    const place = ledgers.placeOf(key);
     if (place.boxId !== agent.boxId) continue;
-    for (const run of ledgers.scheduler.runs(last.slug, 50)) {
-      const endedAt = run.run !== undefined && run.run === last.run ? last.at : new Date(Date.parse(run.at) + (run.ms ?? 0)).toISOString();
-      if (!(Date.parse(endedAt) > after)) continue;
+    // Its whole record: windows with nothing new are lines too, and fifty of them hid the run that failed before them.
+    const runs = ledgers.scheduler.runs(key, Number.MAX_SAFE_INTEGER).filter(run => !NOT_RUNS.has(run.outcome));
+    let of: RoutineResultRecord[] | undefined;
+    for (const [index, run] of runs.entries()) {
+      // Always reckoned the same way: the time of its own line is only known while it is the newest.
+      const endedAt = new Date(Date.parse(run.at) + (run.ms ?? 0)).toISOString();
+      if (run.outcome === "running" || !(Date.parse(endedAt) > since)) continue;
       if (run.agent === undefined || ledgers.agentOf(run.agent, place.boxId) !== agent.id) continue;
       results ??= ledgers.results.list();
-      const of = results.filter(entry => entry.slug === place.slug && entry.agentId === agent.id && (entry.source === undefined || entry.source.key === last.slug));
-      const index = run.run === undefined ? -1 : of.findIndex(entry => entry.source?.runId === run.run), result = of[index];
+      of ??= results.filter(entry => entry.slug === place.slug && entry.agentId === agent.id && (entry.source === undefined || entry.source.key === key));
+      const at = run.run === undefined ? -1 : of.findIndex(entry => entry.source?.runId === run.run), result = of[at];
       const clean = run.outcome === "done" || run.outcome === "noop";
-      const same = result !== undefined && result.text !== "" && of[index + 1]?.sha256 === result.sha256;
+      const same = result !== undefined && result.text !== "" && of[at + 1]?.sha256 === result.sha256;
       ended.push({
-        ...place, agentId: agent.id, run, endedAt,
+        ...place, id: run.run ?? `${key}@${run.at}`, agentId: agent.id, run, endedAt,
+        ...(index > 0 && runs[index - 1]!.retry !== undefined ? { retried: true as const } : {}),
         ...(result?.text ? { said: result.text } : {}),
         ...(result?.deliver !== undefined && (result.delivered || result.queued) ? { told: result.deliver === "main" ? "here" as const : "chat" as const } : {}),
         // Kept from the chat as nothing new, or the same words as the run before it.
@@ -73,6 +77,9 @@ export function endedRunsOf(ledgers: Ledgers, agent: { id: string; boxId: string
   }
   return ended;
 }
+
+/** Lines of the run list that are no run: a window that came round and started nothing. */
+const NOT_RUNS = new Set<RoutineRun["outcome"]>(["skipped", "observed", "unchanged", "ended"]);
 
 export interface RecapDeps extends Ledgers {
   agent: (id: string) => { id: string; name: string; boxId: string; transcript: string } | undefined;
@@ -106,22 +113,23 @@ export interface RecapAsk {
   language?: string;
 }
 
-/** The recap that stands, if any, and when to ask again where only the moment is wrong. */
-export interface RecapAnswer { recap: Recap | null; again?: number }
+/** The recap to show, if any, and when to ask again where only the moment is wrong. */
+export interface RecapAnswer { recap: PageRecap | null; again?: number }
 
 const NAMES_MS = 3_000, SETTLING_MS = 3_000;
 
 export class RecapDesk {
   /** One call at a time for an agent: whoever asks meanwhile is given what it brings. */
   private readonly writing = new Map<string, Promise<RecapAnswer>>();
-  /** The last time an agent's recap could not be worded, with what was shown instead. In memory: a restart may try again. */
-  private readonly unworded = new Map<string, { at: number; recap: Recap }>();
+  /** When the model last did not answer for an agent. In memory: a restart may try again. */
+  private readonly failedAt = new Map<string, number>();
 
   constructor(private readonly deps: RecapDeps) {}
 
   async answer(ask: RecapAsk): Promise<RecapAnswer> {
     const under = this.writing.get(ask.agentId);
-    if (under !== undefined) return under;
+    // A run that has just ended is not in what was being written before it did, so that is asked about after it.
+    if (under !== undefined) return ask.moment === "run" && ask.write ? under.then(() => this.answer(ask), () => this.answer(ask)) : under;
     if (!ask.write) return this.answered(ask); // causes no call, so there is nothing for anybody to wait for
     const mine = this.answered(ask).finally(() => this.writing.delete(ask.agentId));
     this.writing.set(ask.agentId, mine);
@@ -129,18 +137,15 @@ export class RecapDesk {
   }
 
   private async answered(ask: RecapAsk): Promise<RecapAnswer> {
-    const { deps } = this, now = deps.now?.() ?? Date.now(), agent = deps.agent(ask.agentId);
+    const { deps } = this, now = deps.now?.() ?? Date.now(), agent = deps.agent(ask.agentId), forgets = forgotten.times;
     if (agent === undefined) return { recap: null };
-    const said = deps.said(agent.id), last = readRecap(agent.transcript), stands = last !== undefined && recapStands(last, said) ? last : undefined;
-    const missed = this.unworded.get(agent.id), shown = [missed?.recap, stands].find(one => one !== undefined && shows(one) && recapStands(one, said));
-    const kept: RecapAnswer = { recap: shown ?? null };
+    const said = deps.said(agent.id), last = readRecap(agent.transcript), held = rowsHeld(last, said, now), busy = deps.busy(agent.id);
+    const kept = this.kept(ask, agent.transcript, { said, last, held, busy, now });
     if (!ask.write) return kept;
     if (ask.conversation !== undefined && deps.settling(ask.conversation)) return { ...kept, again: SETTLING_MS };
 
-    const floor = new Date(now - RUNS_BACK_MS).toISOString();
-    const since = last !== undefined && Date.parse(last.runsThrough) > Date.parse(floor) ? last.runsThrough : floor;
-    const ended = endedRunsOf(deps, agent, since), found = recapRuns(ended, since);
-    const due = recapDue({ now, moment: ask.moment, said, last, untold: found.untold, busy: deps.busy(agent.id), windowMs: deps.windowMs, failedAt: missed?.at });
+    const floor = now - RUNS_BACK_MS, ended = endedRunsOf(deps, agent, floor), found = recapRuns(ended, last?.told);
+    const due = recapDue({ now, moment: ask.moment, said, last, untold: found.untold, busy, windowMs: deps.windowMs, failedAt: this.failedAt.get(agent.id) });
     if (!due.write) return due.again !== undefined ? { ...kept, again: due.again } : kept;
     const paused = deps.paused(agent.id); // nothing of its is spent; what its runs came to is on the record and costs nothing
     if (paused && found.rows.length === 0) return kept;
@@ -152,24 +157,45 @@ export class RecapDesk {
       prompt: recapPrompt({ said, last, runs: found.rows, runSaid: found.said, now: new Date(now), ...(ask.language !== undefined ? { language: ask.language } : {}) }),
       ...(ask.principal !== undefined ? { principal: ask.principal } : {}),
     });
-    // A recap nobody has answered yet still stands, so its runs stay beside the new ones.
-    const rows = merged(found.rows, stands?.runs ?? []);
-    const recap: Recap = {
-      at: new Date(deps.now?.() ?? Date.now()).toISOString(), text: answer === undefined ? "" : recapText(answer), through: said.at(-1)?.at ?? "",
-      runsThrough: ended.reduce((newest, one) => (Date.parse(one.endedAt) > Date.parse(newest) ? one.endedAt : newest), since),
-      runs: rows.slice(0, RECAP_ROWS), ...(rows.length > RECAP_ROWS ? { more: rows.length - RECAP_ROWS } : {}),
-    };
-    if (answer === undefined) {
-      // The record needs no model: the runs are shown without words, and nothing is written down, so the words are asked for later.
-      this.unworded.set(agent.id, { at: now, recap });
-      if (!paused) deps.log(`recap: ${agent.name}: the model did not answer`);
-      return { recap: shows(recap) ? recap : null };
+    if (answer !== undefined) this.failedAt.delete(agent.id);
+    else if (!paused) {
+      this.failedAt.set(agent.id, now);
+      deps.log(`recap: ${agent.name}: the model did not answer`);
     }
-    this.unworded.delete(agent.id);
-    // The transcript it read is the one it is kept beside: a context begun meanwhile has another, and this is not its recap.
-    if (deps.agent(agent.id)?.transcript !== agent.transcript) return { recap: null };
-    try { writeRecap(agent.transcript, recap); } catch (error) { deps.log(`recap: ${agent.name}: could not be kept (${error instanceof Error ? error.message : String(error)})`); }
-    return { recap: shows(recap) && recapStands(recap, deps.said(agent.id)) ? recap : null };
+    // The record needs no model: without an answer the runs are told in rows alone, and the conversation is read next time.
+    if (answer === undefined && found.rows.length === 0) return kept;
+    // The transcript it read is the one it is kept beside: a context begun meanwhile has another, and this is not its recap. Nor
+    // is one kept that was written from words a person has since asked to have forgotten.
+    if (deps.agent(agent.id)?.transcript !== agent.transcript || forgotten.times !== forgets) return { recap: null };
+    const through = said.at(-1)?.at ?? "", told = Object.entries(last?.told ?? {}).filter(([, at]) => Date.parse(at) > floor);
+    const recap: Recap = {
+      at: new Date(deps.now?.() ?? Date.now()).toISOString(), text: answer === undefined ? "" : recapText(answer), through, read: answer === undefined ? last?.read ?? "" : through,
+      runs: merged(found.rows, held), told: { ...Object.fromEntries(told), ...found.ids },
+    };
+    this.keep(agent, recap);
+    // Somebody may have written while it was: then its rows wait with it until this conversation is quiet again.
+    const after = deps.said(agent.id);
+    return this.kept(ask, agent.transcript, { said: after, last: recap, held: rowsHeld(recap, after, now), busy: deps.busy(agent.id), now: deps.now?.() ?? Date.now() });
+  }
+
+  /** What there is to show without a call: the last recap while it stands, and after that the rows of it nobody has answered. */
+  private kept(ask: RecapAsk, transcript: string, is: { said: readonly Said[]; last: Recap | undefined; held: RecapRun[]; busy: boolean; now: number }): RecapAnswer {
+    const { said, last, held, busy, now } = is;
+    if (last === undefined) return { recap: null };
+    let shown = last;
+    if (!recapStands(last, said)) {
+      if (held.length === 0) return { recap: null };
+      const typed = said.findLast(one => one.typed)?.at, wait = typed === undefined ? 0 : Date.parse(typed) + this.deps.windowMs - now;
+      if (busy || wait > 0) return { recap: null, again: busy ? Math.max(this.deps.windowMs, 60_000) : wait };
+      shown = { ...last, text: "", runs: held, through: said.at(-1)!.at };
+    }
+    if (shown.text === "" && shown.runs.length === 0) return { recap: null };
+    if (ask.write && last.shown === undefined) this.keep({ name: ask.agentId, transcript }, { ...last, shown: new Date(now).toISOString() });
+    return { recap: pageRecap(shown) };
+  }
+
+  private keep(agent: { name: string; transcript: string }, recap: Recap): void {
+    try { writeRecap(agent.transcript, recap); } catch (error) { this.deps.log(`recap: ${agent.name}: could not be kept (${error instanceof Error ? error.message : String(error)})`); }
   }
 }
 
@@ -199,8 +225,6 @@ export function recapDeskOf(host: {
     names: async () => new Map((await scheduler.status({ includeListeners: true })).map(row => [scheduler.keyOf(row), row.name])),
   });
 }
-
-const shows = (recap: Recap): boolean => recap.text !== "" || recap.runs.length > 0;
 
 function merged(fresh: readonly RecapRun[], before: readonly RecapRun[]): RecapRun[] {
   const name = (row: RecapRun) => JSON.stringify([row.slug, row.boxId ?? ""]), rows = new Map(before.map(row => [name(row), row]));

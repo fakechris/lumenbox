@@ -30,7 +30,7 @@ export const RECAP_RUNS_GAP_MS = 30 * 60_000;
 export const RECAP_BACK_GAP_MS = 10 * 60_000;
 /** After a call that failed, how long before another is tried in the same conversation. */
 export const RECAP_RETRY_MS = 10 * 60_000;
-/** A run that ended longer ago than this is history, not news. */
+/** A run that ended longer ago than this is history, not news, and neither is a row about it. */
 export const RUNS_BACK_MS = 7 * 86_400_000;
 /** What one call may be given and may answer. The first two are by `weight`. */
 export const RECAP_INPUT = 9_000;
@@ -65,13 +65,20 @@ export interface Recap {
   at: string;
   /** Empty when the model had nothing worth saying, or could not be asked: then only the runs are shown. */
   text: string;
-  /** The newest words it read, and the newest run it counted, as times. What is later than both is news. */
+  /** The newest words there were when it was written, as a time: once anything is said after it, its sentences are out of date. */
   through: string;
-  runsThrough: string;
+  /** The newest words its sentences are about. Behind `through` when a recap was written without any. */
+  read: string;
+  /** One row a routine, all of them; a page is given the first few (`pageRecap`). */
   runs: RecapRun[];
-  /** Routines beyond the ones listed. */
-  more?: number;
+  /** The runs already given a row, by id, with when each ended: by name and not by a time, because runs end out of order and a run cut off is only known later. */
+  told: Record<string, string>;
+  /** When somebody who can answer was first given it. Its rows are news until they have been, and have written since. */
+  shown?: string;
 }
+
+/** What a page is given. */
+export interface PageRecap { at: string; text: string; through: string; runs: RecapRun[]; more?: number }
 
 /** What was said, as anybody who may open the conversation reads it. */
 export interface Said {
@@ -84,6 +91,8 @@ export interface Said {
 
 /** A finished run and what was said of it: the scheduler's record and the results ledger's. */
 export interface EndedRun {
+  /** The run's own id, the same whenever it is asked about. */
+  id: string;
   slug: string;
   boxId?: string;
   name?: string;
@@ -94,6 +103,8 @@ export interface EndedRun {
   said?: string;
   /** Where the report went: into this conversation, or to a chat. Absent: nobody was told. */
   told?: "here" | "chat";
+  /** Another try of it has started since: that one is the run. */
+  retried?: true;
   /** The resolve step found nothing to tell: the same result as last time, or a run that said it had none. */
   quiet?: boolean;
 }
@@ -120,15 +131,17 @@ function bounded(text: string, max: number): string {
 const later = (a: string, b: string): boolean => Date.parse(a) > Date.parse(b);
 
 /**
- * The runs a recap is about: ended since the last one, one row a routine with its newest run, newest first.
+ * The runs a recap is about: ended and not yet told, one row a routine with its newest run, newest first.
  *
  * A run whose report is in this conversation is part of what was said here, so it is read there and gets no row: one
  * result is not given twice. A run being tried again has not ended. One that had nothing to do, or the same as last
  * time, is left out, unless a person started it by hand and is waiting to hear exactly that.
  */
-export function recapRuns(ended: readonly EndedRun[], since: string): { rows: RecapRun[]; untold: boolean; said: Map<string, string> } {
-  const news = ended.filter(({ run, told, quiet, endedAt }) => {
-    if (told === "here" || run.retrying !== undefined || !later(endedAt, since)) return false;
+export function recapRuns(
+  ended: readonly EndedRun[], before: Readonly<Record<string, string>> = {}
+): { rows: RecapRun[]; untold: boolean; said: Map<string, string>; ids: Record<string, string> } {
+  const news = ended.filter(({ id, run, told, quiet, retried }) => {
+    if (told === "here" || run.retrying !== undefined || retried || Object.hasOwn(before, id)) return false;
     if (run.outcome === "noop" || quiet) return run.manual === true;
     return ["done", "partial", "blocked", "unreported", "failed", "interrupted"].includes(run.outcome);
   }).sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt));
@@ -146,7 +159,7 @@ export function recapRuns(ended: readonly EndedRun[], since: string): { rows: Re
     const words = one.said ?? one.run.said ?? (one.run.outcome === "unreported" ? undefined : one.run.reason);
     if (words) said.set(key, words);
   }
-  return { rows: [...rows.values()], untold: news.some(one => one.told === undefined), said };
+  return { rows: [...rows.values()], untold: news.some(one => one.told === undefined), said, ids: Object.fromEntries(news.map(one => [one.id, one.endedAt])) };
 }
 
 export interface RecapSituation {
@@ -171,7 +184,7 @@ export type RecapVerdict = { write: true } | { write: false; again?: number };
 /** Whether a recap is worth its call now: the one place that decides. */
 export function recapDue({ now, moment, said, last, untold, busy, windowMs, failedAt }: RecapSituation): RecapVerdict {
   const wait = (until: number): RecapVerdict => (until > now ? { write: false, again: until - now } : { write: true });
-  const newest = said.at(-1), since = last === undefined ? 0 : Date.parse(last.through);
+  const newest = said.at(-1), since = Date.parse(last?.read || "1970-01-01");
   if (failedAt !== undefined && now - failedAt < RECAP_RETRY_MS) return { write: false };
   if (untold) {
     // Like any message nobody asked for (docs/101 §4), it does not land between a person's words and their answer.
@@ -185,10 +198,26 @@ export function recapDue({ now, moment, said, last, untold, busy, windowMs, fail
   return { write: fresh >= RECAP_MIN_NEW };
 }
 
-/** Whether nothing has been said here since a recap was written: only then is it still where the work stands. */
+/** Whether nothing has been said here since a recap was written: only then are its sentences still where the work stands. */
 export function recapStands(recap: Recap, said: readonly Said[]): boolean {
   const newest = said.at(-1);
   return newest === undefined || recap.through !== "" && !later(newest.at, recap.through);
+}
+
+/**
+ * The rows of a recap that are still news: nobody who can answer was given them, or nobody has written since. A person who was
+ * typing while it was written, or was away while something else was said here, would otherwise never hear of those runs.
+ */
+export function rowsHeld(recap: Recap | undefined, said: readonly Said[], now: number): RecapRun[] {
+  if (recap === undefined) return [];
+  const { shown } = recap;
+  if (shown !== undefined && said.some(one => one.typed && later(one.at, shown))) return [];
+  return recap.runs.filter(row => now - Date.parse(row.endedAt) < RUNS_BACK_MS);
+}
+
+/** What a page is given of a recap: the first few rows, and how many more there are. */
+export function pageRecap({ at, text, through, runs }: Recap): PageRecap {
+  return { at, text, through, runs: runs.slice(0, RECAP_ROWS), ...(runs.length > RECAP_ROWS ? { more: runs.length - RECAP_ROWS } : {}) };
 }
 
 /** How a run's ending is put to the model. Each says what the record knows and no more (docs/128: unknown is never success). */
@@ -267,8 +296,8 @@ export const recapPath = (transcript: string): string => `${transcript}.recap.js
 export function readRecap(transcript: string): Recap | undefined {
   try {
     const kept = JSON.parse(readFileSync(recapPath(transcript), "utf8")) as Partial<Recap> | null;
-    if (typeof kept?.text !== "string" || typeof kept.through !== "string" || typeof kept.runsThrough !== "string" || !Array.isArray(kept.runs) || !Number.isFinite(Date.parse(kept.at ?? ""))) return undefined;
-    return kept as Recap;
+    if (typeof kept?.text !== "string" || typeof kept.through !== "string" || typeof kept.read !== "string" || !Array.isArray(kept.runs) || !Number.isFinite(Date.parse(kept.at ?? ""))) return undefined;
+    return typeof kept.told === "object" && kept.told !== null ? kept as Recap : undefined;
   } catch {
     return undefined; // none, or a broken one: written again when it is next due
   }
@@ -280,6 +309,9 @@ export function writeRecap(transcript: string, recap: Recap): void {
   writeFileSync(temp, `${JSON.stringify(recap)}\n`, { encoding: "utf8", mode: 0o600 });
   renameSync(temp, path);
 }
+
+/** Counts what was forgotten, so a recap being written meanwhile, from words read before, is not kept (recap-desk.ts). */
+export const forgotten = { times: 0 };
 
 /** Whether a kept recap holds a phrase a person asked to have forgotten (forget.ts). */
 export function recapMentions(transcript: string, phrase: string): boolean {

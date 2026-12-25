@@ -22,7 +22,7 @@ class Node {
 
 const AT = "2026-12-24T17:00:00.000Z";
 const RUN = { slug: "digest", boxId: "home", name: "Morning digest", outcome: "unreported", at: AT, endedAt: AT, run: "r1", conversation: "routine/digest", agentId: "ada", count: 3, wrong: 1 };
-const RECAP = { at: AT, text: "The draft is <b>ready</b>.", through: AT, runsThrough: AT, runs: [RUN] };
+const RECAP = { at: AT, text: "The draft is <b>ready</b>.", through: AT, runs: [RUN] };
 
 function page(answers: (body: Record<string, unknown>) => unknown = () => ({ recap: null })) {
   const asked: Record<string, unknown>[] = [], listeners: Record<string, () => void> = {}, timers: { run: () => void; ms: number }[] = [], opened: unknown[][] = [], state = { now: 1_000_000, drawn: 0 };
@@ -55,6 +55,15 @@ test("it is asked for once each time a person comes: not on every drawing, again
   assert.equal(h.asked.length, 2, "a minute in another window is not coming back");
   h.listeners.blur!(); h.state.now += 6 * 60_000; h.listeners.focus!();
   assert.equal(h.asked.length, 3);
+});
+
+test("on a phone, back at the list of agents and into the same conversation again is coming back", () => {
+  const h = page(); let open = true;
+  h.context.chatVisible = () => open;
+  h.call("recapLook()"); open = false; h.call("recapLook()"); // the list is drawn over it
+  assert.equal(h.asked.length, 1);
+  open = true; h.call("recapLook()");
+  assert.equal(h.asked.length, 2);
 });
 
 test("only the agent's main conversation has one, and only once it is on the page", () => {

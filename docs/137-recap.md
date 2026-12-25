@@ -55,15 +55,24 @@ And when none is:
   recap is written anyway, marked as sent, and is never the reason for one.
 - **There is nothing to tell.** A run that found nothing to do, or reported exactly what it reported last time, is left out, unless
   a person started it by hand and is waiting to hear just that. A run that is being tried again has not ended.
-- **It was already written.** Whoever opens the conversation next is given the same one. It stands until something is said, and
-  then it goes: it is no longer where things stand.
+- **It was already written.** Whoever opens the conversation next is given the same one. Its sentences stand until something is
+  said, and then they go: they are no longer where things stand.
+
+## No run is lost, and none is told twice
+
+Which runs were given a row is kept by their ids, not as "everything up to this time": runs end out of order, one cut off is only
+known after a restart, and a run that is tried again counts once nothing more will come of it.
+
+A row stays news until somebody who can answer was given it and has written since. So a person who was typing while the recap was
+written, or a page left open overnight while another report arrived, still gets the rows: alone, without the sentences that are out
+of date, and without another call. After seven days a run is history.
 
 ## What it costs
 
 At most one call each time, from the agent's own model settings, on the model already used for summaries. It reads the end of the
 conversation and what the runs reported, bounded at about 9,000 characters (3,000 in Chinese) beside its instructions, and
-answers in 512 tokens at most. It is in the usage report as its own kind, *Recap*, counted for the person who came back. A call
-that fails is not tried again for ten minutes. A paused agent makes none.
+answers in 512 tokens at most. It is in the usage report as its own kind, *Recap*, counted for the person who came back. When
+a call fails the runs are told in rows alone, and no other is tried for ten minutes. A paused agent makes none.
 
 Anybody can turn recaps off for themselves: Settings → Mine.
 

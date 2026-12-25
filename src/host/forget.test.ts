@@ -80,7 +80,7 @@ function world() {
   tasks.update(task.id, { title: "Book a follow-up" }, ada.id); // the old wording survives only in an earlier snapshot
   writeFileSync(join(home, "commitments.jsonl"), `${JSON.stringify({ text: `recheck ${SECRET}` })}\n${JSON.stringify({ text: "ship it" })}\n`);
   // A recap of the conversation that says it (docs/137): a summary of what was said is a copy of it.
-  writeRecap(registry.transcriptPathFor(ada.id), { at: new Date().toISOString(), text: `Your ${SECRET} is noted.`, through: "", runsThrough: "", runs: [] });
+  writeRecap(registry.transcriptPathFor(ada.id), { at: new Date().toISOString(), text: `Your ${SECRET} is noted.`, through: "", read: "", runs: [], told: {} });
   return { home, registry, ada, tasks, box, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 

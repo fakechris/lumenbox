@@ -33,7 +33,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { TaskStore } from "./tasks.ts";
 import { fetchedDir } from "./fetched.ts";
 import { keptMentioning, removeDigests } from "./kept-files.ts";
-import { forgetRecap, recapMentions } from "./recap.ts";
+import { forgetRecap, forgotten, recapMentions } from "./recap.ts";
 import { resultsDir } from "./results.ts";
 import { loadSkills } from "./skills.ts";
 import { rewriteFrontmatter } from "./template.ts";
@@ -150,6 +150,7 @@ export async function executeForget(phrase: string, stores: ForgetStores): Promi
   const commitments = scrubLines(join(stores.home, "commitments.jsonl"), phrase);
   const recapped = recapsMentioning(stores.registry, phrase);
   recapped.forEach(forgetRecap);
+  forgotten.times++; // and one being written now is not kept
   // 3. A fresh look, so "forgotten" is a finding, not an intention.
   const after = await inventory(phrase, stores);
   return {

@@ -47,7 +47,8 @@ function recapAsk(moment, conversation, tries) {
 
 /** Called wherever the conversation may have come into view, its own drawing first; asks once for each time a person comes to it. */
 function recapLook() {
-  if (!chat.agentId || chat.loadedFor !== chat.agentId || !chatVisible()) return;
+  if (!chatVisible()) { recapLeft(); return; } // drawn behind a phone's list of agents: opening it again is coming back
+  if (!chat.agentId || chat.loadedFor !== chat.agentId) return;
   if (chat.recapHere === chatTarget()) return;
   chat.recapHere = chatTarget();
   recapAsk("return");

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoundedAsk } from "../host/bounded-ask.ts";
-import { readRecap, writeRecap } from "../host/recap.ts";
+import { forgotten, readRecap, writeRecap } from "../host/recap.ts";
 import type { RoutineResultRecord } from "../host/routine-resolve.ts";
 import type { RoutineRun, RunRecord } from "../host/routine-runs.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -101,17 +101,16 @@ test("only this agent's own runs, in its own sandbox, and not one whose report i
   assert.deepEqual(recap!.runs.map(row => [row.slug, row.toChat]), [["lost", undefined], ["chatty", true]], "one that did not arrive is told here");
 });
 
-test("when the model does not answer, the runs are shown without words, nothing is kept, and it is asked again later", async () => {
+test("when the model does not answer, the runs are told in rows alone, once, and the conversation is read next time", async () => {
   let up = false;
-  const h = desk({ ran: [{ key: "backup", outcome: "failed", minutes: 20 }], answer: async () => up ? "The backup failed." : undefined });
+  const h = desk({ entries: TALK(), ran: [{ key: "backup", outcome: "failed", minutes: 20 }], answer: async () => up ? "The draft is ready." : undefined });
   const { recap } = await h.desk.answer(back);
   assert.deepEqual([recap!.text, recap!.runs.map(row => row.outcome)], ["", ["failed"]]);
-  assert.equal(readRecap(h.transcript), undefined);
   assert.deepEqual((await h.desk.answer(back)).recap, recap); assert.equal(h.asked.length, 1, "not tried on every look");
   assert.match(h.logged[0]!, /recap: Ada: the model did not answer/);
   up = true; h.state.now += 11 * 60_000;
-  assert.equal((await h.desk.answer(back)).recap!.text, "The backup failed.");
-  assert.equal(readRecap(h.transcript)!.runs.length, 1);
+  const next = (await h.desk.answer(back)).recap!;
+  assert.deepEqual([next.text, next.runs.map(row => [row.slug, row.count])], ["The draft is ready.", [["backup", 1]]]);
 });
 
 test("a paused agent spends nothing: its runs are on the record, its conversation is not summed up", async () => {
@@ -128,9 +127,61 @@ test("a run still being settled is asked about again in a moment, not summed up 
   assert.equal(h.asked.length, 0);
 });
 
-test("a recap whose conversation went on while it was being written is not shown", async () => {
-  const h = desk({ entries: TALK(), answer: async () => { h.state.entries.push(text("user", 0, "one more thing")); return "The draft is ready."; } });
+test("somebody who writes while it is being written is told of the runs once they have stopped, without another call", async () => {
+  let typed = true;
+  const h = desk({ entries: TALK(), ran: [{ key: "backup", outcome: "failed", minutes: 20 }], answer: async () => { if (typed) h.state.entries.push(text("user", 0, "one more thing")); typed = false; return "The draft is ready."; } });
+  assert.deepEqual(await h.desk.answer(back), { recap: null, again: 180_000 }, "not between their words and the answer");
+  h.state.now += 4 * 60_000;
+  const { recap } = await h.desk.answer({ ...back, moment: "run" });
+  assert.deepEqual([recap!.text, recap!.runs.map(row => row.slug)], ["", ["backup"]], "the sentences are out of date; the record is not");
+  h.state.entries.push(text("user", -5, "I will free the disk")); h.state.now += 60 * 60_000;
+  assert.deepEqual(await h.desk.answer(back), { recap: null }, "given it, and they have written since");
+  assert.equal(h.asked.length, 1);
+});
+
+test("a recap nobody answered before something else was said keeps its runs, and is given again without a call", async () => {
+  const h = desk({ ran: [{ key: "backup", outcome: "failed", minutes: 20 }] });
+  await h.desk.answer({ ...back, moment: "run" }); // a page left open with nobody at it
+  h.state.entries.push(text("assistant", -240, "The digest: three stories."));
+  h.state.now += 6 * 60 * 60_000;
+  const { recap } = await h.desk.answer(back);
+  assert.deepEqual([recap!.text, recap!.runs.map(row => row.slug), recap!.through], ["", ["backup"], ago(-240)]);
+  assert.equal(h.asked.length, 1);
+});
+
+test("a run is told once however its record is read later, and none is lost behind others", async () => {
+  const quiet = Array.from({ length: 60 }, (_, i): Ran => ({ key: "monitor", outcome: "unchanged", minutes: 100 - i }));
+  const h = desk({ ran: [{ key: "monitor", outcome: "failed", minutes: 200 }, ...quiet] });
+  assert.deepEqual((await h.desk.answer(back)).recap!.runs.map(row => [row.slug, row.count]), [["monitor", 1]], "sixty windows with nothing new came after it");
+  h.state.now += 60 * 60_000; h.state.ran.push({ key: "monitor", outcome: "noop", minutes: -30 });
+  await h.desk.answer(back);
+  assert.equal(h.asked.length, 1, "a later run that found nothing does not bring it back");
+});
+
+test("a failure that is to be tried again is told only when nothing came of that", async () => {
+  const digest: Ran = { key: "digest", outcome: "failed", minutes: 30, run: { retrying: 2 } };
+  const h = desk({ ran: [digest, { key: "backup", outcome: "done", minutes: 20 }] });
+  assert.deepEqual((await h.desk.answer(back)).recap!.runs.map(row => row.slug), ["backup"]);
+  delete digest.run; h.state.now += 60 * 60_000; // the host restarted: the retry never came
+  assert.deepEqual((await h.desk.answer(back)).recap!.runs.map(row => [row.slug, row.count]), [["backup", 1], ["digest", 1]]);
+  h.state.now += 60 * 60_000; h.state.ran.push({ key: "sync", outcome: "failed", minutes: -100 }, { key: "sync", outcome: "running", minutes: -110, run: { retry: 1 } });
+  assert.equal((await h.desk.answer(back)).recap!.runs.some(row => row.slug === "sync"), false, "its second try is running");
+});
+
+test("a run that ends while a recap is being written is told after it, not forgotten", async () => {
+  let go!: () => void; const wait = new Promise<void>(resolve => { go = resolve; });
+  const h = desk({ entries: TALK(), answer: async () => { await wait; return "The draft is ready."; } });
+  const first = h.desk.answer(back);
+  h.state.ran.push({ key: "digest", outcome: "done", minutes: 0 });
+  const second = h.desk.answer({ ...back, moment: "run", conversation: "routine/digest" });
+  go(); await first;
+  assert.deepEqual([(await second).again, h.asked.length], [30 * 60_000, 1], "asked about again when the next may be written");
+});
+
+test("a recap written from words that were forgotten meanwhile is not kept", async () => {
+  const h = desk({ entries: TALK(), answer: async () => { forgotten.times++; return "Their code is 4711."; } });
   assert.deepEqual(await h.desk.answer(back), { recap: null });
+  assert.equal(readRecap(h.transcript), undefined);
 });
 
 test("what a recap reads is what was said: no steps, asides or a routine's own instructions, and only typed words are a person's", () => {
