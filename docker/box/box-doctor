@@ -48,6 +48,26 @@ listening() {
   return 1
 }
 
+# ── files root left in the workspace ──────────────────────────────────────────────
+# Read from the last sweep: run as box, a check cannot see inside a folder box may not enter.
+if owners=$(python3 -I - 2>/dev/null <<'PY'
+import json, sys
+got = json.load(open("/run/box-own/workspace.json"))
+parts = []
+for name, words in (("pending", "root-owned, not given back (report mode)"), ("unreadable", "that box cannot read"), ("special", "left alone (linked, setuid or capability)")):
+    if got[name]:
+        parts.append(f"{got[name]} {words}: " + ", ".join(ascii(path)[:120] for path in got["examples"][name][:5]))
+if not got["complete"]:
+    parts.append("the last sweep did not finish")
+print("; ".join(parts))
+PY
+); then
+  if [ -z "${owners}" ]; then pass workspace-owners "box can use everything in the workspace"
+  else warn workspace-owners "${owners}"; fi
+else
+  warn workspace-owners "no sweep has finished yet"
+fi
+
 # ── the display ───────────────────────────────────────────────────────────────────
 if geometry=$(xdpyinfo -display "${DISP}" 2>/dev/null | awk '/dimensions:/ {print $2}'); then
   if [ -n "${geometry}" ]; then

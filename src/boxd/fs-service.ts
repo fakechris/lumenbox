@@ -5,6 +5,7 @@
  * anyway, so a path jail here would be theatre. The container is the boundary.
  */
 
+import { writable } from "./own-workspace.ts";
 import { Roots, realOrResolved, rootsFrom, type Repository } from "./headless.ts";
 import {
   constants,
@@ -274,7 +275,7 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
   // take the final name in one rename, which the filesystem makes atomic.
   const partial = `${destination}.${randomBytes(4).toString("hex")}.part`;
   try {
-    await fsWriteFile(partial, bytes);
+    await writable(partial, () => fsWriteFile(partial, bytes));
     await rename(partial, destination);
   } catch (error) {
     // The torn half has a distinctive name; nothing mistakes it for the document.
@@ -362,10 +363,11 @@ export async function writeFile(
 
   if (exact && request.mkdirp !== false) await prepareReportParent(path);
   else if (request.mkdirp !== false) {
-    await mkdir(dirname(currentRoots().restricted ? realOrResolved(path) : path), { recursive: true });
+    const folder = dirname(currentRoots().restricted ? realOrResolved(path) : path);
+    await writable(folder, () => mkdir(folder, { recursive: true }));
   }
   // Truncated only once the open file is known to be inside the roots, never by the open itself.
-  const handle = await openInside(path, "rw", constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, exact);
+  const handle = await writable(path, () => openInside(path, "rw", constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, exact));
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`${path} is not a regular file, so it cannot be written as text.`);

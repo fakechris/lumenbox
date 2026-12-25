@@ -201,6 +201,23 @@ serves a screen, and one whose x11vnc is crash-looping does not.
 swept on the way up. `box up --recreate` replaces the container: the volumes survive, the layer
 does not.
 
+### 5.4 Files root leaves in the workspace
+
+Everything under `/home/box/work` belongs to `box`, the user the daemon, the desktop and the agents run as.
+`sudo`, an installer or a plain `kubectl exec` can leave a root-owned file there, and later writes to it fail.
+The box gives such a file back to `box` when the `sudo` session ends, when the daemon is refused a write, and in
+a sweep at start and every five minutes. Its mode is not changed.
+
+Only what `box` can already read is given back. A file or folder it cannot read stays as it is, because giving
+it back could expose it or start a routine nobody turned on. A file with a second name, a setuid bit or a
+capability is left alone too, links are not followed, and other mounts are not entered. `box-doctor` lists what
+was left; check each one before changing its owner.
+
+Root ownership therefore does not protect a file in the workspace. Use a read-only mount for that.
+
+`BOX_WORKSPACE_OWNERS=report` in the box's environment lists files and changes nothing. Use it for the first
+start on an existing workspace to see what would be given back. The list is `/run/box-own/workspace.json`.
+
 ## 6. Upgrading
 
 ```bash

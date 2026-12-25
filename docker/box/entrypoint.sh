@@ -248,6 +248,21 @@ chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
 unset BOXD_BROWSER_APPROVAL_KEY
 fi
 
+# Files root leaves in the workspace go back to box: now, and every few minutes for the ones no sudo session
+# ended for. Beside the services, never in front of them. A line in the log only when the counts change.
+/usr/local/sbin/box-own mode "${BOX_WORKSPACE_OWNERS:-fix}" || true
+(
+  last=""
+  while :; do
+    now=$(nice -n 19 /usr/local/sbin/box-own sweep 2>&1) || now="failed: ${now##*$'\n'}"
+    if [[ "${now}" != "${last}" && "${now}" != "fixed=0 pending=0 unreadable=0 left=0" ]]; then
+      log "workspace owners: ${now} (box-doctor lists them)"
+    fi
+    last="${now}"
+    sleep "${BOX_WORKSPACE_OWNERS_SECONDS:-300}" || exit 0
+  done
+) &
+
 log "starting boxd"
 supervise boxd as_user box env HOME=/home/box BOXD_TOKEN="${BOXD_TOKEN}" \
   node /opt/boxd/boxd.cjs &

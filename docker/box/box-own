@@ -1,0 +1,198 @@
+#!/usr/bin/python3 -I
+"""Gives files that root left in the workspace back to box (docs/06, "Files root leaves in the workspace").
+
+Everything under /home/box/work belongs to box. sudo, an installer or an operator's root shell can leave a
+root-owned file there, and every later write by the daemon, a routine or the agent then fails.
+
+  box-own sweep         the whole workspace; writes the list box-doctor reads
+  box-own hook          the same within two seconds, at the end of a sudo session (/etc/pam.d/sudo)
+  box-own path <path>   that path and the folders above it; the daemon asks for this when a write is refused
+  box-own mode <mode>   fix (the default) or report: only list, change nothing. Set by the entrypoint
+
+Only what box can already read is given back, with its mode unchanged, so nothing becomes readable that was not:
+a hidden SKILL.md does not become a scheduled routine by itself. The rest is listed for a person. A link is never
+followed; a file with a second name, a setuid bit or a capability, and anything on another mount, is left alone.
+"""
+import json
+import os
+import pwd
+import stat
+import sys
+import time
+
+ROOT = "/home/box/work"
+STATE = "/run/box-own"
+HOOK_SECONDS = 2
+EXAMPLES = 20
+OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+box = pwd.getpwnam("box")
+groups = set(os.getgrouplist("box", box.pw_gid))
+
+
+def mode():
+    try:
+        with open(f"{STATE}/mode") as file:
+            return file.read().strip()
+    except OSError:
+        return "fix"
+
+
+def usable(info):
+    """Can box read this, and enter it when it is a folder?"""
+    shift = 6 if info.st_uid == box.pw_uid else 3 if info.st_gid in groups else 0
+    need = 5 if stat.S_ISDIR(info.st_mode) else 4
+    return (info.st_mode >> shift) & need == need
+
+
+def special(fd, info):
+    if stat.S_ISDIR(info.st_mode):
+        return False
+    if info.st_nlink != 1 or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
+        return True
+    try:
+        os.getxattr(fd, "security.capability")
+        return True
+    except OSError:
+        return False
+
+
+class Pass:
+    def __init__(self, seconds=None):
+        self.fix = mode() != "report"
+        self.until = None if seconds is None else time.monotonic() + seconds
+        self.device = None
+        self.complete = True
+        self.counts = {"fixed": 0, "pending": 0, "unreadable": 0, "special": 0}
+        self.examples = {name: [] for name in self.counts}
+
+    def note(self, what, path):
+        self.counts[what] += 1
+        if len(self.examples[what]) < EXAMPLES:
+            self.examples[what].append(path)
+
+    def judge(self, fd, info, path):
+        if info.st_uid != 0:
+            return
+        if not usable(info):
+            self.note("unreadable", path)
+        elif special(fd, info):
+            self.note("special", path)
+        elif not self.fix:
+            self.note("pending", path)
+        else:
+            os.fchown(fd, box.pw_uid, box.pw_gid)
+            self.note("fixed", path)
+
+    def entry(self, parent, name, path):
+        """One entry, judged on the open file. Its descriptor when it is a folder to go into, else None."""
+        seen = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        folder = stat.S_ISDIR(seen.st_mode)
+        if seen.st_dev != self.device or not (folder or stat.S_ISREG(seen.st_mode)):
+            return None
+        if not folder and seen.st_uid != 0:
+            return None
+        fd = os.open(name, OPEN, dir_fd=parent)
+        keep = False
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) == (seen.st_dev, seen.st_ino):
+                self.judge(fd, info, path)
+                # What is inside a folder box cannot enter is hidden with it; the folder is the thing to list.
+                keep = folder and usable(info)
+        finally:
+            if not keep:
+                os.close(fd)
+        return fd if keep else None
+
+    def start(self):
+        fd = os.open(ROOT, OPEN | os.O_DIRECTORY)
+        self.device = os.fstat(fd).st_dev
+        return fd
+
+    def folder(self, fd, at):
+        """Everything in one open folder. One descriptor per level of depth."""
+        for name in os.listdir(fd):
+            if self.until is not None and time.monotonic() >= self.until:
+                self.complete = False
+                return
+            try:
+                below = self.entry(fd, name, at + name)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                self.complete = False
+                continue
+            if below is not None:
+                try:
+                    self.folder(below, at + name + "/")
+                except (OSError, RecursionError):
+                    self.complete = False
+                finally:
+                    os.close(below)
+
+    def everything(self):
+        fd = self.start()
+        try:
+            self.folder(fd, "")
+        finally:
+            os.close(fd)
+
+    def one(self, path):
+        parts = os.path.relpath(os.path.realpath(path), ROOT).split("/")
+        if parts[0] in ("..", "."):
+            sys.exit("box-own: the path is not inside the workspace")
+        fd, at = self.start(), ""
+        for name in parts:
+            at += name
+            try:
+                inside = self.entry(fd, name, at)
+            except OSError:
+                inside = None
+            os.close(fd)
+            if inside is None:
+                return
+            fd, at = inside, at + "/"
+        os.close(fd)
+
+
+def save(done):
+    os.makedirs(STATE, mode=0o755, exist_ok=True)
+    draft = f"{STATE}/workspace.json.{os.getpid()}"
+    with open(draft, "w") as file:
+        json.dump({"at": int(time.time()), "mode": "fix" if done.fix else "report", "complete": done.complete,
+                   **done.counts, "examples": done.examples}, file)
+    os.chmod(draft, 0o644)
+    os.replace(draft, f"{STATE}/workspace.json")
+
+
+def main(words):
+    if os.geteuid() != 0:
+        sys.exit("box-own runs as root")
+    if words[:1] == ["mode"] and len(words) == 2:
+        os.makedirs(STATE, mode=0o755, exist_ok=True)
+        with open(f"{STATE}/mode", "w") as file:
+            file.write("report" if words[1] == "report" else "fix")
+        return
+    if words == ["hook"]:
+        done = Pass(HOOK_SECONDS)
+        if done.fix:
+            done.everything()
+        return
+    if words[:1] == ["path"] and len(words) == 2:
+        Pass().one(words[1])
+        return
+    if words == ["sweep"]:
+        done = Pass()
+        done.everything()
+        save(done)
+        # Counts only: file names stay out of the container's log.
+        print(f"fixed={done.counts['fixed']} pending={done.counts['pending']} "
+              f"unreadable={done.counts['unreadable']} left={done.counts['special']}"
+              + ("" if done.complete else " (incomplete)"))
+        return
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
