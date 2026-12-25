@@ -213,6 +213,49 @@ test("a stop survives a restart", () => {
   }
 });
 
+test("a stop ends what the person had allowed and the agent had not used: their next word does not bring it back, and neither does a restart (INV-3573)", () => {
+  const { gate, restart, cleanup } = fixture({ approvalRequiredTools: ["bash"] });
+  try {
+    const asked = gate.check(toolRequest("deploy"));
+    assert.equal(gate.grant((!asked.allow && asked.approval?.id) as string), true);
+    gate.stop("agent-1", "alice");
+    gate.resume("agent-1"); // the agent works again
+    const again = gate.check(toolRequest("deploy"));
+    assert.equal(again.allow, false, "the old approval does not carry the call");
+    assert.ok(!again.allow && again.approval && again.approval.id !== (!asked.allow && asked.approval?.id), "it is asked for again");
+    assert.equal(restart().check(toolRequest("deploy")).allow, false, "the record says it was withdrawn");
+
+    // A grant given after the stop is a new decision and works as before.
+    assert.equal(gate.grant((!again.allow && again.approval?.id) as string), true);
+    assert.equal(gate.check(toolRequest("deploy")).allow, true);
+  } finally {
+    cleanup();
+  }
+});
+
+test("work a person stopped in a conversation waits for their word there: nothing else starts it, other conversations go on, and a restart changes neither (INV-3573)", () => {
+  const { gate, restart, cleanup } = fixture();
+  try {
+    const call = (conversation: string, on = gate) => on.check({ kind: "model-call", agentId: "agent-1", agentName: "Ada", round: 0, conversation }).allow;
+    const stoppedAt = Date.now();
+    gate.stop("agent-1", "alice", ["main"]);
+    gate.resume("agent-1"); // what any next turn of the agent does as it starts
+    assert.equal(call("main"), false, "a turn the host opens here does not run");
+    assert.equal(call("routine/daily"), true, "its schedule is not the work that was stopped");
+    assert.equal(call("main", restart()), false, "nor does a restart start it");
+
+    gate.personSpoke("agent-1", "main", stoppedAt - 60_000);
+    assert.equal(call("main"), false, "words queued before the stop do not count");
+    gate.personSpoke("agent-1", "routine/daily", Date.now() + 1);
+    assert.equal(call("main"), false, "nor do words said somewhere else");
+    gate.personSpoke("agent-1", "main", Date.now() + 1);
+    assert.equal(call("main"), true, "the person's word here lets it go on");
+    assert.equal(call("main", restart()), true, "and that is on record too");
+  } finally {
+    cleanup();
+  }
+});
+
 test("spend is refused at the budget, with a reason that says what happened", () => {
   const under = fixture({ budgetTokens: 1_000 }, 999);
   try {

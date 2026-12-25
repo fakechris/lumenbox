@@ -49,6 +49,7 @@ import { isHostCommand, RUN_ON_HOST } from "./local-tool-names.ts";
 import { OnceGrants } from "./once-grants.ts"; import { type AskModeChoice, type ApprovalDefaultMode, AskModes, foldPrefsFile, NOBODY_NAMED } from "./ask-every-step.ts";
 import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
+import { PersonStops } from "./person-stops.ts";
 
 /** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
 export const STOPPED_REASON = "A person stopped this turn. Do not continue, retry, or start related work; report where you got to and end the turn.";
@@ -286,8 +287,8 @@ export class PolicyGate {
   /** Every approval's ending, told once and from here alone (INV-2849). */
   readonly settlements = new ApprovalSettlements(line => this.log(line));
 
-  /** Agents whose current turn a person has asked to stop. */
-  private readonly stopped = new Set<string>();
+  /** Agents whose current turn a person has asked to stop, and the conversations that wait for them (person-stops.ts). */
+  private readonly stops = new PersonStops();
   /** Allowed once and not yet used (once-grants.ts). */
   private readonly granted = new OnceGrants(() => this.now().getTime());
   /** Process-local, bounded and short lived; never reconstructed from approval-used rows. */
@@ -397,7 +398,7 @@ export class PolicyGate {
     this.lastRuleDecided = undefined; this.lastAsks = []; // a stopped agent's refusal must not wear the previous call's rule (INV-1664)
     // Checked first for every kind: a person who pressed stop meant all of it, not just the model
     // call that happened to come next.
-    if (this.stopped.has(request.agentId)) {
+    if (this.stops.has(request.agentId) || (request.kind === "model-call" && request.conversation !== undefined && this.stops.waits(request.agentId, request.conversation))) {
       return {
         decision: { allow: false, reason: STOPPED_REASON },
       };
@@ -734,10 +735,16 @@ export class PolicyGate {
   // ── what a person does ──────────────────────────────────────────────────────────────
 
   /** Stops an agent's current turn. Idempotent, so a second click is not an error. */
-  stop(agentId: string, by = "user"): void {
-    if (this.stopped.has(agentId)) return;
-    this.stopped.add(agentId);
-    this.append({ at: this.now().toISOString(), kind: "stop", agentId, by }); this.log(`${by} stopped ${agentId}`);
+  stop(agentId: string, by = "user", conversations: readonly string[] = []): void {
+    const at = this.now().toISOString(), unused = this.granted.revokeAgent(agentId);
+    for (const approval of unused) this.append(endedRow(at, approval.id, { how: "withdrawn", why: "turn-stopped", by }));
+    const waits = this.stops.stop(agentId, [...conversations, ...unused.flatMap(approval => approval.returnTo ? [approval.returnTo.conversation] : [])], Date.parse(at));
+    if (waits === undefined) return;
+    this.append({ at, kind: "stop", agentId, by, ...(waits.length ? { conversations: waits } : {}) }); this.log(`${by} stopped ${agentId}`);
+  }
+  waitsForPerson(agentId: string, conversation: string): boolean { return this.stops.waits(agentId, conversation); }
+  personSpoke(agentId: string, conversation: string, spokeAt: number | undefined, by = "user"): void {
+    if (spokeAt !== undefined && this.stops.spoke(agentId, conversation, spokeAt)) this.append({ at: this.now().toISOString(), kind: "resume", agentId, by, conversation });
   }
 
   /**
@@ -748,11 +755,10 @@ export class PolicyGate {
    * agent having broken rather than having been stopped.
    */
   resume(agentId: string, by = "system"): void {
-    if (!this.stopped.has(agentId)) return;
-    this.stopped.delete(agentId); this.append({ at: this.now().toISOString(), kind: "resume", agentId, by });
+    if (this.stops.resume(agentId)) this.append({ at: this.now().toISOString(), kind: "resume", agentId, by });
   }
 
-  isStopped(agentId: string): boolean { return this.stopped.has(agentId); }
+  isStopped(agentId: string): boolean { return this.stops.has(agentId); }
 
   tierShadow(windowDays = 7, include: (agentId: string) => boolean = () => true, includeText = true) {
     const since = new Date(this.now().getTime() - windowDays * 24 * 60 * 60_000).toISOString();
@@ -932,12 +938,7 @@ export class PolicyGate {
             this.noteShadowAsk({ at: event.at, tool: event.wouldAsk, agentId: event.agentId, request: event.request });
           }
           break;
-        case "stop":
-          this.stopped.add(event.agentId);
-          break;
-        case "resume":
-          this.stopped.delete(event.agentId);
-          break;
+        case "stop": case "resume": this.stops.replay(event); break;
         case "approval-requested": {
           const approval = approvalOfRow(event);
           byId.set(event.id, approval);
@@ -985,10 +986,10 @@ export class PolicyGate {
       }
     }
 
-    if (this.stopped.size > 0 || this.awaiting.size > 0) {
+    if (this.stops.size > 0 || this.awaiting.size > 0) {
       this.log(
         `policy: resumed with ${this.awaiting.size} approval(s) waiting and ` +
-          `${this.stopped.size} agent(s) stopped`
+          `${this.stops.size} agent(s) stopped`
       );
     }
     if (lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated());
