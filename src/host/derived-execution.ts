@@ -35,18 +35,20 @@ export interface Running { conversation: string; fork?: string }
 /**
  * Whether `agent`, running in `at`, may act under `work`: go on with a command, a tool, its next step.
  *
- * Whoever the request lets act, as it is now (`valid`). Apart from that only a fork the request started, for as long as the
- * request stands: the person turning to something else takes the focus from the request, not the work it had already
- * started from that work. Which fork a turn is, is read from the record, never guessed: the open record of this agent whose
- * own conversation is the one the turn runs in, kept for this request. A turn started in this process also names its fork,
- * and the two must agree; one picked up after a restart names the interrupted turn instead, and the conversation is what
- * both have. No such record — reported, stopped, cancelled, never written — and nothing is allowed.
+ * A fork stands on its own record and on nothing else: the open record of this agent whose own conversation is the one the
+ * turn runs in, kept for this request, for as long as the request stands. Not on what the request lets its owner do — a fork
+ * is the same agent, and would pass as the owner whenever the request has the focus — and not on the focus either: the person
+ * turning to something else takes the focus from the request, not the work it had already started from that work. Which fork
+ * a turn is, is read from the record, never guessed. A turn started in this process also names its fork, and the two must
+ * agree; one picked up after a restart names the interrupted turn instead, and the conversation is what both have. No such
+ * record — reported, stopped, cancelled, never written — and nothing is allowed. Everyone else is whoever the request lets
+ * act, as it is now (`valid`).
  */
 export function mayAct(host: Pick<World, "bus" | "pendingWork">, work: WorkStamp, agent: string, at?: Running): boolean {
   const board = host.bus.workAttention;
   if (!board) return false;
-  if (board.valid(work, agent)) return true;
-  if (!at || !board.member(work, agent)) return false;
+  if (!at || !at.conversation.startsWith("fork/")) return board.valid(work, agent);
+  if (!board.member(work, agent)) return false;
   const fork = host.pendingWork?.open().find(row => row.kind === "fork" && row.agentId === agent && row.child === at.conversation);
   return !!fork && fork.workId === work.id && (at.fork === undefined || at.fork === fork.id);
 }

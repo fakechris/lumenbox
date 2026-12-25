@@ -184,11 +184,24 @@ test("a request set aside: only a fork it started, found by its own open record,
   assert.equal(check.current(), false);
 });
 
-test("a request cancelled: its fork's open record gives it nothing (INV-3529)", () => {
-  const { home, host, owner, attention, work } = fixture();
+test("a request with the focus: a fork still acts by its own open record, never as the owner; cancelled, the record gives it nothing (INV-3529)", () => {
+  const { home, host, owner, attention, work, request } = fixture();
   const pendingWork = new PendingWork(join(home, "pending-work.jsonl")), world = { ...host, pendingWork };
   const east = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: work.id, parent: "main", child: "fork/east", brief: "east" });
-  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), true, "while the request has the focus it acts as its owner does");
+  const stray = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: "another-request", parent: "main", child: "fork/stray", brief: "stray" });
+  // The request has the focus and its owner may act. A fork is that same agent, and still stands on its own record only.
+  const bound = (conversation: string, fork: string) => bindExecution(world, owner.id, conversation, [{ ...request, id: "open", work, execution: { kind: "derived", source: "child", id: fork } }], "turn", work).current();
+  assert.equal(mayAct(world, work, owner.id, { conversation: "main" }), true, "the owner, in its own conversation");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), true, "the fork its record names");
+  assert.equal(bound("fork/east", east), true);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: stray }), false, "a turn naming another fork does not pass as the owner");
+  assert.equal(bound("fork/east", stray), false);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/west" }), false, "a fork with no record does not pass as the owner");
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/stray", fork: stray }), false, "nor one kept for another request");
+  const closed = pendingWork.prepare({ kind: "fork", agentId: owner.id, workId: work.id, parent: "main", child: "fork/done", brief: "done" });
+  pendingWork.commit([{ id: closed, how: "done" }]);
+  assert.equal(mayAct(world, work, owner.id, { conversation: "fork/done", fork: closed }), false, "nor one whose record is closed");
+  assert.equal(bound("fork/done", closed), false);
   attention.cancel(work, "owner", "not needed");
   assert.equal(mayAct(world, work, owner.id, { conversation: "fork/east", fork: east }), false);
 });

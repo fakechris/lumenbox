@@ -71,8 +71,11 @@ interface Seen {
   onTheOther: boolean;
   /** Everything Ada's model could read when the person spoke again (`after`). */
   readAfter: string;
+  /** With the late Stop: how many reports were queued for Ada, unread, when the person pressed it, and whether the conversation then waits for them. */
+  queued?: number;
+  waits?: boolean;
 }
-type Move = "nothing" | "switches" | "switches and takes it up again" | "presses Stop" | "cancels the work";
+type Move = "nothing" | "switches" | "switches and takes it up again" | "presses Stop" | "presses Stop once the report is queued" | "cancels the work";
 
 /** Ada starts a fork that is still at work when the person makes `move`; then the fork is let go on. `after`: what the person says once all is quiet. */
 async function forkEpisode(move: Move, after?: string): Promise<Seen> {
@@ -111,6 +114,16 @@ async function forkEpisode(move: Move, after?: string): Promise<Seen> {
       if (move === "presses Stop") stopAgent(policy, bus, frontId);
       if (move === "cancels the work") await cancelWork(bus, registry, pendingWork, policy, frontId);
       const before = opened.length, callsBefore = calls;
+      if (move === "presses Stop once the report is queued") {
+        // The other order: the fork is done and its report handed over, Ada has not read it yet, and then the person stops.
+        // The record closes in the same step that queues the report, so this is before the queue is read.
+        const commit = pendingWork.commit.bind(pendingWork);
+        pendingWork.commit = closes => {
+          const out = commit(closes);
+          if (closes.some(row => row.id === fork.id)) { seen.queued = bus.queuedCount(frontId, "main"); stopAgent(policy, bus, frontId); seen.waits = policy.waitsForPerson(frontId, "main"); }
+          return out;
+        };
+      }
       open();
       assert.ok(await until(() => !pendingWork.open().some(row => row.id === fork.id)), "the fork's record is closed");
       await bus.idle();
@@ -162,6 +175,16 @@ test("the person presses Stop: the fork's command has no effect and nothing star
   assert.notEqual(seen.quiet?.status, "answered", "and did not answer the request on its own");
   // After: their word is theirs to give, and what it starts may finish the request.
   assert.match(seen.readAfter, /\[fork pw-/, "what became of the fork is there to read");
+});
+
+test("the person presses Stop when the fork's report is already queued and unread: it is kept and starts nothing; at their next word it can be read", { timeout: 60_000 }, async () => {
+  const seen = await forkEpisode("presses Stop once the report is queued", "What became of the numbers?");
+  assert.equal(seen.ran, true, "the fork had finished: its command ran");
+  assert.equal(seen.queued, 1, "its report was queued and unread when the person stopped");
+  assert.equal(seen.waits, true, "from then on the conversation waits for the person");
+  assert.equal(seen.byItself, 0, "the queued report did not start Ada");
+  assert.notEqual(seen.quiet?.status, "answered", "and did not answer the request on its own");
+  assert.match(seen.readAfter, /FORK_RESULT/, "what the fork found is there to read at their next word");
 });
 
 test("the person cancels the work: the fork runs nothing more, and nothing is started by it, then or at their next word", { timeout: 60_000 }, async () => {
@@ -243,6 +266,7 @@ test("a fork that finished, whose report could not be handed over: it stays fini
       await bus.idle();
       const fork = pendingWork.forks!.children(frontId)[0]!;
       assert.equal(rounds, 1, "the fork was not run again");
+      assert.equal(refused, 1, "and the host tried to hand the report over once, not again and again by itself");
       assert.equal(fork.status, "done", "what it did is still on record as done, not failed");
       assert.match(JSON.stringify(registry.readTranscript(frontId, fork.child)), /FORK_RESULT/, "and what it found is still where it wrote it: its own conversation, which its record names");
       assert.equal(told.some(text => /FAILED/.test(text)), false, "nobody is told it failed");

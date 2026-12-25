@@ -376,6 +376,8 @@ export class WorkAttention {
     if (value) return value.owner === participant || value.peers.includes(participant);
     return !!request && openDelegations(request).some(item => item.to === participant);
   }
+  /** The conversations in which `owner` has a request that still stands: neither answered, ended, stopped nor replaced. */
+  standingIn(owner: string): string[] { return [...new Set([...this.roots.values()].filter(work => work.owner === owner && this.request(work)).map(work => work.conversation))]; }
   /** Whether `participant` belongs to this request: who it is, not what it may do now (`valid`). */
   member(stamp: WorkStamp, participant: string): boolean {
     const value = this.request(stamp);

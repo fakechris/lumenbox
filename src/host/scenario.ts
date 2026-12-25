@@ -48,7 +48,8 @@ import type { McpManager } from "./mcp.ts";
 import { memoryRef } from "./memory.ts";
 import type { MemoryJudge } from "./memory-judge.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
-import type { PendingWork } from "./pending-work.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { PendingWork } from "./pending-work.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { Rememberer, readsExternalContent, summariseExchange, turnReadOutside } from "./remember.ts";
@@ -458,6 +459,9 @@ export interface EpisodeOptions {
  */
 export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult> {
   const home = mkdtempSync(join(tmpdir(), "agentbox-scenario-"));
+  // An installation always keeps the ledger, and a fork stands on its record there (INV-3529): an episode has one too.
+  const ledger = options.pendingWork ?? new PendingWork(join(home, "pending-work.jsonl"));
+  if (options.pendingWork === undefined) ledger.forks = new ForkEvents(join(home, "fork-events.jsonl"));
   const registry = new AgentRegistry(home);
   const files = new Map<string, string>(Object.entries(options.files ?? {}));
   const box = memoryBox(files, options.box ?? {}, options.wrote, options.shell);
@@ -599,7 +603,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
       ...(options.comments !== undefined ? { comments: options.comments } : {}),
       ...(options.routineOutbound !== undefined ? { routineOutbound: options.routineOutbound } : {}),
-      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}),
+      pendingWork: ledger,
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),
       ...(options.spendLimits !== undefined ? { spendLimits: options.spendLimits } : {}),
       ...(jobWatch !== undefined ? { jobWatch } : {}),
@@ -684,6 +688,8 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
+    // A fork's report is handed over after its turn ended, once its record has what became of it: quiet is after that.
+    if (options.pendingWork === undefined) for (const end = Date.now() + 2000; ledger.open().some(row => row.kind === "fork") && Date.now() < end;) { await new Promise(resolve => setTimeout(resolve, 5)); await bus.idle(); }
     if (rememberer === undefined) return;
     // The orchestrator's after-turn bookkeeping, on the same terms: the reply read back
     // from the transcript, cited by conversation and time. Settled before the next line,
