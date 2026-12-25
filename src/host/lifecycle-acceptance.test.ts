@@ -99,7 +99,7 @@ test("a member whose turn fails hands back what it was asked, and the owner goes
   });
 });
 
-test("after a person's Stop nothing goes on by itself: word of what became of its member's work does not start the owner", { todo: "INV-3573" }, async () => {
+test("after a person's Stop nothing goes on by itself: word of what became of its member's work does not start the owner", async () => {
   let release!: () => void, letGo!: () => void; const zedHeld = new Promise<void>(resolve => { release = resolve; }), miaHeld = new Promise<void>(resolve => { letGo = resolve; });
   await episode(async n => { if (n === 1) return ASK; if (n === 2) await miaHeld; return { say: "Verified." }; }, async () => { await zedHeld; return { say: "FINAL: the package is verified" }; }, async ({ bus, mia, state, calls, stop }) => {
     void asks(bus, mia); await until(() => calls.mia === 2 && calls.zed === 1);
@@ -156,7 +156,7 @@ test("continued after a failure and it fails again: the request says so again, a
   });
 });
 
-test("a call the person approved before their Stop is not carried out after it: not when the host wakes the agent, not when the person speaks again", { todo: "INV-3573" }, async () => {
+test("a call the person approved before their Stop is not carried out after it: not when the host wakes the agent, not when the person speaks again", async () => {
   const policy = gate(), focus = new WorkAttention(), command = "echo sent > /home/box/work/sent.txt"; let tries = 0;
   const run = await runEpisode({
     workAttention: focus, team: [{ name: "Mia", toolPermissions: { tools: { bash: "ask" } } }], says: [], policy,
