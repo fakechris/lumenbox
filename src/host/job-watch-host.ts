@@ -15,7 +15,7 @@ interface WatchHost {
   exceptions: ExceptionLedger;
   pendingWork?: PendingWork;
   generations: { current(id: string): number };
-  registry: Pick<AgentRegistry, "boxOf" | "withContext">;
+  registry: Pick<AgentRegistry, "boxOf" | "withContext" | "tryGet">;
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
   tasks?: WaitingWorld["tasks"];
   modelReady?: JobWatchDeps["ready"];
@@ -123,7 +123,15 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
       await host.registry.withContext(agent, conversation, async () => {
         const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
         if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
-        if (work && !host.bus.workAttention?.valid(work, agent)) return;
+        if (work && !host.bus.workAttention?.valid(work, agent)) {
+          // Whoever started it is no longer at the request: what it was asked ended and the request was set aside, or the focus is
+          // elsewhere. The end is still the request's, so its owner is given it as a notice of that request; one already over keeps nothing.
+          const name = host.registry.tryGet(agent)?.profile.name ?? agent;
+          const whose = agent === work.owner ? "" : `A background command ${name} started under this request ended after ${name} had left it. Nobody is acting on it.\n\n`;
+          host.bus.deliverSystem(work.owner, whose + text, work.conversation, work);
+          void host.bus.wake(work.owner);
+          return;
+        }
         const receipt = resultScope(scope, agent, conversation);
         const owner = receipt.childScope?.routineParent ? undefined : run;
         const id = owner?.id ?? work?.id;

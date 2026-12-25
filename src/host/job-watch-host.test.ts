@@ -32,16 +32,17 @@ const PERSON = "principal-chris";
 function host(box: () => JobWatchBox | undefined, scheduler?: Parameters<typeof createJobWatch>[0]["scheduler"]) {
   const dir = tempDir("agentbox-watch-host-");
   const tasks = new TaskStore(null), attention = new WorkAttention(undefined, undefined, tasks.workRoots), ledger = new PendingWork(join(dir, "pending-work.jsonl"));
-  const woken: string[] = [], sent: string[] = [];
+  const woken: string[] = [], sent: string[] = [], noted: { agent: string; text: string; conversation: string; request: string | undefined }[] = [];
   let active = false, minute: (now: Date) => void = () => {};
   const bus = {
     workAttention: attention, relatedPending: () => 0, isActive: () => active, wake: async (agentId: string) => { woken.push(agentId); }, withdrawJobReceipt: () => {},
     sendFromUser: (_agent: string, text: string) => { sent.push(text); }, runExclusive: async () => {},
+    deliverSystem: (agent: string, text: string, conversation: string, related?: WorkStamp) => { noted.push({ agent, text, conversation, request: related?.id }); return { how: "queued" }; },
   };
   const watch = createJobWatch({
     ...(scheduler ? { scheduler } : {}),
     bus: bus as never, exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), pendingWork: ledger, generations: { current: () => 1 },
-    registry: { boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
+    registry: { boxOf: () => ({ id: "box-1" }), tryGet: (id: string) => ({ id, profile: { name: id === "zed" ? "Zed" : "Mia" } }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
     policy: { pending: () => [] }, tasks,
   }, box, () => false, run => { minute = run; }, { retryMs: 5, pollMs: 5, mergeMs: 5 });
   /** A person's request admitted as the host admits one: a card, and its root running. */
@@ -54,7 +55,7 @@ function host(box: () => JobWatchBox | undefined, scheduler?: Parameters<typeof 
   const waits = (stamp: WorkStamp) => attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
   /** A message that is not part of the work: a routine's run, a teammate's note. The conversation holds these behind a work that waits. */
   const next = (id: string, conversation = "main") => ({ id, fromId: "system", fromName: "host", text: "the daily digest is due", priority: false, receivedAt: T0.toISOString(), conversation });
-  return { tasks, attention, ledger, watch, woken, sent, request, waits, next, tick: (now: Date) => minute(now), setActive: (value: boolean) => { active = value; } };
+  return { tasks, attention, ledger, watch, woken, sent, noted, request, waits, next, tick: (now: Date) => minute(now), setActive: (value: boolean) => { active = value; } };
 }
 
 const exits = (code: number): JobWatchBox => ({
@@ -87,6 +88,26 @@ test("a job that ends quietly ends the work that waited on it, at once, and a pe
   assert.deepEqual([shown.status, shown.history.at(-1)!.closed], ["done", "delivery"]);
   assert.equal(taskStage(shown, { undelivered: false, questionPending: false, active: false }), "ended");
   assert.equal(h.sent.length, 0, "no turn was started for an end nobody was to be woken for");
+  h.watch.stop();
+});
+
+test("a job a member left running ends after what the member was asked has ended and the request was set aside: its end is kept for the owner under that request, and the member is not started on it", async () => {
+  let release: () => void = () => {};
+  const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 0, log_path: "/jobs/job-9.log", tail: "built", reason: "exited" }); }), killJob: async () => {} }));
+  const { stamp } = h.request("m1");
+  const asked = h.attention.link(stamp, "mia", "zed", true, "ask-1")!;
+  h.watch.watch({ agentId: "zed", conversation: "peer", jobId: "job-9", command: "npm run build", onEnd: "wake", work: asked });
+  h.attention.settled({ request: stamp.id, delegations: ["ask-1"], why: "ended" }, "note-1"); // Zed's turn ended with nothing said
+  h.waits(stamp);
+  h.attention.begin("mia", "main", [{ id: "m2", admissionKind: "person", fromId: "user", fromName: "user", text: "something else first", priority: false, receivedAt: T0.toISOString(), conversation: "main", principalId: PERSON, workRelation: "new", steerable: false } as never]);
+  assert.notEqual(h.attention.get("mia", "main")?.id, stamp.id, "the person moved the conversation to another request");
+  assert.equal(h.attention.valid(asked, "zed"), false, "and Zed is no longer at the first one");
+
+  release();
+  await until(() => h.noted.length > 0 || h.sent.length > 0);
+  assert.deepEqual(h.sent, [], "Zed is not started on a request it is no longer at");
+  assert.deepEqual(h.noted.map(note => [note.agent, note.conversation, note.request]), [["mia", "main", stamp.id]], "the owner is told, once, under the request the job was started for");
+  assert.match(h.noted[0]!.text, /Zed/); assert.match(h.noted[0]!.text, /job-9/); assert.match(h.noted[0]!.text, /npm run build/);
   h.watch.stop();
 });
 
@@ -208,7 +229,7 @@ function deliveringHost(path: string, world: { clock: number; answer: () => void
     bus: { workAttention: new WorkAttention(), relatedPending: () => 0, isActive: () => false, wake: async () => {}, withdrawJobReceipt: () => {},
       sendFromUser: (_agent: string, text: string) => { queued = text; }, runExclusive: async () => { world.turns.push(queued); await ask(); } } as never,
     exceptions: new ExceptionLedger(`${path}.exceptions`), pendingWork: ledger, generations: { current: () => 1 },
-    registry: { boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
+    registry: { boxOf: () => ({ id: "box-1" }), tryGet: (id: string) => ({ id, profile: { name: id === "zed" ? "Zed" : "Mia" } }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
     modelReady: () => canAnswer([provider], rests, ask, () => undefined),
   }, () => world.box, () => false, run => { minute = run; }, { retryMs: 5, pollMs: 5, mergeMs: 1, now: () => world.clock });
   // No fixed pause: a minute is over when no notice is on its way, however loaded the machine is.
