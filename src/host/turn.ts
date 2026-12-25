@@ -1288,8 +1288,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // What this turn has read, for the one host note that says "this is getting heavy" (INV-1222).
   const readLoad = { chars: 0, toolRounds: 0, nudged: false };
   const callsThisTurn: string[] = [];
-  /** Who this turn addressed with SendToAgent, by the name or id it used, lowercased. */
-  const messagedThisTurn = new Set<string>();
   // The turn is the attempt; the work is what the attempts are attempts at. A resumption inherits rather than
   // mints, which is the whole point of the field: without it a turn that resumed twice appears in every report
   // as three unrelated short turns. A goal continuation inherits the pursuit's id the same way a resumption
@@ -1822,11 +1820,12 @@ ${outcome.text}`;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
-   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0.
+   * stops the chain past the budget. A schedule or a system note is not a hop: it keeps 0, unless it is the host's
+   * word of how a colleague's turn ended, which carries that exchange's depth.
    */
   const chainHops = personOpened
     ? 0
-    : inbound.reduce((deepest, message) => (registry.tryGet(message.fromId) === undefined ? deepest : Math.max(deepest, (message.hops ?? 0) + 1)), 0);
+    : inbound.reduce((deepest, message) => Math.max(deepest, registry.tryGet(message.fromId) === undefined ? message.hops ?? 0 : (message.hops ?? 0) + 1), 0);
   /**
    * Whether this is a turn nobody is waiting on (INV-775): a teammate's wake, a fork landing,
    * a schedule, a webhook, a listener, or a room message that named nobody. Only then is
@@ -2009,8 +2008,8 @@ ${outcome.text}`;
    * SendToAgent, so the questions went nowhere and the handoff stalled (2026-09-08). Nobody reads
    * a peer-woken agent's prose but the peer, so the host carries it. One hop: a turn woken by a
    * relayed message does not relay back, which is what keeps two agents from bouncing
-   * acknowledgements at each other. A turn that already messaged the sender itself said what it
-   * meant to say.
+   * acknowledgements at each other. A turn that messaged the sender itself is carried too (INV-3574):
+   * it was told its closing words are its reply, and what it sent before may have been word of progress.
    */
   const relayProseToPeer = (text: string): void => {
     if (personOpened || text.trim() === "") return;
@@ -2022,8 +2021,6 @@ ${outcome.text}`;
     const peerRecord = registry.tryGet(peer.fromId);
     // A system note (a fork landing, a saved secret) is not a peer; prose after it is for the record.
     if (peerRecord === undefined) return;
-    const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
-    if (names.some(name => messagedThisTurn.has(name))) return;
     const origin = inbound[0]?.childScope;
     const childScope = origin && { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId, lineage: origin.lineage };
     const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, answering: inbound.filter(message => message.fromId === peer.fromId).map(message => message.id), asked: !unrequestedTurn(inbound, work, personOpened, registry) });
@@ -3081,11 +3078,6 @@ ${outcome.text}`;
       call?.tool({ use: toolUse.id, name: namedTool(toolUse), at: startedAt });
       toolsUsedThisTurn.add(toolUse.name);
       callsThisTurn.push(describeCall(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>));
-      if (toolUse.name === "SendToAgent") {
-        const shaped = (toolUse.input ?? {}) as { target_id?: unknown; target?: unknown };
-        const raw = String(shaped.target_id ?? shaped.target ?? "").trim().replace(/^@/, "");
-        if (raw !== "") messagedThisTurn.add(raw.toLowerCase());
-      }
 
       // Auto-review, for the binding class only. Shadow mode classifies beside the call and
       // records the verdict; enforce mode waits for it and hands a BLOCK back to the model as the

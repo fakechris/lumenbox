@@ -66,7 +66,11 @@ export class TurnExits {
 }
 
 /** What the sender of a message is told when the turn it reached did not finish. */
-export function unfinishedNote(recipient: string, messageIds: readonly string[], reason: string, stopped = false): string {
+export function unfinishedNote(recipient: string, messageIds: readonly string[], reason: string, stopped: boolean | "ended" = false): string {
+  // Ended in the ordinary way with what it was asked still open (INV-3572): not a failure, and still an end whoever asked must hear of.
+  if (stopped === "ended") return `Your message${messageIds.length === 1 ? "" : "s"} to ${recipient} (${messageIds.join(", ")}) reached a turn that has ended, and ${recipient} wrote nothing to you at its end. ` +
+    `What it sent you during the turn, if anything, is all it reported. Nothing has been retried. If ${recipient} left something running or asked someone else, you will still hear when that ends. ` +
+    `Decide whether this still needs doing — and if it does, whether ${recipient} is the one to do it.`;
   return `Your message${messageIds.length === 1 ? "" : "s"} to ${recipient} ` +
     `(${messageIds.join(", ")}) reached a turn that ${stopped ? "was then stopped before it finished" : "then failed"}: ${reason}. It was delivered and ` +
     `${stopped ? "what was done of it, if anything, was not reported" : "not acted on"}. Nothing has been retried. Decide whether this still needs doing — and if ` +

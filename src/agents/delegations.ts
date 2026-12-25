@@ -29,7 +29,7 @@
  * `awaiting` is kept for its readers and is only ever derived here (`awaitingOf`); nothing else writes it.
  */
 
-export type DelegationEnd = "returned" | "failed" | "interrupted" | "request-cancelled" | "request-ended";
+export type DelegationEnd = "returned" | "ended" | "failed" | "interrupted" | "request-cancelled" | "request-ended";
 
 export interface Delegation {
   /** The id of the message that asked. */
@@ -145,7 +145,7 @@ export function dropHolds(work: Owing): boolean {
   return true;
 }
 
-const ENDS: readonly string[] = ["returned", "failed", "interrupted", "request-cancelled", "request-ended"];
+const ENDS: readonly string[] = ["returned", "ended", "failed", "interrupted", "request-cancelled", "request-ended"];
 const text = (value: unknown): boolean => typeof value === "string" && value.length > 0;
 
 export function validDelegations(work: { id?: unknown; delegations?: unknown; holds?: unknown }): boolean {

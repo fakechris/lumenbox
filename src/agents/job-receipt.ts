@@ -6,6 +6,8 @@ import type { WorkStamp } from "./work-attention.ts";
 export interface JobReceipt {
   jobId: string;
   note: string;
+  /** How it ended, in a few words and nothing of the job's own: no command, no output, no path. What somebody other than its starter may be told. */
+  brief?: string;
 }
 
 export function sameJobWork(a?: WorkStamp, b?: WorkStamp): boolean {
