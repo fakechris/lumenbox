@@ -14,20 +14,24 @@ import { tr } from "../i18n/messages.ts";
 import { apiError } from "./api-error.ts";
 import { requestLocaleOf } from "./page-locale.ts";
 import type { Reach, Reader } from "./reach.ts";
+import { workSources } from "./work-source.ts";
 
 const runsOf = (task: { history: { run?: string }[] }) => [...new Set(task.history.map(change => change.run).filter(run => run !== undefined))];
 
 export interface SpendReader {
   agent: (id: string) => boolean;
   task: (task: Task) => boolean;
+  /** Whether a work id is theirs to open, by its own record (work-source.ts). */
+  work: (id: string) => boolean;
   /** What stands in the place of a name this reader may not read, in their language. */
   hidden: string;
 }
 
 /** The operator, and the Owner of a single-machine installation, read all of it: also what names an agent that was removed. */
-export function spendReader(who: Reader | undefined, reach: Pick<Reach, "agent" | "task">, req: IncomingMessage): SpendReader {
-  const all = who === undefined || who.owner === true;
-  return { agent: id => all || reach.agent(id), task: task => all || reach.task(task), hidden: tr("ui.app.spend-not-yours", requestLocaleOf(req)) };
+export function spendReader(who: Reader | undefined, reach: Pick<Reach, "agent" | "task">, host: Parameters<typeof workSources>[0], req: IncomingMessage): SpendReader {
+  const all = who === undefined || who.owner === true, sourceOf = workSources(host, reach);
+  return { agent: id => all || reach.agent(id), task: task => all || reach.task(task), work: id => all || sourceOf(id)?.mayRead === true,
+    hidden: tr("ui.app.spend-not-yours", requestLocaleOf(req)) };
 }
 
 export function spendResponse(url: URL, usage: Pick<UsageLog, "since" | "compacted">, tasks: Pick<TaskStore, "get" | "list"> | undefined, rates: Rates, reader: SpendReader): { status: number; body: unknown } {
@@ -49,9 +53,10 @@ export function spendResponse(url: URL, usage: Pick<UsageLog, "since" | "compact
     } };
   }
 
-  // Somebody else's work is not told apart from none: an id alone does not open what it cost.
+  // Somebody else's work, and work nobody can say whose it is, are not told apart from none: neither an id nor a colleague
+  // who helped opens what it cost.
   if (work !== undefined) {
-    const known = records.some(record => record.workId === work && mayRead(record.agentId)), from = known ? records : records.filter(record => record.workId !== work);
+    const from = reader.work(work) ? records : records.filter(record => record.workId !== work);
     return { status: 200, body: { report: summariseSpend(from, { workId: work, rates, compacted: usage.compacted() }) } };
   }
 

@@ -3604,7 +3604,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "GET /api/spend") { // spend-route.ts
           if (refusedRole("admin")) return;
-          const got = spendResponse(url, orchestrator.usage, orchestrator.tasks, configuredRates(), spendReader(readerOf(principals, caller.userId), readable, req));
+          const got = spendResponse(url, orchestrator.usage, orchestrator.tasks, configuredRates(), spendReader(readerOf(principals, caller.userId), readable, orchestrator, req));
           send(res, got.status, got.body);
           return;
         }
