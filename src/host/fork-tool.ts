@@ -23,6 +23,7 @@ import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import { fenceLine } from "./fork-fence.ts";
+import { spawnPoint } from "./usage-source.ts";
 import {
   backgroundForkStartText,
   isolationRefusedAllText,
@@ -753,7 +754,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.pendingWork?.admitted(forkId, seq);
         const taskId = context.taskBinding?.taskId;
         context.pendingWork?.forks?.spawned({
-          id: forkId, childScope: scope, causes: context.forkCauses,
+          id: forkId, childScope: scope, causes: context.forkCauses, by: spawnPoint(context),
           agentId: context.agent.id,
           parent,
           child: conversation,

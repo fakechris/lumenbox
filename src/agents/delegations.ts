@@ -39,6 +39,8 @@ export interface Delegation {
   to: string;
   /** When it was asked. Absent on one recorded at upgrade from a bare name: nobody had written it down. */
   at?: string;
+  /** The turn and the tool call that asked, as the asking message carried them. Absent when nobody recorded it. */
+  by?: import("./admitted-message.ts").SpawnPoint;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
 }
 
@@ -80,11 +82,11 @@ export function adopt<T extends Owing>(work: T, at: string = new Date().toISOStr
 }
 
 /** A new delegation, named by the message that asks: always a record of its own. Asking again with the same message is the same delegation. */
-export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string): Delegation {
+export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string, by?: Delegation["by"]): Delegation {
   work.delegations ??= [];
   const all = work.delegations, known = id === undefined ? undefined : all.find(item => item.id === id);
   if (known) return known;
-  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at };
+  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at, ...(by ? { by } : {}) };
   all.push(made);
   work.awaiting = awaitingOf(work);
   return made;

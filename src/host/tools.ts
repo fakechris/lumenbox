@@ -9,7 +9,7 @@ import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTo
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import type { OrgSkills } from "./org-skills.ts";
 import { ORG_SKILLS_TOOL, orgSkillsToolDefinition, runOrgSkillsTool } from "./org-skill-tool.ts";
-import { childExecution, routineOwner } from "./routine-execution.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts"; import { spawnPoint } from "./usage-source.ts";
 import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
 import { saveCheckpoint } from "./routine-progress.ts";
 import { policySource } from "./routine-authority.ts";
@@ -2267,7 +2267,7 @@ function tellAssignee(
   if (assigneeId === undefined || assigneeId === context.agent.id) return "";
   const ack = context.bus.send({
     fromId: context.agent.id,
-    hops: context.chainHops ?? 0, asked: context.unrequested !== true, // the request's standing travels with the assignment (INV-1844)
+    hops: context.chainHops ?? 0, asked: context.unrequested !== true, by: spawnPoint(context), // the request's standing travels with the assignment (INV-1844)
     toId: assigneeId,
     text:
       `Task ${taskId} is assigned to you: "${title}". Read it with Tasks (action: read, id: ${taskId}), ` +
@@ -2778,8 +2778,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (chosen.route && !managed)
         return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
       if (proposal && !managed) return { text: "The managed connection changed.", isError: true };
-      const startedBy = { jobId, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-        ...(context.toolUseId !== undefined ? { step: context.toolUseId } : {}) };
+      const startedBy = { jobId, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...spawnPoint(context) };
       const uncounted = () => context.modelRelay?.outside({ ...startedBy, agentId: context.agent.id, agentName: context.agent.profile.name,
         conversation: context.conversation ?? MAIN_CONVERSATION, preset: preset.name });
       let destination = "";
@@ -4132,7 +4131,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         toId: targetId,
         text: String(input.message ?? ""),
         priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true, answering: context.memorySources?.flatMap(source => source.startsWith("message:") ? [source.slice(8)] : []),
-        hops: context.chainHops ?? 0,
+        hops: context.chainHops ?? 0, by: spawnPoint(context),
       });
       return { text: ack };
     }
