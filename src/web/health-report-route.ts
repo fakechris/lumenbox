@@ -31,7 +31,9 @@ export async function healthReportFor(url: URL, host: Host, who: Reader | undefi
   const turns = turnFacts(turnLedgerPath(), from, host.turns?.boot);
   const waits = waitFacts({ policy: join(home, "policy.jsonl"), questions: join(home, "questions.jsonl"), secrets: join(home, "secret-requests.jsonl"), desktops: join(home, "handovers.jsonl") }, from);
   const runs = runFacts(scheduleLogPath(), from, routine => host.scheduler.keyOf(routine), key => host.scheduler.inFlight(key));
-  const { calls, tools, cut, damaged } = host.usage.calls.sums(), first = calls.reduce((least, one) => (one.at < least ? one.at : least), "~");
+  // The page is about the host's own turns: what an engine's model did through the relay is on the same record and not in these figures.
+  const { cut, damaged, ...all } = host.usage.calls.sums(), own = (one: { engine?: string }) => one.engine === undefined;
+  const calls = all.calls.filter(own), tools = all.tools.filter(own), first = calls.reduce((least, one) => (one.at < least ? one.at : least), "~");
   return {
     ...healthReport({ turns: turns.facts, waits: waits.facts, runs: runs.facts, calls, tools }, selection, names), timeZone: selection.timeZone,
     /** Where the record of model and tool calls starts, whether older ones are gone for good, and whether a line of any record could not be read. */
