@@ -925,11 +925,8 @@ function nextStart() {
 }
 
 /**
- * The stream of events, kept open (INV-2853, 04-F6). The page used to open it once and never look at it again: a
- * connection the browser gave up on left every dot, badge and card as it was, with nothing said. Now its state is
- * shown while it is not connected, a connection the browser closed is opened again, and each (re)connection's first
- * word — the position the stream is at — is compared with what the page holds: when events were missed between the
- * two, everything is read again, exactly as when the host says so itself (a reset).
+ * Keep the event stream open (INV-2853, 04-F6). Show the person when it drops and retry if the browser gave up.
+ * Compare each connection's checkpoint with the page's position and refresh on a gap, just as on a host reset.
  */
 var stream = { source: null, state: "", tries: 0, timer: 0 };
 function streamState(value) {
@@ -942,7 +939,11 @@ function streamState(value) {
 function streamOpen() {
   var source = new EventSource("/api/events");
   stream.source = source;
-  source.onopen = function () { stream.tries = 0; streamState("connected"); };
+  source.onopen = function () {
+    if (stream.source !== source) return;
+    if (stream.lostAt) console.info("[sse] reconnected after " + (Date.now() - stream.lostAt) + " ms");
+    stream.lostAt = 0; stream.tries = 0; streamState("connected");
+  };
   source.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     pageEvent(event, message.lastEventId);
@@ -951,6 +952,7 @@ function streamOpen() {
   if (source.addEventListener) source.addEventListener("checkpoint", function (message) { if (storeCheckpoint(store, message.lastEventId) === "gap") pageEvent({ type: "reset" }, message.lastEventId); });
   source.onerror = function () {
     if (stream.source !== source) return;
+    if (!stream.lostAt) stream.lostAt = Date.now();
     // Still trying by itself (readyState 0), or given up (2): then it is opened again here, a little later each time.
     if (source.readyState !== 2) { streamState("reconnecting"); return; }
     source.close(); streamState("offline");
