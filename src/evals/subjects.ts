@@ -32,7 +32,7 @@ import { absenceProbe, teachingCueFor } from "../host/teach-evals.ts";
 import { fakeModel } from "../host/testing/fake-model.ts";
 import type { ModelCall } from "./cache.ts";
 import type { EvalTask, SubjectName } from "./corpus.ts";
-import { type Observation, teachFixtureOf } from "./graders.ts";
+import { DREW, type Observation, teachFixtureOf } from "./graders.ts";
 
 export interface SubjectContext {
   model: ModelCall;
@@ -203,6 +203,8 @@ function offers(params: Anthropic.MessageCreateParams, path: string): boolean {
 }
 /** How a reply the harness wrote in the model's place begins: never read as the model's answer. */
 const CUT = "(cut:";
+/** A whole diagram in a reply (host/diagram.ts). Read here and not imported: a frozen commit from before it has no such file. */
+const DIAGRAM = /^[ \t]*```svg\b[\s\S]*?<\/svg>/m;
 
 const episode: Subject = {
   name: "episode",
@@ -255,7 +257,7 @@ const episode: Subject = {
       const spoke = answered && transcript.some(entry => entry.role === "assistant");
       return {
         output: said,
-        labels: opened,
+        labels: DIAGRAM.test(said) ? [...opened, DREW] : opened,
         state: { answered: said !== "", questions, engaged: said !== "" || questions > 0, toolCalls: used.length, modelCalls: Math.min(calls, cap), agents: agents.length },
         // A run where the model never answered has tested nothing — least of all a "must not open" case.
         ...(failure !== undefined ? { infra: failure } : !spoke ? { infra: "the model never answered" } : {}),
@@ -278,6 +280,9 @@ const episode: Subject = {
       if (call === 1 && offered) {
         return reply([{ type: "tool_use", id: "toolu_eval_1", name: OPENS_WITH, input: { path: skillPath(opens!.slice("skill:".length)) } } as Anthropic.ContentBlock], "tool_use", FAKE_TOKENS);
       }
+      // A drawing belongs to the answer that is right to draw, and to the wrong answer of one that must not.
+      const draws = wrong ? task.gold.labels?.none?.includes(DREW) : offered || call > 1 ? task.gold.labels?.all?.includes(DREW) : false;
+      if (draws) return say('```svg\n<svg viewBox="0 0 680 40" xmlns="http://www.w3.org/2000/svg"><title>stand-in</title></svg>\n```', FAKE_TOKENS);
       // A task graded on its end state and not on a skill has no wrong skill to open: silence is its wrong answer.
       return say(wrong && mustOpen === undefined && mustNot === undefined ? "" : "A deterministic stand-in answered; no model was asked.", FAKE_TOKENS);
     };

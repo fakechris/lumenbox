@@ -36,6 +36,7 @@ import { UI_NEXT_SYSTEM_WORK } from "./ui-next-system-work.ts";
 import { UI_NEXT_FILES } from "./ui-next-files.ts";
 import { UI_NEXT_DELIVERED } from "./ui-next-delivered.ts";
 import { UI_NEXT_QUOTE } from "./ui-next-quote.ts";
+import { UI_NEXT_DIAGRAM } from "./ui-next-diagram.ts";
 import { UI_NEXT_SESSION } from "./ui-next-session.ts";
 import { UI_NEXT_WORKSPACE } from "./ui-next-workspace.ts";
 import { UI_CARD_WORDS } from "./ui-card-words.ts";
@@ -65,6 +66,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_TASK_FOCUS, ...UI_WORK_MANAGEMENT,
   ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_STOP_WORK, ...UI_NEXT_STALL, ...UI_NEXT_AGEING, ...UI_NEXT_IGNORED, ...UI_NEXT_TITLE, ...UI_NEXT_EVENTS, ...UI_NEXT_SYSTEM_WORK, ...UI_NEXT_FILES, ...UI_NEXT_DELIVERED, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
   ...UI_NEXT_QUOTE,
+  ...UI_NEXT_DIAGRAM,
   ...UI_NEXT_SESSION,
   ...UI_NEXT_WORKSPACE,
   ...UI_CARD_WORDS, // a card's own buttons (INV-3360)

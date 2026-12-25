@@ -57,7 +57,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-21 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-21 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
-| [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
+| [manual/channels](manual/channels.md) | Channels | current | 2026-12-24 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
 | [manual/memory](manual/memory.md) | Memory | current | 2026-11-29 |
 | [manual/README](manual/README.md) | The LumenBox manual | current | 2026-11-29 |

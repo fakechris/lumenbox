@@ -17,6 +17,7 @@ import { join } from "node:path";
 import type { ReviewInput } from "../host/auto-review.ts";
 import { starterSkillsWithEvals } from "../host/starter-skills.ts";
 import { TEACH_FIXTURES } from "../host/teach-evals.ts";
+import { DREW } from "./graders.ts";
 import { type Corpus, canonical, digest, type EvalTask, type SourceKind, type Split, SPLITS } from "./corpus.ts";
 
 /** The share of new groups that land in dev: about 20 of 80. */
@@ -63,7 +64,7 @@ function skillTasks(): EvalTask[] {
       failureType: one.kind === "trigger" ? "skill-not-opened" : "skill-opened-wrongly",
       group: `skill:${starter.slug}`,
       input: { says: one.says, ...(one.files !== undefined ? { files: one.files } : {}), cap: 4 },
-      gold: { labels: one.kind === "trigger" ? { all: [`skill:${starter.slug}`] } : { none: [`skill:${starter.slug}`] } },
+      gold: { labels: one.kind === "trigger" ? { all: [`skill:${starter.slug}`, ...(one.draws === true ? [DREW] : [])] } : { none: [`skill:${starter.slug}`, ...(one.draws === false ? [DREW] : [])] } },
     }))
   );
 }

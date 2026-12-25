@@ -31,7 +31,7 @@ import { followUpPrompt } from "../host/follow-up.ts";
 import type { NotStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
-import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
+import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import type { SentLedger } from "./sent-ledger.ts"; import { outgoing, spoken } from "./diagram-words.ts";
 import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
@@ -774,7 +774,7 @@ export class ChannelManager {
 
   register(adapter: ChannelAdapter, configured: boolean, detail: StatusLine | string): void {
     this.statuses.set(adapter.name, { name: adapter.name, configured, running: false, line: detail });
-    if (configured) this.adapters.push(this.deps.sent !== undefined ? recording(adapter, this.deps.sent) : adapter);
+    if (configured) this.adapters.push(outgoing(adapter, this.deps.sent));
   }
 
   start(): void {
@@ -2092,7 +2092,7 @@ export class ChannelManager {
     let lastStreamWrite = 0;
     const onText = (soFar: string) => {
       if (cardHandle === undefined || adapter.updateTaskCard === undefined) return;
-      const trimmed = soFar.trimEnd();
+      const trimmed = spoken(soFar).trimEnd();
       if (trimmed === "") return;
       card.text =
         trimmed.length > STREAM_TAIL_CHARS ? `…${trimmed.slice(-STREAM_TAIL_CHARS)}` : trimmed;

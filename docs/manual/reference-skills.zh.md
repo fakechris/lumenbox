@@ -11,7 +11,7 @@
 [English](reference-skills.md) · 中文。本页由 `scripts/docs-reference.mjs` 生成，来源：`starterSkillsWithEvals()`（src/host/starter-skills.ts）和 `hubSkillSlugs()`（src/host/catalog.ts，包在 src/host/catalog-data/skills 里）。
 本页与来源不一致时 `npm test` 会失败；改来源，然后运行 `node scripts/docs-reference.mjs --write`。
 
-25 个入门 skill，每个沙盒都会放进去；17 个 hub 包，随目录里的智能体一起提供。**运行方式**是 skill 自己的 `schedule:` 或 `trigger:`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。
+26 个入门 skill，每个沙盒都会放进去；17 个 hub 包，随目录里的智能体一起提供。**运行方式**是 skill 自己的 `schedule:` 或 `trigger:`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。
 
 | slug | 名称 | 说明 | 运行方式 | 来源 |
 |---|---|---|---|---|
@@ -25,6 +25,7 @@
 | `deep-research` | deep-research | Structured deep research workflow with human-in-the-loop control. | 按需 | hub |
 | `diagnose` | diagnose | Disciplined diagnosis loop for hard bugs and performance regressions. | 按需 | hub |
 | `dingtalk` | dingtalk | Use when someone asks you to create a DingTalk (钉钉) document or put an event on their 钉钉日程 through the connected DingTalk app. | 按需 | starter |
+| `draw-a-diagram` | draw-a-diagram | Use when an answer is about parts and how they connect (architecture, flow, sequence, 架构, 流程图, 画个图). | 按需 | starter |
 | `engine-check` | engine-check | Install a coding engine (opencode, pi, Claude Code or MiniMax Code) into this box on request and prove the delegation path end to end — the install, a real delegated task through the host's model relay, a permission prompt that reaches the person, and a resumed thread. | 按需 | hub |
 | `errands` | errands | Open before you book, buy, order or apply on someone's behalf — flights, stays, restaurant tables or picks, food delivery, rides, shopping, job applications. | 按需 | hub |
 | `export-template` | export-template | Share a skill with the organisation, get a review link, or export this bot with PackTemplate. | 按需 | starter |

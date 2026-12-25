@@ -308,7 +308,7 @@ function bubble(entry, bare) {
       node.textContent = parts ? parts.rest : entry.text;
       if (parts) { var cited = el("span", "msg-quote", parts.quote.split(String.fromCharCode(10)).join(" ")); cited.title = parts.quote; node.classList.add("has-quote"); node.insertBefore(cited, node.firstChild); }
     }
-  } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
+  } else if (markdown) node.innerHTML = markdown.render(entry.text, { live: bare }); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
   if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId);

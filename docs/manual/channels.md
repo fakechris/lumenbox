@@ -4,7 +4,7 @@
      status: current
      covers: channel
      audience: user
-     updated: 2026-12-04
+     updated: 2026-12-24
 -->
 # Channels
 
@@ -108,6 +108,8 @@ credentials in `~/.agentbox/config.json`.
 - A channel's id is chosen once; it becomes part of the name of everyone it lets in. Its
   display name and default agent can change at any time.
 - *Add channel* offers Feishu and DingTalk.
+- A diagram an agent draws in its reply shows on the LumenBox page only. A chat gets the diagram's
+  title and description in words.
 - Signing in to the web page with a chat account works for Feishu and DingTalk channels, only on an
   installation with a public address (`AGENTBOX_PUBLIC_URL`), and only for an account already let
   in or activated by an Admin; anyone else has asked to join and waits. For DingTalk, only members of the organisation the app

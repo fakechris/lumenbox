@@ -11,11 +11,14 @@
 import { scoreTeaching, type TeachFixture } from "../host/teach-evals.ts";
 import type { EvalTask, StateBound } from "./corpus.ts";
 
+/** The label of a run whose reply held a diagram the page can draw (host/diagram.ts). */
+export const DREW = "drew:diagram";
+
 /** What one attempt at a task left behind, in the terms the graders read. */
 export interface Observation {
   /** What the person would have read: the answer, the draft, the classifier's raw reply. */
   output: string;
-  /** What the run did or decided, as labels: `skill:<slug>` for a skill opened, the verdict given. */
+  /** What the run did or decided, as labels: `skill:<slug>` for a skill opened, `DREW` for a diagram in the reply, the verdict given. */
   labels: string[];
   /** The state the run ended in: answered, questions, toolCalls, agents and the like. */
   state: Record<string, number | string | boolean>;
