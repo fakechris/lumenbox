@@ -146,10 +146,21 @@ test("showModelCalls files what each call said and asked for under it by id, wha
     URLSearchParams,
     el: fakeEl,
     t: fakeT,
-    getJson: () => Promise.resolve({ calls, partial: false, children: [] }),
+    next: { agents: { bob: {} } }, agentName: (id: string) => `name of ${id}`,
+    getJson: () => Promise.resolve({ calls, partial: false, received: [{ execution: "f-0", id: "at:a1/fork/f-0" }], children: [
+      { id: "at:bob/dm/a1", parent: "at:a1/routine/brief", depth: 0, role: "colleague", agent: "bob", conversation: "dm/a1", started: [{ execution: "d-1", turn: "turn-1" }], at: 1000, until: 3000, calls: 2, tokens: 90 },
+      { id: "job:j-1", parent: "at:bob/dm/a1", depth: 1, role: "delegate", agent: "bob", engine: "pi", started: [{ execution: "j-1" }], unplaced: true, at: 2000, until: 2500, calls: 1, tokens: 12 },
+      { id: "(hidden)", parent: "at:a1/routine/brief", depth: 0, role: "colleague", agent: "(hidden)", started: [], at: null, until: null, calls: 0, tokens: 7 },
+    ] }),
   });
   show({ nextElementSibling: panel }, { conversation: "routine/brief", turnId: "turn-1" }, "a1");
   await new Promise(r => setImmediate(r));
+  // What ran under the turn (INV-3591): each execution once, a second level indented under its parent, a hidden one with no name, and what the turn was handed.
+  const below = (children[0] as { children: { value?: string; style: Record<string, string> }[] }).children, lines = below.map(line => [line.value, line.style.marginLeft]);
+  assert.deepEqual(lines.slice(0, 4), [['ui.next.calls.children:{"count":3}', undefined], ["name of bob · ui.usage.role.colleague · dm/a1", "0px"], ["name of bob · ui.usage.role.delegate · pi", "16px"], ["ui.usage.hidden · ui.usage.role.colleague", "0px"]]);
+  assert.match(JSON.stringify(below[2]), /j-1 · ui\.next\.calls\.unplaced/);
+  assert.match(JSON.stringify(below[3]), /ui\.next\.calls\.noCalls/);
+  assert.equal(below.at(-1)?.value, "ui.next.calls.received f-0");
 
   // children[0] is modelChildren, then 6 call cards in order, then what is linked to none
   const cards = children.slice(1).map(c => JSON.stringify(c));

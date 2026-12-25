@@ -33,49 +33,20 @@ export interface Access {
   agent: (id: string) => boolean;
 }
 
-interface Attempt {
-  agentId: string; conversation: string; turnId: string; workId?: string; id: string;
-  at: number; result?: { durationMs: number }; links?: CallLinks; reads?: ResultRead[];
-}
+interface Attempt { agentId: string; links?: CallLinks }
 
-// IDs are durable evidence. Never attach a child by matching its name, timestamp or text.
-export function relations(selected: Attempt[], all: Iterable<Attempt>, access: Access) {
-  const cache = new Map<string, Task | undefined>();
-  function task(id?: string) {
-    if (!id) return;
+/**
+ * Which of the results a call read may be shown: those of tasks this agent asked for, that this reader may read. What ran
+ * under a turn is not worked out here. That is read off the usage record (usage-report.ts `belowTurn`), in one place.
+ */
+export function visibleReads(selected: readonly Attempt[], access: Access): (items?: ResultRead[]) => ResultRead[] {
+  const cache = new Map<string, Task | undefined>(), parent = selected[0];
+  const task = (id: string) => {
     if (!cache.has(id)) {
       const row = access.task(id);
       cache.set(id, row && (!row.assigneeId || access.agent(row.assigneeId)) ? row : undefined);
     }
     return cache.get(id);
-  }
-  const tasks = new Set(selected.flatMap(row => task(row.links?.task)?.id ?? []));
-  const parent = selected[0];
-  const retrieved = new Set(selected.flatMap(row => visible(row.reads).map(item => item.task)));
-  const receipts = new Set(selected.flatMap(row => row.links?.receipts ?? []));
-  const children = [];
-  let truncated = false;
-  if (parent) for (const row of all) {
-    const binding = row.links?.parent;
-    const direct = binding && binding.turnId === parent.turnId && binding.conversation === parent.conversation &&
-      selected.some(p => p.workId && p.workId === binding.workId) && binding.forkId && binding.forkId === row.links?.fork;
-    const received = row.links?.fork && receipts.has(row.links.fork);
-    const sameAgent = row.agentId === parent.agentId;
-    if (!(sameAgent && (direct || received)) && (!row.links?.task || (!tasks.size && !retrieved.has(row.links.task)))) continue;
-    const child = task(row.links?.task);
-    const delegated = child?.origin?.parentId && tasks.has(child.origin.parentId) && child.requester === parent.agentId &&
-      child.assigneeId === row.agentId && !tasks.has(child.id);
-    const retrievedTask = child && retrieved.has(child.id) && child.assigneeId === row.agentId;
-    if (!(sameAgent && (direct || received)) && !delegated && !retrievedTask) continue;
-    if (row.links?.task && !child) continue;
-    if (!access.agent(row.agentId)) continue;
-    if (children.length >= 100) { truncated = true; break; }
-    children.push({ id: row.id, agentId: row.agentId, turnId: row.turnId, at: row.at, durationMs: row.result?.durationMs,
-      fork: row.links?.fork, task: child?.id, submitted: child?.delivery?.submitted === true,
-      retrieved: !!retrievedTask, received: !!received && sameAgent, direct: !!direct && sameAgent, delegated: !!delegated });
-  }
-  function visible(items?: ResultRead[]) {
-    return (items ?? []).filter(item => task(item.task)?.requester === parent?.agentId);
-  }
-  return { children, truncated, visible };
+  };
+  return items => (items ?? []).filter(item => task(item.task)?.requester === parent?.agentId);
 }

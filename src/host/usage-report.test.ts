@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { UsageLog, type UsageRecord } from "./usage.ts";
-import { callsOf, DIMENSIONS, factsOf, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "./usage-report.ts";
+import { belowTurn, callsOf, DIMENSIONS, factsOf, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "./usage-report.ts";
 import type { UsageSource } from "./usage-source.ts";
 import type { Rates } from "./spend.ts";
 
@@ -188,6 +188,38 @@ test("arms of an experiment and calls with no label stand apart and add up", () 
     log.record(call(tokens, main, { ...more, ...(labels ? { labels } : {}) }), new Date(T0));
   assert.deepEqual(read(log, { group: "arm" }).report.groups.map(row => [row.value, row.tokens]), [["b", 20], ["a", 10], ["", 5]]);
   assert.equal(read(log, { filters: { arm: [""] } }).report.totals.tokens, 5);
+});
+
+test("what ran under a turn is read off the same chain as the tree: the same executions under the same parents, two levels down (INV-3591)", () => {
+  const log = fresh(), root = "ask-9", top = { agentId: "ada", conversation: "main" }, at = (n: number) => new Date(T0 + n * 1_000);
+  const under = (role: UsageSource["role"], parent: { agentId: string; conversation: string }, more: Partial<UsageSource>): UsageSource => ({ root, role, parent, ...more });
+  log.record(call(40, { origin: "request", root, role: "main" }, { turnId: "t-1" }), at(0));
+  log.record(call(9, under("colleague", top, { execution: "d-1", turn: "t-1", step: "s-1" }), { agentId: "bob", agentName: "Bob", conversation: "dm/ada", turnId: "t-b" }), at(1));
+  log.record(call(30, under("fork", top, { execution: "f-1", turn: "t-1", step: "s-2" }), { conversation: "fork/f-1", turnId: "t-f1" }), at(2));
+  log.record(call(7, under("fork", { agentId: "ada", conversation: "fork/f-1" }, { execution: "f-2", turn: "t-f1", step: "s-3" }), { conversation: "fork/f-2", turnId: "t-f2" }), at(3));
+  log.record(call(12, under("delegate", { agentId: "ada", conversation: "fork/f-2" }, { job: "j-1", turn: "t-f2", step: "s-4" }), { kind: "delegate", engine: "pi", conversation: "fork/f-2" }), at(4));
+  log.record(call(5, { origin: "request", root, role: "main" }, { turnId: "t-2" }), at(5));
+  log.record(call(3, under("fork", top, { execution: "f-3", turn: "t-2", step: "s-5" }), { conversation: "fork/f-3", turnId: "t-f3" }), at(6));
+  log.record(call(2, under("fork", top, {}), { conversation: "fork/old", turnId: "t-f4" }), at(7)); // a row from before the start was written down
+  const { facts, selection } = read(log), tree = treeOf(facts, selection, root, false);
+  const turn = (turnId: string, world = openWorld, receipts: string[] = []) => belowTurn(world === openWorld ? facts : read(log, { world }).facts, { ...top, turnId }, receipts);
+  const first = turn("t-1"), second = turn("t-2");
+  assert.deepEqual(first.children.map(one => [one.id, one.depth, one.role, one.tokens, one.started[0]?.execution, one.unplaced === true]), [
+    ["at:bob/dm/ada", 0, "colleague", 9, "d-1", false], ["at:ada/fork/f-1", 0, "fork", 30, "f-1", false], ["at:ada/fork/f-2", 1, "fork", 7, "f-2", false], ["job:j-1", 2, "delegate", 12, "j-1", false],
+    ["at:ada/fork/old", 0, "fork", 2, undefined, true],
+  ], "each under the turn its record names; one with no turn on record says so");
+  assert.deepEqual(second.children.map(one => [one.id, one.tokens, one.unplaced === true]), [["at:ada/fork/f-3", 3, false], ["at:ada/fork/old", 2, true]]);
+  // The same executions, parents and figures as the tree, and between the turns nothing of the tree is left out.
+  const nodes = new Map(tree.nodes.map(node => [node.id, node]));
+  for (const one of [...first.children, ...second.children]) assert.deepEqual([one.parent, one.role, one.tokens], [nodes.get(one.id)?.parent, nodes.get(one.id)?.role, nodes.get(one.id)?.own.tokens], one.id);
+  assert.deepEqual(new Set([...first.children, ...second.children].map(one => one.id)), new Set(tree.nodes.filter(node => node.role !== "main").map(node => node.id)));
+  assert.deepEqual(belowTurn(facts, { agentId: "ada", conversation: "fork/f-1", turnId: "t-f1" }).children.map(one => [one.id, one.depth]), [["at:ada/fork/f-2", 0], ["job:j-1", 1]], "asked from the fork's own turn, what is under it");
+  assert.deepEqual(turn("t-2", openWorld, ["f-1", "f-unknown"]).received, [{ execution: "f-1", id: "at:ada/fork/f-1" }], "a result it was handed is named by the execution on record, and one not on record is not");
+  // A reader who may not read the colleague gets its figure and nothing else, here as in the tree.
+  const world: WorldNames = { ...openWorld, mayRead: id => id !== "bob" }, hidden = turn("t-1", world);
+  assert.deepEqual(hidden.children.filter(one => one.id === HIDDEN).map(one => [one.agent, one.tokens, one.started, one.conversation]), [[HIDDEN, 9, [], undefined]]);
+  assert.doesNotMatch(JSON.stringify(hidden), /bob|dm\/ada|d-1/);
+  assert.deepEqual(turn("t-1", { ...openWorld, mayRead: () => false }).children, [], "and one who may not read the turn gets nothing");
 });
 
 test("what a reader may not see is in the total and has no name, id, option, filter or tree; taking the right away does it at the next read", () => {

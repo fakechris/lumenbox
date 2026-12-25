@@ -1,7 +1,7 @@
 import { PrefixHistory, type PrefixReport } from "./cache-prefix.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyFailure } from "./transient.ts";
-import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
+import { visibleReads, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
 import type { TurnCause } from "./turn-cause.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
@@ -161,14 +161,15 @@ export class ModelCalls {
     }
     const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId)
       && (job === undefined ? row.engine === undefined : row.job === job));
-    const related = access && relations(selected, rows.values(), access);
+    const visible = access && visibleReads(selected, access);
     const calls = selected.map(({ links, reads, tools, ...row }) => ({
       ...row,
       tools: tools && [...tools.values()].map(({ approval, ...tool }) => ({ ...tool, answer: approval === undefined ? undefined : answers.get(approval) })),
-      reads: related?.visible(reads), included: related?.visible(links?.included),
+      reads: visible?.(reads), included: visible?.(links?.included),
       ...(reader ? { capture: this.captures.read(row.id, reader.principal), captureReason: this.captures.reason(row.id, reader.principal) } : {}),
     }));
-    return { calls, partial, children: related?.children, truncated: related?.truncated };
+    // The background results these calls were handed, by the id of what produced each. Who ran under the turn is the usage record's to say.
+    return { calls, partial, receipts: [...new Set(selected.flatMap(row => row.links?.receipts ?? []))] };
   }
 }
 

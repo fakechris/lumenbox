@@ -9,6 +9,7 @@
  */
 import { UsageLog } from "./usage.ts";
 import assert from "node:assert/strict";
+import { belowTurn, factsOf } from "./usage-report.ts";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fixtureAdmission } from "../testing/admission.ts";
@@ -239,10 +240,13 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.equal(shown.calls[0]?.reads?.[0]?.task, "t2");
     assert.equal(shown.calls[0]?.included?.length, 0);
     assert.equal(shown.calls[1]?.included?.[0]?.task, "t2");
-    assert.ok(shown.children?.some(row => row.agentId === bob && row.retrieved));
+    // Who ran under the turn comes off the usage record (INV-3591); which result a call read stays a fact of that call.
+    const below = (allowed: boolean) => belowTurn(factsOf(usage.everything().rows, { mayRead: id => allowed || id === ada, find: () => undefined, forkParent: () => undefined, workName: () => undefined }, "when"),
+      { agentId: ada, conversation: turn.conversation ?? "main", turnId: turn.turnId! }).children;
+    assert.deepEqual(below(true), [], "the piece is a piece of work of its own on record: having read its result puts nothing under this turn");
     assert.doesNotMatch(JSON.stringify(shown), /totals corrected|First cut/);
     const denied = inspect(false);
-    assert.deepEqual(denied.children, []);
+    assert.deepEqual(below(false), []);
     assert.deepEqual(denied.calls[0]?.reads, []);
     assert.deepEqual(denied.calls[1]?.included, []);
   } finally { episode.cleanup(); }

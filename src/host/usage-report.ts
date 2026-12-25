@@ -87,6 +87,8 @@ export interface Selection {
   filters: Filters;
 }
 
+/** How many executions are listed under one turn. */
+const BELOW = 100;
 const placeOf = (agentId: string, conversation: string) => `at:${agentId}/${conversation}`;
 /** Upkeep that serves every piece of work in a conversation or a memory, made outside any turn. */
 const SHARED_KINDS = new Set(["memory", "steward", "handoff", "recap"]);
@@ -317,10 +319,11 @@ export interface TreeNode {
   loose?: true;
 }
 
-/** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
-export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures } {
-  // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
-  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
+/**
+ * Who ran in a piece of work and who asked each of them: the one place that shape is read off the records (INV-3591). The
+ * usage page's tree and the list under a turn's calls both come from here, so they cannot name different executions.
+ */
+function chainOf(every: readonly Fact[]): { members: Map<string, Fact[]>; up: Map<string, string> } {
   const members = grouped(every, fact => fact.node), up = new Map<string, string>();
   const lead = every.find(fact => fact.role === "main" && !fact.hidden)?.node;
   for (const [id, own] of members) {
@@ -333,6 +336,59 @@ export function treeOf(facts: readonly Fact[], selection: Selection, root: strin
     const path = new Set([id]);
     for (let at = up.get(id); at !== undefined; at = up.get(at)) { if (path.has(at)) { up.delete(id); break; } path.add(at); }
   }
+  return { members, up };
+}
+
+export interface Below {
+  id: string; parent: string; depth: number; role: UsageRole; agent: string; conversation?: string; engine?: string;
+  /** What the record names each start of it, and the turn and tool call that started it. None for what this reader may not read. */
+  started: { execution?: string; turn?: string; step?: string }[];
+  /** No record says which turn started it: it is listed under every turn of the place that asked for it, and says so. */
+  unplaced?: true;
+  at: number; until: number; calls: number; tokens: number;
+}
+
+/**
+ * What ran under one turn, all the way down, each under whoever asked for it. An execution belongs to the turn its record
+ * names; one whose record names another turn is not listed. `received`: of the fork ids given, those this work has on record.
+ */
+export function belowTurn(facts: readonly Fact[], turn: { agentId: string; conversation: string; turnId: string }, receipts: readonly string[] = []): { children: Below[]; truncated: boolean; received: { execution: string; id: string }[] } {
+  const own = facts.find(fact => !fact.hidden && fact.root !== undefined && fact.root !== HIDDEN && fact.row.turnId === turn.turnId && fact.row.agentId === turn.agentId && (fact.row.conversation ?? "") === turn.conversation);
+  const children: Below[] = [], received: { execution: string; id: string }[] = [];
+  if (!own) return { children, truncated: false, received };
+  const { members, up } = chainOf(facts.filter(fact => fact.root === own.root));
+  let truncated = false;
+  // `turns`: the turns of the parent that count here; null when the parent has no call on file to say.
+  const walk = (parent: string, turns: ReadonlySet<string> | null, depth: number): void => {
+    for (const [id, all] of members) {
+      if (up.get(id) !== parent) continue;
+      const of = all.filter(fact => turns === null || fact.row.source?.turn === undefined || turns.has(fact.row.source.turn));
+      if (all.length > 0 && of.length === 0) continue;
+      if (children.length >= BELOW) { truncated = true; return; }
+      const first = of[0], seen = id !== HIDDEN, place = /^at:([^/]*)\/(.*)$/.exec(id), times = of.map(fact => fact.at).filter(at => !Number.isNaN(at));
+      const started = seen ? [...new Map(of.flatMap(({ row: { source } }) => (source?.execution ?? source?.job ?? source?.turn ?? source?.step) === undefined ? []
+        : [{ ...(source!.execution ?? source!.job ? { execution: source!.execution ?? source!.job! } : {}), ...(source!.turn ? { turn: source!.turn } : {}), ...(source!.step ? { step: source!.step } : {}) }])
+        .map(one => [JSON.stringify(one), one])).values()] : [];
+      children.push({
+        id, parent, depth, role: first?.role ?? "main", agent: first?.agent ?? place?.[1] ?? HIDDEN,
+        ...(seen && place ? { conversation: place[2]! } : {}), ...(seen && first?.row.engine ? { engine: first.row.engine } : {}),
+        started, ...(turns !== null && of.length > 0 && of.every(fact => fact.row.source?.turn === undefined) ? { unplaced: true as const } : {}),
+        at: times.reduce((a, b) => Math.min(a, b), Infinity), until: times.reduce((a, b) => Math.max(a, b), -Infinity),
+        calls: of.reduce((n, fact) => n + fact.calls, 0), tokens: of.reduce((n, fact) => n + tokensOf(fact.row), 0),
+      });
+      walk(id, of.length === 0 ? null : new Set(of.flatMap(fact => fact.row.turnId ?? [])), depth + 1);
+    }
+  };
+  walk(own.node, new Set([turn.turnId]), 0);
+  for (const [id, all] of members) if (id !== HIDDEN) for (const execution of new Set(all.flatMap(fact => fact.row.source?.execution ?? []))) if (receipts.includes(execution)) received.push({ execution, id });
+  return { children, truncated, received };
+}
+
+/** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */
+export function treeOf(facts: readonly Fact[], selection: Selection, root: string, priced: boolean): { nodes: TreeNode[]; totals: Figures } {
+  // The shape comes from everything on record for the root; a filter takes away numbers, never the way up to the top.
+  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root), chosen = new Set(select(every, selection).filter(matches(selection.filters)));
+  const { members, up } = chainOf(every);
   const under = (id: string): Fact[] => [...members.get(id)!.filter(fact => chosen.has(fact)), ...[...up].filter(([, parent]) => parent === id).flatMap(([child]) => under(child))];
   const nodes = [...members].map(([id, own]): TreeNode => {
     const first = own[0], counted = own.filter(fact => chosen.has(fact)), place = /^at:([^/]*)\/(.*)$/.exec(id), parent = up.get(id), role = first?.role ?? "main";

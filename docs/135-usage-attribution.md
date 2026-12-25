@@ -63,6 +63,17 @@ messages the cut one was opened by, and so is the same execution. A turn opened 
 neither, and a row from before this was recorded has no execution and no tool call: both read as not recorded, and nothing is
 filled in from a clock, a name or a text. These are records only. Nothing is admitted, refused or resumed by them.
 
+### One reading of who asked whom
+
+Who ran in a piece of work, and under whom, is read off these rows in one place (`chainOf` in `src/host/usage-report.ts`).
+The usage page's tree stands on it, and so does the list under a turn's model calls ("Runs under this turn", `belowTurn`):
+the executions the turn started, and what those started, all the way down, with the same parents and the same reader as the
+tree. An execution is listed under the turn its record names. One whose record names no turn is listed under each turn of
+the place that asked for it and says that no record says which. What a reader may not read is a figure with no name in both.
+A result a call read, and a background result a turn was handed, stay facts of that call and that turn
+(`src/host/model-links.ts`); neither puts an execution under a turn. A guard keeps a second reading from appearing
+(`src/host/architecture-guard.test.ts`).
+
 ## The record outlives compaction
 
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in

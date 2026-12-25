@@ -979,3 +979,17 @@ test("whether a mandate is stale is read in mandate.ts and nowhere else (INV-342
   const elsewhere = sources().filter(file => file.path !== "host/mandate.ts" && reads.test(file.text)).map(file => file.path);
   assert.deepEqual(elsewhere, [], "mandate.stale read outside src/host/mandate.ts: ask mandateState or mandateHeld there");
 });
+
+test("who asked for an execution is read off the usage record in usage-report.ts and nowhere else (INV-3591)", () => {
+  // The usage page built its tree from each row's recorded parent, and the list under a turn's calls worked the same
+  // question out again from tasks, receipts and bindings, one level deep. Two answers to "who started whom" can disagree.
+  // usage-report.ts `chainOf` is the one reading; the tree and `belowTurn` both stand on it.
+  const reads = /\bsource[?!]?\.parent\b|\blinks[?!]?\.(parent|fork|task)\b/;
+  assert.ok(reads.test("const from = source?.parent ?? fallback;") && reads.test("const binding = row.links?.parent;") && reads.test("receipts.has(row.links.fork)"));
+  assert.ok(!reads.test("links: { fork, parent: { conversation, workId, turnId, forkId: fork } }") && !reads.test("row.links?.receipts"));
+  const elsewhere = sources().filter(file => file.path !== "host/usage-report.ts" && reads.test(file.text)).map(file => file.path);
+  assert.deepEqual(elsewhere, [], "a row's parent read outside src/host/usage-report.ts: ask chainOf's readers (treeOf, belowTurn) there");
+  const report = sources().find(file => file.path === "host/usage-report.ts")!.text;
+  assert.equal(report.match(/\bup\.set\(/g)?.length, 1, "one place links an execution to its parent");
+});
+

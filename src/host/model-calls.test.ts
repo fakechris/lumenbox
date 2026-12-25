@@ -38,7 +38,7 @@ test("a bounded feed rotates, survives a torn tail and never requires a writable
   assert.equal(broken.read("A", "chat", "T").partial, true);
 });
 
-test("interleaved children match their issuing work and turn across restart; receiving is a separate fact", () => {
+test("a result handed to a turn is a fact of that turn, also after a restart; who ran under a turn is not worked out here (INV-3591)", () => {
   const path = join(tempDir("parallel-calls-"), "index");
   const log = new ModelCalls(path);
   const parent = log.start(scope);
@@ -57,9 +57,9 @@ test("interleaved children match their issuing work and turn across restart; rec
   const restarted = new ModelCalls(path);
   const access = { agent: (id: string) => id === "A", task: () => undefined };
   const at = (turn: string) => restarted.read("A", "chat", turn, undefined, access);
-  assert.deepEqual(at("T").children?.map(c => [c.fork, c.direct, c.received]), [["first", true, false], ["second", true, false]]);
-  assert.deepEqual(at("later").children?.map(c => [c.fork, c.direct, c.received]), [["second", false, true]]);
-  assert.equal(at("first").children?.length, 0);
+  assert.deepEqual([at("T").receipts, at("later").receipts, at("first").receipts], [[], ["second"], []]);
+  // The usage record says what ran under a turn (usage-report.ts belowTurn): a second answer here could disagree with it.
+  assert.ok(!("children" in at("T")));
   assert.ok(!JSON.stringify(at("T")).includes("wrong"));
 });
 

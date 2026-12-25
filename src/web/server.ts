@@ -308,7 +308,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import type { Rates } from "../host/spend.ts"; import { adminReport, isAdminReport } from "./admin-reports.ts";
+import type { Rates } from "../host/spend.ts"; import { adminReport, isAdminReport } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -5544,9 +5544,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const turn = url.searchParams.get("calls");
           if (turn) {
             res.setHeader("Cache-Control", "no-store");
-            send(res, 200, orchestrator.usage.calls.read(id, conversation, turn, mayInspect(id) ? { principal: caller.userId } : undefined, {
-              agent: mayReadAgent, task: visibleTask,
-            }));
+            send(res, 200, turnCallsOf(orchestrator.usage, await usageWorld(orchestrator, reader(), readable), { agentId: id, conversation, turnId: turn },
+              mayInspect(id) ? { principal: caller.userId } : undefined, { agent: mayReadAgent, task: visibleTask }));
             return;
           }
           const shown = replyViews.marked(displayOf(id, conversation), id, conversation, personOf(), callerRole), owner = callerRole === "viewer" ? undefined : { id: personOf() };

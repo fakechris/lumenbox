@@ -6,8 +6,9 @@
 
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { Rates } from "../host/spend.ts";
+import type { Access } from "../host/model-links.ts";
 import type { UsageLog } from "../host/usage.ts";
-import { callsOf, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
+import { belowTurn, callsOf, DIMENSIONS, factsOf, goneFilters, HIDDEN, runsOfWork, treeOf, usageReport, type Dimension, type Filters, type Selection, type WorldNames } from "../host/usage-report.ts";
 import { readsAll, type Reach, type Reader } from "./reach.ts";
 import { workSources } from "./work-source.ts";
 
@@ -55,4 +56,13 @@ export async function usageWorld(host: Pick<Orchestrator, "scheduler" | "tasks" 
 
 export async function usageReportFor(url: URL, host: Pick<Orchestrator, "usage"> & Parameters<typeof usageWorld>[0], who: Reader | undefined, reach: Parameters<typeof usageWorld>[2], rates: Rates): Promise<unknown> {
   return usageReportOf(url.searchParams, host.usage, await usageWorld(host, who, reach), rates);
+}
+
+/**
+ * The calls of one turn, and what ran under it (INV-3591). The list of what ran is read off the usage record with the
+ * same facts and the same reader as the usage page's tree, so the two name the same executions under the same parents.
+ */
+export function turnCallsOf(usage: Pick<UsageLog, "everything" | "calls">, world: WorldNames, turn: { agentId: string; conversation: string; turnId: string }, reader: { principal?: string } | undefined, access: Access) {
+  const { receipts, ...calls } = usage.calls.read(turn.agentId, turn.conversation, turn.turnId, reader, access), record = usage.everything();
+  return { ...calls, ...belowTurn(factsOf([...record.sums, ...record.rows], world, "when"), turn, receipts) };
 }
