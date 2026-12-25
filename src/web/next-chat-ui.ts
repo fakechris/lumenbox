@@ -648,7 +648,7 @@ function renderThread(view) {
     bar.appendChild(el("span", "dot"));
     bar.appendChild(el("span", "live-text", liveBarText(agent)));
     thread.appendChild(bar);
-  } else unreadBubbles(thread, agent);
+  } else { unreadBubbles(thread, agent); var cut = typeof interruptedLine === "function" && interruptedLine(); if (cut) thread.appendChild(cut); } // next-result-ui.ts
   if (agent && typeof inlineApprovalCards === "function") {
     inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
   }

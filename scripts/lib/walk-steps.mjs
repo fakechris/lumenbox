@@ -307,6 +307,32 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3568. The request's state is served to the page as the host would answer it for a member's turn given up with
+    // nobody told; what the host answers is covered where it is built (web/work-attention.test.ts). Here: the default page draws it.
+    name: "an interrupted request with a reason on record: the thread says so in the page's words and shows the recorded reason",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "Bo did not finish what it was asked: it was not picked up again after a restart. Whoever asked could not be told (the note could not be kept).";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", reason: said, said } } });
+      const line = c.page.locator(".thread [data-interrupted]");
+      c.interrupted = { said, own: "", detail: "", after: -1 };
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        await until(c.page, async () => (await line.count()) > 0, 8000);
+        c.interrupted.own = await line.locator(".what-said").innerText().catch(() => "");
+        c.interrupted.detail = await line.locator("pre").innerText().catch(() => "");
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+      await until(c.page, async () => (await line.count()) === 0, 8000);
+      c.interrupted.after = await line.count();
+    },
+    expect: async c => [
+      ...want(inc(c.interrupted.own, c.t("ui.work.interrupted")), `the thread does not say "${c.t("ui.work.interrupted")}": "${c.interrupted.own}"`),
+      ...want(inc(c.interrupted.detail, c.interrupted.said), `the recorded reason is not shown under it: "${c.interrupted.detail}"`),
+      ...want(c.interrupted.after === 0, "the line stayed after the request was no longer interrupted"),
+    ],
+    needs: 0,
+  },
+  {
     name: "a reply's call details open the whole conversation's context, and a request in it opens its own card",
     act: async c => {
       const time = c.page.locator(".msg-time:has(> .call-records)").last();
