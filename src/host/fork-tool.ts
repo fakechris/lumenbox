@@ -384,8 +384,8 @@ export function reportWhenDone(
       return;
     }
     const text = parentWakeMessage(target.id, status, result), forWork = scope?.lineage ? scope.lineage.work : context.work ?? context.workId;
-    keepReport(context, { ...target, agentId: agent.id, status }, text, forWork, () => bus.deliverSystem(agent.id, text, target.parent, forWork,
-      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id }));
+    keepReport(context, { ...target, agentId: agent.id, status }, text, forWork, (kept, id) => bus.deliverSystem(agent.id, kept, target.parent, forWork,
+      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id, id }));
     // The report just made settled its record, and a steer queued behind it is a new start of the same fork. The fork stands on
     // its open record (INV-3529), so it is open again here, in the step that closed it and for the same request — not later,
     // when the steered turn may already have started and found nothing to stand on.
@@ -869,11 +869,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
         const report = parentWakeMessage(forkId, status, text, false);
-        keepReport(context, { id: forkId, agentId: context.agent.id, parent, status }, report, context.work, () => context.bus.deliverSystem(
+        keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, id) => context.bus.deliverSystem(
           context.agent.id,
-          report,
+          kept,
           parent,
-          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId, id }
         ));
       });
     }
@@ -957,11 +957,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
       const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
       const report = parentWakeMessage(forkId, status, text, outcome === "steered");
-      keepReport(context, { id: forkId, agentId: context.agent.id, parent, status }, report, context.work, () => context.bus.deliverSystem(
+      keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, id) => context.bus.deliverSystem(
         context.agent.id,
-        report,
+        kept,
         parent,
-        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId, id }
       ));
     });
   }

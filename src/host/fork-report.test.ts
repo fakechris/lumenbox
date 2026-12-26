@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { ForkEvents } from "./fork-events.ts";
-import { keepReport, withReports } from "./fork-report.ts";
+import { keepReport, REPORT_CHARS, withReports } from "./fork-report.ts";
 import { PendingWork } from "./pending-work.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -51,25 +51,43 @@ test("the request has the focus: its starter is reminded. Set aside, or over: no
 
 test("a turn reads what its request has not read: once, only its own request's, and a reminder of what was read opens nothing", () => {
   const w = world(), fork = w.spawn("fork/east"), host = { registry: w.registry, pendingWork: w.pendingWork };
-  w.pendingWork.forks!.handed(fork.id, "EAST_RESULT", "w1", new Date("2026-01-01T00:00:01.000Z"));
+  // Every report here is written in the same millisecond: which was read is told by its id, never by a clock.
+  const at = new Date("2026-01-01T00:00:01.000Z"), opened = (report: string) => w.transcript.push({ role: "user", at: at.toISOString(), forkReceipts: [{ id: fork.id, message: report }] });
+  w.pendingWork.forks!.handed(fork.id, "r1", "EAST_RESULT", "w1", at);
   const other = { ...WORK, id: "w2" } as WorkStamp;
   assert.deepEqual(withReports(host, "ada", "main", other, [person]).map(message => message.id), ["m2"], "another request's turn is not handed it");
   assert.deepEqual(withReports(host, "ada", "side", WORK, [person]).map(message => message.id), ["m2"], "nor a turn in another conversation");
   const read = withReports(host, "ada", "main", WORK, [person]);
-  assert.deepEqual(read.map(message => [message.forkReceipt, message.text, message.work?.id]), [[undefined, "And the numbers?", "w1"], [fork.id, "EAST_RESULT", "w1"]]);
-  const reminder: InboundMessage = { ...read[1]!, id: "r1" };
-  assert.deepEqual(withReports(host, "ada", "main", WORK, [reminder]).map(message => message.id), ["r1"], "announced by a reminder, it is read through it and not added twice");
-  // The turn that read it says so in its opening entry; from then on it is read.
-  w.transcript.push({ role: "user", at: "2026-01-01T00:00:02.000Z", forkReceipts: [{ id: fork.id, message: read[1]!.id }] });
+  assert.deepEqual(read.map(message => [message.id, message.forkReceipt, message.text, message.work?.id]), [["m2", undefined, "And the numbers?", "w1"], ["r1", fork.id, "EAST_RESULT", "w1"]], "carried under the report's own id");
+  const reminder = read[1]!;
+  assert.deepEqual(withReports(host, "ada", "main", WORK, [reminder]).map(message => message.id), ["r1"], "announced by its reminder, it is read through it and not added twice");
+  opened("r1"); // the turn that read it says so in its opening entry
   assert.deepEqual(withReports(host, "ada", "main", WORK, [person]).map(message => message.id), ["m2"], "read once");
   assert.deepEqual(withReports(host, "ada", "main", WORK, [reminder]), [], "a reminder that arrives after it was read opens nothing");
-  // Steered and reporting again, it has something new to read.
-  w.pendingWork.forks!.handed(fork.id, "EAST_AGAIN", "w1", new Date("2026-01-01T00:00:03.000Z"));
-  assert.deepEqual(withReports(host, "ada", "main", WORK, [person]).map(message => message.text), ["And the numbers?", "EAST_AGAIN"]);
+  // Steered, it reports again in the same instant: a new report, not the one that was read.
+  w.pendingWork.forks!.handed(fork.id, "r2", "EAST_AGAIN", "w1", at);
+  assert.deepEqual(withReports(host, "ada", "main", WORK, [person]).map(message => [message.id, message.text]), [["m2", "And the numbers?"], ["r2", "EAST_AGAIN"]], "the new report is not taken for the one already read");
+  assert.deepEqual(withReports(host, "ada", "main", WORK, [reminder]).map(message => message.id), ["r2"], "and a late reminder of the report it replaced does not stand in for it");
+  opened("r2");
+  // And a third before the second's reminder is read: only the newest is the fork's report.
+  w.pendingWork.forks!.handed(fork.id, "r3", "EAST_THIRD", "w1", at);
+  assert.deepEqual(withReports(host, "ada", "main", WORK, [{ ...reminder, id: "r2", text: "EAST_AGAIN" }, { ...reminder, id: "r3", text: "EAST_THIRD" }]).map(message => message.id), ["r3"]);
+});
+
+test("a report too long to keep whole says so, how much is missing and where the whole of it is; it is never cut in silence", () => {
+  const w = world(), fork = w.spawn("fork/east"); let reminded = "";
+  const long = `HEAD ${"x".repeat(REPORT_CHARS + 500)} TAIL`;
+  keepReport({ bus: w.bus, pendingWork: w.pendingWork }, { ...fork, status: "done" }, long, WORK, text => { reminded = text; return { how: "queued", seq: 1 }; });
+  const kept = w.pendingWork.forks!.get(fork.id)!.handed!.text;
+  assert.equal(kept, reminded, "what is on record is exactly what was handed over");
+  assert.ok(kept.length <= 8000, "and fits a message whole, so nothing cuts it a second time");
+  assert.match(kept, new RegExp(`^HEAD x+\\n\\n\\[This report was cut here: ${long.length - REPORT_CHARS} more characters are not in it\\. The whole of what the fork wrote is in its own conversation \\(fork/east\\)\\.\\]$`));
+  keepReport({ bus: w.bus, pendingWork: w.pendingWork }, { ...fork, status: "done" }, "SHORT", WORK, () => ({ how: "queued", seq: 2 }));
+  assert.equal(w.pendingWork.forks!.get(fork.id)!.handed!.text, "SHORT", "one that fits is kept as it is");
 });
 
 test("the report outlives the event file being read again", () => {
   const w = world(), fork = w.spawn("fork/east");
-  w.pendingWork.forks!.handed(fork.id, "EAST_RESULT", "w1");
-  assert.deepEqual(new ForkEvents(join(w.dir, "fork-events.jsonl")).handedIn("ada", "main").map(row => [row.id, row.handed.text, row.handed.work]), [[fork.id, "EAST_RESULT", "w1"]]);
+  w.pendingWork.forks!.handed(fork.id, "r1", "EAST_RESULT", "w1");
+  assert.deepEqual(new ForkEvents(join(w.dir, "fork-events.jsonl")).handedIn("ada", "main").map(row => [row.id, row.handed.id, row.handed.text, row.handed.work]), [[fork.id, "r1", "EAST_RESULT", "w1"]]);
 });
