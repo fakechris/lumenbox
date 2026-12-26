@@ -3116,6 +3116,9 @@ export const STEPS = [
     act: async c => {
       const { owed, delivered } = c.meta.events;
       await c.page.evaluate(() => navigateView("system"));
+      const eventsTab = c.page.locator('[data-system-tab="events"]');
+      await eventsTab.waitFor({ state: "visible", timeout: 10000 });
+      await eventsTab.click();
       const row = id => c.page.locator(`#view .event-row[data-event="${id}"]`);
       c.eventsShown = await row(owed).waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
       c.eventOwed = c.eventsShown ? await row(owed).innerText() : "";
@@ -3818,7 +3821,7 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
-      ...want(c.hasDevicesLayer && c.deviceCardCount === 3, `expected devices layer with 3 cards (this-computer, browser-bridge, phones), got ${JSON.stringify([c.hasDevicesLayer, c.deviceCardCount])}`),
+      ...want(c.hasDevicesLayer && c.deviceCardCount === 2, `expected devices layer with 2 cards (this-computer, phones), got ${JSON.stringify([c.hasDevicesLayer, c.deviceCardCount])}`),
       ...want(c.chatAgentPickerVisible, "default answering agent selector was not visible in Connect chat tools"),
       ...want(c.chatWizardVisible, "minimal Stream/QR wizard did not open for Feishu in Connect chat tools"),
     ],
