@@ -45,8 +45,8 @@ export interface PromptSurface {
   tools: Anthropic.ToolUnion[];
   /**
    * The prompt on either side of the cache breakpoint (prompt.ts): what holds for the life of a conversation, and what
-   * the turn rewrites — here with no memory and no tasks, so its floor. Read off the two system blocks; where the
-   * provider has no breakpoints the second rides in the message instead and `volatile` is empty.
+   * the turn rewrites — here with no memory and no tasks, so its floor. The first is the system prompt; the second rides
+   * the message (host-context.ts), and is read there, or off the second system block where it still stands in one.
    */
   parts: { stable: string; volatile: string };
   /** UTF-8 bytes of the system prompt, of its two parts, and of the tool list as JSON. */
@@ -66,11 +66,16 @@ function thisComputerWith(folders: readonly { path: string; mode: "ro" | "rw" }[
   });
 }
 
+/** What the host put beside the first message, without its wrapping. */
+function besideMessage(messages: readonly Anthropic.MessageParam[]): string {
+  return /<host_context>\n[^\n]*\n\n([\s\S]*?)\n<\/host_context>/.exec(String(messages[0]?.content))?.[1] ?? "";
+}
+
 export async function promptSurface(configuration: AgentConfiguration = {}): Promise<PromptSurface> {
   let first: Anthropic.MessageCreateParams | undefined;
   const client = fakeModel(async ({ params }) => {
     // Kept at the moment of the call: the turn goes on appending to what it sent.
-    first ??= structuredClone({ system: params.system, tools: params.tools }) as Anthropic.MessageCreateParams;
+    first ??= structuredClone({ system: params.system, tools: params.tools, messages: params.messages }) as Anthropic.MessageCreateParams;
     return say("A deterministic stand-in answered; no model was asked.");
   }, { streamText: true });
   const starters = starterSkills();
@@ -92,9 +97,8 @@ export async function promptSurface(configuration: AgentConfiguration = {}): Pro
   result.cleanup();
   if (first === undefined) throw new Error("the turn made no model call, so there is no prompt to read");
   const blocks = (typeof first.system === "string" ? [first.system] : (first.system ?? []).map(block => block.text)).map(blankIds);
-  const system = blocks.join("\n\n");
-  const parts = { stable: blocks[0] ?? "", volatile: blocks.slice(1).join("\n\n") };
-  const tools = first.tools ?? [];
+  const parts = { stable: blocks[0] ?? "", volatile: blankIds(besideMessage(first.messages)) || blocks.slice(1).join("\n\n") };
+  const system = [parts.stable, parts.volatile].filter(Boolean).join("\n\n"), tools = first.tools ?? [];
   return {
     system,
     parts,

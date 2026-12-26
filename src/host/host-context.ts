@@ -1,8 +1,9 @@
 /**
  * The host's context stays where it was sent, and a later turn adds only what changed.
  *
- * Where the volatile tier rides (INV-767). With breakpoints the stable block is cached on its own and
- * the volatile one may sit beside it. An automatic prefix cache has none: MiniMax's matches at message
+ * Where the volatile tier rides (INV-767). In the system prompt it stands before the conversation, so
+ * a change to it is a change to everything behind it, whether the endpoint caches by itself or where it
+ * is told to (cache-marks.ts). An automatic prefix cache is stricter still: MiniMax's matches at message
  * boundaries and treats tools, system and the first message as one unit, so one changed byte of
  * system (the memory selected for this request, a todo ticked) misses everything. Measured
  * 2026-09-26: 33 of 41 first rounds read exactly 128 tokens. There the tier goes at the end of the
@@ -27,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
 import { redactEntry } from "./admitted-text.ts";
 import { activeWindow, CHARS_PER_TOKEN, type HistoryEntry } from "./compaction.ts";
 import { appendLine } from "./jsonl.ts";
@@ -91,12 +93,13 @@ export function contextAfter(entry: object): string {
   return kept.get(entry) ?? "";
 }
 
+/** How a whole tier opens. */
+const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
+
 /** The whole tier, as the newest message carries it. */
 export function wholeContext(volatile: string): string {
   return (
-    "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
-    "that would otherwise be system text. Not the person's words — the request is the " +
-    `message above.\n\n${volatile}\n</host_context>`
+    `<host_context>\n${WHOLE} Not the person's words — the request is the message above.\n\n${volatile}\n</host_context>`
   );
 }
 
@@ -210,4 +213,17 @@ export function dropHostContexts(dir: string): void {
   if (!existsSync(dir)) return;
   for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true }))
     if (entry.isFile() && entry.name.endsWith(SUFFIX)) rmSync(join(entry.parentPath, entry.name), { force: true });
+}
+
+/**
+ * What the host tells the model in one request, as one text: the system prompt, then the newest whole
+ * tier and what changed since. For a reader of requests, a scripted model or a test, that asks what
+ * an agent was told and not where it stood.
+ */
+export function toldBy(params: Pick<Anthropic.MessageCreateParams, "system" | "messages">): string {
+  const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(block => block.text).join("\n");
+  const texts = params.messages.flatMap(({ content }) => typeof content === "string" ? [content]
+    : (content as Anthropic.ContentBlockParam[]).flatMap(block => block.type === "text" ? [block.text] : []));
+  const blocks = texts.flatMap(text => [...text.matchAll(/<host_context>\n[\s\S]*?\n<\/host_context>/g)].map(match => match[0]));
+  return [system, ...blocks.slice(Math.max(0, blocks.findLastIndex(block => block.includes(WHOLE))))].join("\n\n");
 }

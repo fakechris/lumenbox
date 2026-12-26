@@ -43,6 +43,7 @@ import type { HistoryEntry } from "./compaction.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { runGoalTurn, type GoalLoop } from "./goal-loop.ts";
+import { toldBy } from "./host-context.ts";
 import type { JobWatch } from "./job-watch.ts";
 import type { McpManager } from "./mcp.ts";
 import { memoryRef } from "./memory.ts";
@@ -78,7 +79,7 @@ export type ScriptedReply =
 export interface ScriptContext {
   /** The agent this call is for. */
   agent: string;
-  /** Its system prompt, so a script can assert on what the agent was told. */
+  /** Its system prompt and the host's context in force beside the messages (host-context.ts `toldBy`), so a script can assert on what the agent was told. */
   system: string;
   /** How many model calls this conversation has already made. */
   round: number;
@@ -501,10 +502,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const respond = async ({ params }: { params: Anthropic.MessageCreateParams }) => {
     calls += 1;
     if (calls > maxRounds) return message([{ type: "text", text: "(scenario cut: too many rounds)" } as Anthropic.ContentBlock], "end_turn");
-    const system =
-      typeof params.system === "string"
-        ? params.system
-        : (params.system ?? []).map(block => ("text" in block ? block.text : "")).join("\n");
+    const system = toldBy(params);
     // Which agent this is: the profile section names it, and the roster does not.
     // "Your name is X." is the one line that identifies whose turn this is (prompt.ts,
     // profileSection). Matched exactly rather than by any mention, since the roster names

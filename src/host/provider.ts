@@ -22,6 +22,7 @@ import { appliedProviderSettings, resolveEffectiveProfileEnv, resolveEffectiveVi
 import { agentSlotName, agentSlot, appliedBudget, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import { snapshot } from "./model-limits.ts";
 import Anthropic from "@anthropic-ai/sdk";
+import { markingClient } from "./cache-marks.ts";
 import { OpenAIWireClient } from "./openai-wire.ts";
 import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
@@ -674,7 +675,7 @@ function clientFor(
   authorize?: () => void,
 ): Anthropic {
   // Past the account's rest (INV-1577): an account out of usage is not called again until it may be back.
-  return gateClient(withRedaction(withRequestHeaders(wireClientFor(profile, key, options), profile, authorize)), accountOf(profile, key), profile.label);
+  return gateClient(withRedaction(withRequestHeaders(profile.promptCaching ? markingClient(wireClientFor(profile, key, options)) : wireClientFor(profile, key, options), profile, authorize)), accountOf(profile, key), profile.label);
 }
 
 /** What every request says it is, unless Settings names something else (INV-2325). */
@@ -719,12 +720,11 @@ function withRequestHeaders(client: Anthropic, profile: ProviderProfile, authori
 }
 
 /**
- * Every request leaves with the vault's values replaced (INV-1186). Here and not at each
- * call site because there are many — the turn, the summary, the memory selector and
- * extractor, the reviewers — and one that forgot would be the leak. Only `system` and
- * `messages` are rewritten, structurally (secret-redaction.ts): tool schemas are ours, and
- * ids and signed blocks must reach the provider byte-for-byte. The table is deterministic,
- * so the same history redacts to the same bytes and the prefix cache still holds.
+ * Every request leaves with the vault's values replaced (INV-1186). Here and not at each call site
+ * because there are many (the turn, the summary, the memory selector and extractor, the reviewers)
+ * and one that forgot would be the leak. Only `system` and `messages` are rewritten, structurally
+ * (secret-redaction.ts): tool schemas are ours, and ids and signed blocks must reach the provider
+ * byte-for-byte. The same history redacts to the same bytes, so the prefix cache still holds.
  */
 export function withRedaction(client: Anthropic): Anthropic {
   const messages = client.messages as unknown as Record<string, unknown>;

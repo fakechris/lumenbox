@@ -785,6 +785,14 @@ that is no longer kept. Each audience (the person, the lane, the context mode, a
 chain and is never sent another's, and Forget removes them all. What is replayed counts towards the
 compaction trigger.
 
+An endpoint with explicit caching (`promptCaching: true`: Claude, and a custom model whose slot turns
+it on) sends the same shape since 2026-12-26, because a system prompt that changes invalidates the
+whole conversation behind it. It caches only what is marked, and only the system prompt used to be:
+a turn of many calls paid for its history once per call. `src/host/cache-marks.ts` now also marks the
+newest message and the message that opened what comes before it, three of the four marks a request
+may carry. The second is there because a mark looks back over at most 20 positions, and the messages
+after that opening are stored shorter than they were sent.
+
 The turn
 ledger's `promptFingerprint` and `promptChanged` (INV-782) say which segment changed between two
 turns, `volatileInTail` says where the tier rode, and `scripts/cache-hits.mjs` reads the first
