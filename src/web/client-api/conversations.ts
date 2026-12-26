@@ -168,18 +168,27 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
 
 // --- reading -------------------------------------------------------------------------------------
 
-/**
- * The conversation a path names, if the caller may read it; 404 otherwise, as one that does not exist. A fork's own conversation
- * is one too, read as its parent's is (INV-2710): never listed — the page shows it under its parent — and never written in.
- */
-export function conversationFor(call: Call, id: string): { id: string; agent: AgentFact; conversation: string } {
+function visibleTarget(call: Call, id: string) {
   const named = conversationOfId(id);
   const sight = sightOf(call);
   const agent = named === undefined ? undefined : call.deps.world.agents().find(fact => fact.id === named.agentId);
   if (named === undefined || agent === undefined || !sight.agent(agent.id) || !sight.text) return refuse("api-not-found");
-  const kept = call.deps.chat.conversations(agent.id).some(row => row.id === named.conversation);
-  if (!kept && call.deps.forks?.isChild(agent.id, named.conversation) !== true) return refuse("api-not-found");
   return { id, agent, conversation: named.conversation };
+}
+
+/**
+ * The conversation a path names, if the caller may read it; 404 otherwise, as one that does not exist. A fork's own conversation
+ * is one too, read as its parent's is (INV-2710): never listed — the page shows it under its parent — and never written in.
+ */
+export function conversationFor(call: Call, id: string) {
+  const found = visibleTarget(call, id);
+  requireThread(call, found);
+  return found;
+}
+
+function requireThread(call: Call, { agent, conversation }: ReturnType<typeof visibleTarget>) {
+  const kept = call.deps.chat.conversations(agent.id).some(row => row.id === conversation);
+  if (!kept && call.deps.forks?.isChild(agent.id, conversation) !== true) return refuse("api-not-found");
 }
 
 export function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?: string }) {
@@ -248,8 +257,11 @@ const isPlace = (value: unknown): value is Place => {
   return typeof value === "object" && value !== null && (place.d === "back" || place.d === "on") && Number.isSafeInteger(place.e) && Array.isArray(place.p) && place.p.length === 2 && place.p.every(Number.isSafeInteger);
 };
 
-export function listMessages(call: Call) {
-  const found = conversationFor(call, String(call.params.id));
+export async function listMessages(call: Call, checkRun: (call: Call, agent: AgentFact, slug: string, conversation: string) => Promise<void>) {
+  const found = visibleTarget(call, String(call.params.id));
+  const slug = routineOfConversation(found.conversation);
+  if (slug !== undefined) await checkRun(call, found.agent, slug, found.conversation);
+  else requireThread(call, found);
   const { epoch, entries } = call.deps.chat.display(found.agent.id, found.conversation);
   const all = messagesOf(found.id, epoch, entries, call.locale);
   const limit = limitOf(call), filters = `messages:${found.id}:${typeof call.params.after === "string" ? call.params.after : ""}`;

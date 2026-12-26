@@ -172,6 +172,8 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     if (options.replies === true) seedReplies();
   }
   const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
+  const { routineConversation } = await import("../../../host/routine-session.ts");
+  registry.appendTranscript(writer.id, { role: "assistant", text: "12 new subscribers this week.", at: asked }, routineConversation("digest"));
   const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
   // Routines' files in the installation's box (INV-2264): the Writer's `digest` on Monday mornings and `unfilled`, paused with a
   // placeholder left; and `pat-digest`, which wakes PatBot, whom only Pat may read.
