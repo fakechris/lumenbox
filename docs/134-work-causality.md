@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: work-causality
-     updated: 2026-12-23
+     updated: 2026-12-25
 -->
 # Work causality: whose a result is, and what may run because of it
 
@@ -191,6 +191,27 @@ matrix INV-3505 and INV-3486 share; each fix adds its path's column, not its own
 | **Must be refused** (row 6) | an answer naming no delegation settles none, though two are open | a report whose fork id the ledger does not hold settles none | a receipt for a job the ledger does not hold settles none |
 | **Must be refused** (row 4) | — | report while the routine run that owns it is no longer taken: no turn | end note while the owning run is no longer taken: no turn |
 | **Replay** (row 5) | the same answer after a restart settles nothing again | the same report after a restart opens no second turn | the same receipt after a restart sends no second note |
+
+## A fork's report is a record before it is a message (INV-3603)
+
+The table above keeps what came back by keeping its message: converted when the request is set aside, rewritten at the
+queue's cleanup, found again by its mark after a restart. For a fork's report that is no longer how it is kept.
+
+| | |
+|---|---|
+| The fact | `fork.handed` on the fork's record (`fork-events.ts`): the report as its starter is to read it, its own id, the request it is for. Written before anybody is told, and the ledger row is settled then: the fork ended when it ended |
+| Telling | a reminder, sent only while the request has the focus, carried under the report's id. Refused, dropped, never sent: nothing is lost, and nothing waits on it |
+| Reading | a turn that opens for the request is handed what it has not read (`fork-report.ts` `withReports`). Read is the report's id being named in that turn's opening entry (`forkReceipts`), never one time being later than another |
+| Owed | a request with an unread report is owed it (`work-owed.ts` `reports`), whether or not anything is queued. Until this, "owed" counted the queue, so every path had to queue before it settled |
+| Nobody coming | waiting on nothing but an unread report, nothing queued, nothing running: the page shows it where it shows an interrupted request, with which report and what to do. Nothing starts by itself; the person goes on or stops |
+| Too long | cut with how much is missing and where the whole of it is (the fork's conversation). The record holds exactly what was handed over |
+
+So a stop, a switch, the queue's cleanup, a failed write and a restart do nothing for a fork's report: there is nothing of
+it in the queue to convert. What a restart says of a fork it dropped, and that a fork was cancelled, are that fork's report
+too. A fork has one report at a time: reporting again after a steer replaces it. A routine's fork reports to its Run, and
+only a turn of that Run reads it.
+
+A colleague's answer and a command's end are still kept by their messages, as the table says.
 
 ## Waiting and arriving cannot cross
 
