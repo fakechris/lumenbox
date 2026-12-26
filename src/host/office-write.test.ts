@@ -51,7 +51,7 @@ function feishuStub(override?: (url: string, body: unknown, method: string) => u
     const overridden = override?.(url, body, method);
     if (overridden !== undefined) return overridden;
     // Lists (the duplicate check before a create) are empty unless a test says otherwise.
-    if (method === "GET" && (url.includes("/events?") || url.includes("/tasks?"))) return { code: 0, data: { items: [] } };
+    if (method === "GET" && !url.includes("/calendar/users/") && (url.includes("/events?") || url.includes("/tasks?"))) return { code: 0, data: { items: [] } };
     if (method === "GET" && url.includes("/calendar/users/") && url.includes("?")) return { events: [] };
     if (url.includes("/records/search")) return { code: 0, data: { items: [] } };
     if (url.includes("/records")) return { code: 0, data: { record: { record_id: "recNEW", fields: body ?? {} } } };
@@ -291,4 +291,107 @@ test("a lost connector write reply returns unknown after one attempt, even with 
       }
     }
   } finally { globalThis.fetch = prior; }
+});
+
+const meeting = { action: "calendar_event", summary: "Planning", start: "2026-10-03T15:00:00+08:00", end: "2026-10-03T16:00:00+08:00" };
+const ding = () => context(["dingtalk:union_me"]);
+
+test("a lost, malformed or indeterminate response cannot confirm document creation or trigger replay", async () => {
+  const original = globalThis.fetch;
+  try {
+    const valid = Response.json({ docKey: "document", workspaceId: "example", url: "https://example.org/doc" });
+    for (const response of [
+      new Response("<html>gateway</html>"), new Response("null"), new Response("[]"), new Response("{}"),
+      Response.json({ docKey: "document", workspaceId: "example", url: "javascript:void(0)" }),
+      Response.json({ docKey: "document", workspaceId: "another", url: "https://example.org/doc" }), new Response("{}", { status: 504 }),
+      new Response("{}", { status: 202 }),
+      Object.assign(new Response(), { text: async () => { throw new Error("stream closed"); } }),
+      valid,
+    ]) {
+      let writes = 0;
+      globalThis.fetch = async () => { writes++; return response; };
+      const out = await dispatchTool("DingTalkWrite", { action: "doc_create", name: "Draft", workspace_id: "example" }, ding());
+      assert.equal(writes, 1);
+      if (response === valid) assert.match(out.text, /^Outcome: ok.*example.org\/doc/);
+      else assert.equal(out.outcome, "unknown", out.text);
+    }
+  } finally { globalThis.fetch = original; }
+});
+
+test("a failed or malformed duplicate lookup never causes a create", async () => {
+  for (const reply of [{ code: 500 }, {}, { events: [null], data: { items: [null] } }]) {
+    const stub = feishuStub(url => /events\?|records\/search|tasks\?/.test(url) ? reply : undefined);
+    try {
+      const results = [
+        await dispatchTool("DingTalkWrite", meeting, ding()),
+        await dispatchTool("FeishuWrite", meeting, context([])),
+        await dispatchTool("FeishuWrite", { action: "task_create", summary: "Plan" }, context([])),
+        await dispatchTool("FeishuWrite", { action: "bitable_add", fields: { Name: "Plan" }, app_token: "app", table_id: "table" }, context([])),
+      ];
+      for (const result of results) assert.equal(result.outcome, "unknown", result.text);
+      assert.ok(stub.calls.every(c => c.method === "GET" || c.url.includes("/records/search") || c.url.endsWith("/calendars/primary")));
+    } finally { stub.restore(); }
+  }
+});
+
+test("DingTalk compares both instants, not just the title or the date string", async () => {
+  for (const end of ["2026-10-03T08:00:00Z", "2026-10-03T07:45:00Z"]) {
+    const stub = feishuStub(url => url.includes("events?") ? { events: [
+      { id: "earlier", summary: meeting.summary, start: { dateTime: meeting.start }, end: { dateTime: end } },
+    ] } : undefined);
+    try {
+      const out = await dispatchTool("DingTalkWrite", meeting, ding());
+      const duplicate = end.includes("08:00");
+      assert.match(out.text, duplicate ? /duplicate_of earlier/ : /dingEvt, read back/);
+      assert.equal(stub.calls.filter(c => c.method === "POST").length, duplicate ? 0 : 1);
+    } finally { stub.restore(); }
+  }
+});
+
+test("empty or mismatched read-back preserves the accepted ID, without inviting anyone", async () => {
+  for (const id of [undefined, "different"]) {
+    const stub = feishuStub((url, _, method) => method === "GET" && /events\/(dingEvt|evt1)$/.test(url)
+      ? { id, data: { event: { event_id: id } } } : undefined);
+    try {
+      const d = await dispatchTool("DingTalkWrite", meeting, ding());
+      const f = await dispatchTool("FeishuWrite", meeting, context(["feishu:ou_me"]));
+      assert.equal(d.outcome, "unknown");
+      assert.equal(f.outcome, "unknown");
+      assert.match(d.text, /dingEvt/);
+      assert.match(f.text, /evt1/);
+      assert.ok(!stub.calls.some(c => c.url.includes("/attendees")));
+    } finally { stub.restore(); }
+  }
+});
+
+test("an open task on a later page prevents a duplicate, a broken cursor cannot prove absence", async () => {
+  for (const more of [true, false]) {
+    const stub = feishuStub(url => !url.includes("/tasks?") ? undefined :
+      url.includes("page_token=next") && !more
+        ? { data: { items: [{ guid: "found", summary: "Planning" }] } }
+        : { data: { items: [], has_more: true, page_token: "next" } });
+    try {
+      const out = await dispatchTool("FeishuWrite", { action: "task_create", summary: "Planning" }, context([]));
+      assert.match(out.text, more ? /^Outcome: unknown/ : /duplicate_of found/);
+      assert.deepEqual(stub.calls.map(c => c.method), ["GET", "GET"]);
+    } finally { stub.restore(); }
+  }
+});
+
+test("DingTalk follows nextToken before creating and honours an interrupted lookup", async () => {
+  for (const cancel of [false, true]) {
+    const controller = new AbortController();
+    const stub = feishuStub(url => {
+      if (url.includes("nextToken=second")) {
+        if (cancel) controller.abort();
+        return { events: [] };
+      }
+      return url.includes("events?") ? { events: [], nextToken: "second" } : undefined;
+    });
+    try {
+      const out = await dispatchTool("DingTalkWrite", meeting, { ...ding(), signal: controller.signal });
+      assert.match(out.text, cancel ? /^Outcome: unknown/ : /dingEvt, read back/);
+      assert.deepEqual(stub.calls.map(c => c.method), cancel ? ["GET", "GET"] : ["GET", "GET", "POST", "GET"]);
+    } finally { stub.restore(); }
+  }
 });
