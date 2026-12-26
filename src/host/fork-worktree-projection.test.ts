@@ -24,12 +24,16 @@ useTempDirCleanup();
 const execFileAsync = promisify(execFile);
 const MIB = 1024 * 1024;
 
-function localBox(workRoot: string): BoxClient {
+function localBox(workRoot: string, counts: "native" | "padded" = "native"): BoxClient {
   return {
     async exec(command: string) {
       try {
         const { stdout, stderr } = await execFileAsync("/bin/sh", ["-lc", command], { cwd: workRoot, maxBuffer: 64 * MIB });
-        return { exit_code: 0, stdout, stderr, timed_out: false };
+        // Exercise padded wc output on Linux too. Leave the other fixtures on native output.
+        const output = counts === "padded"
+          ? stdout.replace(/^(__PATCH_BYTES__|__UNTRACKED__)[ \t]*(?=\d)/gm, "$1    ")
+          : stdout;
+        return { exit_code: 0, stdout: output, stderr, timed_out: false };
       } catch (error) {
         const err = error as { code?: number; stdout?: string; stderr?: string };
         return { exit_code: typeof err.code === "number" ? err.code : 1, stdout: err.stdout ?? "", stderr: err.stderr ?? String(error), timed_out: false };
@@ -59,8 +63,8 @@ async function parentSnapshot(root: string, repo: string): Promise<string> {
   return sh(root, `cd "${repo}" && git status --porcelain=v1 -z | od -c && git diff HEAD | od -c && git log --oneline | od -c && git stash list | wc -l`);
 }
 
-async function provision(root: string, repo: string, forkId: string) {
-  const outcome = await provisionForkWorktree(localBox(root), { cwd: repo, forkId, boxWorkDir: root, mode: "execute" });
+async function provision(root: string, repo: string, forkId: string, counts: "native" | "padded" = "native") {
+  const outcome = await provisionForkWorktree(localBox(root, counts), { cwd: repo, forkId, boxWorkDir: root, mode: "execute" });
   assert.equal(outcome.error, undefined);
   assert.ok(outcome.worktree, "worktree provisioned");
   return outcome.worktree!;
@@ -75,7 +79,7 @@ test("INV-3582: uncommitted tracked changes (unstaged, staged, deleted) are proj
   writeFileSync(join(repo, "scratch.log"), "untracked\n");
   const before = await parentSnapshot(root, repo);
 
-  const wt = await provision(root, repo, "dirty-1");
+  const wt = await provision(root, repo, "dirty-1", "padded");
   assert.equal(readFileSync(join(wt.path, "app.txt"), "utf8"), "base\nparent unstaged edit\n");
   assert.equal(readFileSync(join(wt.path, "other.txt"), "utf8"), "other staged edit\n");
   assert.equal(existsSync(join(wt.path, "gone.txt")), false, "a deletion in the parent is carried");
