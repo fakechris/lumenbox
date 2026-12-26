@@ -439,9 +439,9 @@ export class AgentBus {
   }
 
   /** True when there is no durable inbox at all: a queued note is then as delivered as it gets. */
-  get inboxless(): boolean {
-    return this.inbox === undefined;
-  }
+  get inboxless(): boolean { return this.inbox === undefined; }
+  /** Where the inbox stands now: what is admitted after this moment has a higher sequence (INV-3601). */
+  get admittedThrough(): number | undefined { return this.inbox?.through; }
 
   hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number } | { forkReceipt: string }): boolean {
     return !!this.inbox?.pending().some(row => row.agentId === agentId &&

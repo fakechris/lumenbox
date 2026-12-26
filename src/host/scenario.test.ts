@@ -7263,16 +7263,18 @@ test("an agent uses a folder on this computer: reads inside, is refused outside,
 // INV-2421: Stop set a flag the turn read at its next step, so a press mid-stream waited for the whole answer (38 s in
 // the walk), one mid-command for the foreground window (8 s) and one mid-wait for the wait's timeout (58 s), with
 // nothing on the page meanwhile. A person's Stop now ends the turn where it is; what it leaves behind is said.
-test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait, and what they sent meanwhile is read next (INV-2421)", async () => {
+test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait; what they sent before the press is kept and starts nothing until they speak again (INV-2421, INV-3601)", async () => {
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
   const { JobWatch } = await import("./job-watch.ts");
+  const { Inbox } = await import("../agents/inbox.ts");
   const dir = tempDir("agentbox-stop-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy: () => void = () => {};
   const killed: string[] = [], took: Record<string, number> = {}, heard: string[] = [];
+  let quiet: { heard: boolean; waits: boolean; kept: boolean } | undefined;
   const episode = await runEpisode({
-    team: [{ name: "Ada" }], says: [], policy,
+    team: [{ name: "Ada" }], says: [], policy, inbox: new Inbox(join(dir, "inbox.jsonl")), // the order things were admitted in is the inbox's: the message and the press usually share a millisecond here
     jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
     // A long command past its foreground window: the box hands it back as a job a moment after the press.
     shell: (async () => { busy(); await new Promise(resolve => setTimeout(resolve, 200)); return { stdout: "", stderr: "", exit_code: -1, timed_out: false, still_running: { job_id: "job-fg", pid: 1, log_path: "/tmp/job-fg.log" } }; }) as never,
@@ -7290,7 +7292,7 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
       if (said.includes("wait")) return { call: "Jobs", input: { action: "wait", job_id: "job-deleg", timeout_ms: 60_000 } };
       return { call: "bash", input: { command: "sleep 60" } };
     },
-    drive: async ({ bus, frontId }) => {
+    drive: async ({ bus, frontId, registry }) => {
       for (const ask of ["write the essay", "run the build", "wait for the engine", "run the build again"]) {
         const started = new Promise<void>(resolve => { busy = resolve; });
         bus.sendFromUser(frontId, ask, fixtureAdmission());
@@ -7304,6 +7306,9 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
       }
       await bus.idle();
       await new Promise(resolve => setTimeout(resolve, 300)); // the command's hand-off, after the press
+      quiet = { heard: heard.some(text => text.includes("June")), waits: policy.waitsForPerson(frontId, "main"), kept: JSON.stringify(registry.readTranscript(frontId)).includes("and check June") };
+      // Their next word: what they had sent is there to read, and what is done is what they say now.
+      bus.sendFromUser(frontId, "never mind the build; is June fine?", fixtureAdmission()); await bus.wake(frontId); await bus.idle();
     },
   });
   try {
@@ -7311,9 +7316,11 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
     assert.deepEqual(killed, ["job-fg", "job-fg"], "the stopped command is ended when it would have run on as a job; the delegated job is not touched");
     const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id) as TranscriptEntry[];
     const texts = transcript.map(entry => ("text" in entry ? String(entry.text) : ""));
-    assert.equal(texts.filter(text => text === STOPPED_REASON).length, 4, "each stop leaves the line the page draws as Stopped · you · when");
-    assert.ok(heard.some(text => text.includes("June")), "the message sent before the press is read by the next turn, not lost");
-    assert.equal(texts.at(-1), "June is fine.");
+    assert.deepEqual(quiet, { heard: false, waits: true, kept: true }, "what they sent before the press starts nothing by itself: no model was called for it, the conversation waits for them, and the message is kept where it can be read");
+    assert.ok(texts.filter(text => text === STOPPED_REASON).length >= 4, "each stop leaves the line the page draws as Stopped · you · when");
+    assert.ok(heard.at(-1)!.includes("never mind the build"), "their next word opens the turn");
+    assert.ok(JSON.stringify(transcript).indexOf("and check June") < JSON.stringify(transcript).indexOf("never mind the build"), "with what they had sent before it, to read");
+    assert.equal(texts.at(-1), "June is fine.", "and what is done is what they say now");
     assert.equal(policy.isStopped(episode.registry.resolve("Ada").id), false, "the next turn cleared the stop");
   } finally {
     episode.cleanup();

@@ -145,6 +145,9 @@ export class Inbox<T> {
     return seq;
   }
 
+  /** The last sequence given out: everything admitted so far is at or below it, everything admitted from now on above. */
+  get through(): number { return this.nextSeq - 1; }
+
   /** Replace the payload of an unstarted admission under the same sequence and timestamp. */
   revise(seq: number, agentId: string, message: T, at: string): void {
     if (!this.pendingSeqs.has(seq) || !this.append({ seq, event: "admitted", agentId, message, at })) {

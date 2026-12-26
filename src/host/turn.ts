@@ -86,7 +86,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { noticeKept } from "../agents/late-result.ts"; import { inboundChannel } from "./model-text.ts"; import { personSpokeAt } from "./person-stops.ts";
+import { laneOf } from "../agents/bus.ts"; import { noticeKept } from "../agents/late-result.ts"; import { inboundChannel } from "./model-text.ts"; import { personWord } from "./person-stops.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -1644,7 +1644,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // A stop belongs to the turn that was running: cleared as the next one starts, or the person's next instruction is
   // refused in silence. Here at the top, not after the history is assembled: a stop pressed while compaction waited
   // on a summariser was cleared moments later, and the button did nothing. What it stopped waits for them (person-stops.ts).
-  deps.policy?.personSpoke(agent.id, conversation, personSpokeAt(inbound));
+  deps.policy?.personSpoke(agent.id, conversation, personWord(inbound));
   if (!goal) deps.policy?.resume(agent.id);
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))

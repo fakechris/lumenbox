@@ -244,13 +244,25 @@ test("work a person stopped in a conversation waits for their word there: nothin
     assert.equal(call("routine/daily"), true, "its schedule is not the work that was stopped");
     assert.equal(call("main", restart()), false, "nor does a restart start it");
 
-    gate.personSpoke("agent-1", "main", stoppedAt - 60_000);
+    gate.personSpoke("agent-1", "main", { at: stoppedAt - 60_000 });
     assert.equal(call("main"), false, "words queued before the stop do not count");
-    gate.personSpoke("agent-1", "routine/daily", Date.now() + 1);
+    gate.personSpoke("agent-1", "routine/daily", { at: Date.now() + 1 });
     assert.equal(call("main"), false, "nor do words said somewhere else");
-    gate.personSpoke("agent-1", "main", Date.now() + 1);
+    gate.personSpoke("agent-1", "main", { at: Date.now() + 1 });
     assert.equal(call("main"), true, "the person's word here lets it go on");
     assert.equal(call("main", restart()), true, "and that is on record too");
+
+    // Before and after are the order the inbox admitted things in, not the clock (INV-3601): a word sent just before the
+    // press and one sent just after may carry the same millisecond, and only the second is the person's next word.
+    const now = Date.now();
+    gate.stop("agent-1", "alice", ["main"], 41);
+    gate.resume("agent-1");
+    gate.personSpoke("agent-1", "main", { at: now + 60_000, admission: 41 });
+    assert.equal(call("main"), false, "a word admitted before the stop is before it, whatever its time");
+    assert.equal(call("main", restart()), false, "and a restart reads the same order from the record");
+    const later = restart();
+    later.personSpoke("agent-1", "main", { at: now - 60_000, admission: 42 });
+    assert.equal(call("main", later), true, "a word admitted after it is their next word, whatever its time");
   } finally {
     cleanup();
   }
