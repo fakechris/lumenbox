@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderPersonWords } from "../host/compaction.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { answersOf, type FidelityRun, type LiveTier, liveModels, runFidelity, scriptedModels, withQuestions } from "./fidelity.ts";
 import { CHECKPOINTS, FERNCLIFF, FERNCLIFF_LONG_DAYS, type Material, verdictOf } from "./fidelity-material.ts";
@@ -16,8 +17,28 @@ import { fidelityStack } from "./fidelity-stack.ts";
 
 useTempDirCleanup();
 
-const run = async (noteFails = false, material: Material = FERNCLIFF): Promise<FidelityRun> =>
-  runFidelity({ stack: await fidelityStack(), models: scriptedModels(material, { noteFails }), material, dir: tempDir("agentbox-fidelity-") });
+// A reader can find both values even if the change is presented backwards, or a summary
+// attributes the agent's decision to the person. Inspect each actual request before scoring.
+const run = async (noteFails = false, material: Material = FERNCLIFF): Promise<FidelityRun> => {
+  const models = scriptedModels(material, { noteFails });
+  const answer = models.answer;
+  const original = material.facts.find(fact => fact.id === "do-not")!.text;
+  const correction = material.facts.find(fact => fact.id === "page-limit")!.text;
+  models.answer = request => {
+    const quotes = request.messages.flatMap(message => {
+      if (message.role !== "user") return [];
+      if (typeof message.content === "string") return [message.content];
+      return message.content.flatMap(block => block.type === "text" ? [block.text] : []);
+    }).filter(text => text.startsWith(renderPersonWords([]))).join("\n");
+    assert.ok(quotes.includes(original), "the original limit remains attributable to the person");
+    assert.ok(quotes.indexOf(correction) > quotes.indexOf(original), "the correction follows the original limit");
+    for (const fact of material.facts.filter(fact => fact.said === "agent")) {
+      assert.ok(!quotes.includes(fact.text), fact.id + " must not become a quotation from the person");
+    }
+    return answer(request);
+  };
+  return runFidelity({ stack: await fidelityStack(), models, material, dir: tempDir("agentbox-fidelity-") });
+};
 
 /** Every answer that was not a hit, as `fact after N: verdict` — empty when nothing was lost. */
 const lost = (result: FidelityRun): string[] =>
