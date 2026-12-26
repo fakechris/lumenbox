@@ -327,7 +327,11 @@ not one agent's job slot.
 An organisation skill may not declare these keys. Published to everybody, it would start a
 process in every box. Publish the program and its install, and let each box's own skill declare
 `on_boot` and `daemon`. A host box is the person's own computer and is not supervised from here.
-A skill that is paused, or whose `mode` is `off` or `observe`, is not started.
+The host rechecks the connection and skill before issuing each launch. If the skill is
+paused, switched to `off` or `observe`, replaced or unreadable, the host skips that launch.
+Changing the boot line or its directory requires a fresh successful boot before launch.
+A competing starter exits immediately if the lock is held. Pausing prevents future starts.
+It does not terminate a process already running.
 
 ## 3. Where skills come from
 

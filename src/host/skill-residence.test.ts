@@ -93,7 +93,7 @@ test("a connect runs on_boot once and starts the daemon under the skill's lock; 
   const started = world.started[0]!;
   assert.match(started, /LUMENBOX_TOOLS='\/home\/box\/work\/\.lumenbox\/tools'/);
   assert.match(started, /mkdir -p "\$LUMENBOX_TOOLS\/state\/chat-listener"/);
-  assert.match(started, /exec flock "\$LUMENBOX_TOOLS\/state\/chat-listener\/daemon.lock"/);
+  assert.match(started, /exec flock -n "\$LUMENBOX_TOOLS\/state\/chat-listener\/daemon.lock"/);
   assert.match(started, /sh scripts\/listen\.sh/);
   assert.match(supervisedDaemon("chat-listener", "sh scripts/listen.sh"), /daemon\.lock/);
 
@@ -243,4 +243,42 @@ test("an organisation skill, a paused one, and a person's own computer are not s
     await residence.reconcile("box");
   }
   assert.deepEqual(started, []);
+});
+
+test("a revoked declaration cannot launch a daemon after its lock probe", async () => {
+  const { world, residence, skills } = fake({ at: 0 });
+  const exec = world.client.exec;
+  world.client.exec = async command => {
+    if (command.includes("flock -n")) skills[0] = { ...skills[0]!, mode: "off" };
+    return exec(command);
+  };
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.deepEqual(world.started, []);
+});
+
+test("a pause during the jobs lookup prevents even the boot command", async () => {
+  const { world, residence, skills } = fake({ at: 0 });
+  world.client.jobs = async () => {
+    skills[0] = { ...skills[0]!, paused: true };
+    return { jobs: [] };
+  };
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.deepEqual(world.execs, []);
+  assert.deepEqual(world.started, []);
+});
+
+test("a replacement boot line must run before the new daemon on the same connection", async () => {
+  const { world, residence, skills } = fake({ at: 0 });
+  const exec = world.client.exec;
+  world.client.exec = async command => {
+    if (command.includes("scripts/on-boot.sh")) skills[0] = skill("on_boot: sh scripts/prepare.sh\ndaemon: sh scripts/new.sh");
+    return exec(command);
+  };
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.ok(world.execs.some(c => c.includes("scripts/prepare.sh")));
+  assert.equal(world.started.length, 1);
+  assert.match(world.started[0]!, /scripts\/new.sh/);
 });
