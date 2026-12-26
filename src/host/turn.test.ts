@@ -342,7 +342,7 @@ test("without breakpoints the volatile tier rides the newest message and the sys
     assert.match(lastOf(first), /^hi\n\n<host_context>/, "the person's words first, then the host's context");
     assert.match(lastOf(first), /# Before you answer[\s\S]*<\/host_context>/, "the recap rides in the tail");
     assert.match(lastOf(second), /^and now something else\n\n<host_context>/);
-    assert.doesNotMatch(String(second.messages[0]!.content), /host_context/, "the replay of the first message carries what was said, not the tier");
+    assert.equal(second.messages[0]!.content, first.messages[0]!.content, "the first message is replayed as it was sent (host-context.ts)");
     const said = (registry.readTranscript(ada.id) as { role: string; text?: string }[]).filter(entry => entry.role === "user").map(entry => entry.text);
     assert.deepEqual(said, ["hi", "and now something else"], "the transcript keeps what the person said");
   } finally {

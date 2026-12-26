@@ -17,7 +17,6 @@ import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import {
   ablated,
-  turnReminderFor,
   buildSystemPrompt,
   buildSystemPromptParts,
   FIRST_RUN_CUE,
@@ -28,6 +27,7 @@ import {
   emptySectionFaults,
   STABLE_SECTIONS,
 } from "./prompt.ts";
+import { turnReminderFor } from "./turn-reminder.ts";
 import { inputGuide } from "./model-text.ts";
 import { buildTools } from "./tools.ts";
 

@@ -8,6 +8,8 @@ export const otherWriters = new Map<string, string>([
   ["agents/config-versions.ts", "appendLine"],
   ["agents/context-epoch.ts", "fsyncSync renameSync:3 writeFileSync:2"],
   ["agents/registry.ts", "appendLine:4 renameSync:8 writeFileSync:8"],
+  // What earlier turns were sent beside their words. Lost or torn, the next turn sends the whole of it; no turn waits on it.
+  ["host/host-context.ts", "appendLine renameSync writeFileSync"],
   // Box provisioning, identity, credentials and connection settings.
   ["box/box-tls.ts", "renameSync writeFileSync"],
   ["box/boxes.ts", "renameSync writeFileSync"],

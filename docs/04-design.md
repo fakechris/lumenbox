@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: mechanisms
-     updated: 2026-12-22
+     updated: 2026-12-26
 -->
 # Design
 
@@ -773,7 +773,20 @@ a system prompt changed by one word at its end, or a first message with a remind
 128 tokens from cache where an unchanged request read 2944; `cache_control` markers made no
 difference on MiniMax-M3. So for a provider whose profile says `promptCaching: false`, the system
 prompt is the stable tier alone and the volatile tier rides at the end of the newest message,
-inside `<host_context>`, after the person's words and before the per-turn reminder. The turn
+inside `<host_context>`, after the person's words and before the per-turn reminder.
+
+What rode a message stays on it (2026-12-26, `src/host/host-context.ts`). Leaving it out of the next
+request changed a message the provider had already cached, so every turn read about one earlier turn
+again. The host keeps what it sent beside the transcript and replays it byte for byte; a later turn
+carries only the sections that differ, names the headings that are gone, and repeats the plan, the
+goal and the recap, which belong next to the request. The whole tier is sent again when a summary has
+replaced it, when the changes add up to 30% of the compaction trigger or all of it to half, and when it
+showed a memory or an organisation item this turn may not be shown. A section the agent itself wrote to
+is said again even when somebody has since put it back. Each audience (the person, the lane, the context mode, an audit) has its own
+chain and is never sent another's, and Forget removes them all. What is replayed counts towards the
+compaction trigger.
+
+The turn
 ledger's `promptFingerprint` and `promptChanged` (INV-782) say which segment changed between two
 turns, `volatileInTail` says where the tier rode, and `scripts/cache-hits.mjs` reads the first
 round of every turn out of the local ledgers. `AGENTBOX_VOLATILE_TAIL=0` keeps the two-block shape everywhere, for comparison.

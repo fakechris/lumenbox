@@ -232,8 +232,9 @@ test("a work notice preserves the common chat tools and moves the current catalo
   const episode = await runEpisode({
     team: [{ name: "Nova" }], says: [], provider: { ...resolveProvider("anthropic"), promptCaching: false },
     script: ({ offered, messages }) => {
-      const text = String(messages.at(-1)?.content);
-      const catalog = text.split("<host_context>")[1]?.split("</host_context>")[0]?.split("\n").find(line => line.startsWith("FindMcpTool:"));
+      // The one in force: a turn whose catalog did not change leaves it where an earlier message holds it (host-context.ts).
+      const catalog = messages.flatMap(one => String(one.content).split("<host_context>").slice(1).flatMap(part => part.split("</host_context>")[0]!.split("\n")))
+        .findLast(line => line.startsWith("FindMcpTool:"));
       seen.push({ offered, catalog });
       return { say: "Finished." };
     },
