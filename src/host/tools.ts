@@ -818,7 +818,7 @@ export function buildTools(
         "end, timezone; the event is on the app's calendar and you are invited so it shows on yours), task_create " +
         "(summary, due; you follow it), task_complete (task_guid). Anything that reaches someone else — share_with, " +
         "attendees, assignees — is shown to the person first and may need their approval. Times: \"2026-10-03 15:00\" " +
-        "with a timezone, or ISO with an offset.",
+        "with a timezone, or ISO with an offset. bitable_add and calendar_event send stable keys for the same row or calendar/title/time. Check unknown writes before retrying. Use bitable_search to check rows.",
       input_schema: {
         type: "object",
         properties: {
@@ -845,7 +845,8 @@ export function buildTools(
         "Put work into DingTalk (钉钉) through the connected app. Actions: doc_create (name — creates an empty document " +
         "in your My Documents space and returns its link; writing the body is not supported yet, so say so), " +
         "calendar_event (summary, start, end, timezone; on your calendar). It acts only for the person who asked, by their " +
-        "linked DingTalk id; operator_union_id, if given, must be theirs. attendees invites other people — shown first, may need approval.",
+        "linked DingTalk id. Calendar checks title and exact times, then reads back the event ID. " +
+        "No retry key. Check unknown writes before repeating. operator_union_id, if given, must be theirs. attendees invites other people — shown first, may need approval.",
       input_schema: {
         type: "object",
         properties: {

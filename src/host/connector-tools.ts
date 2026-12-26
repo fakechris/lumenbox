@@ -50,7 +50,8 @@ export function connectorTool(connectors: readonly string[]): Anthropic.Tool {
         "Name the connector, the HTTP method and the API path (relative to the service's API base, " +
         "e.g. /user/repos for GitHub, /im/v1/messages for Feishu) and a JSON body when the call " +
         "takes one. The host attaches the credential and refreshes it when it lapses; you never " +
-        "see it and must not ask for it. Reads are free; a write is reviewed like any outward act.",
+        "see it and must not ask for it. Reads are free; a write is reviewed like any outward act. " +
+        "A key header alone does not guarantee deduplication. Check uncertain writes at the destination.",
       input_schema: {
         type: "object",
         properties: {
