@@ -443,10 +443,9 @@ export class AgentBus {
   /** Where the inbox stands now: what is admitted after this moment has a higher sequence (INV-3601). */
   get admittedThrough(): number | undefined { return this.inbox?.through; }
 
-  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number } | { forkReceipt: string }): boolean {
+  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number }): boolean {
     return !!this.inbox?.pending().some(row => row.agentId === agentId &&
-      (row.message.conversation ?? MAIN_CONVERSATION) === conversation &&
-      ("inboxSeq" in ref ? row.seq === ref.inboxSeq : row.message.forkReceipt === ref.forkReceipt));
+      (row.message.conversation ?? MAIN_CONVERSATION) === conversation && row.seq === ref.inboxSeq);
   }
 
   /**
@@ -638,7 +637,7 @@ export class AgentBus {
         : {kind:"host", source:"notice"},
       ...(aside || (!work && !options?.childScope?.lineage?.id && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt) ? { toolScope: [] } : {}), steerable: false,
       ...(work ? {work} : {}),
-      id: randomUUID(),
+      id: options?.id ?? randomUUID(),
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
       ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
@@ -994,5 +993,6 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
+/** `id`: the message's id, when what it carries already has one on record (a fork's report). */
+type SystemOptions = { id?: string } & { personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
   forkReceipt?: string; jobBatch?: InboundMessage["jobBatch"]; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };

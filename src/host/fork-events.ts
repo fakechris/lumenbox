@@ -34,6 +34,7 @@ export type ForkEventKind =
   | "fork.cancelled"
   | "fork.fenced"
   | "fork.reported"
+  | "fork.handed"
   | "fork.retained"
   | "fork.merged"
   | "fork.dropped";
@@ -46,6 +47,10 @@ export interface ForkEvent {
   by?: import("../agents/admitted-message.ts").SpawnPoint;
   causes?: readonly { id: string; forkReceipt?: string }[];
   report?: string;
+  /** On `fork.handed`: the report as whoever started the fork is to read it, its own id, and the request it is for when it has one. */
+  told?: string;
+  reportId?: string;
+  workId?: string;
   event: ForkEventKind;
   /** The fork ledger's id (pw-…). */
   id: string;
@@ -110,6 +115,8 @@ export interface ForkChild {
   /** The handoff's status word when it reported anything other than done, or the tool the fence refused. */
   reason?: string;
   lastAt: string;
+  /** Its latest report as its starter is to read it (`fork.handed`): the fact a turn reads from, whatever became of the message that announced it. */
+  handed?: { id: string; at: string; text: string; work?: string };
   /** The chain, oldest first. */
   steps: { event: ForkEventKind; at: string; status?: string; detail?: string; fence?: string }[];
 }
@@ -234,10 +241,10 @@ export class ForkEvents {
       taskId?: string;
     },
     now = new Date()
-  ): void {
+  ): boolean {
     const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
     const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
-    this.record({
+    return this.record({
       event: "fork.spawned", causes: input.causes, ...(input.by?.turnId !== undefined ? { by: input.by } : {}),
       id: input.id,
       agentId: input.agentId,
@@ -258,7 +265,7 @@ export class ForkEvents {
       ...(input.worktreeBaseRef !== undefined && input.worktreeBaseRef !== "" ? { worktreeBaseRef: input.worktreeBaseRef.slice(0, 160) } : {}),
       ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       at: now.toISOString(),
-    });
+    }, true);
   }
 
   /** A turn began in a fork conversation; only its first counts (records model when known). */
@@ -367,6 +374,27 @@ export class ForkEvents {
     });
   }
 
+  /**
+   * The report of a fork that reports by message, as its starter is to read it, for the request it was started under. Written
+   * before anybody is told and apart from telling them: a turn of that request reads what it has not read from here.
+   * Returns whether it is kept. It is somebody's result and not only history, so it is written before it is believed: one that could not be written is not on this record, in this process or the next.
+   */
+  handed(id: string, reportId: string, text: string, workId?: string, now = new Date()): boolean {
+    return this.forks.has(id) && this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() }, true);
+  }
+
+  /** Whether the fork's report is on record and it has not been started again since: all that is left to do for it is settle its row. */
+  reportStands(id: string): boolean {
+    const events = (this.forks.get(id)?.steps ?? []).map(step => step.event);
+    return events.lastIndexOf("fork.handed") > Math.max(events.lastIndexOf("fork.resumed"), events.lastIndexOf("fork.steered"), events.lastIndexOf("fork.started"));
+  }
+
+  /** The forks of one conversation that have a report on record, oldest report first. A fork has one: reporting again after a steer replaces it. */
+  handedIn(agentId: string, parent: string): (ForkChild & { handed: NonNullable<ForkChild["handed"]> })[] {
+    return [...this.forks.values()].filter((fork): fork is ForkChild & { handed: NonNullable<ForkChild["handed"]> } => fork.agentId === agentId && fork.parent === parent && fork.handed !== undefined)
+      .sort((a, b) => a.handed.at.localeCompare(b.handed.at));
+  }
+
   /** The ledger committed or dropped this id; ids that are not forks (delegates, effects) are ignored. */
   settled(id: string, how: "merged" | "dropped", status: string, now = new Date()): void {
     if (this.forks.has(id)) this.record({ event: how === "merged" ? "fork.merged" : "fork.dropped", id, status, at: now.toISOString() });
@@ -430,6 +458,7 @@ export class ForkEvents {
     if (fork === undefined) return undefined;
     if (event.model !== undefined && event.model !== "") fork.model = event.model;
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
+    if (event.event === "fork.handed" && event.told !== undefined && event.reportId !== undefined) fork.handed = { id: event.reportId, at: event.at, text: event.told, ...(event.workId !== undefined ? { work: event.workId } : {}) };
     fork.steps.push({
       event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}),
       ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
@@ -444,25 +473,50 @@ export class ForkEvents {
     return fork;
   }
 
-  private record(event: ForkEvent): void {
+  /**
+   * `first`: write before applying, and say whether it was kept. That is a fork's creation and its report: a report is
+   * somebody's result, and without the creation on disk nothing later written for the fork can be read back as its.
+   * Anything else is history: applied, then written when it can be.
+   */
+  private record(event: ForkEvent, first = false): boolean {
+    if (first && !this.write(event)) return false;
     const fork = this.apply(event);
-    if (fork === undefined) return;
-    if (this.path !== undefined) {
-      try {
-        mkdirSync(dirname(this.path), { recursive: true });
-        appendLine(this.path, JSON.stringify(event));
-        this.lines += 1;
-        if (this.lines > COMPACT_AT) this.compact();
-      } catch (error) {
-        this.onWarn(`fork-events: cannot write ${this.path} (${error instanceof Error ? error.message : String(error)})`);
-      }
+    if (fork === undefined) return false;
+    if (!first) this.write(event);
+    if (this.path !== undefined && this.lines > COMPACT_AT) {
+      try { this.compact(); }
+      catch (error) { this.onWarn(`fork-events: cannot compact ${this.path} (${error instanceof Error ? error.message : String(error)})`); }
     }
     this.told.notify([event, fork]);
+    return true;
   }
 
-  /** Keeps the newest forks whole: a fork's later steps without its `spawned` would be unreadable. */
+  private write(event: ForkEvent): boolean {
+    if (this.path === undefined) return true;
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendLine(this.path, JSON.stringify(event));
+      this.lines += 1;
+      return true;
+    } catch (error) {
+      this.onWarn(`fork-events: cannot write ${this.path} (${error instanceof Error ? error.message : String(error)})`);
+      return false;
+    }
+  }
+
+  /**
+   * Which forks the cleanup below keeps whatever their age, asked once per cleanup. This file began as history, which may be
+   * forgotten; it now also holds reports, and one that somebody is still owed is not history yet. The host says which those
+   * are (fork-report.ts `owedForks`). A question that cannot be answered keeps the fork.
+   */
+  holds: () => (fork: ForkChild) => boolean = () => () => false;
+
+  /** Keeps the newest forks whole, and older ones somebody is still owed: a fork's later steps without its `spawned` would be unreadable. */
   private compact(): void {
-    const kept = [...this.forks.values()].sort((a, b) => a.steps[0]!.at.localeCompare(b.steps[0]!.at)).slice(-KEEP_FORKS);
+    const all = [...this.forks.values()].sort((a, b) => a.steps[0]!.at.localeCompare(b.steps[0]!.at)), recent = new Set(all.slice(-KEEP_FORKS));
+    let held: (fork: ForkChild) => boolean = () => true;
+    try { held = this.holds(); } catch (error) { this.onWarn(`fork-events: cannot tell which old forks are still owed, so all are kept (${error instanceof Error ? error.message : String(error)})`); }
+    const kept = all.filter(fork => { if (recent.has(fork)) return true; try { return held(fork); } catch { return true; } });
     for (const fork of this.forks.values()) {
       if (!kept.includes(fork)) { this.forks.delete(fork.id); this.byChild.delete(`${fork.agentId}\u0000${fork.child}`); }
     }
@@ -493,6 +547,7 @@ export class ForkEvents {
         : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
       ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.fence !== undefined ? { fence: step.fence } : {}),
+      ...(step.event === "fork.handed" && fork.handed?.at === step.at ? { told: fork.handed.text, reportId: fork.handed.id, ...(fork.handed.work !== undefined ? { workId: fork.handed.work } : {}) } : {}),
     })));
     const temp = `${this.path!}.${process.pid}.tmp`;
     writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");

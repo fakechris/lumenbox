@@ -127,7 +127,9 @@ test("every production user admission exposes its reviewed source and execution 
     }
     assert.deepEqual(rows.sort(), reviewed.slice().sort());
     const expected = Object.entries({
-      "host/fork-recovery.ts": 1, "host/fork-tool.ts": 6, "host/orchestrator.ts": 3, "host/execution-handoff.ts": 1,
+      // fork-recovery: the restart sweep's note for a fork it dropped is that fork's report (fork-report.ts); `keepDropped` sends
+      // its reminder, the host's own text, only while the request it is for has the focus.
+      "host/fork-recovery.ts": 2, "host/fork-tool.ts": 6, "host/orchestrator.ts": 3, "host/execution-handoff.ts": 1,
       // job-watch-host: a job's end whose starter is no longer at the request goes to the request's owner, under that request
       // (a notice with nothing to act with when it is set aside; dropped when it is over). The text is the host's own job note.
       "host/job-watch-host.ts": 1, "host/scenario.ts": 2, "host/task-attention.ts": 1, "host/tools.ts": 2,

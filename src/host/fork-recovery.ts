@@ -39,13 +39,14 @@
  * to decide, which is what it already did (pending-work.ts `sweep`).
  */
 
-import { told as wasTold } from "./system-delivery.ts";
+import { keepReport, owedForks } from "./fork-report.ts";
+import { ForkEvents, forkEventsPath } from "./fork-events.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { fenceLine } from "./fork-fence.ts";
 import { expireKeptWorktrees, parentWakeMessage, reportWhenDone, saidSoFar } from "./fork-tool.ts";
-import type { OpenFork, PendingWork } from "./pending-work.ts";
+import type { OpenFork, PendingWork, SweepDeps } from "./pending-work.ts";
 import { type InterruptedTurn, resumeSpent, type TurnLedger } from "./resume.ts";
 
 /** How many restarts may pick one fork up between two starts of it (a spawn, or a steer that starts it again). */
@@ -80,14 +81,24 @@ export function forkRefusal(host: Pick<ForkHost, "registry" | "bus" | "turns">, 
   return briefKept ? undefined : "its brief was lost before it began";
 }
 
+/** The host's fork record (made here when the host made its own ledger), told what its cleanup of old history may not forget. */
+export function forkRecordOf(host: Pick<ForkHost, "registry" | "bus">, ledger: PendingWork, own: boolean): void {
+  if (own) ledger.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+  if (ledger.forks) ledger.forks.holds = owedForks({ registry: host.registry, bus: host.bus, pendingWork: ledger });
+}
+
+/** How the restart sweep keeps its note for a fork it dropped: as that fork's report, for its request, reminded of when the request has the focus. */
+export const keepDropped = (host: Pick<ForkHost, "bus" | "pendingWork">): SweepDeps["keep"] => (fork, text, settle) =>
+  keepReport(host, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId,
+    (report, mark) => host.bus.deliverSystem(fork.agentId, report, fork.parent, fork.workId, undefined, undefined, undefined, mark), undefined, settle);
+
 /**
- * Ends a background fork that cannot go on: the parent is handed what it had said, as `partial`,
- * and its record says so. Returns whether the note was admitted — the caller settles the ledger
- * only then, so a note that could not be written is tried again on the next start.
+ * Ends a background fork that cannot go on: what it had said goes on record as its report, `partial`, for the request it was
+ * started under, and its row is settled. Its starter is reminded when the request has the focus; nothing waits on that.
  */
-export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork">, fork: OpenFork, why: string): boolean {
+export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork">, fork: OpenFork, why: string): void {
   const agent = host.registry.tryGet(fork.agentId);
-  if (agent === undefined) return true;
+  if (agent === undefined) return;
   const said = saidSoFar(host.registry, fork.agentId, fork.child);
   const kept = host.pendingWork?.forks?.get(fork.id)?.worktreePath;
   const text =
@@ -99,12 +110,11 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
         `running when it stopped may or may not have happened.\n\n${said}`) +
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "") + fenceLine(host, fork.id);
-  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id }), `fork ${fork.id}`);
-  if (told) {
-    host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
-    console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);
-  }
-  return told;
+  host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
+  keepReport(host, { id: fork.id, agentId: agent.id, parent: fork.parent, child: fork.child, status: "partial" }, parentWakeMessage(fork.id, "partial", text), fork.workId,
+    (report, mark) => host.bus.deliverSystem(agent.id, report, fork.parent, fork.workId, undefined, undefined, undefined, mark), undefined,
+    () => host.pendingWork?.commit([{ id: fork.id, how: "partial", why }]));
+  console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);
 }
 
 /**
@@ -122,11 +132,8 @@ export function continueForks(host: ForkHost): { continued: number; failed: numb
     if (host.resumeInterrupted(turnOf(fork)).abandoned > 0) {
       // Its work was stopped, or its conversation moved on, while the host was down: the turn is ended, not continued.
       const why = "the turn it was in could not be continued";
-      // Counted only when the parent was told: untold, the record stays open and the next start says it.
-      if (failFork(host, fork, why)) {
-        ledger?.commit([{ id: fork.id, how: "partial", why }]);
-        failed += 1;
-      }
+      failFork(host, fork, why);
+      failed += 1;
       continue;
     }
     ledger?.forks?.resumed(fork.agentId, fork.child, "host restarted");

@@ -115,14 +115,13 @@ async function forkEpisode(move: Move, after?: string): Promise<Seen> {
       if (move === "cancels the work") await cancelWork(bus, registry, pendingWork, policy, frontId);
       const before = opened.length, callsBefore = calls;
       if (move === "presses Stop once the report is queued") {
-        // The other order: the fork is done and its report handed over, Ada has not read it yet, and then the person stops.
-        // The record closes in the same step that queues the report, so this is before the queue is read.
-        const commit = pendingWork.commit.bind(pendingWork);
-        pendingWork.commit = closes => {
-          const out = commit(closes);
-          if (closes.some(row => row.id === fork.id)) { seen.queued = bus.queuedCount(frontId, "main"); stopAgent(policy, bus, frontId); seen.waits = policy.waitsForPerson(frontId, "main"); }
+        // The other order: the fork is done and its report announced, Ada has not read it yet, and then the person stops.
+        const announce = bus.deliverSystem.bind(bus);
+        bus.deliverSystem = ((...args: Parameters<AgentBus["deliverSystem"]>) => {
+          const out = announce(...args);
+          if (args[7]?.forkReceipt === fork.id) { seen.queued = bus.queuedCount(frontId, "main"); stopAgent(policy, bus, frontId); seen.waits = policy.waitsForPerson(frontId, "main"); }
           return out;
-        };
+        }) as AgentBus["deliverSystem"];
       }
       open();
       assert.ok(await until(() => !pendingWork.open().some(row => row.id === fork.id)), "the fork's record is closed");
@@ -185,6 +184,46 @@ test("the person presses Stop when the fork's report is already queued and unrea
   assert.equal(seen.byItself, 0, "the queued report did not start Ada");
   assert.notEqual(seen.quiet?.status, "answered", "and did not answer the request on its own");
   assert.match(seen.readAfter, /FORK_RESULT/, "what the fork found is there to read at their next word");
+});
+
+test("the report is saved and the whole run queue is then emptied: it is still the request's, read once at the person's next word and not again", { timeout: 60_000 }, async () => {
+  const dir = tempDir("work-return-emptied-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl")); pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  let forked = false, calls = 0, emptied = 0; const reads: string[] = [], opened: InboundMessage[][] = [];
+  const script: Script = async ({ system, messages }) => {
+    if (/You are a fork/.test(system)) return { say: `${RESULT}\nHANDOFF: {"status":"done","reason":"compiled"}` };
+    calls++; reads.push(JSON.stringify(messages.at(-1)));
+    if (!forked) { forked = true; return { call: "Fork", input: { briefs: ["compile the numbers from the ledger"], background: true } }; }
+    return { say: "Noted." };
+  };
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], script, pendingWork,
+    turnOpening: async (_agent, messages) => { opened.push([...messages]); },
+    drive: async ({ bus, frontId }) => {
+      // Whatever is queued for Ada is thrown away the moment the report is announced: nothing of the run queue survives.
+      const announce = bus.deliverSystem.bind(bus);
+      bus.deliverSystem = ((...args: Parameters<AgentBus["deliverSystem"]>) => {
+        const out = announce(...args);
+        if (args[7]?.forkReceipt !== undefined) { emptied += bus.queuedCount(frontId, "main"); (bus as unknown as { pending: Map<string, unknown> }).pending.delete(frontId); }
+        return out;
+      }) as AgentBus["deliverSystem"];
+      bus.sendFromUser(frontId, "Compile the numbers", fixtureAdmission({ conversation: "main", messageId: "first" }));
+      await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
+      assert.ok(await until(() => emptied > 0), "the report was announced, and the queue emptied");
+      await bus.idle();
+      const fork = pendingWork.forks!.children(frontId)[0]!, callsBefore = calls;
+      assert.equal(bus.queuedCount(frontId, "main"), 0, "nothing is queued for Ada");
+      assert.equal(pendingWork.open().some(row => row.id === fork.id), false, "the fork's own record is closed: it ended");
+      assert.match(fork.handed?.text ?? "", /FORK_RESULT/, "and its report is on record, for the request it was started under");
+      assert.equal(calls, callsBefore, "nobody was run for it");
+      bus.sendFromUser(frontId, "What became of the numbers?", fixtureAdmission({ conversation: "main", messageId: "after" })); await bus.wake(frontId); await bus.idle();
+      assert.equal(reads.at(-1)!.split("FORK_RESULT").length - 1, 1, "the turn their word opened read the report, once");
+      assert.deepEqual(opened.at(-1)!.map(message => message.id), ["after"], "and nothing but their word was queued to open it");
+      bus.sendFromUser(frontId, "And anything else?", fixtureAdmission({ conversation: "main", messageId: "again" })); await bus.wake(frontId); await bus.idle();
+      assert.doesNotMatch(reads.at(-1)!, /FORK_RESULT/, "read once: the next turn is not handed it again");
+    },
+  });
+  episode.cleanup();
 });
 
 test("the person cancels the work: the fork runs nothing more, and nothing is started by it, then or at their next word", { timeout: 60_000 }, async () => {
@@ -274,7 +313,7 @@ test("a fork that finished, whose report could not be handed over: it stays fini
       failing = false;
       bus.sendFromUser(frontId, "What became of the numbers?", fixtureAdmission({ conversation: "main", messageId: "after" })); await bus.wake(frontId); await bus.idle();
       assert.match(lastRead, new RegExp(`fork ${fork.id}`), "the fork is named in what Ada can read");
-      assert.match(lastRead, /not (been )?(delivered|handed over|kept)|could not be (delivered|handed over|kept)/i, "and that its report was not delivered is said");
+      assert.match(lastRead, /FORK_RESULT/, "and what it found: the report is read from its record, though the message announcing it was never kept");
     },
   });
   episode.cleanup();

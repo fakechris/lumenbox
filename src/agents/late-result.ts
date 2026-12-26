@@ -95,7 +95,7 @@ export function queuedOnceStale(focus: WorkAttention, agent: string, message: In
   const conversation = message.conversation ?? message.work?.conversation ?? "";
   if (message.informational || !message.work || focus.admittedPerson(agent, conversation, message) || focus.valid(message.work, agent)) return message;
   const answer = message.settles?.request === message.work.id ? message.settles : undefined;
-  const own = message.forkReceipt !== undefined || message.jobBatch !== undefined || answer ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
+  const own = message.jobBatch !== undefined || answer ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
   if (!own) return undefined;
   // A colleague's answer is kept as one that arrives after the switch is: carried by the host, saying whose word it is (INV-3602).
   if (answer && own.aside) return { ...lateResult(own.work, message.id, SYSTEM_SENDER, answer, message.fromName, message.text), receivedAt: message.receivedAt, ...(message.admission !== undefined ? { admission: message.admission } : {}) };

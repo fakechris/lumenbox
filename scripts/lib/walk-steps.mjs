@@ -333,6 +333,37 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3603. A request left waiting on a fork's report that nothing is coming to read: the host's answer for it is built
+    // and covered in web/work-attention.ts and the restart scenario; what each button does, in web/next-interrupted-ui.test.ts.
+    // Here: the default page draws the line, the report it names and both things there are to do.
+    name: "a request waiting on a fork's report nobody is coming to read: the thread says so, names the report, and offers to continue or to open the work and stop it",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "A fork's report (pw-walk-1) for this request is on record and has not been read. Say something here to have it read and go on, or stop the request.";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", said, unread: ["pw-walk-1"], taskId: "t-walk-unread" } } });
+      const line = c.page.locator(".thread [data-interrupted]");
+      c.unreadReport = { said, own: "", detail: "", go: "", stop: "", after: -1 };
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        await until(c.page, async () => (await line.count()) > 0, 8000);
+        c.unreadReport.own = await line.locator(".what-said").innerText().catch(() => "");
+        c.unreadReport.detail = await line.locator("pre").innerText().catch(() => "");
+        c.unreadReport.go = await line.locator("[data-unread-continue]").innerText().catch(() => "");
+        c.unreadReport.stop = await line.locator("[data-unread-stop]").innerText().catch(() => "");
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+      await until(c.page, async () => (await line.count()) === 0, 8000);
+      c.unreadReport.after = await line.count();
+    },
+    expect: async c => [
+      ...want(inc(c.unreadReport.own, c.t("ui.work.unreadReport")), `the thread does not say "${c.t("ui.work.unreadReport")}": "${c.unreadReport.own}"`),
+      ...want(inc(c.unreadReport.detail, "pw-walk-1"), `the report is not named under it: "${c.unreadReport.detail}"`),
+      ...want(c.unreadReport.go === c.t("ui.work.unreadReport.continue"), `no "${c.t("ui.work.unreadReport.continue")}" button: "${c.unreadReport.go}"`),
+      ...want(c.unreadReport.stop === c.t("ui.work.unreadReport.stop"), `no "${c.t("ui.work.unreadReport.stop")}" button: "${c.unreadReport.stop}"`),
+      ...want(c.unreadReport.after === 0, "the line stayed after the report was no longer unread"),
+    ],
+    needs: 0,
+  },
+  {
     name: "a reply's call details open the whole conversation's context, and a request in it opens its own card",
     act: async c => {
       const time = c.page.locator(".msg-time:has(> .call-records)").last();

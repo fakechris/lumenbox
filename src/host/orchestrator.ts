@@ -57,8 +57,7 @@ import { AgentBus, type BusEvent, type InboundMessage, type Lane } from "../agen
 import { Inbox, inboxPath } from "../agents/inbox.ts";
 import { Claims, claimsPath } from "./claims.ts";
 import { PendingWork, isForkChild, pendingWorkPath } from "./pending-work.ts";
-import { ForkEvents, forkEventsPath } from "./fork-events.ts";
-import { continueForks, failFork, forkRefusal } from "./fork-recovery.ts";
+import { continueForks, failFork, forkRecordOf, forkRefusal, keepDropped } from "./fork-recovery.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
@@ -881,7 +880,7 @@ export class Orchestrator {
         : (options.pendingWork ??
           new PendingWork(pendingWorkPath(), line => console.error(`[pending-work] ${line}`)));
     if (this.pendingWork) this.pendingWork.resourceAllowed = id => !this.governance.revoked(resourceKey("pending", id));
-    if (options.pendingWork === undefined && this.pendingWork) this.pendingWork.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+    if (this.pendingWork) forkRecordOf(this, this.pendingWork, options.pendingWork === undefined);
     this.scheduler.incidents.watch(this.pendingWork?.forks, this.exceptions);
     this.skillProvenance =
       options.skillProvenance === null
@@ -2524,7 +2523,7 @@ export class Orchestrator {
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
       deliver: (a, text, c, w, forkReceipt) => told(this.bus.deliverSystem(a, text, c, w, undefined, undefined, undefined, { forkReceipt }), a),
-      noteQueued: (a, c, id) => this.bus.hasQueuedFork(a, c, { forkReceipt: id }),
+      keep: keepDropped(this),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).
       settleExited: async (fork, status) => this.noteJobEnded(fork.child, { ...status, running: false }),
