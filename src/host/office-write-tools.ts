@@ -4,6 +4,7 @@
  * write path — key, duplicate check, read-back (INV-1395) — has room to be read whole.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { outcomeLine } from "../protocol/index.ts";
 import { type OAuthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { bitableKeyField, chunkBlocks, dingtalkEventBody, doorIdOf, doorIdsOf, eventWindow, feishuDocUrl, feishuEventBody, feishuTaskBody, instantOf, markdownToFeishuBlocks, readBackLine, sameTitle, writeKey, writeKeyUuid } from "./office-write.ts";
@@ -80,7 +81,7 @@ function records(value: unknown, key: string): value is Record<string, unknown>[
 }
 
 function unchecked(detail: string): ToolOutcome {
-  return fail(`Duplicate check incomplete (${detail}). Nothing created in this call. Check existing items first.`, true);
+  return fail(`Duplicate check incomplete (${detail}). Nothing created in this call. Check existing items first.`);
 }
 
 // A first page without a match says nothing about remaining pages.
@@ -117,6 +118,13 @@ async function verifyCreate(auth: ConnectorAuth, base: string, id: string, what:
   let value: unknown = read.json;
   for (const key of path) value = (value as Record<string, unknown> | undefined)?.[key];
   return readBackLine(value === id ? { ok: true } : { ok: false, text: "missing or mismatched object id" }, what);
+}
+
+// A collision can prevent another create without establishing all requested effects.
+function duplicate(id: unknown, verified: boolean, detail: string): ToolOutcome {
+  const note = `Nothing created. duplicate_of ${id}. ${detail}`;
+  return verified ? { text: `${outcomeLine("ok")} ${note}` }
+    : fail(`${note} Requested details or recipients are unconfirmed. Inspect this item before retrying.`, true);
 }
 
 function eventTime(value: unknown): number {
@@ -190,7 +198,7 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
       const appended = await appendMarkdown(id, String(input.markdown));
       return appended.failed === undefined
         ? { text: `${outcomeLine("ok")} Appended ${appended.added} block(s) to ${id}.` }
-        : fail(`Appended ${appended.added} block(s) to ${id}, then stopped: ${appended.failed}`, appended.unknown);
+        : fail(`Appended ${appended.added} block(s) to ${id}, then stopped: ${appended.failed}`, appended.added > 0 ? true : appended.unknown);
     }
     case "bitable_add":
     case "bitable_update":
@@ -203,8 +211,8 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
         const contains = (typeof input.contains === "object" && input.contains !== null ? input.contains : {}) as Record<string, unknown>;
         const conditions = Object.entries(contains).map(([field_name, value]) => ({ field_name, operator: "contains", value: [String(value)] }));
         const found = await connectorJson(auth, "POST", `${base}/search?page_size=50`, conditions.length > 0 ? { filter: { conjunction: "and", conditions } } : {});
-        if (!found.ok) return fail(found.text, found.unknown);
-        if (!records(data(found.json).items, "record_id")) return fail("No usable search results returned.", true);
+        if (!found.ok) return fail(found.text);
+        if (!records(data(found.json).items, "record_id")) return fail("No usable search results returned.");
         const items = (data(found.json).items ?? []) as { record_id: string; fields: Record<string, unknown> }[];
         // Text cells come back as [{text, type}]; flattened so the model reads values, not structure.
         const flat = items.map(item => ({ record_id: item.record_id, fields: Object.fromEntries(Object.entries(item.fields ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value.map(part => (typeof part === "object" && part !== null && "text" in part ? (part as { text: string }).text : part)).join("") : value])) }));
@@ -221,7 +229,11 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
           const matches = data(same.json).items;
           if (!records(matches, "record_id")) return unchecked("invalid record list");
           const existing = matches[0];
-          if (existing !== undefined) return { text: `${outcomeLine("ok")} Nothing added: a record with ${keyField.name} "${keyField.value}" already exists — duplicate_of ${existing.record_id}. Update it with bitable_update if it should change.` };
+          if (existing !== undefined) {
+            const row = existing.fields as Record<string, unknown> | undefined;
+            const verified = Object.entries(fields).every(([key, value]) => isDeepStrictEqual(row?.[key], value));
+            return duplicate(existing.record_id, verified, "Use bitable_search to check the row and bitable_update for changes.");
+          }
         }
         if (context.signal?.aborted) return unchecked("cancelled");
         const added = await connectorJson(auth, "POST", `${base}?client_token=${writeKeyUuid("feishu", "bitable", app, table, fields)}`, { fields });
@@ -242,17 +254,27 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
       const endMs = instantOf(text(input.end), zone);
       if (summary === "" || startMs === undefined || endMs === undefined || endMs <= startMs) return fail("calendar_event needs summary, and a start before its end (\"2026-10-03 15:00\" with timezone, or ISO with an offset)");
       const primary = await connectorJson(auth, "POST", "/calendar/v4/calendars/primary");
-      if (!primary.ok) return fail(`${primary.text} (the app needs its bot capability turned on to have a calendar)`, primary.unknown);
+      if (!primary.ok) return fail(`${primary.text} (the app needs its bot capability turned on to have a calendar)`);
       const calendarId = String((data(primary.json).calendars ?? [])[0]?.calendar?.calendar_id ?? "");
       if (calendarId === "") return fail("Feishu returned no primary calendar for the connected app, so no event was created (the app needs its bot capability turned on to have a calendar)");
       const events = `/calendar/v4/calendars/${encodeURIComponent(calendarId)}/events`;
-      // Before: an event of this title starting at this moment is this event already written.
+      // Before: an event of this title with this time span is this event already written.
       const window = eventWindow(startMs, endMs);
       const { existing, error } = await findExisting(auth,
         `${events}?start_time=${window.fromS}&end_time=${window.toS}&page_size=50`, "event_id",
-        item => sameTitle(item.summary, summary) && (item.start_time as { timestamp?: string })?.timestamp === String(window.fromS), context.signal);
+        item => {
+          if (!sameTitle(item.summary, summary)) return false;
+          const start = (item.start_time as { timestamp?: string })?.timestamp;
+          const end = (item.end_time as { timestamp?: string })?.timestamp;
+          if (start && start !== String(window.fromS)) return false;
+          return start && end ? end === String(window.toS) : undefined;
+        }, context.signal);
       if (error || context.signal?.aborted) return unchecked(error ?? "cancelled");
-      if (existing !== undefined) return { text: `${outcomeLine("ok")} Nothing created: "${summary}" at that time already exists — duplicate_of ${existing.event_id}.${typeof existing.app_link === "string" ? ` Link: ${existing.app_link}` : ""}` };
+      if (existing !== undefined) {
+        const link = typeof existing.app_link === "string" ? existing.app_link : "";
+        const verified = !me && !strings(input.attendees).length && (!text(input.description) || existing.description === text(input.description));
+        return duplicate(existing.event_id, verified, `Matching calendar entry. ${link}`);
+      }
       const created = await connectorJson(auth, "POST", `${events}?idempotency_key=${writeKey("feishu", "event", calendarId, summary, window.fromS, window.toS)}`,
         feishuEventBody({ summary, description: text(input.description), startMs, endMs, timezone: zone }));
       if (!created.ok) return fail(created.text, created.unknown);
@@ -287,7 +309,14 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
       const { existing, error } = await findExisting(auth, "/task/v2/tasks?page_size=50&completed=false&user_id_type=open_id",
         "guid", item => sameTitle(item.summary, summary), context.signal);
       if (error || context.signal?.aborted) return unchecked(error ?? "cancelled");
-      if (existing !== undefined) return { text: `${outcomeLine("ok")} Nothing created: an open task "${summary}" already exists — duplicate_of ${existing.guid}.${typeof existing.url === "string" ? ` Link: ${existing.url}` : ""}` };
+      if (existing !== undefined) {
+        const members = existing.members as Record<string, unknown>[];
+        const required = (body.members ?? []) as Record<string, unknown>[];
+        const verified = required.every(person => Array.isArray(members) && members.some(member =>
+          member?.id === person.id && member.role === person.role)) &&
+          (!body.description || body.description === existing.description) && (!body.due || isDeepStrictEqual(body.due, existing.due));
+        return duplicate(existing.guid, verified, `Open task with this title. ${typeof existing.url === "string" ? existing.url : ""}`);
+      }
       const created = await connectorJson(auth, "POST", "/task/v2/tasks?user_id_type=open_id", body);
       if (!created.ok) return fail(created.text, created.unknown);
       const task = data(created.json).task ?? {};
@@ -323,7 +352,7 @@ export async function dingtalkWrite(input: Record<string, unknown>, context: Too
     let workspace = text(input.workspace_id);
     if (workspace === "") {
       const mine = await connectorJson(auth, "GET", `/v2.0/wiki/mineWorkspaces?operatorId=${encodeURIComponent(operator)}`);
-      if (!mine.ok) return fail(mine.text, mine.unknown);
+      if (!mine.ok) return fail(mine.text);
       workspace = String((mine.json.workspace as { workspaceId?: string } | undefined)?.workspaceId ?? "");
       if (workspace === "") return fail("DingTalk did not return a My Documents space for this person; pass workspace_id");
     }
@@ -353,7 +382,10 @@ export async function dingtalkWrite(input: Record<string, unknown>, context: Too
         return Number.isFinite(start) && Number.isFinite(end) ? start === startMs && end === endMs : undefined;
       }, context.signal);
     if (error || context.signal?.aborted) return unchecked(error ?? "cancelled");
-    if (existing !== undefined) return { text: `${outcomeLine("ok")} Nothing created: "${summary}" in that span already exists — duplicate_of ${existing.id}.` };
+    if (existing !== undefined) {
+      const verified = !attendees.length && (!text(input.description) || existing.description === text(input.description));
+      return duplicate(existing.id, verified, "Matching calendar entry.");
+    }
     const created = await connectorJson(auth, "POST", events, dingtalkEventBody({ summary, description: text(input.description), startMs, endMs, timezone: zone, attendees }));
     if (!created.ok) return fail(created.text, created.unknown);
     const id = objectId(created.json.id);

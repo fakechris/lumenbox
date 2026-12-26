@@ -236,7 +236,7 @@ test("the same write gives the same key; a different one, a different key", () =
 });
 
 test("a bitable row that already exists is not added again, and a new one is read back", async () => {
-  const stub = feishuStub((url, body) => (url.includes("/records/search") && JSON.stringify(body).includes('"Ada"') ? { code: 0, data: { items: [{ record_id: "recOLD" }] } } : undefined));
+  const stub = feishuStub((url, body) => (url.includes("/records/search") && JSON.stringify(body).includes('"Ada"') ? { code: 0, data: { items: [{ record_id: "recOLD", fields: { Name: "Ada", Age: 3 } }] } } : undefined));
   try {
     const dup = await dispatchTool("FeishuWrite", { action: "bitable_add", app_token: "app", table_id: "tbl", fields: { Name: "Ada", Age: 3 } }, context([]));
     assert.ok(!dup.isError, dup.text);
@@ -254,13 +254,16 @@ test("a bitable row that already exists is not added again, and a new one is rea
 
 test("a calendar event with the same title at the same time is a duplicate, not a second event", async () => {
   const stub = feishuStub((url, _body, method) => (method === "GET" && url.includes("/events?")
-    ? { code: 0, data: { items: [{ event_id: "evtOLD", summary: "review", start_time: { timestamp: String(instantOf("2026-10-03 15:00", "Asia/Shanghai")! / 1000) }, app_link: "https://applink.feishu.cn/evtOLD" }] } }
+    ? { code: 0, data: { items: [{ event_id: "evtOLD", summary: "review", start_time: { timestamp: String(instantOf("2026-10-03 15:00", "Asia/Shanghai")! / 1000) }, end_time: { timestamp: String(Date.parse("2026-10-03T08:00:00Z") / 1000) }, app_link: "https://applink.feishu.cn/evtOLD" }] } }
     : undefined));
   try {
-    const out = await dispatchTool("FeishuWrite", { action: "calendar_event", summary: "Review", start: "2026-10-03 15:00", end: "2026-10-03 16:00", timezone: "Asia/Shanghai" }, context(["feishu:ou_me"]));
+    const out = await dispatchTool("FeishuWrite", { action: "calendar_event", summary: "Review", start: "2026-10-03 15:00", end: "2026-10-03 16:00", timezone: "Asia/Shanghai" }, context([]));
     assert.ok(!out.isError, out.text);
     assert.match(out.text, /duplicate_of evtOLD/);
     assert.match(out.text, /applink.feishu.cn\/evtOLD/);
+    const invited = await dispatchTool("FeishuWrite", { action: "calendar_event", summary: "Review", start: "2026-10-03 15:00", end: "2026-10-03 16:00", timezone: "Asia/Shanghai" }, context(["feishu:ou_me"]));
+    assert.equal(invited.outcome, "unknown", "presence on the app calendar does not prove the requester was invited");
+    assert.match(invited.text, /evtOLD/);
     assert.equal(stub.calls.filter(call => call.method === "POST" && call.url.includes("/events")).length, 0, "no event is posted, nobody is invited");
   } finally { stub.restore(); }
 });
@@ -328,7 +331,7 @@ test("a failed or malformed duplicate lookup never causes a create", async () =>
         await dispatchTool("FeishuWrite", { action: "task_create", summary: "Plan" }, context([])),
         await dispatchTool("FeishuWrite", { action: "bitable_add", fields: { Name: "Plan" }, app_token: "app", table_id: "table" }, context([])),
       ];
-      for (const result of results) assert.equal(result.outcome, "unknown", result.text);
+      for (const result of results) assert.equal(result.outcome, "failed", result.text);
       assert.ok(stub.calls.every(c => c.method === "GET" || c.url.includes("/records/search") || c.url.endsWith("/calendars/primary")));
     } finally { stub.restore(); }
   }
@@ -372,7 +375,7 @@ test("an open task on a later page prevents a duplicate, a broken cursor cannot 
         : { data: { items: [], has_more: true, page_token: "next" } });
     try {
       const out = await dispatchTool("FeishuWrite", { action: "task_create", summary: "Planning" }, context([]));
-      assert.match(out.text, more ? /^Outcome: unknown/ : /duplicate_of found/);
+      assert.match(out.text, more ? /^Outcome: failed/ : /duplicate_of found/);
       assert.deepEqual(stub.calls.map(c => c.method), ["GET", "GET"]);
     } finally { stub.restore(); }
   }
@@ -390,8 +393,28 @@ test("DingTalk follows nextToken before creating and honours an interrupted look
     });
     try {
       const out = await dispatchTool("DingTalkWrite", meeting, { ...ding(), signal: controller.signal });
-      assert.match(out.text, cancel ? /^Outcome: unknown/ : /dingEvt, read back/);
+      assert.match(out.text, cancel ? /^Outcome: failed/ : /dingEvt, read back/);
       assert.deepEqual(stub.calls.map(c => c.method), cancel ? ["GET", "GET"] : ["GET", "GET", "POST", "GET"]);
     } finally { stub.restore(); }
   }
+});
+
+test("a title collision cannot vouch for a task assignment", async () => {
+  const stub = feishuStub(url => url.includes("/tasks?") ? { data: { items: [{ summary: "Planning", guid: "existing", members: [] }] } } : undefined);
+  try {
+    const out = await dispatchTool("FeishuWrite", { action: "task_create", summary: "Planning", assignees: ["ou_2"] }, context(["feishu:ou_me"]));
+    assert.equal(out.outcome, "unknown");
+    assert.match(out.text, /existing/);
+    assert.equal(stub.calls.length, 1);
+  } finally { stub.restore(); }
+});
+
+test("a refused second append cannot erase the first successful batch", async () => {
+  let count = 0;
+  const stub = feishuStub(url => url.includes("/blocks/") && ++count === 2 ? { code: 123 } : undefined);
+  try {
+    const out = await dispatchTool("FeishuWrite", { action: "doc_append", document_id: "doc", markdown: "# Title\n".repeat(55) }, context([]));
+    assert.equal(out.outcome, "unknown");
+    assert.match(out.text, /Appended 50/);
+  } finally { stub.restore(); }
 });
