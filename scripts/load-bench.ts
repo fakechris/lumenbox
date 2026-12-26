@@ -48,6 +48,7 @@ const { AgentRegistry } = await import("../src/agents/registry.ts");
 const { BoxClient } = await import("../src/box/client.ts");
 const { Orchestrator } = await import("../src/host/orchestrator.ts");
 const { fakeModel } = await import("../src/host/testing/fake-model.ts");
+const { saidIn } = await import("../src/host/testing/told.ts");
 
 // ── the box ─────────────────────────────────────────────────────────────────────────────────────────
 const name = `lumenbox-load-bench-${process.pid}`;
@@ -74,7 +75,7 @@ const shell = (command: string) => message([{ type: "tool_use", id: `b${ids++}`,
 const printing = `for i in $(seq 1 ${JOB_SECONDS}); do head -c ${BYTES} /dev/urandom | base64 -w0; echo; sleep 1; done`;
 function respond(params: Anthropic.MessageCreateParams): Anthropic.Message {
   // The probe is only ever asked "ping"; a worker never is.
-  if (params.messages.some(entry => JSON.stringify(entry.content).includes("ping"))) return say("pong");
+  if (saidIn(params.messages).some(entry => JSON.stringify(entry.content).includes("ping"))) return say("pong");
   const started = params.messages.flatMap(entry => (typeof entry.content === "string" ? [] : entry.content)).filter(block => block.type === "tool_use").length;
   const last = params.messages.at(-1);
   const answering = last !== undefined && typeof last.content !== "string" && last.content.some(block => block.type === "tool_result");
