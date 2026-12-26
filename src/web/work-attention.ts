@@ -12,9 +12,22 @@ const PLAIN_INTERRUPTION = new Set(["execution interrupted", "aborted"]);
 export const interruptionSaid = (work: { wait?: string; reason?: string }): string | undefined =>
   work.wait === "interrupted" && work.reason !== undefined && work.reason !== "" && !PLAIN_INTERRUPTION.has(work.reason) ? work.reason.slice(0, 300) : undefined;
 
-export function conversationProgress(registry: AgentRegistry, bus: AgentBus, agent: string, conversation: string) {
+/**
+ * What the page is told of a request that waits on nothing but a fork's report it has not read, with nothing queued or running
+ * for it (INV-3603): the reminder was never kept, or went with a stop or a restart. Nothing starts by itself from here, so the
+ * page says so where it says a request was interrupted, with what there is to do. Read off the records each time; no state is kept for it.
+ */
+export function unreadReportSaid(bus: Pick<AgentBus, "relatedPending" | "isActive">, work: { status: string; wait?: string; owner: string; conversation: string }, unread: readonly string[]): string | undefined {
+  if (unread.length === 0 || work.status !== "waiting" || work.wait !== "dependency" || bus.isActive(work.owner, work.conversation) || bus.relatedPending(work.owner, work as never) > 0) return undefined;
+  const which = unread.length === 1 ? `A fork's report (${unread[0]})` : `${unread.length} forks' reports (${unread.join(", ")})`;
+  return `${which} for this request ${unread.length === 1 ? "is" : "are"} on record and ${unread.length === 1 ? "has" : "have"} not been read. Nothing is running for it and nothing will start by itself. ` +
+    "Say something here to have it read and go on, or stop the request.";
+}
+
+export function conversationProgress(registry: AgentRegistry, bus: AgentBus, agent: string, conversation: string, unreadOf?: (work: { id: string; owner: string; conversation: string }) => string[]) {
   const work = bus.workAttention?.get(agent, conversation);
-  const said = work && interruptionSaid(work);
+  const unread = work && unreadOf ? unreadReportSaid(bus, work, unreadOf(work)) : undefined;
+  const said = unread ?? (work && interruptionSaid(work));
   return { ...registry.readDurableState(agent, workStateConversation(work, conversation)),
-    attention: work ? { taskId: work.taskId, status: work.status, wait: work.wait, reason: work.reason, held: bus.heldCount(agent, conversation), ...(said !== undefined ? { said } : {}) } : undefined };
+    attention: work ? { taskId: work.taskId, status: work.status, wait: unread !== undefined ? "interrupted" as const : work.wait, reason: work.reason, held: bus.heldCount(agent, conversation), ...(said !== undefined ? { said } : {}) } : undefined };
 }

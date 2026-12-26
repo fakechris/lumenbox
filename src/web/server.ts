@@ -1,4 +1,5 @@
 import { conversationRead } from "./conversation-reads.ts";
+import { unreadReports } from "../host/fork-report.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
@@ -5003,7 +5004,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           // thread it is viewing, defaulting to the team room.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           if (refused(agentId)) return;
-          const progress = conversationProgress(orchestrator.registry, orchestrator.bus, agentId, conversation), task = progress.attention?.taskId ? orchestrator.tasks?.get(progress.attention.taskId) : undefined; send(res, 200, { ...progress, ...(progress.attention && task && mayReadTask(task) ? { attention: { ...progress.attention, reading: readingFor(task) } } : {}) });
+          const progress = conversationProgress(orchestrator.registry, orchestrator.bus, agentId, conversation, work => unreadReports(orchestrator, work)), task = progress.attention?.taskId ? orchestrator.tasks?.get(progress.attention.taskId) : undefined; send(res, 200, { ...progress, ...(progress.attention && task && mayReadTask(task) ? { attention: { ...progress.attention, reading: readingFor(task) } } : {}) });
           return;
         }
 
