@@ -617,10 +617,6 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
     const steerRoutine = known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
-    // Whoever is reading this fork now learns of the steer before it is queued, not after the awaits below: a report it makes
-    // meanwhile must not leave the record closed under the turn this starts.
-    const reader = REPORTING.get(context.bus), joined = reader?.has(target.id) === true;
-    if (joined) reader!.set(target.id, true);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
       execution: {kind:"derived",source:"child",id:target.id}, conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
       maxTextLength: steerText.length,
@@ -633,6 +629,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       context.pendingWork?.commit([{ id: target.id, how: "failed", why: "its resume message could not be queued" }]);
       return { text: `${target.id}: could not enqueue resume message.`, isError: true };
     }
+    // Whoever is reading this fork now learns of the steer once it is queued and before the awaits below: a report it makes
+    // meanwhile must not leave the record closed under the turn this starts. Not before it is queued: a steer that could not
+    // be would have the reader report the same words a second time.
+    const reader = REPORTING.get(context.bus), joined = reader?.has(target.id) === true;
+    if (joined) reader!.set(target.id, true);
     context.pendingWork?.admitted(target.id, seq);
     context.pendingWork?.forks?.resumed(context.agent.id, target.child, "parent-steer");
     await advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
