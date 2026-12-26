@@ -8,10 +8,26 @@ import { chromium } from "playwright-core";
 import { hermeticEnv } from "./test-env.mjs";
 
 const home = mkdtempSync(join(tmpdir(), "org-admin-walk-"));
-const [, , chrome, uri] = process.argv;
+const [, , chrome, uri, image, socket, migration] = process.argv;
+if (migration && (!uri || migration !== "migrate")) throw Error("Migration requires an empty PostgreSQL database");
+if (image && !socket?.startsWith("unix:///")) throw Error("Supply a local Docker socket");
+const { execFileSync } = await import("node:child_process");
 const env = hermeticEnv();
 for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
 Object.assign(process.env, env, { AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "http://127.0.0.1:7890" });
+if (image) Object.assign(process.env, { AGENTBOX_IMAGE:image, DOCKER_HOST:socket });
+const docker = (...args) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]});
+const { PersonalDocker } = await import("../src/box/personal.ts");
+const disposable = new Map();
+class TestDocker extends PersonalDocker {
+  async start(record) {
+    assert.ok(record.tokenFile.startsWith(home+"/"));
+    assert.match(record.name,/^personal-[a-f0-9-]{36}$/);
+    disposable.set(record.name, record);
+    return super.start(record);
+  }
+}
+const driver = image ? new TestDocker() : undefined;
 const { startWebServer } = await import("../src/web/server.ts");
 const { directorySource } = await import("../src/host/directory.ts");
 const { databaseAt } = await import("../src/host/org-db.ts");
@@ -24,7 +40,7 @@ async function boot() {
   stop = await startWebServer({
     port: 0, host: "127.0.0.1", token: randomUUID(), onReady: url => { base = url; }, onLog: () => {},
     boxProvisioner: { kind: "docker", boxName: "test-box", label: "Docker", connect: dial, endpoint: dial },
-    personalBoxDriver: { start: async () => "http://127.0.0.1:1", remove: async () => {} },
+    personalBoxDriver: driver ?? { start: async () => "http://127.0.0.1:1", remove: async () => {} },
     loginFetch: async (url, init) => {
       if (String(url).endsWith("oauth/token")) return Response.json({ access_token: JSON.parse(init.body).code });
       const name = new Headers(init.headers).get("authorization").slice(7);
@@ -46,7 +62,7 @@ try {
   save("config.json",{personalBoxQuota:4,env:{FIXTURE_APP_ID:"app",FIXTURE_APP_SECRET:randomUUID()}});
   save("directory.json",{fixture:{source:directorySource("fixture",1,"app","feishu"),syncedAt:new Date().toISOString(),
     snapshot:{departments:[{vendorId:"10",name:"Team",parentVendorId:null}],people:["Ada","Sam"].map(name=>({vendorSubject:name,name,departmentVendorIds:["10"]}))}}});
-  migrateOrganisation(home, uri ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"});
+  migrateOrganisation(home, uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"});
   await boot();
   browser = await chromium.launch({executablePath:chrome,headless:true});
   const admin = await login("Owner",readFileSync(join(home,"bootstrap-code"),"utf8").trim());
@@ -58,7 +74,7 @@ try {
   const open = async key => { await page.goto(base+"/admin?lang=en#"+key); await page.locator(".row").first().waitFor(); };
   const row = name => page.locator(".row").filter({hasText:name}).first();
   async function click(r,name,path) {
-    const res = page.waitForResponse(x=>new URL(x.url()).pathname==="/api/"+path&&x.request().method()==="POST");
+    const res = page.waitForResponse(x=>new URL(x.url()).pathname==="/api/"+path&&x.request().method()==="POST",{timeout:90000});
     await r.getByRole("button",{name,exact:true}).click();
     assert.equal((await res).status(),200);
     await page.getByText("Submitted.",{exact:false}).waitFor();
@@ -74,6 +90,9 @@ try {
   const member = await login("Ada");
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
+  const owner = new Principals().list().find(person=>person.role==="admin");
+  assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:owner.id,role:"viewer",previous:"admin"}})).status(),409);
+  assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"viewer"}})).status(),409);
   await open("people");
   for(const role of ["viewer","driver"]){
     await row("Ada").locator("select").selectOption(role);
@@ -81,8 +100,16 @@ try {
     assert.equal(new Principals().byId("fixture:Ada").role,role);
   }
   const records = () => databaseAt(home).query("SELECT data FROM org_boxes").map(x=>JSON.parse(x.data));
+  if(driver){
+    for(let retry=0;retry<180 && (records().length < 2 || records().some(x=>x.status==="provisioning"));retry++)await new Promise(r=>setTimeout(r,500));
+    assert.deepEqual(records().map(x=>x.status),["ready","ready"]);
+  }
   const box = records().find(x=>x.owner==="fixture:Ada");
   assert.equal(box?.status,"ready");
+  if(driver){
+    assert.ok(disposable.has(box.name));
+    docker("exec","-u","box",box.name,"sh","-c","mkdir -p /home/box/.config && touch /home/box/.config/example-session /home/box/work/example-document");
+  }
   await click(row("Ada"),"Offboard","principals/remove");
   assert.ok(!new Principals().byId("fixture:Ada"));
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
@@ -90,10 +117,36 @@ try {
   await row("Ada").locator("select").selectOption("fixture:Sam");
   await click(row("Ada"),"Transfer","personal-boxes/admin");
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
+  const stale = await admin.request.post(base+"/api/personal-boxes/admin",{data:{id:box.id,action:"recover",expectedOwner:"fixture:Ada"}});
+  assert.equal(stale.status(),409);
+  await click(row("Ada"),"Restore sandbox","personal-boxes/admin");
+  if(driver){
+    const cleared=()=>records().find(x=>x.id===box.id).handedFrom.clear;
+    for(let retry=0;retry<100 && cleared()==="pending";retry++)await new Promise(r=>setTimeout(r,300));
+    assert.ok(Array.isArray(cleared()),"previous holder sign-ins are cleared");
+    docker("exec","-u","box",box.name,"sh","-c","test ! -e /home/box/.config/example-session && test -e /home/box/work/example-document");
+    console.log("Docker handover verified: old profile marker cleared and work retained");
+  }
   await open("audit");
   await page.getByText("people.role",{exact:true}).first().waitFor();
   stop(); stop=undefined;
+  const { backupNow } = await import("../src/host/backup.ts");
+  const copy = mkdtempSync(join(tmpdir(),"org-walk-restore-"));
+  try {
+    const restored = backupNow({from:home,to:copy,stamp:"walk"}).path;
+    const db = databaseAt(restored);
+    assert.equal(db.config.backend,"sqlite");
+    assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
+    assert.equal(db.query("SELECT id FROM org_members WHERE id=?","fixture:Ada").length,0);
+    assert.ok(db.lines("administration.jsonl").length>0);
+    db.close();
+  } finally { rmSync(copy,{recursive:true,force:true}); }
   databaseAt(home).close();
+  if(migration){
+    migrateOrganisation(home,{backend:"postgres",uriPath:resolve(uri)});
+    assert.equal(databaseAt(home).config.backend,"postgres");
+    console.log("Populated SQLite to PostgreSQL migration verified");
+  }
   await boot();
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
   assert.equal(new Principals().byId("fixture:Ada"),undefined);
@@ -102,6 +155,12 @@ try {
 } finally {
   await browser?.close();
   stop?.();
+  if(driver) {
+    for(const record of disposable.values())await driver.remove(record,true);
+    const remaining = [docker("ps","-a","--format","{{.Names}}"),docker("volume","ls","--format","{{.Name}}"),docker("network","ls","--format","{{.Name}}")].join("\n");
+    for(const name of disposable.keys())assert.ok(!remaining.includes(name));
+    console.log("Verified cleanup of",disposable.size,"test sandboxes");
+  }
   databaseAt(home)?.close();
   rmSync(home,{recursive:true,force:true});
 }

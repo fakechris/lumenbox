@@ -318,7 +318,9 @@ administration routes still enforce their own checks. The first Admin starts at 
 The overview links to identity, models and quotas, which still use the settings editors.
 Onboarding activates people from the directory or issues invitations. Members changes one role
 at a time and can sign somebody out or remove them while retaining their computers. Handovers
-uses the existing consent and clearing rules. Audit shows the latest 100 rows. The detailed
+uses the existing consent and clearing rules. Restore the retained sandbox after handing it
+over. Refresh until the pending sign-in removal notice has gone and the sandbox is ready.
+Audit shows the latest 100 rows. The detailed
 settings and export remain available in the app.
 
 ### Organisation database on a single server

@@ -276,6 +276,7 @@ export const SERVER_ERRORS = {
   "err.sign-in-last": ["这是此成员最后一个登录身份。请刷新名单并使用成员移除操作。", "This is the staff member’s last sign-in. Refresh the roster and use the Remove staff member action."],
   "err.sign-in-last-admin": ["最后一位管理员必须保留至少一个可用的登录身份。", "The last admin must keep at least one usable sign-in."],
   "err.org-store-unavailable": ["组织服务暂时不可用。", "Organisation service temporarily unavailable."],
+  "err.sandbox-owner-changed": ["沙盒归属已变化，请刷新后重试。", "The sandbox owner has changed. Refresh before trying again."],
   "err.org-role-conflict": ["成员或角色已变化，请刷新后重试。", "Refresh the member list and check the role."],
   "err.last-admin": ["不能移除、降级或全部登出最后一位管理员：先让另一个人成为管理员。", "The last admin can't be removed, demoted or signed out everywhere: make someone else an admin first."],
   "err.person-line-unknown": ["没有这一条", "No such line"],

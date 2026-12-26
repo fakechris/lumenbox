@@ -176,6 +176,7 @@ export async function personalBoxRoute(route: string, deps: Deps): Promise<void>
       }
       const box = boxes.inventory().find(row => row.id === body.id);
       if (!box) { send(404, error("personal-box-not-found")); return; }
+      if (body.expectedOwner !== undefined && body.expectedOwner !== box.owner) { send(409, error("sandbox-owner-changed")); return; }
       const act = (verb: string, to?: string) => noted(deps, { act: `personal-box.${verb}`, by, box: box.id, boxName: box.name, from: box.owner, ...(to !== undefined ? { to } : {}), ...reason });
       if (body.action === "transfer" && typeof body.recipient === "string") {
         const recipient = principals.byId(body.recipient);

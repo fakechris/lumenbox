@@ -99,12 +99,17 @@ function peopleView(people,inventory){
 function boxesView({boxes,people}){
   if(!boxes.length)add(panel,"p","{{ui.org.console.no-personal-boxes}}");
   for(const box of boxes){
-    const state=box.transferAsked?"{{ui.org.console.awaiting-consent}}":box.orphaned?"{{ui.org.console.retained}}":box.status;
+    const pending=box.handedFrom?.clear==="pending";
+    const state=pending?"{{ui.org.console.pending-clear}}":box.transferAsked?"{{ui.org.console.awaiting-consent}}":box.orphaned?"{{ui.org.console.retained}}":box.status;
     const r=row(box.displayName||box.name,box.ownerName+" · "+state);
+    if(!box.orphaned&&(box.dataRetained||box.status==="interrupted"||pending)){
+      action(r,"{{ui.org.console.recover}}",()=>change("personal-boxes/admin",{action:"recover",id:box.id,expectedOwner:box.owner},box.name+" · {{ui.org.console.recover}}?"));
+    }
+    if(pending||box.pendingRemoval||box.transferAsked||box.status==="provisioning")continue;
     const options=people.filter(p=>p.eligible&&!p.self&&p.id!==box.owner).map(p=>[p.id,p.name+" · "+p.id]);
     if(!options.length){add(r,"p","{{ui.org.console.no-eligible-recipient}}");continue}
     const select=pick(r,[["","{{ui.org.console.choose-recipient}}"],...options],"{{ui.org.console.recipient}}");
-    action(r,"{{ui.org.console.transfer}}",()=>select.value&&change("personal-boxes/admin",{id:box.id,recipient:select.value,action:"transfer"},
+    action(r,"{{ui.org.console.transfer}}",()=>select.value&&change("personal-boxes/admin",{id:box.id,recipient:select.value,action:"transfer",expectedOwner:box.owner},
       (box.ownerCanSignIn?"{{ui.org.console.request-consent}}":"{{ui.org.console.transfer-box}}")+" → "+select.selectedOptions[0].text+"?"));
   }
 }
