@@ -306,7 +306,7 @@ test("a fork reported and the process died before anybody was told: after the re
     // What the page is given for the conversation: the request was interrupted, which report is unread, and what there is to do.
     const page = () => conversationProgress(second, f.ada.id, "main").attention;
     assert.deepEqual([page()?.status, page()?.wait], ["waiting", "interrupted"], "the page shows it where it shows an interrupted request");
-    assert.match(page()?.said ?? "", new RegExp(`A fork's report \\(${fork.id}\\) for this request is on record and has not been read\\. Nothing is running for it and nothing will start by itself\\.`));
+    assert.match(page()?.said ?? "", new RegExp(`A fork's report \\(${fork.id}\\) for this request is on record and has not been read\\. Say something here`));
 
     await second.prompt(f.ada.id, "Which one was it?", undefined, fixturePrompt(undefined, {}));
     await second.settle(5_000);

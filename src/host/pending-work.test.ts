@@ -127,6 +127,11 @@ test("the sweep keeps its note and settles, whatever became of telling anybody; 
     // The second fork's report went on record and the process died before its row was closed.
     for (const [id, child] of [[stuck, "fork/main-x-1"], [late, "fork/main-x-2"]] as const) ledger.forks.spawned({ id, agentId: "a1", parent: "main", child, brief: "b" });
     ledger.forks.handed(late, "r1", "TWO_RESULT");
+    // The third reported, was read, and was being steered when the process died: its row is open again, and nothing yet says it started.
+    const steered = ledger.prepare({ data: { scope: parentScope("a1", "main"), background: true }, agentId: "a1", parent: "main", child: "fork/main-x-3", brief: "three" });
+    ledger.forks.spawned({ id: steered, agentId: "a1", parent: "main", child: "fork/main-x-3", brief: "b" });
+    ledger.forks.handed(steered, "r3", "THREE_RESULT"); ledger.commit([{ id: steered, how: "late" }]);
+    ledger.reopen({ scope: parentScope("a1", "main"), id: steered, agentId: "a1", parent: "main", child: "fork/main-x-3", brief: "three" });
 
     const reborn = new PendingWork(path); reborn.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     const notes: string[] = [];
@@ -139,13 +144,16 @@ test("the sweep keeps its note and settles, whatever became of telling anybody; 
       keep: (_fork, text, settle) => { notes.push(text); settle(); },
       agentExists: () => true,
       jobStatus: async () => undefined,
+      refusal: fork => fork.id === steered ? undefined : "not this one",
+      fail: (fork, why) => { notes.push(why); reborn.dropped(fork.id, "restart"); },
     });
+    assert.deepEqual(reborn.resumable.map(fork => fork.id), [steered], "the steer is not lost in silence: told by the report it was opened over, not by a clock, the fork goes on");
     assert.deepEqual(dropped.map(fork => fork.id), [stuck]);
     assert.equal(notes.length, 1, "no dropped note for a fork that had reported");
     const events = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; id: string; how?: string });
     assert.ok(events.some(entry => entry.event === "committed" && entry.id === late && entry.how === "late"));
     assert.equal(reborn.forks.get(late)!.handed!.text, "TWO_RESULT", "and its report is the one it made");
-    assert.deepEqual(new PendingWork(path).open(), []);
+    assert.deepEqual(new PendingWork(path).open().map(fork => fork.id), [steered]);
   } finally {
     cleanup();
   }

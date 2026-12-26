@@ -39,7 +39,8 @@
  * to decide, which is what it already did (pending-work.ts `sweep`).
  */
 
-import { keepReport } from "./fork-report.ts";
+import { keepReport, owedForks } from "./fork-report.ts";
+import { ForkEvents, forkEventsPath } from "./fork-events.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
@@ -78,6 +79,12 @@ export function forkRefusal(host: Pick<ForkHost, "registry" | "bus" | "turns">, 
   }
   const briefKept = (fork.inboxSeq !== undefined && host.bus.hasQueuedFork(fork.agentId, fork.child, { inboxSeq: fork.inboxSeq })) || host.registry.readTranscript(fork.agentId, fork.child).length > 0;
   return briefKept ? undefined : "its brief was lost before it began";
+}
+
+/** The host's fork record (made here when the host made its own ledger), told what its cleanup of old history may not forget. */
+export function forkRecordOf(host: Pick<ForkHost, "registry" | "bus">, ledger: PendingWork, own: boolean): void {
+  if (own) ledger.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+  if (ledger.forks) ledger.forks.holds = owedForks({ registry: host.registry, bus: host.bus, pendingWork: ledger });
 }
 
 /** How the restart sweep keeps its note for a fork it dropped: as that fork's report, for its request, reminded of when the request has the focus. */

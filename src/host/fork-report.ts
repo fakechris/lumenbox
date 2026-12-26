@@ -13,6 +13,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { SYSTEM_SENDER } from "../agents/senders.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { Delivery } from "../agents/turn-outcome.ts";
+import type { ForkChild } from "./fork-events.ts";
 import type { CommitHow, PendingWork } from "./pending-work.ts";
 
 /** How much of a report is kept and handed over: what a message to an agent may carry, less the room to say it was cut. */
@@ -41,19 +42,42 @@ export function keepReport(
   log: (line: string) => void = line => console.error(`[deliver] ${line}`),
   settle?: () => void,
 ): void {
-  const workId = typeof work === "string" ? work : work?.id, text = bounded(whole, fork.child ?? host.pendingWork?.forks?.get(fork.id ?? "")?.child), report = randomUUID();
-  if (fork.id !== undefined) {
-    host.pendingWork?.forks?.handed(fork.id, report, text, workId);
+  const forks = host.pendingWork?.forks, known = fork.id !== undefined && forks?.get(fork.id) !== undefined;
+  const workId = typeof work === "string" ? work : work?.id, text = bounded(whole, fork.child ?? forks?.get(fork.id ?? "")?.child), report = randomUUID();
+  // A fork this host keeps no record of (no fork record at all) has only the message to carry its report: told, then settled.
+  const saved = known ? forks!.handed(fork.id!, report, text, workId) : undefined;
+  if (saved === false) {
+    // Its row is left open: the request stays owed it, and the next start reads the fork's conclusion from its conversation again.
+    // Nothing is run a second time for that, and nothing is retried here.
+    log(`fork ${fork.id} ended (${fork.status}) and its report could not be saved on its record: its row stays open, and the next start reads what it concluded again`);
+  } else if (fork.id !== undefined) {
     if (settle) settle(); else host.pendingWork?.commit([{ id: fork.id, how: (fork.status === "failed" ? "failed" : "late") satisfies CommitHow }]);
   }
   const focus = host.bus.workAttention;
-  if (fork.id !== undefined && host.pendingWork?.forks && work !== undefined && focus) {
+  if (saved === true && work !== undefined && focus) {
     const own = focus.noteOf(work, fork.agentId, fork.parent);
     if (!own || own.aside) return;
   }
-  try { remind(text, report); }
+  try { remind(saved === false ? `${text}\n\n${UNSAVED}` : text, report); }
   catch (error) { log(`fork ${fork.id ?? "(unrecorded)"} ended (${fork.status}); its starter could not be reminded: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`); }
 }
+
+/** Said with a report the host could not keep: this message is then the only copy in this process, and the person should know it. */
+export const UNSAVED = "[The host could not save this report on the fork's record. Until the host is started again this message is the only copy of it. " +
+  "The fork's row stays open, and at the next start what the fork concluded is read from its conversation again. Tell the person.]";
+
+/**
+ * Which forks the cleanup of old fork history keeps whatever their age: one whose row is still open, and one whose report a
+ * request that still stands has not read. A request that was answered or stopped holds nothing, so history still ends.
+ */
+export const owedForks = (host: Records & { bus: { workAttention?: Pick<NonNullable<AgentBus["workAttention"]>, "byId"> | undefined } }) => (): ((fork: ForkChild) => boolean) => {
+  const open = new Set((host.pendingWork?.open() ?? []).map(row => row.id));
+  return fork => {
+    if (open.has(fork.id)) return true;
+    const work = fork.handed?.work === undefined ? undefined : host.bus.workAttention?.byId(fork.handed.work);
+    return !!work && work.status !== "answered" && work.status !== "cancelled" && unreadReports(host, work).includes(fork.id);
+  };
+};
 
 type Opened = { role?: string; forkReceipts?: { id: string; message?: string }[] };
 type Records = { registry: Pick<AgentRegistry, "readTranscript">; pendingWork?: PendingWork | undefined };

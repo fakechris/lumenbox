@@ -203,13 +203,21 @@ queue's cleanup, found again by its mark after a restart. For a fork's report th
 | Telling | a reminder, sent only while the request has the focus, carried under the report's id. Refused, dropped, never sent: nothing is lost, and nothing waits on it |
 | Reading | a turn that opens for the request is handed what it has not read (`fork-report.ts` `withReports`). Read is the report's id being named in that turn's opening entry (`forkReceipts`), never one time being later than another |
 | Owed | a request with an unread report is owed it (`work-owed.ts` `reports`), whether or not anything is queued. Until this, "owed" counted the queue, so every path had to queue before it settled |
-| Nobody coming | waiting on nothing but an unread report, nothing queued, nothing running: the page shows it where it shows an interrupted request, with which report and what to do. Nothing starts by itself; the person goes on or stops |
+| Nobody coming | waiting on nothing but an unread report, nothing queued, nothing running: the page shows it where it shows an interrupted request, with which report and what to do: the person goes on or stops. It does not say that nothing else is running; other work of the request may be |
 | Too long | cut with how much is missing and where the whole of it is (the fork's conversation). The record holds exactly what was handed over |
 
 So a stop, a switch, the queue's cleanup, a failed write and a restart do nothing for a fork's report: there is nothing of
 it in the queue to convert. What a restart says of a fork it dropped, and that a fork was cancelled, are that fork's report
 too. A fork has one report at a time: reporting again after a steer replaces it. A routine's fork reports to its Run, and
 only a turn of that Run reads it.
+
+The fork record began as history, which may be lost or forgotten. Holding reports, it is held to more:
+
+| | |
+|---|---|
+| A report that cannot be written | is not believed, in this process or the next. The fork's row stays open, so the request is still owed it; its starter is told at once, whatever the focus, with the words that the message is the only copy. The next start reads what the fork concluded from its conversation, the way it reads any fork that had finished unread. Nothing is retried here and nothing is run twice |
+| Cleaning old history | keeps, whatever their age, a fork whose row is open and a report that a request still standing has not read (`fork-report.ts` `owedForks`). Read, or its request answered or stopped, it goes with the rest. A question that cannot be answered keeps the fork |
+| A steer cut off by a restart | the row opened again for a steer names the report it was opened over. A restart that finds that report still the fork's latest knows a steer was under way, by the report's identity, and continues the fork as it does any background fork, instead of closing it as reported |
 
 A colleague's answer and a command's end are still kept by their messages, as the table says.
 

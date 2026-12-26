@@ -57,8 +57,7 @@ import { AgentBus, type BusEvent, type InboundMessage, type Lane } from "../agen
 import { Inbox, inboxPath } from "../agents/inbox.ts";
 import { Claims, claimsPath } from "./claims.ts";
 import { PendingWork, isForkChild, pendingWorkPath } from "./pending-work.ts";
-import { ForkEvents, forkEventsPath } from "./fork-events.ts";
-import { continueForks, failFork, forkRefusal, keepDropped } from "./fork-recovery.ts";
+import { continueForks, failFork, forkRecordOf, forkRefusal, keepDropped } from "./fork-recovery.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
@@ -881,7 +880,7 @@ export class Orchestrator {
         : (options.pendingWork ??
           new PendingWork(pendingWorkPath(), line => console.error(`[pending-work] ${line}`)));
     if (this.pendingWork) this.pendingWork.resourceAllowed = id => !this.governance.revoked(resourceKey("pending", id));
-    if (options.pendingWork === undefined && this.pendingWork) this.pendingWork.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+    if (this.pendingWork) forkRecordOf(this, this.pendingWork, options.pendingWork === undefined);
     this.scheduler.incidents.watch(this.pendingWork?.forks, this.exceptions);
     this.skillProvenance =
       options.skillProvenance === null

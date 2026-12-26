@@ -42,7 +42,7 @@ for (const locale of ["zh", "en"] as const) {
   });
 }
 
-const UNREAD = "A fork's report (pw-1) for this request is on record and has not been read. Nothing is running for it and nothing will start by itself. Say something here to have it read and go on, or stop the request.";
+const UNREAD = "A fork's report (pw-1) for this request is on record and has not been read. Say something here to have it read and go on, or stop the request.";
 
 for (const locale of ["zh", "en"] as const) {
   test(`${locale}: a request waiting on a fork's report nobody is coming to read says so, and offers to go on or to stop; going on sends the person's word and stopping opens the work`, () => {
@@ -55,7 +55,7 @@ for (const locale of ["zh", "en"] as const) {
     const line = () => vm.runInContext("interruptedLine()", context) as Node, button = (mark: string) => line().all().find(node => node.dataset[mark] === "1");
     chat.plan = { attention: { status: "waiting", wait: "interrupted", said: UNREAD, unread: ["pw-1"], taskId: "t1" } };
     const texts = line().all().map(node => node.textContent).filter(Boolean);
-    assert.ok(texts.includes(locale === "zh" ? "有分身的报告还没有读，不会自动继续" : "A fork's report has not been read; nothing continues by itself"), texts.join(" | "));
+    assert.ok(texts.includes(locale === "zh" ? "有分身报告尚未读取。你可以继续处理，或停止这项工作。" : "A fork's report has not been read. You can continue, or stop this work."), texts.join(" | "));
     assert.ok(texts.includes(UNREAD), "and which report, as the host wrote it");
     button("unreadContinue")!.click();
     assert.deepEqual(sent, [locale === "zh" ? "继续" : "Continue"], "going on is the person's word, sent as they would type it");

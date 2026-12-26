@@ -377,9 +377,11 @@ export class ForkEvents {
   /**
    * The report of a fork that reports by message, as its starter is to read it, for the request it was started under. Written
    * before anybody is told and apart from telling them: a turn of that request reads what it has not read from here.
+   * Returns whether it is kept. It is the one event here that is somebody's result and not only history, so it is written
+   * before it is believed: one that could not be written is not on this record, in this process or the next.
    */
-  handed(id: string, reportId: string, text: string, workId?: string, now = new Date()): void {
-    this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() });
+  handed(id: string, reportId: string, text: string, workId?: string, now = new Date()): boolean {
+    return this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() }, true);
   }
 
   /** Whether the fork's report is on record and it has not been started again since: all that is left to do for it is settle its row. */
@@ -472,25 +474,46 @@ export class ForkEvents {
     return fork;
   }
 
-  private record(event: ForkEvent): void {
+  /** `first`: write before applying, and say whether it was kept (a report). Anything else is history: applied, then written when it can be. */
+  private record(event: ForkEvent, first = false): boolean {
+    if (first && (!this.forks.has(event.id) || !this.write(event))) return false;
     const fork = this.apply(event);
-    if (fork === undefined) return;
-    if (this.path !== undefined) {
-      try {
-        mkdirSync(dirname(this.path), { recursive: true });
-        appendLine(this.path, JSON.stringify(event));
-        this.lines += 1;
-        if (this.lines > COMPACT_AT) this.compact();
-      } catch (error) {
-        this.onWarn(`fork-events: cannot write ${this.path} (${error instanceof Error ? error.message : String(error)})`);
-      }
+    if (fork === undefined) return false;
+    if (!first) this.write(event);
+    if (this.path !== undefined && this.lines > COMPACT_AT) {
+      try { this.compact(); }
+      catch (error) { this.onWarn(`fork-events: cannot compact ${this.path} (${error instanceof Error ? error.message : String(error)})`); }
     }
     this.told.notify([event, fork]);
+    return true;
   }
 
-  /** Keeps the newest forks whole: a fork's later steps without its `spawned` would be unreadable. */
+  private write(event: ForkEvent): boolean {
+    if (this.path === undefined) return true;
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendLine(this.path, JSON.stringify(event));
+      this.lines += 1;
+      return true;
+    } catch (error) {
+      this.onWarn(`fork-events: cannot write ${this.path} (${error instanceof Error ? error.message : String(error)})`);
+      return false;
+    }
+  }
+
+  /**
+   * Which forks the cleanup below keeps whatever their age, asked once per cleanup. This file began as history, which may be
+   * forgotten; it now also holds reports, and one that somebody is still owed is not history yet. The host says which those
+   * are (fork-report.ts `owedForks`). A question that cannot be answered keeps the fork.
+   */
+  holds: () => (fork: ForkChild) => boolean = () => () => false;
+
+  /** Keeps the newest forks whole, and older ones somebody is still owed: a fork's later steps without its `spawned` would be unreadable. */
   private compact(): void {
-    const kept = [...this.forks.values()].sort((a, b) => a.steps[0]!.at.localeCompare(b.steps[0]!.at)).slice(-KEEP_FORKS);
+    const all = [...this.forks.values()].sort((a, b) => a.steps[0]!.at.localeCompare(b.steps[0]!.at)), recent = new Set(all.slice(-KEEP_FORKS));
+    let held: (fork: ForkChild) => boolean = () => true;
+    try { held = this.holds(); } catch (error) { this.onWarn(`fork-events: cannot tell which old forks are still owed, so all are kept (${error instanceof Error ? error.message : String(error)})`); }
+    const kept = all.filter(fork => { if (recent.has(fork)) return true; try { return held(fork); } catch { return true; } });
     for (const fork of this.forks.values()) {
       if (!kept.includes(fork)) { this.forks.delete(fork.id); this.byChild.delete(`${fork.agentId}\u0000${fork.child}`); }
     }

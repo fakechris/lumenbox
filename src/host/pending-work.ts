@@ -257,7 +257,10 @@ export class PendingWork {
    */
   reopen(fork: { scope?: import("./child-scope.ts").ChildScope; id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
     const open = this.open().find(item => item.id === fork.id);
-    if (open === undefined) this.prepare({ ...fork, data: { background: true, scope: fork.scope }, now });
+    // `over`: the report it is started again over. A restart that finds this row open and that report still the fork's
+    // latest knows the steer was under way, by the report's identity, and goes on with the fork instead of closing it as reported.
+    const over = this.forks?.get(fork.id)?.handed?.id;
+    if (open === undefined) this.prepare({ ...fork, data: { background: true, scope: fork.scope, ...(over !== undefined ? { over } : {}) }, now });
     else if (!open.background) this.detached(fork.id, now);
   }
 
@@ -362,6 +365,14 @@ export class PendingWork {
   resumable: OpenFork[] = [];
 
   /**
+   * Whether the last thing this open fork did was report: only its row is left to close. Not so when the row was opened
+   * again over that very report (`reopen`): a steer was under way, and the fork goes on the way any background fork does.
+   */
+  private reportedLast(fork: OpenFork): boolean {
+    return this.forks?.reportStands(fork.id) === true && fork.data?.over !== this.forks.get(fork.id)?.handed?.id;
+  }
+
+  /**
    * Settles every open fork after a restart (docs/32 §1).
    *
    * Runs before the inbox replays and before interrupted turns are resumed. Two rules from the
@@ -382,7 +393,7 @@ export class PendingWork {
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
       if (fork.kind !== "fork" || inheritedRoutine(fork) || !recordedParent(fork.data?.scope, fork.agentId, fork.parent) || !fork.background || deps.refusal === undefined) continue;
-      if (!deps.agentExists(fork.agentId) || this.forks?.reportStands(fork.id)) continue;
+      if (!deps.agentExists(fork.agentId) || this.reportedLast(fork)) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
       else refused.set(fork.id, why);
@@ -448,7 +459,7 @@ export class PendingWork {
         continue;
       }
       // Its report went on record before the process died: it reported, and only its row was left to close.
-      if (fork.kind === "fork" && this.forks?.reportStands(fork.id)) {
+      if (fork.kind === "fork" && this.reportedLast(fork)) {
         this.commit([{ id: fork.id, how: "late" }], now);
         continue;
       }

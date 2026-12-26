@@ -3,11 +3,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { ForkEvents } from "./fork-events.ts";
-import { keepReport, REPORT_CHARS, unreadReports, withReports } from "./fork-report.ts";
+import { keepReport, owedForks, REPORT_CHARS, UNSAVED, unreadReports, withReports } from "./fork-report.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
@@ -98,6 +99,49 @@ test("a report too long to keep whole says so, how much is missing and where the
   assert.match(kept, new RegExp(`^HEAD x+\\n\\n\\[This report was cut here: ${long.length - REPORT_CHARS} more characters are not in it\\. The whole of what the fork wrote is in its own conversation \\(fork/east\\)\\.\\]$`));
   keepReport({ bus: w.bus, pendingWork: w.pendingWork }, { ...fork, status: "done" }, "SHORT", WORK, () => ({ how: "queued", seq: 2 }));
   assert.equal(w.pendingWork.forks!.get(fork.id)!.handed!.text, "SHORT", "one that fits is kept as it is");
+});
+
+test("a report that cannot be saved does not close its fork's row: after a restart the request is still owed it, and saving it then settles it", () => {
+  // The request is set aside, so nothing but the record would have carried the report.
+  const w = world("aside"), fork = w.spawn("fork/east"), events = join(w.dir, "fork-events.jsonl"), logged: string[] = [], reminded: string[] = [];
+  const reload = () => { const ledger = new PendingWork(join(w.dir, "pending-work.jsonl")); ledger.forks = new ForkEvents(events); return ledger; };
+  const keep = (ledger: PendingWork) => keepReport({ bus: w.bus, pendingWork: ledger }, { ...fork, status: "done" }, "EAST_RESULT", WORK, text => { reminded.push(text); return { how: "queued", seq: 1 }; }, line => logged.push(line));
+  renameSync(events, `${events}.aside`); mkdirSync(events); // the record cannot be written
+  keep(w.pendingWork);
+  rmdirSync(events); renameSync(`${events}.aside`, events);
+  assert.equal(w.pendingWork.forks!.get(fork.id)!.handed, undefined, "what could not be written is not believed in this process either");
+  const after = reload();
+  assert.deepEqual([after.open().map(row => row.id), after.forks!.handedIn("ada", "main").length], [[fork.id], 0], "the row is the record that something is still owed");
+  assert.match(logged.join("|"), /could not be saved/);
+  assert.deepEqual(reminded, [`EAST_RESULT\n\n${UNSAVED}`], "and the starter is told at once, set aside or not, with the words that this is the only copy");
+  // The next start reads the fork's conclusion again and keeps it: nothing was run twice for that.
+  keep(after);
+  const again = reload();
+  assert.deepEqual([again.open().length, unreadReports({ registry: w.registry, pendingWork: again }, WORK as never)], [0, [fork.id]]);
+});
+
+test("cleaning old fork history keeps a report a standing request has not read and a fork whose row is open, and lets the rest go", () => {
+  const w = world(), events = join(w.dir, "fork-events.jsonl"), forks = w.pendingWork.forks!;
+  const works: Record<string, { id: string; owner: string; conversation: string; status: string }> = {
+    w1: { id: "w1", owner: "ada", conversation: "main", status: "waiting" }, w2: { id: "w2", owner: "ada", conversation: "main", status: "answered" } };
+  const host = { registry: w.registry, pendingWork: w.pendingWork, bus: { workAttention: { byId: (id: string) => works[id] } } } as never;
+  forks.holds = owedForks(host);
+  const old = new Date("2026-01-01T00:00:00.000Z"), report = (child: string, id: string, work: string) => {
+    const fork = w.spawn(child); forks.handed(fork.id, id, `${id} RESULT`, work, old); w.pendingWork.commit([{ id: fork.id, how: "late" }]); return fork.id;
+  };
+  const unread = report("fork/unread", "r-unread", "w1"), read = report("fork/read", "r-read", "w1"), over = report("fork/over", "r-over", "w2"), running = w.spawn("fork/running").id;
+  w.transcript.push({ role: "user", forkReceipts: [{ id: read, message: "r-read" }] });
+  // Ordinary use from here: more than the 500 newest forks and the 4000 events that start a cleanup.
+  for (let index = 0; index < 501; index++) {
+    const id = `later-${index}`;
+    forks.spawned({ id, agentId: "bo", parent: "main", child: `fork/later-${index}`, brief: "later" });
+    for (let step = 0; step < 8; step++) forks.reported(id, "done");
+  }
+  const reloaded = new ForkEvents(events), kept = [unread, read, over, running].map(id => reloaded.get(id) !== undefined);
+  assert.deepEqual(kept, [true, false, false, true], "unread for a standing request, read, its request answered, still running");
+  assert.equal(reloaded.get("later-0"), undefined, "and the oldest of the rest is forgotten as before");
+  assert.deepEqual(unreadReports({ registry: w.registry, pendingWork: Object.assign(new PendingWork(join(w.dir, "pending-work.jsonl")), { forks: reloaded }) }, works.w1 as never), [unread], "the request still finds it");
+  assert.equal(reloaded.get(unread)!.handed!.text, "r-unread RESULT");
 });
 
 test("the report outlives the event file being read again", () => {

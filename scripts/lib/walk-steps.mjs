@@ -338,7 +338,7 @@ export const STEPS = [
     // Here: the default page draws the line, the report it names and both things there are to do.
     name: "a request waiting on a fork's report nobody is coming to read: the thread says so, names the report, and offers to continue or to open the work and stop it",
     act: async c => {
-      const pattern = "**/api/progress?*", said = "A fork's report (pw-walk-1) for this request is on record and has not been read. Nothing is running for it and nothing will start by itself. Say something here to have it read and go on, or stop the request.";
+      const pattern = "**/api/progress?*", said = "A fork's report (pw-walk-1) for this request is on record and has not been read. Say something here to have it read and go on, or stop the request.";
       const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", said, unread: ["pw-walk-1"], taskId: "t-walk-unread" } } });
       const line = c.page.locator(".thread [data-interrupted]");
       c.unreadReport = { said, own: "", detail: "", go: "", stop: "", after: -1 };

@@ -63,7 +63,7 @@ test("an interrupted request shows what was written about it in particular, and 
 test("a request waiting only on a fork's report it has not read, with nothing queued or running for it, is shown as interrupted with what there is to do; queued, running or read, it is not", () => {
   const work = { id: "w1", owner: "ada", conversation: "main", status: "waiting", wait: "dependency" };
   const bus = (queued: number, active: boolean) => ({ relatedPending: () => queued, isActive: () => active });
-  assert.match(unreadReportSaid(bus(0, false), work, ["pw-1"]) ?? "", /^A fork's report \(pw-1\) for this request is on record and has not been read\. Nothing is running for it and nothing will start by itself\. Say something here to have it read and go on, or stop the request\.$/);
+  assert.match(unreadReportSaid(bus(0, false), work, ["pw-1"]) ?? "", /^A fork's report \(pw-1\) for this request is on record and has not been read\. Say something here to have it read and go on, or stop the request\.$/);
   assert.match(unreadReportSaid(bus(0, false), work, ["pw-1", "pw-2"]) ?? "", /^2 forks' reports \(pw-1, pw-2\) for this request are on record and have not been read\./);
   assert.equal(unreadReportSaid(bus(1, false), work, ["pw-1"]), undefined, "its reminder is queued: a turn is on its way");
   assert.equal(unreadReportSaid(bus(0, true), work, ["pw-1"]), undefined, "a turn is running there");

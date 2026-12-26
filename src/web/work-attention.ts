@@ -23,7 +23,7 @@ export function unreadReportSaid(bus: Pick<AgentBus, "relatedPending" | "isActiv
   if (unread.length === 0 || work.status !== "waiting" || work.wait !== "dependency") return undefined;
   if (bus.isActive(work.owner, work.conversation) || bus.relatedPending(work.owner, work as never) > 0) return undefined;
   const one = unread.length === 1, which = one ? `A fork's report (${unread[0]})` : `${unread.length} forks' reports (${unread.join(", ")})`;
-  return `${which} for this request ${one ? "is" : "are"} on record and ${one ? "has" : "have"} not been read. Nothing is running for it and nothing will start by itself. ` +
+  return `${which} for this request ${one ? "is" : "are"} on record and ${one ? "has" : "have"} not been read. ` +
     "Say something here to have it read and go on, or stop the request.";
 }
 
