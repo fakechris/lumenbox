@@ -36,6 +36,7 @@
  * What is read from the real home is the provider configuration, and nothing else.
  */
 
+import { evalPrompt } from "./lib/eval-prompt.mjs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -362,7 +363,7 @@ export async function liveEpisode(scenario, provider, deps = {}) {
   const connection = await orchestrator.connectBox();
   if (!connection.connected) throw new Error(`The evaluation sandbox could not connect. No model request was sent. ${connection.detail ?? ""}`.trim());
 
-  await orchestrator.prompt(front.id, scenario.say, { userId: "scenario" });
+  await evalPrompt(orchestrator, front.id, scenario.say, "scenario");
   // The child turn can leave the bus idle while its report is still being prepared.
   // A background fork commits after queuing the parent wake. Drain again even when
   // settlement happened during idle(), before we could inspect the episode's ledger.

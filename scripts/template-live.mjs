@@ -18,6 +18,7 @@
  * home is the provider configuration, and nothing else.
  */
 
+import { evalPrompt } from "./lib/eval-prompt.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,7 +167,7 @@ async function episode(task, provider, timeoutMs) {
   const target = task.to === undefined ? agents[0] : agents.find(agent => agent.profile.name === task.to) ?? agents[0];
   const before = new Map(agents.map(agent => [agent.id, registry.readTranscript(agent.id).length]));
   let timedOut = false;
-  const work = (async () => { await orchestrator.prompt(target.id, task.say, { userId: "template-live" }); await orchestrator.bus.idle(); })();
+  const work = (async () => { await evalPrompt(orchestrator, target.id, task.say, "template-live"); await orchestrator.bus.idle(); })();
   await Promise.race([work, new Promise(resolve => setTimeout(() => { timedOut = true; resolve(undefined); }, timeoutMs))]);
   if (timedOut) for (const agent of agents) orchestrator.cancel?.(agent.id);
 

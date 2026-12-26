@@ -1,7 +1,7 @@
 /** The eval box's guard (INV-1370): it removes only what it created, under its own prefix, and says what first. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertDisposable, boxMode, evalBoxName, renderTeardown, teardownList } from "./lib/eval-box.mjs";
+import { assertDisposable, boxMode, evalBoxName, freshEvalBoxName, renderTeardown, teardownList } from "./lib/eval-box.mjs";
 
 test("an eval box name is under the prefix, and nothing else is removable", () => {
   assert.equal(evalBoxName("Matrix 7bb2461 x"), "lumenbox-eval-matrix-7bb2461-x");
@@ -32,4 +32,15 @@ test("the mode: create by default, use when a box is named, keep on request", ()
   assert.deepEqual(boxMode(["--box", "create"], { AGENTBOX_CONTAINER: "x" }), { mode: "create" }, "an explicit create wins over the environment");
   assert.throws(() => boxMode(["--box", "use"], {}), /needs a box name/);
   assert.throws(() => boxMode(["--box", "nuke"], {}), /expected create, keep or use/);
+});
+
+test("concurrent creations with the same label own separate resources", () => {
+  const first = freshEvalBoxName("same");
+  const second = freshEvalBoxName("same");
+  assert.notEqual(first, second);
+  const a = teardownList(first), b = teardownList(second);
+  assert.notEqual(a.network, b.network);
+  assert.ok(a.volumes.every(volume => !b.volumes.includes(volume)));
+  assert.throws(() => freshEvalBoxName(" "), /run id/);
+  assert.deepEqual(boxMode(["--box", "use", first], {}), { mode: "use", name: first });
 });

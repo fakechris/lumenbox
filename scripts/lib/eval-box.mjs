@@ -15,6 +15,7 @@
  *                           pinned at the presets' versions), removed with the box unless kept
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 
 export const EVAL_PREFIX = "lumenbox-eval-";
@@ -25,6 +26,11 @@ export function evalBoxName(runId) {
   const id = String(runId).toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
   if (id === "") throw new Error("An eval box needs a run id.");
   return `${EVAL_PREFIX}${id}`;
+}
+
+// A run label can repeat across processes. The container, gate and volumes belong to one creation.
+export function freshEvalBoxName(runId) {
+  return `${evalBoxName(runId)}-${randomUUID().slice(0, 13)}`;
 }
 
 /** Refuses any name outside the prefix: the one guard between this code and someone's real box. */
@@ -104,7 +110,7 @@ export async function openEvalBox({ argv = process.argv, runId = `${Date.now().t
     return { name: chosen.name, created: false, close: async () => {} };
   }
 
-  const name = evalBoxName(runId);
+  const name = freshEvalBoxName(runId);
   const images = [];
   let image = process.env.AGENTBOX_IMAGE;
   if (argv.includes("--image") && argv[argv.indexOf("--image") + 1] === "build") {

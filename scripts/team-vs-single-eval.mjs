@@ -22,6 +22,7 @@
  * scores and the judges' one-line reasons — never a transcript (`--keep-text` adds the agents'
  * final answers for a reader, still not the turns).
  */
+import { evalPrompt } from "./lib/eval-prompt.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -218,7 +219,7 @@ async function runEpisode(task, team, provider, slug) {
 
   const started = Date.now();
   try {
-    await orchestrator.prompt(front.id, task.say.replaceAll("{workdir}", workdir), { userId: "eval" });
+    await evalPrompt(orchestrator, front.id, task.say.replaceAll("{workdir}", workdir), "eval");
     await orchestrator.bus.idle();
   } catch (error) {
     // The directory goes even when the episode did not; the trail rides on the error for the record.
