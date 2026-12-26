@@ -23,7 +23,7 @@ import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 import { type ReadRun, type ReadStall, distinctRoutines, routineRunsFor, runLookup } from "../routine-runs-read.ts";
-import { routineKeyIn } from "../../host/routine-ledger.ts";
+import { routineKeyIn, routineOfKey } from "../../host/routine-ledger.ts";
 
 /** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
 export interface LedgerAccess {
@@ -207,9 +207,13 @@ async function visibleHistory(call: Call, id: string, limit: number) {
 }
 
 // Only the messages endpoint follows a routine link. A guessed thread name is not a grant.
-export async function requireRunLink(call: Call, agent: AgentFact, slug: string, conversation: string) {
-  if (!call.caller!.credential.scopes.includes("work:read") || conversationIdFor(slug) !== slug) return refuse("api-not-found");
-  const id = routineKeyIn(slug, agent.boxId, ledgersOf(call).registry.box.id);
+export async function requireRunLink(call: Call, agent: AgentFact, conversation: string) {
+  if (!call.caller!.credential.scopes.includes("work:read")) return refuse("api-not-found");
+  // Thread names normalize slugs. Resolve the original key from recorded starts, never by reversing the name.
+  const { scheduler, registry } = ledgersOf(call);
+  const keys = [...scheduler.keysForConversation(conversation)].filter(key => (routineOfKey(key).boxId ?? registry.box.id) === agent.boxId);
+  if (keys.length !== 1) return refuse("api-not-found");
+  const id = keys[0]!;
   // Check the full range offered by GET /routines/{id}/runs, independent of message pagination.
   const { read } = await visibleHistory(call, id, 100);
   const target = conversationIdOf(agent.id, conversation);

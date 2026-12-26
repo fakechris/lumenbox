@@ -257,10 +257,9 @@ const isPlace = (value: unknown): value is Place => {
   return typeof value === "object" && value !== null && (place.d === "back" || place.d === "on") && Number.isSafeInteger(place.e) && Array.isArray(place.p) && place.p.length === 2 && place.p.every(Number.isSafeInteger);
 };
 
-export async function listMessages(call: Call, checkRun: (call: Call, agent: AgentFact, slug: string, conversation: string) => Promise<void>) {
+export async function listMessages(call: Call, checkRun: (call: Call, agent: AgentFact, conversation: string) => Promise<void>) {
   const found = visibleTarget(call, String(call.params.id));
-  const slug = routineOfConversation(found.conversation);
-  if (slug !== undefined) await checkRun(call, found.agent, slug, found.conversation);
+  if (routineOfConversation(found.conversation) !== undefined) await checkRun(call, found.agent, found.conversation);
   else requireThread(call, found);
   const { epoch, entries } = call.deps.chat.display(found.agent.id, found.conversation);
   const all = messagesOf(found.id, epoch, entries, call.locale);

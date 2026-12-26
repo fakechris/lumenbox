@@ -89,6 +89,10 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
   assert.equal(messages.status, 200);
   assert.deepEqual((messages.body.items as { text: string; routineId: string }[]).map(row => [row.text, row.routineId]), [["12 new subscribers this week.", "digest"]]);
   assert.ok(!((await v1("listConversations")).body.items as { id: string }[]).some(row => row.id === id));
+  // A removed folder's original slug is still in history, not recoverable from the normalized thread name.
+  const monthly = (await v1("listRoutineRuns", { id: "monthly digest" })).body.items as { conversationId: string }[];
+  const linked = await v1("listMessages", { id: monthly[0]!.conversationId });
+  assert.deepEqual((linked.body.items as { text: string }[]).map(row => row.text), ["Monthly summary"]);
   const chatOnly = (await box.mint({ principalId: "dee", label: "chat", scopes: ["chat:read"] })).token;
   const blind = (await box.mint({ kind: "service", principalId: "ann", label: "blind", scopes: ["chat:read", "work:read"], view: { allAgents: true } })).token;
   for (const token of [chatOnly, blind]) assert.equal((await v1("listMessages", { id, token })).status, 404);

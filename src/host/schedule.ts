@@ -184,8 +184,8 @@ export class Scheduler {
   }
   /** Like runs(), including report receipts that arrived after a run ended. */
   reportHistory() { return [...this.reportRecords.values()]; }
+  keysForConversation(id: string) { return new Set(this.records.filter(row => row.event === "started" && row.conversation === id).map(row => row.slug)); }
   inFlight(key: string) { return this.live.running(key); }
-
   /** One routine's runs by its key, newest first (INV-1665). */
   runs(key: string, limit = 20): RoutineRun[] { return runsOf(this.records, key, { limit, running: this.live.running(key) }); }
 
