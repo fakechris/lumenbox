@@ -90,7 +90,7 @@ export async function sendThrough(call: Call, found: { id: string; agent: { id: 
   return { messageId, clientMessageId: String(call.body.clientMessageId), conversationId: found.id, acceptedAt: apiTime(new Date().toISOString()) };
 }
 
-export const messageTarget = (call: Call) => writable(call, String(call.params.id));
+export function messageTarget(call: Call) { return writable(call, String(call.params.id)); }
 
 export async function sendMessage(call: Call) {
   const found = messageTarget(call);

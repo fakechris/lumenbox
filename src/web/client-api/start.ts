@@ -85,7 +85,7 @@ export function forwardedWords(forwarded: Forwarded, said: string): string {
   return said.trim() === "" ? lines.join("\n") : `${lines.join("\n")}\n\n${said}`;
 }
 
-export const startTarget = (call: Call) => writable(call, conversationIdOf(String(call.body.agentId), MAIN_CONVERSATION));
+export function startTarget(call: Call) { return writable(call, conversationIdOf(String(call.body.agentId), MAIN_CONVERSATION)); }
 
 export async function startConversation(call: Call) {
   const agentId = String(call.body.agentId);
