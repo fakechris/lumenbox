@@ -81,7 +81,7 @@ import {
 import {
   decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
-import { meteredTokens, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { meteredTokens, cacheKnown, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
@@ -189,7 +189,7 @@ import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits
 import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { catalogHint, executionTarget, lookupPair, orderChatTools, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
+import { byToolName, catalogHint, executionTarget, lookupPair, orderChatTools, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -1865,6 +1865,7 @@ ${outcome.text}`;
         description: tool.description,
         input_schema: tool.inputSchema as Anthropic.Tool["input_schema"],
       }));
+  if (!tailRoster) directMcp.sort(byToolName);
   const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
   const discovering = canDiscover && mcp?.pendingDiscovery?.(deps.bundles?.forBox(home)?.mcpServers);
   const externalCount = mcpOverBudget ? allowedMcp.length : 0;
@@ -1988,9 +1989,6 @@ ${outcome.text}`;
   if (promptChanged !== undefined && promptChanged.length > 0) {
     console.error(`[turn] ${agent.profile.name}: prompt changed since last turn: ${promptChanged.join(", ")}`);
   }
-  // The opening call of the turn is the one whose cache share says whether the prefix survived
-  // from the previous turn; later rounds hit what this one just wrote. Noted once.
-  let cacheShareNoted = false;
 
   // One entry per completed round, for the loop and progress judgements. Held out here rather than
   // inside runRounds so a continuation can reset it: a fresh budget deserves a fresh judgement.
@@ -2542,8 +2540,7 @@ ${outcome.text}`;
     // The turn's opening call, scored for the cache ledger (INV-782): what share came from
     // cache, and — when enough turns in a row came in low with a segment moving — why.
     let cacheShare: number | undefined;
-    if (!cacheShareNoted && (metering === undefined || metering === "complete")) {
-      cacheShareNoted = true;
+    if (continuation === 0 && round === 0 && cacheKnown({ ...usage, metering, reported }, "cacheRead")) {
       const noted = deps.usage?.notePromptCache({
         agentId: agent.id,
         agentName: agent.profile.name,

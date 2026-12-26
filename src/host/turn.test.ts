@@ -3690,6 +3690,30 @@ test("scoped MCP lookup wrappers reach permitted tools and refuse an unlisted ta
   } finally { cleanup(); }
 });
 
+test("a side conversation keeps the same offered schemas when connector discovery order changes", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const agent = registry.create({ name: "Reader", tools: ["files__*"] });
+    const bus = new TestBus(registry, async () => {});
+    const ask = async (names: string[]) => {
+      const capture: Capture = { params: [] };
+      const { client } = stubClient([message([textBlock("ok")])], capture);
+      const mcp = {
+        forBox() { return this; },
+        toolsFor: () => names.map(name => ({ name, description: name, inputSchema: { type: "object" } })),
+      };
+      await runTurn(agent, [{ id: names[0]!, fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "" }],
+        new AbortController().signal, { client, registry, bus, conversation: "side-chat", box: undefined, resolution: undefined,
+          mcp: mcp as unknown as NonNullable<Parameters<typeof runTurn>[3]["mcp"]> });
+      return capture.params[0]!.tools;
+    };
+    const first = await ask(["files__read", "private__send", "files__list"]);
+    assert.deepEqual(first?.map(tool => "name" in tool && tool.name), ["files__list", "files__read"]);
+    assert.deepEqual(await ask(["files__list", "files__read", "private__send"]), first);
+    assert.deepEqual((await ask(["private__send", "files__list"]))?.map(tool => "name" in tool && tool.name), ["files__list"]);
+  } finally { cleanup(); }
+});
+
 test("an allowlist names an MCP service with server__* or every service with mcp:*, never a built-in (INV-759)", async () => {
   const { registry, cleanup } = fixture();
   try {
@@ -4036,7 +4060,9 @@ test("the round span carries the three digests and which segments changed (INV-7
       features: { tools: false, messages: false },
     };
     for (const text of ["one", "two"]) {
-      const { client } = stubClient([message([textBlock("ok")])], { params: [] });
+      const opening = message([textBlock("ok")]);
+      if (text === "two") Object.assign(opening.usage, { metering: "cache_unverified", reported: { cacheRead: 0 } });
+      const { client } = stubClient([opening], { params: [] });
       await runTurn(
         ada,
         [{ id: `m-${text}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "" }],
@@ -4044,7 +4070,14 @@ test("the round span carries the three digests and which segments changed (INV-7
         { client, registry, bus, box: undefined, resolution: undefined, turns: ledger, tracer }
       );
     }
-    assert.equal(spans.length, 2);
+    const untold = message([toolUseBlock("read_file", { path: "note.txt" })], "tool_use");
+    untold.usage.cache_read_input_tokens = null;
+    const { client } = stubClient([untold, message([textBlock("ok")])], { params: [] });
+    await runTurn(ada, [{ id: "m-three", fromId: "user", fromName: "user", text: "check", priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, turns: ledger, tracer });
+    assert.equal(spans.length, 4);
+    assert.equal(spans[2]!["agentbox.usage.cache_read_share"], undefined);
+    assert.equal(spans[3]!["agentbox.usage.cache_read_share"], undefined, "a later round cannot fill in an unknown opening read");
     assert.match(String(spans[0]!["agentbox.prompt.tools_hash"]), /^[0-9a-f]{16}$/);
     assert.equal(spans[0]!["agentbox.prompt.changed"], undefined, "first turn: nothing to diff against");
     assert.equal(typeof spans[1]!["agentbox.prompt.changed"], "string", "second turn: the diff, as a comma list");

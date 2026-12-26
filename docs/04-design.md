@@ -797,7 +797,11 @@ after that opening are stored shorter than they were sent.
 The turn
 ledger's `promptFingerprint` and `promptChanged` (INV-782) say which segment changed between two
 turns, `volatileInTail` says where the tier rode, and `scripts/cache-hits.mjs` reads the first
-round of every turn out of the local ledgers. `AGENTBOX_VOLATILE_TAIL=0` keeps the two-block shape everywhere, for comparison.
+round of every turn out of the retained usage details. Use `--summary` for totals by build,
+model and conversation type, or `--since` and `--until` for a half-open time range. Cache reads
+count even on unpriced routes. Unknown reads reduce coverage and never become misses. Later
+rounds have a separate total. A change to a prompt segment alone cannot establish the cause
+of a miss. Direct external tools keep name order outside the main chat as well. `AGENTBOX_VOLATILE_TAIL=0` keeps the two-block shape everywhere, for comparison.
 
 The order is the part worth writing down, because it is the part that gets changed by accident —
 sections are appended by whoever adds one, and "wherever it landed" is not a reason:
