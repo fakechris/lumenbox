@@ -90,9 +90,10 @@ test("a colleague's answer kept while the request had the focus survives the foc
   assert.match(w.bus.send({ fromId: "ada", toId: "bo", text: "the quotes", work: first }), /^Recorded/);
   const asked = w.inbox.pending().map(row => row.message)[0]!;
   w.focus.settle(first, "waiting", "waiting for related work", "dependency");
-  assert.match(w.bus.send({ fromId: "bo", toId: "ada", text: "BO_RESULT", work: first, answering: [asked.id] }), /^Recorded/);
+  assert.match(w.bus.send({ fromId: "bo", toId: "ada", text: "BO_RESULT", work: first, answering: [asked.id], relayed: true }), /^Recorded/);
   const before = queued(w.bus).filter(message => message.settles).map(message => message.settles);
   assert.equal(before.length, 1, "the answer is queued under the request, which has the focus");
+  assert.deepEqual([before[0]!.delegations, w.focus.byId(first.id)!.delegations?.map(d => [d.id, d.settled?.why])], [[asked.id], [[asked.id, "returned"]]], "a final answer: it ends the delegation it answers");
   away(w.focus); w.bus.discardRevoked();
   const kept = queued(w.bus).filter(message => message.settles);
   assert.deepEqual(kept.map(message => [message.settles, message.noticeOf, message.work, message.toolScope, message.fromId, message.text.includes("BO_RESULT"), /^From bo, for a request of yours that was set aside/.test(message.text)]),
