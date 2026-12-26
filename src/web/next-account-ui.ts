@@ -175,6 +175,12 @@ function renderAccount() {
     menu.appendChild(el("div", "acct-sep"));
   }
 
+  if (me.delegatedAdmin) {
+    var consoleLink = el("a", "acct-act", "{{ui.org.console.title}}");
+    consoleLink.href = "/admin"; consoleLink.target = "_blank"; consoleLink.rel = "noopener";
+    consoleLink.setAttribute("role", "menuitem");
+    menu.appendChild(consoleLink);
+  }
   var addBtn = el("button", "acct-act", "{{ui.account.switch-person}}");
   addBtn.type = "button";
   addBtn.setAttribute("role", "menuitem");

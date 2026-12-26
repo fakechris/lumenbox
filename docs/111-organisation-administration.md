@@ -316,9 +316,22 @@ An organisation Admin opens `/admin` directly or from Settings → Organisation.
 navigation and uses the current server sign-in. It shares the workspace brand, saved theme,
 type, actions and [Settings layout](138-settings-workspace.md). Role changes, sign-out,
 offboarding and transfers require confirmation in the affected row. Cancel or Escape
-leaves the server unchanged. A member cannot open the console. Existing
-administration routes still enforce their own checks. The first Admin starts at `/bootstrap`.
-Identity and model settings still open the existing editors. In **Sandbox quotas**, edit one
+leaves the server unchanged. The first Admin starts at `/bootstrap`.
+
+In **Delegation**, an Admin can give a member any combination of quota editing, audit
+timeline access and database status. Each route checks the current signed-in member.
+A delegate can open the assigned pages from the account menu or directly at `/admin`.
+The member retains their driver role and box access. There are no default assignments.
+A role change, sign-in replacement or removal clears the assignment. Grants and explicit
+revocations record the previous and new duties as `people.delegate` and `people.undelegate`.
+Only Admins can delegate, administer members, export audits or edit sign-in and model settings.
+
+In the console, set the public address, register a Feishu or DingTalk app, and copy its
+callback URL. Both credential fields blank keep existing credentials. An app without credentials
+is a draft. Select the default model provider and model, then check the running model after saving.
+Environment overrides can take precedence. The original Settings editors remain available.
+
+In **Sandbox quotas**, edit one
 limit at a time. A personal override takes precedence over the lowest applicable department
 limit, then the organisation default. Blank clears an override or removes the default limit.
 Existing sandboxes survive a reduction. A conflicting edit requires a refresh. Search by

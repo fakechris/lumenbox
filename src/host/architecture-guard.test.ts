@@ -434,6 +434,7 @@ type AdminRouteRecord = { acts: string[]; via?: string } | { ledger: string; wri
 
 const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   // People (part 1)
+  "POST /api/admin/delegations": { acts: ["people.delegate", "people.undelegate"], via: "web/org-admin.ts" },
   "POST /api/admin/role": { acts: ["people.role"], via: "web/people-routes.ts" },
   "POST /api/principals": { acts: ["people.add", "people.role", "people.sign-in-link", "people.sign-in-revoke"], via: "web/people-routes.ts" },
   "POST /api/principals/remove": { acts: ["people.remove"] },

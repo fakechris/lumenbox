@@ -266,3 +266,25 @@ test("an id a file already gives to two people names nobody: both are kept and l
     assert.throws(() => principals.save([...principals.list(), { id: "p-cy", name: "Cy again", role: "viewer", identities: [] }]), RosterIdTwice);
   } finally { cleanup(); }
 });
+
+test("delegated duties survive a rename, never a replacement sign-in or a stale grant", () => {
+  const { path, cleanup } = tempFile();
+  try {
+    const roster = new Principals(path);
+    const owner = { id: "owner", name: "Owner", identities: ["door:owner"], role: "admin" as const };
+    const member = { id: "member", name: "Member", identities: ["door:one"], role: "driver" as const };
+    roster.save([owner, member]);
+    const { binding } = roster.delegationTargets()[0]!;
+    assert.equal(roster.delegate(member.id, binding, [], ["audit"], () => false), false);
+    assert.deepEqual(new Principals(path).adminScopes(member.id), []);
+    assert.equal(roster.delegate(member.id, binding, [], ["audit"], () => true), true);
+    roster.save([owner, { ...member, name: "Updated" }]);
+    assert.deepEqual(new Principals(path).adminScopes(member.id), ["audit"]);
+    const replacement = { ...member, identities: ["door:two"], adminScopes: ["quotas"] };
+    roster.save([owner, replacement]);
+    assert.deepEqual(roster.adminScopes(member.id), []);
+    assert.equal(roster.delegate(member.id, binding, [], ["storage"], () => assert.fail("stale grant reached the ledger")), false);
+  } finally {
+    cleanup();
+  }
+});
