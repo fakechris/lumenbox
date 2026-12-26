@@ -229,8 +229,6 @@ jobs:
       - name: every step of the walk ran once in each language
         run: node scripts/walk-parts.mjs walk-parts
 
-  # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
-  # combined result, a success only when all three shards succeeded; `needs.browser.result` likewise.
   organisation:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -243,6 +241,8 @@ jobs:
       - run: npm ci
       - run: bash scripts/org-db-ci.sh "$(command -v google-chrome)"
 
+  # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
+  # combined result, a success only when all three shards succeeded; `needs.browser.result` likewise.
   check:
     needs: [static, test, test-shards, browser, walk-parts, organisation]
     if: ${{ always() }}
