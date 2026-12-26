@@ -4,6 +4,12 @@ var workFiles = { box: "", dir: "", root: "", entries: [], loading: false, error
 function readWorkFiles(box, dir) {
   var request = ++workFiles.request;
   if (workFiles.box !== box) workFiles.root = "";
+  var target = typeof boxById === "function" ? boxById(box) : null;
+  if (target && target.status && target.status !== "ready") {
+    workFiles.box = box; workFiles.dir = dir; workFiles.entries = []; workFiles.loading = false;
+    workFiles.error = t("ui.attach.stoppedChip");
+    return;
+  }
   workFiles.box = box; workFiles.dir = dir; workFiles.loading = true; workFiles.error = ""; workFiles.entries = [];
   getJson("/api/files?boxId=" + encodeURIComponent(box) + (dir ? "&dir=" + encodeURIComponent(dir) : "")).then(function (result) {
     if (request !== workFiles.request) return;
