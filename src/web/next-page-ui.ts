@@ -102,9 +102,10 @@ import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { NEXT_ACCOUNT_CSS, NEXT_ACCOUNT_HTML, NEXT_ACCOUNT_JS } from "./next-account-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
+import { NEXT_READING_CSS } from "./next-reading-ui.ts";
 const STYLE = `
 :root {
-  --sidebar: var(--rail); --radius-input: 8px;
+  --reading-measure: 40em; --sidebar: var(--rail); --radius-input: 8px;
   --bg: #fdfdfc; --rail: #f5f5f4; --surface: #ffffff; --border: #e6e6e4; --border-strong: #d4d4d2;
   --text: #222326; --soft: #46484e; --muted: #676971;
   --accent: #373855; --accent-soft: #e9e9f3; --blue: #2563bb; --blue-soft: #dbe7f7;
@@ -121,7 +122,7 @@ html[data-theme="dark"] .act-primary { color: #17181b; } html[data-theme="dark"]
 html[data-theme="dark"] .agent:hover { background: rgba(255,255,255,.04); }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { font: 14px/1.55 "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: var(--text); background: var(--bg); display: flex; }
+body { font: 14px/1.55 "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif; color: var(--text); background: var(--bg); display: flex; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 a { color: inherit; }
 [hidden] { display: none !important; }
@@ -219,21 +220,12 @@ h2.group:first-child { margin-top: 0; }
 .card .foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 12px; }
 .thread { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .pin { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); width: 100%; text-align: left; }
-.thread > .msg, .thread > .msg-me { font-size: 15px; line-height: 1.75; }
-.msg, .msg-me { max-width: 100%; overflow-wrap: anywhere; align-self: flex-start; }
-.msg { padding: 5px 0; }
-.msg > .msg-time { text-align: left; }
-.msg :is(h1,h2,h3,h4) { line-height: 1.4; margin: 1.1em 0 .5em; font-weight: 600; }
-.msg :is(h1,h2,h3,h4):first-child { margin-top: 0; }
-.msg h1 { font-size: 1.35em; } .msg h2 { font-size: 1.2em; } .msg h3 { font-size: 1.08em; }
-.msg :is(ol,ul) { padding-inline-start: 1.55em; margin-block: .5em; }
-.msg li + li { margin-top: .3em; }
-.msg :not(pre) > code { background: var(--rail); padding: .12em .32em; border-radius: 4px; }
+${NEXT_READING_CSS}
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
 .msg-me { max-width: 84%; align-self: flex-end; padding: 10px 16px; border-radius: 18px 18px 5px 18px; white-space: pre-wrap;
   color: var(--text); background: color-mix(in srgb, var(--text) 6%, var(--bg)); }
 html[data-theme="dark"] .msg-me { background: #2b2c32; }
-.msg-time { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: right; white-space: nowrap; }
+.msg-time { font-variant-numeric: tabular-nums; display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: right; white-space: nowrap; }
 .msg-time > summary { cursor: pointer; font-weight: inherit; }
 .msg-time > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .admin-alert { color: inherit; background: var(--bg, Canvas); border: 1px solid; border-radius: 14px; width: min(40rem, 92vw); max-height: 85vh; overflow: auto; overflow-wrap: anywhere; }
@@ -270,12 +262,6 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
 .send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 .send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
-.msg p { margin: 0 0 8px; } .msg p:last-child { margin-bottom: 0; }
-.msg pre { background: var(--rail); padding: 14px 16px; border-radius: 8px; overflow: auto; font-size: 12.5px; }
-.msg code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12.5px; }
-.msg table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 14px; }
-.msg td, .msg th { border-bottom: 1px solid var(--border); padding: 7px 12px; vertical-align: top; }
-.msg th { background: var(--rail); text-align: start; font-weight: 600; }
 .aside { color: var(--muted); font-size: 13px; align-self: flex-start; max-width: 82%; overflow-wrap: anywhere; }
 .fold { color: var(--muted); font-size: 13px; align-self: flex-start; max-width: 100%; }
 .fold summary { cursor: pointer; }

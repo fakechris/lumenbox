@@ -29,7 +29,15 @@ const personalBoxDriver = personal ? new KubernetesBoxDriver({ image, decision: 
   boxes: new KubeBoxes({ api: fakeKubeApi(cluster).api, namespace: "fixture", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 }) }) : undefined;
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const agent = registry.create({ name: "Nova" });
-registry.appendTranscript(agent.id, { role: "assistant", text: "Anonymous layout fixture", at: new Date().toISOString() });
+const readingSample = [
+  "## 发布前检查：同步与离线恢复",
+  "这次更新解决了LumenBox在弱网下重复上传的问题。切换到 Wi-Fi 后，客户端会先检查本地草稿，再同步到云端，不会覆盖你在另一台设备上做的修改。",
+  "在 Android 和 iOS 上各跑了 12 轮测试，平均同步耗时从 1.8 s 降到 640 ms。完整记录见 `sync-report.json`。",
+  "### 还需要确认什么？",
+  "- **断网编辑**：打开项目，修改标题后关闭网络。\n- **恢复连接**：等状态变为 Synced，再到 Web 端核对。",
+  "如果30秒后仍显示Pending，请保留草稿，复制错误码并发给我。",
+].join("\n\n");
+registry.appendTranscript(agent.id, { role: "assistant", text: process.argv.includes("--reading") ? readingSample : "Anonymous layout fixture", at: new Date().toISOString() });
 const tasks = new TaskStore(join(agentboxHome(), "tasks.jsonl"));
 const task = tasks.create({ title: "Install the approved skill · 安装指定技能", requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" }, signOff: true, description: "## Expected result\nInstall the approved skill and retain the original files.\n\n- Verify the installed artifact\n- Return the loading evidence" })!;
 tasks.deliveryCommand(task.id, "submit", agent.id, { evidence: ["Approved artifact and loading report"] });

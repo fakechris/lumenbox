@@ -32,7 +32,7 @@ async function startFixture(args = []) {
   return { meta, stop };
 }
 
-const fixture = await startFixture(), meta = fixture.meta;
+const fixture = await startFixture(["--reading"]), meta = fixture.meta;
 let browser, waiting, drawing, cases = 0;
 try {
   browser = await chromium.launch({ headless: true, ...(process.env.UI_LAYOUT_BROWSER ? { executablePath: process.env.UI_LAYOUT_BROWSER } : {}) });
@@ -79,6 +79,21 @@ try {
     await page.evaluate(() => { modelReadiness.directory = window.layoutDirectory; delete window.layoutDirectory; drawChatModel(); });
     const reply = page.locator(".thread .msg:has(> .msg-tools)").first();
     await reply.waitFor();
+    const reading = await reply.evaluate(node => {
+      const paragraph = node.querySelector("p"), heading = node.querySelector("h3"), code = node.querySelector("p code");
+      const bounds = el => el.getBoundingClientRect();
+      return {
+        autospace: !CSS.supports("text-autospace", "normal") || getComputedStyle(paragraph).textAutospace === "normal",
+        measure: paragraph.clientWidth / parseFloat(getComputedStyle(paragraph).fontSize),
+        above: bounds(heading).top - bounds(heading.previousElementSibling).bottom,
+        below: bounds(heading.nextElementSibling).top - bounds(heading).bottom,
+        clipped: node.scrollWidth > node.clientWidth + 1 || code.scrollWidth > code.clientWidth + 1,
+      };
+    });
+    assert.ok(reading.autospace, where + ": no spacing at Chinese/Latin boundaries");
+    assert.ok(reading.measure <= 42, where + ": reply text stretches beyond a readable CJK line");
+    assert.ok(reading.above > reading.below, where + ": heading groups with the preceding paragraph");
+    assert.ok(!reading.clipped, where + ": mixed text or filename overflows");
     await page.mouse.move(0, 0);
     const resting = await reply.boundingBox();
     await reply.hover();
