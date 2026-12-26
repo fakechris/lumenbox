@@ -22,7 +22,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.first.openComputers": ["打开 设置 → 沙盒", "Open Settings → Sandboxes"],
   "ui.first.step.model": ["模型", "Model"],
   "ui.first.model.choose": ["选择模型", "Choose a model"],
-  "ui.first.model.none": ["还没有选择模型。", "No model is chosen yet."],
+  "ui.first.model.none": ["还没有选择模型", "No model is chosen yet"],
   "ui.first.model.member": ["管理员还没有选择模型。", "Your Admin has not chosen a model yet."],
   "ui.first.model.noneFor": ["{name}还没有可用的模型。", "{name} has no model to answer with yet."],
   "ui.first.model.memberFor": ["管理员还没有给{name}选择模型。", "Your Admin has not chosen a model for {name} yet."],

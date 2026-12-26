@@ -195,7 +195,7 @@ function renderChatChannelsWorkspace(view) {
       });
       wrap.appendChild(orgGrid);
     } else {
-      wrap.appendChild(el("p", "why", t("ui.next.chatChannels.orgNoneReady")));
+      wrap.appendChild(el("p", "why", t(canOperateInstallation() ? "ui.next.chatChannels.orgNoneReadyAdmin" : "ui.next.chatChannels.orgNoneReady")));
     }
     view.appendChild(wrap);
     view.appendChild(renderDefaultAgentPicker());

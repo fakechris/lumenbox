@@ -133,13 +133,14 @@ test("reconnecting is worded in both languages (INV-2856)", () => {
 test("DingTalk's Admin row and overview follow the same live snapshot without leaving Settings", async () => {
   const shown = page(true, [ding({ connection: "connected", detail: "socket ready" })], true);
   await settle();
-  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.orgReady", "dingtalk · ui.next.doors.on · socket ready"]);
+  const label = "ui.next.chatChannels.brand.dingtalk";
+  assert.deepEqual([shown.chips().dingtalk, shown.detail(label)], ["ui.next.chatChannels.orgReady", `${label} · ui.next.doors.on · socket ready`]);
   shown.served.channels = [ding({ connection: "reconnecting", detail: "socket lost" })];
   await shown.tick();
-  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.reconnecting", "dingtalk · ui.next.chatChannels.reconnecting · socket lost"]);
+  assert.deepEqual([shown.chips().dingtalk, shown.detail(label)], ["ui.next.chatChannels.reconnecting", `${label} · ui.next.chatChannels.reconnecting · socket lost`]);
   shown.served.channels = [ding({ connection: "connected", detail: "socket ready again" })];
   await shown.tick();
-  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.orgReady", "dingtalk · ui.next.doors.on · socket ready again"]);
+  assert.deepEqual([shown.chips().dingtalk, shown.detail(label)], ["ui.next.chatChannels.orgReady", `${label} · ui.next.doors.on · socket ready again`]);
 
   vm.runInContext("doors.adding = true", shown.context);
   const before = shown.drawn();
@@ -147,5 +148,5 @@ test("DingTalk's Admin row and overview follow the same live snapshot without le
   await shown.tick();
   assert.equal(shown.drawn(), before, "polling does not wipe an open Admin credential form");
   vm.runInContext("doors.adding = false; render()", shown.context);
-  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.doors.off", "dingtalk · ui.next.doors.off"]);
+  assert.deepEqual([shown.chips().dingtalk, shown.detail(label)], ["ui.next.doors.off", `${label} · ui.next.doors.off`]);
 });

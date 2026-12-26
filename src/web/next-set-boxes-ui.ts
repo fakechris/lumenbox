@@ -78,8 +78,11 @@ function imageBlock() {
   // The server's one default (INV-1906); a tick, once made, outlives the redraw "update now" asks through.
   backup.type = "checkbox"; backup.checked = boxSet.backup !== undefined ? boxSet.backup : image.backupByDefault === true;
   backup.addEventListener("change", function () { boxSet.backup = backup.checked; });
-  keep.appendChild(backup); keep.appendChild(document.createTextNode(" " + t("ui.next.boxset.backup")));
-  keep.appendChild(el("span", "why", " " + t("ui.next.boxset.backupWhy")));
+  keep.className = "box-backup-check";
+  var keepCopy = el("span", "box-backup-copy");
+  keepCopy.appendChild(el("span", "", t("ui.next.boxset.backup")));
+  keepCopy.appendChild(el("span", "why", t("ui.next.boxset.backupWhy")));
+  keep.appendChild(backup); keep.appendChild(keepCopy);
   var check = el("button", "act", t("ui.next.boxset.check")), later = el("button", "act-primary", t("ui.next.boxset.whenIdle")), now = el("button", "act", t("ui.next.boxset.now"));
   var start = function (body) {
     postJson("/api/box/image/update", body).then(function () {

@@ -41,7 +41,7 @@ function loadDevicesPhones() {
 function renderThisComputerCard() {
   var card = el("div", "dev-card");
   card.dataset.deviceCard = "this-computer";
-  if (settingsPanes().indexOf("machine") >= 0 && typeof thisComputer !== "undefined" && thisComputer.view === null && typeof loadThisComputer === "function") {
+  if (settings.setup && !isOrganisation() && settingsPanes().indexOf("machine") >= 0 && typeof thisComputer !== "undefined" && thisComputer.view === null && typeof loadThisComputer === "function") {
     loadThisComputer();
   }
   var view = (typeof thisComputer !== "undefined" && thisComputer.view) || {};
