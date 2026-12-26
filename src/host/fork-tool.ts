@@ -862,7 +862,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           await cancellation.settled;
           if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
           if (cancellation.notifyParent) {
-            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work, undefined, undefined, undefined, { forkReceipt: forkId, routineRunId: context.routineRunId });
+            // That it was cancelled is what it has to report; its row was settled by the cancelling.
+            keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status: "cancelled" }, parentCancelledMessage(forkId), context.work, (kept, id) =>
+              context.bus.deliverSystem(context.agent.id, kept, parent, context.work, undefined, undefined, undefined, { forkReceipt: forkId, routineRunId: context.routineRunId, id }), undefined, () => {});
           }
           return;
         }

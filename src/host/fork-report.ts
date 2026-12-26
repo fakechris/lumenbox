@@ -63,8 +63,9 @@ type Records = { registry: Pick<AgentRegistry, "readTranscript">; pendingWork?: 
  * message that carried each report it read, and a report is carried under its own id: read is that id being named, never one
  * time being later than another.
  */
-function reportsIn(host: Records, agentId: string, conversation: string) {
-  const forks = (host.pendingWork?.forks?.handedIn(agentId, conversation) ?? []).filter(fork => fork.routineRunId === undefined);
+function reportsIn(host: Records, agentId: string, conversation: string, run?: string) {
+  // A routine's fork reports to its Run: only a turn of that Run reads it, and once the Run is over nobody does.
+  const forks = (host.pendingWork?.forks?.handedIn(agentId, conversation) ?? []).filter(fork => fork.routineRunId === undefined || fork.routineRunId === run);
   if (forks.length === 0) return { unread: forks, read: forks };
   const named = new Set<string>();
   for (const entry of host.registry.readTranscript(agentId, conversation) as Opened[])
@@ -82,16 +83,18 @@ export function unreadReports(host: Records, work: { id: string; owner: string; 
  * taken out. `work` is the request the turn is for, when it is for one: a report for another request waits for that one.
  */
 export function withReports(host: Records, agentId: string, conversation: string, work: WorkStamp | undefined, inbound: readonly InboundMessage[]): readonly InboundMessage[] {
-  const { unread, read } = reportsIn(host, agentId, conversation);
+  const run = inbound.find(message => message.routineRunId !== undefined)?.routineRunId;
+  const { unread, read } = reportsIn(host, agentId, conversation, run);
   if (unread.length + read.length === 0) return inbound;
   // A reminder of a report already read, or of one a newer report has replaced, opens nothing.
   const current = new Map([...unread, ...read].map(fork => [fork.id, fork.handed.id])), stale = new Set(read.map(fork => fork.handed.id));
   const kept = inbound.filter(message => message.forkReceipt === undefined || !current.has(message.forkReceipt) || (current.get(message.forkReceipt) === message.id && !stale.has(message.id)));
   const announced = new Set(kept.map(message => message.id));
-  const added = unread.filter(fork => !announced.has(fork.handed.id) && (fork.handed.work === undefined || fork.handed.work === work?.id)).map((fork): InboundMessage => ({
+  const added = unread.filter(fork => !announced.has(fork.handed.id) && (fork.routineRunId !== undefined || fork.handed.work === undefined || fork.handed.work === work?.id)).map((fork): InboundMessage => ({
     id: fork.handed.id, fromId: SYSTEM_SENDER, fromName: SYSTEM_SENDER, text: fork.handed.text, priority: false, receivedAt: fork.handed.at,
-    ...(conversation !== "main" ? { conversation } : {}), forkReceipt: fork.id, steerable: false,
-    ...(work ? { work, execution: { kind: "derived", source: "work", id: work.id } } : { execution: { kind: "host", source: "notice" } }),
+    ...(conversation !== "main" ? { conversation } : {}), forkReceipt: fork.id, steerable: false, ...(fork.routineRunId !== undefined ? { routineRunId: fork.routineRunId } : {}),
+    ...(work ? { work } : {}),
+    execution: fork.routineRunId !== undefined ? { kind: "derived", source: "routine", id: fork.routineRunId } : work ? { kind: "derived", source: "work", id: work.id } : { kind: "host", source: "notice" },
   }));
   return added.length === 0 && kept.length === inbound.length ? inbound : [...kept, ...added];
 }

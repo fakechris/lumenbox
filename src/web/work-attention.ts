@@ -30,9 +30,10 @@ export function unreadReportSaid(bus: Pick<AgentBus, "relatedPending" | "isActiv
 /** `host`: the registry and the bus, and the pending-work ledger when the host keeps one (its fork records say what is unread). */
 export function conversationProgress(host: { registry: AgentRegistry; bus: AgentBus; pendingWork?: PendingWork | undefined }, agent: string, conversation: string) {
   const { registry, bus } = host, work = bus.workAttention?.get(agent, conversation);
-  const unread = work ? unreadReportSaid(bus, work, unreadReports(host, work)) : undefined;
+  const forks = work ? unreadReports(host, work) : [], unread = work ? unreadReportSaid(bus, work, forks) : undefined;
   const said = unread ?? (work && interruptionSaid(work));
   const wait = unread !== undefined ? "interrupted" as const : work?.wait;
   return { ...registry.readDurableState(agent, workStateConversation(work, conversation)),
-    attention: work ? { taskId: work.taskId, status: work.status, wait, reason: work.reason, held: bus.heldCount(agent, conversation), ...(said !== undefined ? { said } : {}) } : undefined };
+    attention: work ? { taskId: work.taskId, status: work.status, wait, reason: work.reason, held: bus.heldCount(agent, conversation),
+      ...(said !== undefined ? { said } : {}), ...(unread !== undefined ? { unread: forks } : {}) } : undefined };
 }

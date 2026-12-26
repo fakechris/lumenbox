@@ -135,17 +135,42 @@ function planFeedback(card, todos) {
  * finish, why, who could not be told (work-attention.ts \`interruptionSaid\`): the same kind of line a failed turn gets,
  * the page's own words and the host's sentence under them as it was written. Read from the progress answer the thread
  * already has; while a turn runs it is that turn's line that speaks.
+ *
+ * A request that waits on a fork's report nobody is coming to read (\`unread\`, INV-3603) is shown here too, with the two
+ * things there are to do: go on — the person's word, sent as they would type it, which opens the turn that reads the
+ * report — or stop, where a piece of work is stopped: its panel. Neither is a new way of doing either.
  */
 function interruptedLine() {
   var attention = chat.plan && chat.plan.attention;
   if (!attention || attention.status !== "waiting" || attention.wait !== "interrupted" || !attention.said) return null;
   var line = el("div", "status-fail"), said = el("div", "receipt"), detail = el("details", "fold");
   if (line.dataset) line.dataset.interrupted = "1";
-  said.appendChild(el("span", "mark-off", "!")); said.appendChild(el("span", "what-said", t("ui.work.interrupted")));
+  var unread = attention.unread && attention.unread.length;
+  said.appendChild(el("span", "mark-off", "!")); said.appendChild(el("span", "what-said", t(unread ? "ui.work.unreadReport" : "ui.work.interrupted")));
   detail.appendChild(el("summary", "", t("ui.next.chat.ended.detail"))); detail.appendChild(el("pre", "card-code", attention.said));
   detail.open = true;
   line.appendChild(said); line.appendChild(detail);
+  if (unread && !watchOnly()) line.appendChild(unreadReportActs(attention));
   return line;
+}
+
+function unreadReportActs(attention) {
+  var acts = el("div", "acts"), go = el("button", "act-primary", t("ui.work.unreadReport.continue"));
+  go.type = "button"; if (go.dataset) go.dataset.unreadContinue = "1";
+  go.addEventListener("click", function () {
+    var key = chatTarget();
+    // Their own draft is theirs: with one in the box, it is left as it is and they send what they wrote.
+    if (chatDraft(key).trim()) { $("composer-text").focus(); return; }
+    go.disabled = true; setChatDraft(key, t("ui.work.unreadReport.continue")); sendMessage(false);
+  });
+  acts.appendChild(go);
+  if (attention.taskId) {
+    var stop = el("button", "act", t("ui.work.unreadReport.stop"));
+    stop.type = "button"; if (stop.dataset) stop.dataset.unreadStop = "1";
+    stop.addEventListener("click", function () { openPanel(attention.taskId); });
+    acts.appendChild(stop);
+  }
+  return acts;
 }
 
 /** Whether the plan on record was made for something the person asked: its newest SetTodos is in their request, not behind a fold of other work. */

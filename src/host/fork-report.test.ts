@@ -77,6 +77,17 @@ test("a turn reads what its request has not read: once, only its own request's, 
   assert.deepEqual(withReports(host, "ada", "main", WORK, [{ ...reminder, id: "r2", text: "EAST_AGAIN" }, { ...reminder, id: "r3", text: "EAST_THIRD" }]).map(message => message.id), ["r3"]);
 });
 
+test("a routine's fork reports to its Run: a turn of that Run reads it, a person's turn in the same conversation and another Run's turn do not", () => {
+  const w = world(), fork = w.spawn("fork/east", { routineRunId: "run-1" }), host = { registry: w.registry, pendingWork: w.pendingWork };
+  w.pendingWork.forks!.handed(fork.id, "r1", "EAST_RESULT");
+  const tick = (run: string): InboundMessage => ({ ...person, id: `tick-${run}`, routineRunId: run, work: undefined });
+  assert.deepEqual(withReports(host, "ada", "main", WORK, [person]).map(message => message.id), ["m2"]);
+  assert.deepEqual(withReports(host, "ada", "main", undefined, [tick("run-2")]).map(message => message.id), ["tick-run-2"]);
+  assert.deepEqual(withReports(host, "ada", "main", undefined, [tick("run-1")]).map(message => [message.id, message.routineRunId, message.execution]),
+    [["tick-run-1", "run-1", undefined], ["r1", "run-1", { kind: "derived", source: "routine", id: "run-1" }]]);
+  assert.deepEqual(unreadReports(host, WORK), [], "and it is not something a person's request is owed");
+});
+
 test("a report too long to keep whole says so, how much is missing and where the whole of it is; it is never cut in silence", () => {
   const w = world(), fork = w.spawn("fork/east"); let reminded = "";
   const long = `HEAD ${"x".repeat(REPORT_CHARS + 500)} TAIL`;
