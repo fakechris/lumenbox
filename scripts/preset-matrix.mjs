@@ -25,6 +25,7 @@
  * Never part of `npm test`. Creates and removes its own lumenbox-eval-* box unless told otherwise;
  * the live box only with --live-box.
  */
+import { evalPrompt } from "./lib/eval-prompt.mjs";
 import { execSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -277,7 +278,7 @@ async function ensureInstalled(host, preset, cwd) {
   if (!has("--install")) return `engine not installed in the box (${preset.install.package} ${preset.install.version}); pass --install`;
   process.stdout.write(`installing ${preset.install.package} ${preset.install.version}… `);
   host.delegate({ preset: preset.name, prompt: "install", cwd, install: true });
-  await host.orchestrator.prompt(host.front.id, `Install ${preset.name}.`, { userId: "matrix" });
+  await evalPrompt(host.orchestrator, host.front.id, `Install ${preset.name}.`, "matrix");
   const started = /Installing [a-z]+ [0-9.]+ into the box as (job-[0-9a-f]+) \(log: ([^)]+)\)/.exec(JSON.stringify(host.registry.readTranscript(host.front.id)));
   if (started === null) return `install was not started: ${JSON.stringify(host.registry.readTranscript(host.front.id)).slice(-200)}`;
   const [, jobId, log] = started;
@@ -298,7 +299,7 @@ async function ensureInstalled(host, preset, cwd) {
 async function delegateAndWait(host, preset, brief, cwd, extra) {
   const before = host.notes.length;
   host.delegate({ preset: preset.name, prompt: brief, cwd, ...(extra.session ? { session: true } : {}), ...(extra.install ? { install: true } : {}) });
-  await host.orchestrator.prompt(host.front.id, `Delegate this to ${preset.name}: ${brief.split("\n")[0].slice(0, 80)}`, { userId: "matrix" });
+  await evalPrompt(host.orchestrator, host.front.id, `Delegate this to ${preset.name}: ${brief.split("\n")[0].slice(0, 80)}`, "matrix");
   // The Delegate tool's own refusal (engine missing, no session form) is in the transcript, not a note.
   const transcript = () => JSON.stringify(host.registry.readTranscript(host.front.id));
   const refusal = /(engine is not in this box|speaks only the [^,]+ model API|has no session form|Installing [a-z]+ [0-9.]+ into the box|unknown preset)[^"\\]{0,160}/i.exec(transcript());

@@ -7,6 +7,8 @@
  * exactly that — a live run reaching the default container — so that is what this holds, without
  * Docker or a model: the orchestrator is a stand-in that records which box it was handed.
  */
+import { issuedHere } from "../src/agents/principal-root.ts";
+import { validateExecution } from "../src/agents/execution-ref.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -45,7 +47,13 @@ function recordingOrchestrator(connected = true) {
       boxes.push(options.boxProvisioner?.boxName ?? DEFAULT_CONTAINER);
     }
     async connectBox() { calls.push("connect"); return { connected, detail: "box unavailable" }; }
-    async prompt() { calls.push("prompt"); }
+    async prompt(_agent, _text, caller, options) {
+      assert.equal(caller.userId, "scenario");
+      assert.equal(options?.execution?.source, "person");
+      assert.ok(issuedHere(options.execution));
+      assert.ok(validateExecution({ principalId: caller.userId, execution: options.execution }));
+      calls.push("prompt");
+    }
   }
   return { Orchestrator, boxes, calls };
 }
