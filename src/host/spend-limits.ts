@@ -70,6 +70,10 @@ export function effectiveBudget(mode?: string | null, operating?: string | null)
  */
 export interface EmergencyCeiling { budgetTokens?: number; perAgentBudgetTokens?: number }
 
+export type SpendNotice =
+  | { kind: "calls"; calls: number; turnId: string }
+  | { kind: "wake" | "day"; paused?: boolean; model?: string; turnId?: string; amount: number; reserved: number; tokens: number; limit: number; tokenLimit: number };
+
 export interface SpendRow extends Priceable {
   agentId: string;
   agentName: string;
@@ -109,14 +113,14 @@ export interface SpendLimitDeps {
   /** Whether this is an organisation server, where lines alert instead of stopping (INV-2999). */
   alertsOnly?: () => boolean;
   /** Tells the admins when a threshold is crossed. */
-  notify: (text: string) => void;
+  notify: (text: string, agent?: string, detail?: SpendNotice) => void;
   /**
    * Declares an alert on the host's notification path (INV-3000's `spend.alert`), keyed so a window is
    * one event, which the path delivers to the admins' chats and the webhook alike; `settle` is its end.
    * Present, an alert is said only through it; `notify` stays for the stopping lines' own notices.
    */
   openAlerts?: () => Iterable<[string, number]>;
-  raise?: (key: string, agentId: string | undefined, text: string, expires: number) => void;
+  raise?: (key: string, agentId: string | undefined, text: string, expires: number, detail?: SpendNotice) => void;
   settle?: (key: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
@@ -227,13 +231,13 @@ export class SpendLimits {
    * The spend lines, the emergency ceiling, a Goal's limits and a continuous agent's long run all speak
    * through here, so a line crossed on every call is still said once.
    */
-  alertOnce(scope: string, hours: number, text: string, agentId?: string): boolean {
+  alertOnce(scope: string, hours: number, text: string, agentId?: string, detail?: SpendNotice): boolean {
     const now = this.now().getTime();
     if ((this.rolling.get(scope) ?? 0) > now) return true;
     this.settleExpired();
     const duration = Math.max(1, hours) * 3_600_000;
     try {
-      if (this.deps.raise) this.deps.raise(scope, agentId, text, now + duration);
+      if (this.deps.raise) this.deps.raise(scope, agentId, text, now + duration, detail);
       else this.deps.notify(text);
     } catch { this.deps.log("Spend alert could not be declared"); return false; }
     this.rolling.set(scope, now + duration);
@@ -329,10 +333,16 @@ export class SpendLimits {
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
     if (this.budgetMode(row.agentId) === "alert") {
       if (dayHit && !tally.alerted) {
-        tally.alerted = this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId);
+        tally.alerted = this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId, {
+          kind: "day", model: row.model, ...(row.turnId && { turnId: row.turnId }), amount: tally.spent + tally.reserved, reserved: tally.reserved,
+          tokens: tally.unpricedTokens, limit: limits.perDay, tokenLimit: limits.perDayTokens,
+        });
       }
       if (wakeHit && !wake.alerted) {
-        wake.alerted = this.alertOnce(`spend wake ${row.agentId} ${row.turnId ?? ""}`, 1, `${name} reached its spend line for one wake (${this.lineText("wake", wake, limits)}). Work continues.`, row.agentId);
+        wake.alerted = this.alertOnce(`spend wake ${row.agentId} ${row.turnId ?? ""}`, 1, `${name} reached its spend line for one wake (${this.lineText("wake", wake, limits)}). Work continues.`, row.agentId, {
+          kind: "wake", model: row.model, ...(row.turnId && { turnId: row.turnId }), amount: wake.spent + wake.reserved, reserved: wake.reserved,
+          tokens: wake.unpricedTokens, limit: limits.perWake, tokenLimit: limits.perWakeTokens,
+        });
       }
       return { kind: "ok" };
     }
@@ -347,7 +357,10 @@ export class SpendLimits {
           this.pausedByUs.set(row.agentId, tally.day);
           this.write({ kind: "paused", at: this.now().toISOString(), agentId: row.agentId, day: tally.day });
           await this.deps.pause(row.agentId, reason);
-          this.deps.notify(`${name} reached its daily spend line (${this.lineText("day", tally, limits)}) and is paused until tomorrow. Resume it or raise the line in Settings → Team → Agents.`);
+          this.deps.notify(`${name} reached its daily spend line (${this.lineText("day", tally, limits)}) and is paused until tomorrow. Resume it or raise the line in Settings → Team → Agents.`, row.agentId, {
+            kind: "day", paused: true, model: row.model, ...(row.turnId && { turnId: row.turnId }), amount: tally.spent + tally.reserved,
+            reserved: tally.reserved, tokens: tally.unpricedTokens, limit: limits.perDay, tokenLimit: limits.perDayTokens,
+          });
           this.deps.log(`${name} paused: ${reason}`);
         },
       };

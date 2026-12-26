@@ -6,9 +6,11 @@ export function mayReadScopedEvent(
     box(id: string): boolean;
     task(id: string): boolean;
     defaultBox: string;
+    admin?: () => boolean;
   },
 ): boolean {
   const value = event as Record<string, unknown>;
+  if (value.adminOnly === true && !access.admin?.()) return false;
   const agents = [value.agentId, value.fromId, value.toId].filter(
     (id): id is string => typeof id === "string",
   );

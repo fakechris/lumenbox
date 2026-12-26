@@ -57,7 +57,7 @@ export class TurnBudget {
     const text = chinese
       ? ref + " 本轮已调用模型 " + this.used + " 次，任务仍在运行。如需停止，可在对话中点停止。"
       : ref + " has made " + this.used + " model calls this turn. Work continues. You can stop it in the conversation.";
-    if (!lines?.alertOnce?.("turn calls " + agent.id + " " + turnId, 24, text, agent.id)) console.warn("[turn] " + text);
+    if (!lines?.alertOnce?.("turn calls " + agent.id + " " + turnId, 24, text, agent.id, { kind: "calls", turnId, calls: this.used })) console.warn("[turn] " + text);
   }
 
   get callsUsed(): number {

@@ -102,7 +102,6 @@ import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { NEXT_ACCOUNT_CSS, NEXT_ACCOUNT_HTML, NEXT_ACCOUNT_JS } from "./next-account-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
-
 const STYLE = `
 :root {
   --sidebar: var(--rail); --radius-input: 8px;
@@ -237,6 +236,10 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .msg-time { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: right; white-space: nowrap; }
 .msg-time > summary { cursor: pointer; font-weight: inherit; }
 .msg-time > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
+.admin-alert { color: inherit; background: var(--bg, Canvas); border: 1px solid; border-radius: 14px; width: min(40rem, 92vw); max-height: 85vh; overflow: auto; overflow-wrap: anywhere; }
+.admin-alert::backdrop { background: #0006; }
+.admin-alert .alert-text { white-space: pre-line; }
+.admin-alert .act { margin: 6px 8px 8px 0; }
 .call-records { max-width: min(34rem, 72vw); text-align: left; overflow-wrap: anywhere; white-space: normal; }
 .context-bar { display:flex; height:6px; margin:6px 0; overflow:hidden; border-radius:4px; }
 .context-bar span { background:#aa6337; }
@@ -706,7 +709,6 @@ ${NEXT_BESIDE_SAY_CSS}
 }
 .back { display: none; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
 `;
-
 export const NEXT_HTML = `<!doctype html>
 <html lang="{{@lang}}">
 <head>

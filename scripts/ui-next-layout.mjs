@@ -240,6 +240,7 @@ try {
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&task=${meta.task}`);
     await page.waitForSelector("#panel-inner h3"); inside(await box("#panel"), { x: 0, width }, "the linked work");
     assert.deepEqual(errors, [], `${where}: the page reported errors`);
+    await page.unrouteAll({ behavior: "wait" }); // The linked page may still be fetching boxes through the fixture.
     await context.close(); cases++;
   }
   // Settings → Channels at the desktop app's default and smallest windows (INV-2322): "Connect a channel" sends a person
@@ -273,6 +274,30 @@ try {
   const admin = await browser.newContext({
     extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" },
   });
+  // A private notification must open the named turn even when another agent is selected.
+  for (const lang of ["zh", "en"]) {
+    const page = await admin.newPage();
+    const item = { id: "example", at: new Date().toISOString(), turnId: "turn-1", conversation: "routine/sample", agentId: "example-agent",
+      zh: "示例提醒", en: "Example alert", deliveries: [{ person: "Admin", door: "demo", status: "accepted" }] };
+    await page.route("**/api/agents/spend-limits", async route => {
+      const response = await route.fetch(), json = await response.json();
+      assert.ok(json.notices);
+      json.notices = { targets: [{ key: "example", person: "Admin", door: "demo", level: "all" }], recent: [item] };
+      await route.fulfill({ response, json });
+    });
+    await page.route("**/api/transcript?*calls*", route => route.fulfill({ json: { calls: [] } }));
+    const request = page.waitForRequest("**/api/transcript?*calls=turn-1");
+    await page.goto(meta.base + "/?lang=" + lang + "&adminAlert=example");
+    const query = new URL((await request).url()).searchParams;
+    assert.equal(query.get("agent"), item.agentId);
+    assert.equal(query.get("conversation"), item.conversation);
+    assert.equal(await page.locator("dialog.admin-alert .alert-text").innerText(), item[lang]);
+    await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=team");
+    await page.locator('[data-team-tab="limits"]').first().click();
+    await page.locator("select").filter({ has: page.locator("option[value=limits]") }).first().waitFor();
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  }
   const settings = await admin.newPage();
   for (const lang of ["en", "zh"]) for (const width of [1360, 320]) {
     const where = `routine history ${lang} ${width}`, page = await admin.newPage();
