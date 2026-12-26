@@ -319,3 +319,24 @@ test("a stale off decision cannot stop a re-enabled service", async () => {
   await residence.reconcile("box");
   assert.deepEqual(stopped, []);
 });
+
+test("a failed replacement boot invalidates the previous success even when the old command returns", async () => {
+  const clock = { at: 0 };
+  const { world, residence, skills } = fake(clock);
+  const original = skills[0]!;
+  world.lockHeld = true;
+  residence.connected("box");
+  await residence.reconcile("box");
+  skills[0] = skill("on_boot: sh scripts/change.sh\ndaemon: sh scripts/listen.sh");
+  world.bootCode = 1;
+  await residence.reconcile("box");
+  skills[0] = original;
+  world.lockHeld = false;
+  clock.at += 60_000;
+  await residence.reconcile("box");
+  assert.equal(world.started.length, 0, "the old preparation must succeed again");
+  world.bootCode = 0;
+  clock.at += 60_000;
+  await residence.reconcile("box");
+  assert.equal(world.started.length, 1);
+});

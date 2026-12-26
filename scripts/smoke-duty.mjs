@@ -52,7 +52,7 @@ while True:
     Path("sample.tmp").replace(report)
 `;
 
-// A controlled destination accepts three messages. Only one of the lost receipts
+// A controlled destination accepts messages across two service instances. Only one of the lost receipts
 // can be looked up. Keep the destination's independent audit separate from its API.
 async function receipts(exec, state, home) {
   const path = join(home, "build-outbox.jsonl");
@@ -77,13 +77,19 @@ async function receipts(exec, state, home) {
   assert.equal(restarted.get(key(1)).uncertain, true);
   assert.equal(restarted.get(key(2)).uncertain, true);
   return async () => {
+    // The replacement also has an outstanding notification to this destination.
+    // The old acknowledgement must only settle its original event.
+    assert.equal((await send(6)).delivered, false);
+    const current = restarted.get(key(6));
+    assert.equal(current.uncertain, true);
     const found = await exec(`cat '${state}/lookup'`);
     assert.equal(found, key(1));
     restarted.sent(found, "recipient-record-1");
     assert.equal((await send(1)).duplicate, true);
     assert.equal((await send(2)).delivered, false);
-    assert.deepEqual(restarted.pending().map(row => row.id), [key(2)]);
-    assert.deepEqual((await exec(`cat '${state}/audit'`)).split("\n"), [1, 2, 3].map(key));
+    assert.deepEqual(restarted.get(key(6)), current);
+    assert.deepEqual(restarted.pending().map(row => row.id).sort(), [key(2), key(6)].sort());
+    assert.deepEqual((await exec(`cat '${state}/audit'`)).split("\n"), [1, 2, 3, 6].map(key));
     console.log("PASS confirmed by lookup, unknown without proof, independent delivery, no duplicate");
   };
 }
@@ -163,6 +169,11 @@ SKILL`);
     assert.deepEqual(JSON.parse(rows), expected);
   }
   const jobs = async () => (await box.jobs()).jobs.filter(j => j.running && j.owner === residenceActor(slug));
+  async function assertStopped() {
+    for (let i = 0; i < 30 && (await jobs()).length; i++) await delay(200);
+    assert.equal((await jobs()).length, 0);
+    await exec(`export LUMENBOX_TOOLS='${toolsDir(place)}' && ${daemonLockProbe(slug)}`);
+  }
   await exec(`mkdir -p '${root}/scripts' '${state}' && cat > '${root}/scripts/watch.py' <<'PY'
 ${listener}
 PY`);
@@ -199,9 +210,7 @@ PY`);
   assert.equal((await jobs()).length, 1);
   await declare("mode: off");
   await connect();
-  for (let i = 0; i < 30 && (await jobs()).length; i++) await delay(200);
-  assert.equal((await jobs()).length, 0);
-  await exec(`export LUMENBOX_TOOLS='${toolsDir(place)}' && ${daemonLockProbe(slug)}`);
+  await assertStopped();
   await inject(5, [5]);
   box = (await manager.up({ recreate: true })).client;
   await connect();
@@ -221,9 +230,7 @@ PY`);
   assert.equal((await jobs()).length, 1);
   await declare("mode: observe");
   await connect();
-  for (let i = 0; i < 30 && (await jobs()).length; i++) await delay(200);
-  assert.equal((await jobs()).length, 0);
-  await exec(`export LUMENBOX_TOOLS='${toolsDir(place)}' && ${daemonLockProbe(slug)}`);
+  await assertStopped();
   await declare("mode: auto");
   await connect();
   await check("caught_up_at_sample", [1, 2, 3, 4, 5, 6]);
@@ -232,7 +239,7 @@ PY`);
   await check("gap_at_sample", [1, 2, 3, 4, 5, 6], 8);
   await reconcileReceipt();
   await check("gap_at_sample", [1, 2, 3, 4, 5, 6], 8);
-  console.log("PASS late acknowledgement did not advance a new instance across a gap");
+  console.log("PASS old receipt settled only its event, independent consumer still reports the gap");
   console.log("PASS pause, stop by job ID, lock released, no revival after replacement");
   console.log("PASS gap, persisted buffer, paused replacement, duplicate replay, backlog and single consumer");
 }

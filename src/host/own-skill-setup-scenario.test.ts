@@ -57,13 +57,17 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
 
   let registryOf: AgentRegistry | undefined;
   let loaded: SkillsLoad = { skills: [], problems: [], read: false };
+  const read = async (): Promise<SkillsLoad> => {
+    loaded = await loadSkills(box, [], `${DOCKER_WORK}/skills`, host.orgSkillRoot("box"));
+    return loaded;
+  };
   const host = {
     registry: {
       listBoxes: () => [{ id: "box", name: "box" }], boxById: () => undefined, tryGet: () => ({}), boxOf: () => ({ id: "box" }),
       readTranscript: (agentId: string, conversation?: string) => registryOf?.readTranscript(agentId, conversation) ?? [],
     },
     boxClientById: () => box,
-    skillsFor: () => ({ refresh: async () => { loaded = await loadSkills(box, [], `${DOCKER_WORK}/skills`, host.orgSkillRoot("box")); return loaded; } }),
+    skillsFor: () => ({ refresh: read, readFresh: read }),
     orgSkillRoot: (_: string): import("./skills.ts").OrgSkillRoot | undefined => undefined,
     boxConnected: (_: string): void => {}, busNoted: (_: unknown): void => {}, turnOpening: async (): Promise<void> => {},
   };

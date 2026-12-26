@@ -287,6 +287,8 @@ export class SkillResidence {
       if (this.booted.get(id) !== bootId) {
         const bootKey = `boot:${id}:${generation}`;
         if (!this.cooled(bootKey) || !await this.current(boxId, generation, client, skill)) return;
+        // A replacement can change the volume even if it fails. The old preparation no longer proves readiness.
+        this.booted.delete(id);
         await this.boot(boxId, bootKey, client, where, skill.slug, residence.onBoot, actor, bootId);
         if (this.booted.get(id) !== bootId) return;
       }
