@@ -276,6 +276,9 @@ member to act asks them, which opens a delegation. The request's participants (`
 they record who has had to do with the request and whose a result is, so a result handed back after its delegation
 ended is still the request's own. They are no longer read as permission.
 
+This is about a person's request. A no-reply message sent where there is no request to act under, as from a routine's
+run, is delivered as before.
+
 ## One question becomes four readings
 
 `WorkAttention.valid(stamp, participant)` answers identity, obligation, authority and focus at once.
