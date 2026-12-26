@@ -240,6 +240,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: bash scripts/org-db-ci.sh "$(command -v google-chrome)"
+      - name: Check out the last server before organisation databases (v0.5.22)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ef0fc56e72e5b3ccb00c833ef4d18bbe669afef7
+          path: legacy-server
+          persist-credentials: false
+      - name: Exercise server upgrade, rollback and explicit SQLite migration
+        run: node --experimental-transform-types scripts/org-admin-walk.mjs "$(command -v google-chrome)" --legacy legacy-server
 
   # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
   # combined result, a success only when all three shards succeeded; `needs.browser.result` likewise.
