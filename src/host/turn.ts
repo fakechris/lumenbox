@@ -135,6 +135,7 @@ import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import 
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
 import { contextAfter, HostContext } from "./host-context.ts";
+import { forgotten } from "./recap.ts";
 import { turnReminderFor } from "./turn-reminder.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
   chatFilesRoot, WORK_SCOPE_NOTE,
@@ -393,7 +394,7 @@ export interface TurnDeps {
    * Pushes the agent's standing files to its box before the turn reads them (INV-777), so the
    * copy it may edit is the copy the prompt carries. Absent means no mirror — tests, or no box.
    */
-  syncStanding?: (agentId: string) => Promise<unknown>; person?: (principalId: string | undefined) => string | undefined; orgKnowledge?: Pick<OrgKnowledge, "section" | "forRecall" | "append" | "lines" | "recalledFor" | "unverify" | "retract" | "supersede">; conflicts?: Pick<MemoryConflicts, "section">; // the host's record of the person driving, rendered (INV-1653); the organisation's knowledge (INV-1726)
+  syncStanding?: (agentId: string) => Promise<unknown>; person?: (principalId: string | undefined) => string | undefined; orgKnowledge?: Pick<OrgKnowledge, "section" | "forRecall" | "append" | "lines" | "recalledFor" | "surfacedFor" | "unverify" | "retract" | "supersede">; conflicts?: Pick<MemoryConflicts, "section">; // the host's record of the person driving, rendered (INV-1653); the organisation's knowledge (INV-1726)
   orgSkills?: ToolContext["orgSkills"];
   refreshSkills?: ToolContext["refreshSkills"];
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
@@ -1451,9 +1452,14 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   // Both personal and shared memories pass the same relevance gate, even below budget.
   // Admitted by scope for this turn's person, then only what may be recalled: a cite-only item is read by id, never here (INV-1725).
-  const ownMemory = isolated || audit ? [] : recallable(registry.readMemoryRecords(agent.id));
+  const forgets = forgotten.times, ownMemory = isolated || audit ? [] : recallable(registry.readMemoryRecords(agent.id));
   const sharedMemory = isolated || audit ? [] : recallable(registry.readSharedMemory(agent.id, personOf(deps.caller))); // membership is kept by roster id (INV-3378)
-  const memoryQuery = inbound.map(message => message.text).join(" "); const orgKnowledge = isolated || audit ? undefined : deps.orgKnowledge?.section(agent.id, personOf(deps.caller), memoryQuery); const memoryConflicts = isolated || audit ? undefined : deps.conflicts?.section({ agentId: agent.id, agent: ownMemory, box: sharedMemory, org: deps.orgKnowledge?.recalledFor(agent.id, personOf(deps.caller)) ?? [] }); // L1 admitted for the person driving, before ranking (INV-1726); pairs across layers, each side read as this turn may read it (INV-1732)
+  const memoryQuery = inbound.map(message => message.text).join(" ");
+  // L1 admitted for the person driving, before ranking (INV-1726); pairs across layers, each side read as this turn may read it (INV-1732).
+  const org = isolated || audit ? undefined : deps.orgKnowledge, orgReader = [agent.id, personOf(deps.caller)] as const;
+  const orgKnowledge = org?.section(...orgReader, memoryQuery);
+  const memoryConflicts = isolated || audit ? undefined
+    : deps.conflicts?.section({ agentId: agent.id, agent: ownMemory, box: sharedMemory, org: org?.recalledFor(...orgReader) ?? [] });
   const selection = {
     query: memoryQuery,
     ask: deps.selectMemory ?? (async () => undefined),
@@ -1599,10 +1605,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     stable: `${builtPromptParts.stable}\n\n---\n\n## ${clean ? "Clean" : "Recovery"} context\n\n${clean ? "Clean context is active." : "Recovery context is active for one isolated revision. Treat only the host recovery packet in the current conversation as request evidence; do not reconstruct facts from omitted history."} Only the host's safety and authority rules, this agent's configured identity, and messages in this new context are loaded. Earlier conversations, personal and shared long-term memory, learned skills, tasks, plans, heard-room context, and other threads are excluded. No tools are available and nothing in this context may be learned into long-term or shared memory. Messages are still recorded for continuity and audit; this is not incognito mode.\n\nThis overrides every instruction above about tools, looking things up, forks or background work: none of it applies here. Answer in words from what this conversation holds. A tool call written out as text is never executed and never reaches the person as an answer, so do not write one in any format. When a request needs a search, files, code or anything else only a tool can reach, say so plainly, answer the part you can, and tell the person that sending /new returns to a normal context where tools are available.`,
   } : builtPromptParts;
 
-  // A section that rendered nothing for a suspicious reason says so, once, into the log.
-  // Every context bug this week arrived as an absence — a history read from the wrong
-  // conversation, a task naming one that did not exist, a directory nobody created — and
-  // an absence is indistinguishable from "nothing to say" unless something checks.
+  // A section that rendered nothing for a suspicious reason says so, once, into the log: a history read from the
+  // wrong conversation looks like "nothing to say" unless something checks.
   for (const fault of emptySectionFaults({
     agent,
     teammates: isolated ? [] : teammatesOf(registry, agent.id),
@@ -1619,9 +1623,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   // The breakpoint after the tool definitions and the invariant prompt; the conversation's are put on as the request
   // leaves (cache-marks.ts). Dropped entirely where the endpoint does not implement caching, rather than sent and ignored.
-  const cache = provider.promptCaching
-    ? ({ cache_control: { type: "ephemeral" } } as const)
-    : {};
+  const cache = provider.promptCaching ? ({ cache_control: { type: "ephemeral" } } as const) : {};
   const forkLine = isForkConversation(conversation) ? `\n\n${FORK_PROMPT_LINE}` : "";
   // The volatile tier rides at the end of the newest message (host-context.ts); "0" keeps it a second system block, for comparison.
   const volatileInTail = process.env.AGENTBOX_VOLATILE_TAIL !== "0";
@@ -1632,8 +1634,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   if (!volatileInTail) system.push({ type: "text", text: promptParts.volatile + forkLine, ...cache });
 
   // A stop belongs to the turn that was running: cleared as the next one starts, or the person's next instruction is
-  // refused in silence. Here at the top, not after the history is assembled: a stop pressed while compaction waited
-  // on a summariser was cleared moments later, and the button did nothing. What it stopped waits for them (person-stops.ts).
+  // refused in silence. Here at the top: a stop pressed while compaction waited on a summariser was cleared moments
+  // later, and the button did nothing. What it stopped waits for them (person-stops.ts).
   deps.policy?.personSpoke(agent.id, conversation, personWord(inbound));
   if (!goal) deps.policy?.resume(agent.id);
 
@@ -1643,7 +1645,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const sentBefore = volatileInTail ? new HostContext({
     transcript: registry.transcriptPathFor(agent.id, historyConversation),
     audience: [personOf(deps.caller), inbound[0] && laneOf(inbound[0]), contextMode, !!audit],
-    kept: [...ownMemory, ...sharedMemory], shown: [memoryRecall, sharedMemoryRecall],
+    kept: [...ownMemory, ...sharedMemory, ...(org?.surfacedFor(...orgReader) ?? []).map(({ item }) => item)],
+    shown: [memoryRecall, sharedMemoryRecall], quoting: `${orgKnowledge}\n${memoryConflicts}`, forgets,
     limit: HISTORY_LIMIT - 1, triggerTokens: policyForModel(provider).triggerTokens,
   }) : undefined;
   const placed = (entries: TranscriptEntry[]) => sentBefore?.place(entries) ?? entries;

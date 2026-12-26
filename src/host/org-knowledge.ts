@@ -371,7 +371,7 @@ export class OrgKnowledge {
   }
 
   /** The admitted `recall` items a person verified, each with its staleness: what the prompt may show. */
-  private surfacedFor(agentId: string, principalId: string | undefined): { item: OrgKnowledgeItem; staleness?: Staleness }[] {
+  surfacedFor(agentId: string, principalId: string | undefined): { item: OrgKnowledgeItem; staleness?: Staleness }[] {
     return (recallable(this.admittedFor(agentId, principalId)) as OrgKnowledgeItem[]).filter(verified).map(item => {
       const staleness = this.staleOf(item);
       return staleness === undefined ? { item } : { item, staleness };
