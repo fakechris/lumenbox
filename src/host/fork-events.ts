@@ -241,10 +241,10 @@ export class ForkEvents {
       taskId?: string;
     },
     now = new Date()
-  ): void {
+  ): boolean {
     const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
     const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
-    this.record({
+    return this.record({
       event: "fork.spawned", causes: input.causes, ...(input.by?.turnId !== undefined ? { by: input.by } : {}),
       id: input.id,
       agentId: input.agentId,
@@ -265,7 +265,7 @@ export class ForkEvents {
       ...(input.worktreeBaseRef !== undefined && input.worktreeBaseRef !== "" ? { worktreeBaseRef: input.worktreeBaseRef.slice(0, 160) } : {}),
       ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       at: now.toISOString(),
-    });
+    }, true);
   }
 
   /** A turn began in a fork conversation; only its first counts (records model when known). */
@@ -377,11 +377,10 @@ export class ForkEvents {
   /**
    * The report of a fork that reports by message, as its starter is to read it, for the request it was started under. Written
    * before anybody is told and apart from telling them: a turn of that request reads what it has not read from here.
-   * Returns whether it is kept. It is the one event here that is somebody's result and not only history, so it is written
-   * before it is believed: one that could not be written is not on this record, in this process or the next.
+   * Returns whether it is kept. It is somebody's result and not only history, so it is written before it is believed: one that could not be written is not on this record, in this process or the next.
    */
   handed(id: string, reportId: string, text: string, workId?: string, now = new Date()): boolean {
-    return this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() }, true);
+    return this.forks.has(id) && this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() }, true);
   }
 
   /** Whether the fork's report is on record and it has not been started again since: all that is left to do for it is settle its row. */
@@ -474,9 +473,13 @@ export class ForkEvents {
     return fork;
   }
 
-  /** `first`: write before applying, and say whether it was kept (a report). Anything else is history: applied, then written when it can be. */
+  /**
+   * `first`: write before applying, and say whether it was kept. That is a fork's creation and its report: a report is
+   * somebody's result, and without the creation on disk nothing later written for the fork can be read back as its.
+   * Anything else is history: applied, then written when it can be.
+   */
   private record(event: ForkEvent, first = false): boolean {
-    if (first && (!this.forks.has(event.id) || !this.write(event))) return false;
+    if (first && !this.write(event)) return false;
     const fork = this.apply(event);
     if (fork === undefined) return false;
     if (!first) this.write(event);

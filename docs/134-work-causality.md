@@ -215,7 +215,8 @@ The fork record began as history, which may be lost or forgotten. Holding report
 
 | | |
 |---|---|
-| A report that cannot be written | is not believed, in this process or the next. The fork's row stays open, so the request is still owed it; its starter is told at once, whatever the focus, with the words that the message is the only copy. The next start reads what the fork concluded from its conversation, the way it reads any fork that had finished unread. Nothing is retried here and nothing is run twice |
+| A fork that cannot be put on the record | is not started, and its starter is told it failed to start: nothing later written for it could be read back as its |
+| A report that cannot be written | is not believed, in this process or the next. The fork's row stays open, so the request is still owed it; its starter is told at once, whatever the focus, with the words that the message is the only copy. That notice is sent under no report's mark, so it is never taken for a reminder of an earlier report. The next start reads what the fork concluded from its conversation, the way it reads any fork that had finished unread. Nothing is retried here and nothing is run twice |
 | Cleaning old history | keeps, whatever their age, a fork whose row is open and a report that a request still standing has not read (`fork-report.ts` `owedForks`). Read, or its request answered or stopped, it goes with the rest. A question that cannot be answered keeps the fork |
 | A steer cut off by a restart | the row opened again for a steer names the report it was opened over. A restart that finds that report still the fork's latest knows a steer was under way, by the report's identity, and continues the fork as it does any background fork, instead of closing it as reported |
 

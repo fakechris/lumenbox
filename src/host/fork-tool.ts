@@ -384,8 +384,8 @@ export function reportWhenDone(
       return;
     }
     const text = parentWakeMessage(target.id, status, result), forWork = scope?.lineage ? scope.lineage.work : context.work ?? context.workId;
-    keepReport(context, { ...target, agentId: agent.id, status }, text, forWork, (kept, id) => bus.deliverSystem(agent.id, kept, target.parent, forWork,
-      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id, id }));
+    keepReport(context, { ...target, agentId: agent.id, status }, text, forWork, (kept, mark) => bus.deliverSystem(agent.id, kept, target.parent, forWork,
+      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), ...mark }));
     // The report just made settled its record, and a steer queued behind it is a new start of the same fork. The fork stands on
     // its open record (INV-3529), so it is open again here, in the step that closed it and for the same request — not later,
     // when the steered turn may already have started and found nothing to stand on.
@@ -762,18 +762,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     let result: string;
     try {
       const scope = route.scope;
-      const seq = context.bus.sendFromUser(context.agent.id, promptText, {
-        conversation,
-        maxTextLength: promptText.length,
-        ...(context.work ? { work: context.work } : {}),
-        execution: {kind:"derived",source:"child",id:forkId ?? conversation}, ...childAdmission(scope, forkId ?? conversation),
-        steerable: false,
-        origin: "host:fork",
-      });
       if (forkId !== undefined) {
-        context.pendingWork?.admitted(forkId, seq);
         const taskId = context.taskBinding?.taskId;
-        context.pendingWork?.forks?.spawned({
+        const recorded = context.pendingWork?.forks?.spawned({
           id: forkId, childScope: scope, causes: context.forkCauses, by: spawnPoint(context),
           agentId: context.agent.id,
           parent,
@@ -794,7 +785,18 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           } : {}),
           ...(taskId !== undefined ? { taskId } : {}),
         });
+        // Its report is kept on this record. A fork that cannot be put on it is not started: what it found could not be read back as its own.
+        if (recorded === false) throw new Error("the host could not write this fork's record, so the fork was not started. Nothing ran. Start it again when the host can write its files");
       }
+      const seq = context.bus.sendFromUser(context.agent.id, promptText, {
+        conversation,
+        maxTextLength: promptText.length,
+        ...(context.work ? { work: context.work } : {}),
+        execution: {kind:"derived",source:"child",id:forkId ?? conversation}, ...childAdmission(scope, forkId ?? conversation),
+        steerable: false,
+        origin: "host:fork",
+      });
+      if (forkId !== undefined) context.pendingWork?.admitted(forkId, seq);
       await context.bus.runExclusive(context.agent.id, { conversation });
       // Asked before awaiting, as the pause is below: with neither, the read follows the turn with nothing in between.
       if (context.bus.cutOffUntil?.(context.agent.id, conversation) !== undefined) await holdThroughUrgent(context, conversation, () => forkId !== undefined && CANCELLED_FORKS.has(forkId));
@@ -863,19 +865,19 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
           if (cancellation.notifyParent) {
             // That it was cancelled is what it has to report; its row was settled by the cancelling.
-            keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status: "cancelled" }, parentCancelledMessage(forkId), context.work, (kept, id) =>
-              context.bus.deliverSystem(context.agent.id, kept, parent, context.work, undefined, undefined, undefined, { forkReceipt: forkId, routineRunId: context.routineRunId, id }), undefined, () => {});
+            keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status: "cancelled" }, parentCancelledMessage(forkId), context.work, (kept, mark) =>
+              context.bus.deliverSystem(context.agent.id, kept, parent, context.work, undefined, undefined, undefined, { routineRunId: context.routineRunId, ...mark }), undefined, () => {});
           }
           return;
         }
         if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
         const report = parentWakeMessage(forkId, status, text, false);
-        keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, id) => context.bus.deliverSystem(
+        keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, mark) => context.bus.deliverSystem(
           context.agent.id,
           kept,
           parent,
-          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId, id }
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, routineRunId: context.routineRunId, ...mark }
         ));
       });
     }
@@ -959,11 +961,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
       const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
       const report = parentWakeMessage(forkId, status, text, outcome === "steered");
-      keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, id) => context.bus.deliverSystem(
+      keepReport(context, { id: forkId, agentId: context.agent.id, parent, child: children[index]!, status }, report, context.work, (kept, mark) => context.bus.deliverSystem(
         context.agent.id,
         kept,
         parent,
-        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId, id }
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, routineRunId: context.routineRunId, ...mark }
       ));
     });
   }

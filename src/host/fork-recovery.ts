@@ -90,7 +90,7 @@ export function forkRecordOf(host: Pick<ForkHost, "registry" | "bus">, ledger: P
 /** How the restart sweep keeps its note for a fork it dropped: as that fork's report, for its request, reminded of when the request has the focus. */
 export const keepDropped = (host: Pick<ForkHost, "bus" | "pendingWork">): SweepDeps["keep"] => (fork, text, settle) =>
   keepReport(host, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId,
-    (report, id) => host.bus.deliverSystem(fork.agentId, report, fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id, id }), undefined, settle);
+    (report, mark) => host.bus.deliverSystem(fork.agentId, report, fork.parent, fork.workId, undefined, undefined, undefined, mark), undefined, settle);
 
 /**
  * Ends a background fork that cannot go on: what it had said goes on record as its report, `partial`, for the request it was
@@ -112,7 +112,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "") + fenceLine(host, fork.id);
   host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
   keepReport(host, { id: fork.id, agentId: agent.id, parent: fork.parent, child: fork.child, status: "partial" }, parentWakeMessage(fork.id, "partial", text), fork.workId,
-    (report, id) => host.bus.deliverSystem(agent.id, report, fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id, id }), undefined,
+    (report, mark) => host.bus.deliverSystem(agent.id, report, fork.parent, fork.workId, undefined, undefined, undefined, mark), undefined,
     () => host.pendingWork?.commit([{ id: fork.id, how: "partial", why }]));
   console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);
 }

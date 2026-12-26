@@ -178,7 +178,7 @@ function reportedTo(w = real()) {
   w.focus.settle(first, "waiting", "waiting for its fork", "dependency");
   const id = w.pendingWork.prepare({ kind: "fork", agentId: "ada", workId: first.id, parent: "main", child: "fork/1", brief: "east", data: { background: true } });
   w.pendingWork.forks!.spawned({ id, agentId: "ada", parent: "main", child: "fork/1", brief: "east" });
-  keepReport(w.host, { id, agentId: "ada", parent: "main", child: "fork/1", status: "done" }, "FORK_RESULT", first, (text, report) => w.bus.deliverSystem("ada", text, "main", first, undefined, undefined, undefined, { forkReceipt: id, id: report }));
+  keepReport(w.host, { id, agentId: "ada", parent: "main", child: "fork/1", status: "done" }, "FORK_RESULT", first, (text, mark) => w.bus.deliverSystem("ada", text, "main", first, undefined, undefined, undefined, mark));
   w.focus.release(first, "fork/1");
   assert.deepEqual(w.queued().map(message => message.forkReceipt), [id], "its starter is reminded: the request has the focus");
   return { ...w, first, id };
@@ -189,6 +189,19 @@ const back = (focus: WorkAttention, first: WorkStamp) => { focus.settle(focus.ge
 test("arrive, read: the report is read once, through its reminder, and not put in a second time", () => {
   const w = reportedTo();
   assert.deepEqual([w.turn(), w.turn()], [1, 0]);
+});
+
+test("read, steered, and the second report cannot be saved: the notice of that reaches the next turn, and is not taken for a reminder of the first report", () => {
+  const w = reportedTo(), events = join(w.at.dir, "fork-events.jsonl");
+  assert.equal(w.turn(), 1, "the first report is read");
+  w.pendingWork.reopen({ id: w.id, agentId: "ada", parent: "main", child: "fork/1", brief: "east", workId: w.first.id });
+  w.pendingWork.forks!.resumed("ada", "fork/1", "parent-steer");
+  renameSync(events, `${events}.aside`); mkdirSync(events); // the record cannot be written
+  keepReport(w.host, { id: w.id, agentId: "ada", parent: "main", child: "fork/1", status: "done" }, "FORK_RESULT again", w.first, (text, mark) => w.bus.deliverSystem("ada", text, "main", w.first, undefined, undefined, undefined, mark), () => {});
+  rmdirSync(events); renameSync(`${events}.aside`, events);
+  assert.deepEqual(w.queued().slice(-1).map(message => [message.forkReceipt, message.text.endsWith(UNSAVED)]), [[undefined, true]], "sent as a notice of the failure, under no report's mark");
+  assert.equal(w.turn(), 1, "and the turn is handed it");
+  assert.deepEqual(w.pendingWork.open().map(row => row.id), [w.id], "the fork's row stays open: the request is still owed");
 });
 
 test("arrive, switch, read: the reminder goes with the cleanup, the other request's turn is handed nothing, and the report is still the first request's", () => {

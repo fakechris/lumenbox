@@ -26,6 +26,9 @@ export function bounded(text: string, child: string | undefined): string {
     (child !== undefined ? `The whole of what the fork wrote is in its own conversation (${child}).]` : "The whole of what the fork wrote is in its own conversation.]");
 }
 
+/** What a report's reminder is sent under: the fork it is of and the report's own id. A notice that a report could not be saved has neither. */
+export type ReportMark = { forkReceipt?: string; id?: string };
+
 type Host = { bus: Pick<AgentBus, "workAttention">; pendingWork?: PendingWork | undefined };
 
 /**
@@ -38,7 +41,7 @@ export function keepReport(
   fork: { id: string | undefined; agentId: string; parent: string; child?: string; status: string },
   whole: string,
   work: WorkStamp | string | undefined,
-  remind: (text: string, id: string) => Delivery,
+  remind: (text: string, mark: ReportMark) => Delivery,
   log: (line: string) => void = line => console.error(`[deliver] ${line}`),
   settle?: () => void,
 ): void {
@@ -58,7 +61,9 @@ export function keepReport(
     const own = focus.noteOf(work, fork.agentId, fork.parent);
     if (!own || own.aside) return;
   }
-  try { remind(saved === false ? `${text}\n\n${UNSAVED}` : text, report); }
+  // Unsaved, what is sent is a notice of the failure and no report's reminder: it carries no report's mark, so no later reading
+  // of the record takes it for a reminder of a report that was replaced or read, and drops it.
+  try { if (saved === false) remind(`${text}\n\n${UNSAVED}`, {}); else remind(text, { ...(fork.id !== undefined ? { forkReceipt: fork.id } : {}), id: report }); }
   catch (error) { log(`fork ${fork.id ?? "(unrecorded)"} ended (${fork.status}); its starter could not be reminded: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`); }
 }
 

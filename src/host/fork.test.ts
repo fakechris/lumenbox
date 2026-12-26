@@ -11,7 +11,7 @@ import { fixtureAdmission } from "../testing/admission.ts";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -79,7 +79,7 @@ function harness(recorded = false) {
   >[2];
 
   return {
-    context,
+    context, root, pendingWork,
     seen,
     peak: () => peak,
     finished,
@@ -139,6 +139,19 @@ test("a fork that failed after the host refused it a tool still hands the parent
     assert.match(result.text, /fork 2 FAILED/);
     assert.match(result.text, /fork 2 FAILED[\s\S]*\[host record: this fork was refused bash \(not offered to this fork\)\./, "the refusal is beside the failure it may explain");
     assert.equal(result.text.split("[host record:").length, 2, "and only on the fork that was refused");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a fork whose record cannot be written is not started, and says so: its report would have had nowhere to be read back from (INV-3603)", async () => {
+  const { context, root, pendingWork, seen, cleanup } = harness(true);
+  try {
+    mkdirSync(join(root, "fork-events.jsonl")); // the record cannot be written
+    const result = await dispatchTool("Fork", { briefs: ["east"] }, context);
+    assert.match(result.text, /fork 1 FAILED ---\nthe host could not write this fork's record, so the fork was not started\. Nothing ran\./);
+    assert.deepEqual([seen.length, pendingWork!.forks!.children(context.agent.id).length], [0, 0], "nothing ran, and nothing is shown as a fork that exists");
+    assert.deepEqual((result as { commit?: { how: string }[] }).commit?.map(entry => entry.how), ["failed"], "its row is the turn's to close, as failed, with the result it is handed");
   } finally {
     cleanup();
   }

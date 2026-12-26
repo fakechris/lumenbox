@@ -55,9 +55,9 @@ for (const seed of [884, 42, 1, 65535]) {
         const reminders: string[] = [];
         const deps = (of: PendingWork, fault: string): SweepDeps => ({
           dropForkAdmissions: () => 0, endForkTurns: () => 0, lastWordsOf: () => undefined, agentExists: () => true, jobStatus: async () => undefined, deliver: () => true,
-          keep: (fork, text, settle) => keepReport({ bus: { workAttention: undefined }, pendingWork: of }, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId, (_kept, report) => {
+          keep: (fork, text, settle) => keepReport({ bus: { workAttention: undefined }, pendingWork: of }, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId, (_kept, mark) => {
             if (fault === "refuse-delivery" || fault === "throw-before-delivery") throw new Error("the reminder could not be kept");
-            reminders.push(report);
+            reminders.push(mark.id!);
             return { how: "queued", seq: 1 };
           }, () => {}, () => { if (fault === "crash-after-delivery") throw new Error("injected between the record and the settlement"); settle(); }),
         });
