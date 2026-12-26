@@ -1,0 +1,172 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ChannelManager } from "../channels/manager.ts";
+import { personChatKey } from "../channels/person-chat.ts";
+import type { SpendNotice } from "../host/spend-limits.ts";
+import type { Locale } from "../i18n/locale.ts";
+
+type Level = "all" | "limits" | "off";
+type Recipient = { key: string; person: string; door: string; identity: string; type: string };
+type Delivery = { person: string; door: string; key: string; status: "pending" | "accepted" | "unknown" | "unavailable" | "filtered" | "combined" };
+type Alert = { kind?: SpendNotice["kind"]; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
+  zh: string; en: string; deliveries: Delivery[] };
+type State = { levels: Record<string, Level>; recent: Alert[] };
+type Dependencies = {
+  people(): { id: string; role: string; name: string; identities: readonly string[] }[];
+  current(person: string, identity: string): boolean;
+  type(door: string): string | undefined;
+  incarnation(identity: string): number;
+  adapter: ChannelManager["adapterFor"];
+  locale(door: string): Locale;
+  publicUrl(): string | undefined;
+  turn(agentId: string, turnId: string): { at: string; conversation?: string; routineRunId?: string } | undefined;
+  name(id: string): string;
+  log(line: string): void;
+};
+
+export function alertLink(base: string | undefined, id: string): string | undefined {
+  if (!base) return;
+  try {
+    const url = new URL(base);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+    url.hash = ""; url.search = ""; url.searchParams.set("adminAlert", id);
+    return url.href;
+  } catch { return; }
+}
+
+// Do not call the reply path. An identity's last conversation can be a room.
+export async function privateNotice(adapter: ReturnType<Dependencies["adapter"]>, type: string, identity: string, text: string): Promise<Delivery["status"]> {
+  const chat = personChatKey(identity);
+  if (!adapter || !chat || !identity.startsWith(adapter.name + ":") || identity.split(":").length !== 2) return "unavailable";
+  try {
+    if ((type === "dingtalk" || type === "feishu") && adapter.sendToChat) await adapter.sendToChat(chat, text);
+    else if (type === "telegram" && /^[1-9]\d*$/.test(identity.split(":")[1] ?? "")) await adapter.send(identity, text);
+    else return "unavailable";
+    return "accepted";
+  } catch { return "unknown"; }
+}
+
+function clean(text: string) {
+  return text.replace(/[\r\n\t]+/g, " ").replace(/https?:\/\/\S+/gi, "…").slice(0, 100);
+}
+
+function describe(detail: SpendNotice, zh: boolean): string {
+  if (detail.kind === "calls") return zh ? "本回合即将发起第 " + detail.calls + " 次模型调用，提醒线为 " + (detail.calls - 1) + " 次。"
+    : "Starting model call " + detail.calls + " this turn. The warning threshold is " + (detail.calls - 1) + ".";
+  const period = detail.kind === "day" ? (zh ? "今日累计" : "Today") : (zh ? "本回合" : "This turn");
+  const parts = [];
+  if (detail.amount >= detail.limit) parts.push((zh ? "计价金额 " : "priced spend ") + detail.amount.toFixed(2) + " / " + detail.limit);
+  if (detail.tokens >= detail.tokenLimit) parts.push((zh ? "未定价折算 Token " : "unpriced token equivalents ") +
+    detail.tokens.toLocaleString("en-US") + " / " + detail.tokenLimit.toLocaleString("en-US"));
+  if (detail.reserved) parts.push((zh ? "含预留金额 " : "includes reserved spend ") + detail.reserved.toFixed(2));
+  if (detail.model) parts.push((zh ? "触发本次提醒的模型 " : "Triggering model ") + clean(detail.model));
+  return period + (zh ? "已达提醒线 · " : " reached threshold · ") + parts.join(" · ");
+}
+
+/** Bounded, admin-only evidence. Never save message bodies, credentials or individual chat addresses. */
+export class AdminAlerts {
+  private readonly path: string;
+  private state: State = { levels: {}, recent: [] };
+  private failed = false;
+
+  constructor(home: string, privateDeps: Dependencies) {
+    this.deps = privateDeps;
+    this.path = join(home, "admin-alerts.json");
+    if (existsSync(this.path)) {
+      try {
+        const state = JSON.parse(readFileSync(this.path, "utf8"));
+        if (!state?.levels || !Array.isArray(state.recent)) throw Error();
+        this.state = state;
+        for (const item of this.state.recent) for (const d of item.deliveries) if (d.status === "pending") d.status = "unknown";
+      } catch { this.failed = true; this.deps.log("Cannot read admin alert settings. Private spend notifications suspended."); }
+    }
+  }
+  private readonly deps: Dependencies;
+
+  private save() {
+    const temp = this.path + "." + randomUUID();
+    writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600 });
+    renameSync(temp, this.path);
+  }
+
+  private recipients(): Recipient[] {
+    const targets = new Map<string, Recipient>();
+    for (const p of this.deps.people()) {
+      if (p.role !== "admin") continue;
+      for (const identity of p.identities) {
+        const door = identity.split(":")[0] ?? "";
+        if (!door || door === "web" || !this.deps.current(p.id, identity)) continue;
+        const key = createHash("sha256").update(JSON.stringify([p.id, identity, this.deps.incarnation(identity)])).digest("hex");
+        targets.set(key, { key, person: p.name, door, identity, type: this.deps.type(door) ?? "" });
+      }
+    }
+    return [...targets.values()];
+  }
+
+  view() {
+    if (this.failed) return { unavailable: true };
+    return { targets: this.recipients().map(({ key, person, door }) => ({ key, person, door, level: this.state.levels[key] ?? "all" })),
+      recent: this.state.recent };
+  }
+
+  configure(key: string, level: Level) {
+    if (this.failed || !this.recipients().some(r => r.key === key) || !["all", "limits", "off"].includes(level)) return false;
+    const before = this.state.levels;
+    this.state.levels = { ...before, [key]: level };
+    try { this.save(); return true; } catch { this.state.levels = before; return false; }
+  }
+
+  notify(text: string) {
+    for (const r of this.recipients()) {
+      void privateNotice(this.deps.adapter(r.identity), r.type, r.identity, text).then(status => {
+        if (status !== "accepted") this.deps.log("Admin private delivery " + r.door + " " + status);
+      });
+    }
+  }
+
+  publish(text: string, agentId?: string, detail?: SpendNotice) {
+    if (this.failed) return;
+    const id = randomUUID(), at = new Date().toISOString();
+    const turnId = detail?.turnId;
+    let turn: ReturnType<Dependencies["turn"]>;
+    try { if (agentId && turnId) turn = this.deps.turn(agentId, turnId); }
+    catch { this.deps.log("Turn details unavailable for admin alert " + id); }
+    const conversation = turn ? turn.conversation ?? "main" : undefined;
+    const runId = turn?.routineRunId;
+    const link = alertLink(this.deps.publicUrl(), id);
+    const describeFor = (zh: boolean) => {
+      const source = conversation?.startsWith("routine/") ? (zh ? "自动任务 " : "Automation ") + clean(conversation.slice(8))
+        : conversation === "main" ? (zh ? "主对话" : "Main conversation") : conversation ? (zh ? "其他会话" : "Other conversation") : "";
+      const age = turn && Math.max(0, Math.floor((Date.parse(at) - Date.parse(turn.at)) / 1000));
+      return [detail && agentId ? clean(this.deps.name(agentId)) + " · " + (zh ? "用量提醒" : "Usage alert") : "",
+        [source, runId && (zh ? "运行 " : "Run ") + runId.slice(0, 8), turnId && (zh ? "回合 " : "Turn ") + turnId.slice(0, 8)].filter(Boolean).join(" · "),
+        detail ? describe(detail, zh) : text,
+        [at.slice(0, 19).replace("T", " ") + " UTC", typeof age === "number" && Number.isFinite(age) &&
+          (zh ? "已运行 " + Math.floor(age / 60) + " 分 " + age % 60 + " 秒" : "Elapsed " + Math.floor(age / 60) + "m " + age % 60 + "s")].filter(Boolean).join(" · "),
+        detail?.kind === "day" && detail.paused ? (zh ? "已暂停至明天。请核对用量，再决定是否恢复或调高额度。" : "Paused until tomorrow. Review usage before resuming or raising the limit.") :
+        detail && (zh ? "触发时仍在运行。请查看调用明细，确认是否需要在会话中停止。" : "Still running at alert time. Check the calls and stop in the conversation if needed."),
+        zh ? "设置 → 团队 → 额度与策略 · " + id.slice(0, 8) : "Settings → Team → Budgets & policies · " + id.slice(0, 8)].filter(Boolean).join("\n");
+    };
+    const item: Alert = { id, at, zh: describeFor(true), en: describeFor(false), deliveries: [],
+      ...(detail && { kind: detail.kind }), ...(agentId && { agentId }), ...(turnId && { turnId }), ...(conversation && { conversation }), ...(runId && { runId }) };
+    const targets = this.recipients();
+    for (const { key, person, door } of targets) {
+      const level = this.state.levels[key] ?? "all";
+      const filtered = level === "off" || (level === "limits" && detail?.kind === "calls");
+      const combined = turnId && detail?.kind !== "day" && this.state.recent.some(old => old.kind !== "day" && old.turnId === turnId && old.agentId === agentId &&
+        old.deliveries.some(d => d.key === key && (d.status === "accepted" || d.status === "pending")));
+      item.deliveries.push({ key, person, door, status: filtered ? "filtered" : combined ? "combined" : "pending" });
+    }
+    this.state.recent = [item, ...this.state.recent].slice(0, 100);
+    const persist = () => { try { this.save(); } catch { this.deps.log("Could not save admin alert delivery state"); } };
+    persist();
+    for (const [i, target] of targets.entries()) {
+      const d = item.deliveries[i];
+      if (!d || d.status !== "pending") continue;
+      const line = item[this.deps.locale(target.door)] + (link ? "\n" + link : "");
+      void privateNotice(this.deps.adapter(target.identity), target.type, target.identity, line).then(status => { d.status = status; persist(); });
+    }
+    return item;
+  }
+}

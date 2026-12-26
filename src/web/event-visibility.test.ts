@@ -29,3 +29,11 @@ test("a message between agents requires visibility of both endpoints", () => {
   assert.equal(mayReadScopedEvent({ type: "message_sent", fromId: "mine", toId: "other" }, access), false);
   assert.equal(mayReadScopedEvent({ type: "message_sent", fromId: "mine", toId: "mine" }, access), true);
 });
+
+test("a shared box does not grant access to administrator usage notices", () => {
+  const event = { type: "error", boxId: "shared", adminOnly: true };
+  assert.equal(mayReadScopedEvent(event, access), false);
+  assert.equal(mayReadScopedEvent(event, { ...access, admin: () => false }), false);
+  assert.equal(mayReadScopedEvent(event, { ...access, admin: () => true }), true);
+  assert.equal(mayReadScopedEvent({ ...event, boxId: "other" }, { ...access, admin: () => true }), false);
+});

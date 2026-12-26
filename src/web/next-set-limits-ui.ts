@@ -30,12 +30,78 @@ function limitValue(text) {
   return isFinite(number) && number >= 0 ? { ok: true, value: number } : { ok: false };
 }
 
+function adminAlertDetail(id) {
+  var dialog = el("dialog", "admin-alert"), heading = el("h2", "group", t("ui.next.alerts.title"));
+  dialog.setAttribute("aria-label", heading.textContent);
+  var close = el("button", "act", t("ui.next.act.close")), refreshAlert = el("button", "act", t("ui.next.alerts.refresh"));
+  var body = el("div", "");
+  dialog.append(close, refreshAlert, heading, body);
+  close.onclick = function () { dialog.close(); };
+  dialog.onclose = function () {
+    dialog.remove();
+    var url = new URL(location.href);
+    if (url.searchParams.get("adminAlert") === id) {
+      url.searchParams.delete("adminAlert"); history.replaceState(history.state, "", url.href);
+    }
+  };
+  document.body.appendChild(dialog); dialog.showModal();
+  function read() {
+    refreshAlert.disabled = true;
+    body.replaceChildren(el("p", "why", t("ui.next.calls.loading")));
+    getJson("/api/agents/spend-limits").then(function (got) {
+      if (!dialog.open) return;
+      var rows = got.notices && got.notices.recent || [], item = rows.find(function (r) { return r.id === id; });
+      if (!item) { body.textContent = t("ui.next.alerts.missing"); return; }
+      body.replaceChildren();
+      rows.filter(function (r) { return r.id === id || (item.turnId && r.agentId === item.agentId && r.turnId === item.turnId); }).forEach(function (r) {
+        body.appendChild(el("strong", "", new Date(r.at).toLocaleString()));
+        body.appendChild(el("p", "alert-text", r["{{@locale}}"] || r.en));
+        r.deliveries.forEach(function (d) { body.appendChild(el("div", "why", d.person + " · " + d.door + " · " + t("ui.next.alerts." + d.status))); });
+      });
+      if (item.turnId && item.conversation && item.agentId) {
+        var calls = el("button", "act", t("ui.next.calls.open")), panel = el("div", "call-records");
+        calls.type = "button"; panel.hidden = true; body.append(calls, panel);
+        calls.onclick = function () { showModelCalls(calls, item, item.agentId); };
+        calls.click();
+      }
+    }, function () { body.textContent = t("ui.next.alerts.error"); }).finally(function () { refreshAlert.disabled = false; });
+  }
+  refreshAlert.onclick = read;
+  read();
+}
+
+function adminAlertOptions(box, notices) {
+  if (!notices) return;
+  if (notices.unavailable) { box.appendChild(el("p", "why", t("ui.next.alerts.error"))); return; }
+  box.appendChild(el("h3", "group", t("ui.next.alerts.title")));
+  box.appendChild(el("p", "why", t("ui.next.alerts.desc")));
+  notices.targets.forEach(function (target) {
+    var choice = selectOf([["all", t("ui.next.alerts.all")], ["limits", t("ui.next.alerts.limits")], ["off", t("ui.next.alerts.off")]], target.level);
+    choice.onchange = function () {
+      choice.disabled = true;
+      postJson("/api/agents/spend-limits", { notice: { key: target.key, level: choice.value } }, undefined, {keepEdits:true})
+        .then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
+    };
+    box.appendChild(labelled(target.person + " · " + target.door, choice));
+  });
+  var feed = el("details", "fold");
+  feed.appendChild(el("summary", "", t("ui.next.alerts.recent")));
+  if (!notices.recent.length) feed.appendChild(el("p", "why", t("ui.next.alerts.empty")));
+  notices.recent.forEach(function (r) {
+    var link = el("button", "act", new Date(r.at).toLocaleString() + " · " + r.id.slice(0, 8) + " · " + (r["{{@locale}}"] || r.en).split("\\n")[0]);
+    link.onclick = function () { adminAlertDetail(r.id); };
+    feed.appendChild(link);
+  });
+  box.appendChild(feed);
+}
+
 function limitsBlock() {
   if (limits.push === null && limits.spend === null) return null;
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), spend = (limits.spend && limits.spend.agents) || {}, push = limits.push || {};
   left.appendChild(el("h2", "group", t("ui.next.limits.title")));
   head.appendChild(left); box.appendChild(head);
   var server = !!limits.spend;
+  if (server) adminAlertOptions(box, limits.spend.notices);
   box.appendChild(el("p", "why", t(server ? "ui.next.limits.alerts" : "ui.next.limits.note")));
   Object.keys(next.agents).map(function (id) { return next.agents[id]; }).forEach(function (agent) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), mine = spend[agent.id] || {}, sent = push[agent.id] || {}, caps = mine.limits || {};
@@ -48,6 +114,7 @@ function limitsBlock() {
       input.addEventListener("change", function () {
         var read = limitValue(input.value);
         if (!read.ok) { input.focus(); toast(t("ui.next.limits.number")); return; }
+        if (send !== sendPush && (read.value === null || read.value <= 0)) { input.value = String(value); toast(t("ui.next.alerts.positive")); return; }
         send(read.value).then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
       });
       body.appendChild(labelled(said, input));
@@ -55,6 +122,9 @@ function limitsBlock() {
     field2(t(alerts ? "ui.next.limits.dayAlert" : "ui.next.limits.perDay"), caps.perDay, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDay: value }); });
     field2(t(alerts ? "ui.next.limits.wakeAlert" : "ui.next.limits.perWake"), caps.perWake, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWake: value }); });
     if (server) {
+      field2(t("ui.next.alerts.day"), caps.perDayTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDayTokens: value }); });
+      field2(t("ui.next.alerts.wake"), caps.perWakeTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWakeTokens: value }); });
+      body.appendChild(el("p", "why", t("ui.next.alerts.equiv")));
       var stops = el("input"), stopLabel = el("label", "tool");
       stops.type = "checkbox"; stops.checked = !alerts;
       stops.addEventListener("change", function () {
@@ -63,7 +133,8 @@ function limitsBlock() {
       });
       stopLabel.appendChild(stops); stopLabel.appendChild(document.createTextNode(" " + t("ui.next.limits.stops"))); body.appendChild(stopLabel);
     }
-    field2(t("ui.next.limits.pushes"), sent.perDay, function (value) { return postJson("/api/agents/push-budget", { id: agent.id, perDay: value }); });
+    function sendPush(value) { return postJson("/api/agents/push-budget", { id: agent.id, perDay: value }); }
+    field2(t("ui.next.limits.pushes"), sent.perDay, sendPush);
     if ((mine.unpricedModels || []).length) body.appendChild(el("p", "why", t("ui.next.spend.unpriced", { models: mine.unpricedModels.join(", ") })));
     fold.appendChild(body); box.appendChild(fold);
   });

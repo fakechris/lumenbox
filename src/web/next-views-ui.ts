@@ -871,7 +871,7 @@ function renderOpenedView() {
 
 function nextStart() {
   getJson("/api/me").then(function (got) {
-    settings.me = got || {}; draftsRestore(); render();
+    settings.me = got || {}; draftsRestore(); render(); var alertId = new URLSearchParams(location.search).get("adminAlert"); if (alertId) adminAlertDetail(alertId);
     if (panel.taskId && panel.task) renderPanel();
     if (canDriveAgents()) landSharedTemplate();
   }, function () {});

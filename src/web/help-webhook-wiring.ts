@@ -87,12 +87,12 @@ export function startHelpWebhook(input: HelpWebhookStart) {
    * when the window ends. One event, two outputs: the admins' chat line (`tellAdmins`) and the webhook,
    * both from the declaration, so a window already open says nothing to either.
    */
-  const spendPath = (tellAdmins: (text: string) => void) => ({
+  const spendPath = (tellAdmins: (text: string, agent?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => void) => ({
     openAlerts: () => hook.openIn("spend").flatMap((item): [string, number][] =>
       item.expires === undefined ? [] : [[item.key.slice("spend:".length), item.expires]]),
-    raise: (key: string, agent: string | undefined, text: string, expires: number) => {
+    raise: (key: string, agent: string | undefined, text: string, expires: number, detail?: import("../host/spend-limits.ts").SpendNotice) => {
       hook.declare("spend", { key: "spend:" + key, kind: "spend.alert", since: now().toISOString(), expires, ...(agent !== undefined ? { agent } : {}) });
-      tellAdmins(text);
+      tellAdmins(text, agent, detail);
     },
     settle: (key: string) => { hook.clear("spend", condition => condition.key === `spend:${key}`); },
   });

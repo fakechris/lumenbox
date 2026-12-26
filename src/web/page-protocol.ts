@@ -57,7 +57,7 @@ export interface ApprovalPendingEvent {
 }
 
 /** A notice from the host. It is about an agent, a computer or a task, and names at least one of them. */
-export type NoticeEvent = { type: "error"; message: string } & (
+export type NoticeEvent = { type: "error"; message: string; adminOnly?: true } & (
   | { agentId: string; boxId?: string; taskId?: string }
   | { agentId?: string; boxId: string; taskId?: string }
   | { agentId?: string; boxId?: string; taskId: string }
