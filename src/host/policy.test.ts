@@ -263,6 +263,19 @@ test("work a person stopped in a conversation waits for their word there: nothin
     const later = restart();
     later.personSpoke("agent-1", "main", { at: now - 60_000, admission: 42 });
     assert.equal(call("main", later), true, "a word admitted after it is their next word, whatever its time");
+
+    // They send a word, change their mind and stop again before it is read: the last thing they did is stop, so that word is
+    // before the second stop as the first ones were before the first.
+    gate.stop("agent-1", "alice", [], 42);
+    const rows = () => readFileSync(gate.path, "utf8").split("\n").filter(Boolean).length, before = rows();
+    gate.stop("agent-1", "alice", ["main"], 42);
+    assert.equal(rows(), before, "a press repeated with nothing sent in between is the same stop: nothing new on the record");
+    gate.resume("agent-1");
+    gate.personSpoke("agent-1", "main", { at: now, admission: 42 });
+    assert.equal(call("main"), false, "a word sent between two stops does not undo the second");
+    assert.equal(call("main", restart()), false, "nor after a restart");
+    gate.personSpoke("agent-1", "main", { at: now, admission: 43 });
+    assert.equal(call("main"), true, "their next word after the last stop lets it go on");
   } finally {
     cleanup();
   }

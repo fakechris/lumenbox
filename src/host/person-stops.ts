@@ -33,15 +33,23 @@ export class PersonStops {
   waits(agentId: string, conversation: string): boolean { return this.waiting.get(agentId)?.has(conversation) === true; }
   get size(): number { return this.stopped.size; }
 
-  /** The conversations that wait from now on; undefined when the stop changed nothing. */
+  /**
+   * The conversations whose wait begins or is moved by this stop; undefined when the stop changed nothing. A conversation that
+   * already waits is stopped again when something was admitted since: the person sent a word, changed their mind and
+   * pressed Stop once more, and that word is before this stop as the first ones were before the first (INV-3601). With nothing
+   * admitted in between, a second press is the same stop.
+   */
   stop(agentId: string, conversations: readonly string[], at: number, through?: number): string[] | undefined {
-    const fresh = [...new Set(conversations)].filter(conversation => !this.waits(agentId, conversation));
-    if (this.stopped.has(agentId) && fresh.length === 0) return undefined;
-    this.stopped.add(agentId);
     const held = this.waiting.get(agentId) ?? new Map<string, Since>();
-    for (const conversation of fresh) held.set(conversation, { at, ...(through !== undefined ? { through } : {}) });
+    const moved = [...new Set([...conversations, ...held.keys()])].filter(conversation => {
+      const since = held.get(conversation);
+      return since === undefined || (through !== undefined && (since.through === undefined || since.through < through));
+    });
+    if (this.stopped.has(agentId) && moved.length === 0) return undefined;
+    this.stopped.add(agentId);
+    for (const conversation of moved) held.set(conversation, { at, ...(through !== undefined ? { through } : {}) });
     if (held.size > 0) this.waiting.set(agentId, held);
-    return fresh;
+    return moved;
   }
   /** The agent's next turn is starting: the stop was for the one that ran. True when there was one to clear. */
   resume(agentId: string): boolean { return this.stopped.delete(agentId); }

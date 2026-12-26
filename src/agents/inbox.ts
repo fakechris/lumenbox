@@ -265,14 +265,19 @@ export class Inbox<T> {
     return [...admitted.values()].sort((a, b) => a.seq - b.seq);
   }
 
-  /** Rewrites the file empty. Temp plus rename, so a reader never sees half a file. */
+  /**
+   * Rewrites the file down to where its sequence stands. Temp plus rename, so a reader never sees half a file. The one row
+   * left is the last sequence given out, written as a drop of it: nothing is pending, so it brings nothing back, and the next
+   * process counts on from it. An empty file would start again at 1, below sequences others had already recorded — a stop
+   * holds the one it was pressed at, and a word sent after such a restart would read as sent before it (INV-3601).
+   */
   private compact(): void {
     if (this.path === undefined) return;
     try {
-      const temp = `${this.path}.${process.pid}.tmp`;
-      writeFileSync(temp, "", "utf8");
+      const temp = `${this.path}.${process.pid}.tmp`, kept = this.through > 0 ? `${JSON.stringify({ seq: this.through, event: "dropped", why: "compacted" })}\n` : "";
+      writeFileSync(temp, kept, "utf8");
       renameSync(temp, this.path);
-      this.lines = 0;
+      this.lines = kept === "" ? 0 : 1;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.onWarn(`inbox: cannot compact ${this.path} (${detail})`);
