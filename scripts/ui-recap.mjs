@@ -110,6 +110,9 @@ try {
     // The switch is where the manual says.
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=settings&pane=mine`);
     await page.locator("label", { hasText: words.mine }).locator("input").waitFor();
+    const explanation = page.locator(".setting:has([data-recap]) > p.why");
+    assert.ok(await explanation.evaluate(p => p.clientWidth <= 42 * parseFloat(getComputedStyle(p).fontSize)
+      && p.scrollWidth <= p.clientWidth + 1 && p.scrollHeight <= p.clientHeight + 1), lang + ": recap explanation is too wide or cut off");
     assert.equal(await page.locator("label", { hasText: words.mine }).locator("input").isChecked(), true);
     await page.context().close();
     assert.deepEqual(errors, [], lang);

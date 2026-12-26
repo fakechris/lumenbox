@@ -39,6 +39,7 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .settings-nav-search:focus { outline: none; border-color: var(--accent); }
 .settings-nav-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px;
   border-radius: var(--set-radius-control); border: var(--set-border-card); background: var(--set-surface-card); color: var(--muted); font-size: var(--set-fs-meta); }
+.settings-nav .settings-group + .settings-group { margin-top: 6px; }
 .settings-group { display: flex; flex-direction: column; gap: 2px; }
 .settings-group-title { font-size: var(--set-fs-label); font-weight: 600; color: var(--muted); letter-spacing: .04em; padding: 4px 10px 2px; }
 .settings-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--set-radius-control); font-size: var(--set-fs-nav); color: var(--soft); }
@@ -46,8 +47,16 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .settings-item[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .settings-stage { min-width: 0; display: flex; flex-direction: column; gap: var(--set-stage-gap); }
 .settings-stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--set-stage-gap); padding-bottom: 10px; border-bottom: var(--set-border-card); }
-.settings-stage-head h2 { margin: 0; font-size: var(--set-fs-stage); font-weight: 600; }
-.settings-stage-head p { margin: 4px 0 0; color: var(--muted); font-size: var(--set-fs-body); }
+.settings-stage-head h2 { line-height: 1.35; text-wrap: balance; margin: 0; font-size: var(--set-fs-stage); font-weight: 600; }
+.settings-stage-head p {
+  margin: 4px 0 0; color: var(--muted); font-size: var(--set-fs-body); max-inline-size: 52em;
+  line-height: 1.6; text-wrap: balance; overflow-wrap: anywhere; text-autospace: normal;
+}
+.settings-stage .setting > :is(p.why, p.note, .guidance) {
+  max-inline-size: var(--reading-measure); line-height: 1.65; text-wrap: pretty; overflow-wrap: anywhere;
+  text-autospace: normal;
+}
+.settings-stage .setting > :is(.setting-head, .group) + p.why { margin-block: 4px 12px; }
 .settings-stage .setting { max-width: none; }
 .settings-stage > .setting { border: none; border-bottom: var(--set-border-card); border-radius: 0; background: none; padding: 8px 0 20px; margin: 0; }
 .settings-stage .setting label.tool, .settings-stage .setting label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; width: auto; cursor: pointer; }
