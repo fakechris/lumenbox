@@ -16,6 +16,7 @@
 import type { InboundMessage } from "./admitted-message.ts";
 import type { Inbox } from "./inbox.ts";
 import type { AgentRegistry } from "./registry.ts";
+import { SYSTEM_SENDER } from "./senders.ts";
 import { noticeHistory, type WorkAttention, type WorkReturning, type WorkStamp } from "./work-attention.ts";
 
 /** What the owner reads: whose word it is — the result, or that the colleague's turn ended without one — and that it belongs to the request set aside, before the result itself. */
@@ -82,7 +83,8 @@ export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undef
  * back to a request's owner — a fork's report, a command's end — while the request had the focus, and which was not read before
  * the person turned to something else. That result is the request's and the request still stands, so it stays: as a notice of
  * it with nothing to act with, exactly what it would have been had it arrived a moment later (INV-3529). A result is what the
- * host issued as one and marked so: a fork's report by its receipt, a command's end by its batch. Nothing else the host
+ * host issued as one and marked so: a fork's report by its receipt, a command's end by its batch; and a colleague's answer,
+ * marked by the delegations of this request it ends. Nothing else
  * queued under the request is kept this way — a fork's opening brief or a steer is an instruction to act, not something that
  * came back, and it goes with the standing it was sent under. Whose it is, is read
  * from the request it carries, not from where it was queued: a fork's command ends in the fork's conversation, and its request
@@ -92,8 +94,11 @@ export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undef
 export function queuedOnceStale(focus: WorkAttention, agent: string, message: InboundMessage): InboundMessage | undefined {
   const conversation = message.conversation ?? message.work?.conversation ?? "";
   if (message.informational || !message.work || focus.admittedPerson(agent, conversation, message) || focus.valid(message.work, agent)) return message;
-  const own = message.forkReceipt !== undefined || message.jobBatch !== undefined ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
+  const answer = message.settles?.request === message.work.id ? message.settles : undefined;
+  const own = message.forkReceipt !== undefined || message.jobBatch !== undefined || answer ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
   if (!own) return undefined;
+  // A colleague's answer is kept as one that arrives after the switch is: carried by the host, saying whose word it is (INV-3602).
+  if (answer && own.aside) return { ...lateResult(own.work, message.id, SYSTEM_SENDER, answer, message.fromName, message.text), receivedAt: message.receivedAt, ...(message.admission !== undefined ? { admission: message.admission } : {}) };
   if (!own.aside) return { ...message, work: own.work, ...(message.childScope ? { childScope: atRequest(message.childScope, own.work) } : {}) };
   const { work, childScope: _scope, routineRunId: _run, jobBatch: _batch, ...kept } = message;
   return { ...kept, conversation: work.conversation, execution: { kind: "host", source: "notice" }, noticeOf: work.id, toolScope: [], steerable: false };
