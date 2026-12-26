@@ -49,24 +49,24 @@
     "release:scorecard": "node --experimental-transform-types scripts/scorecard.mjs"
   },
   "dependencies": {
-    "@a2ui/lit": "^0.17.1",
-    "@a2ui/web_core": "^0.18.0",
-    "@anthropic-ai/sdk": "^1.20.0",
+    "@a2ui/lit": "^0.17.2",
+    "@a2ui/web_core": "^0.19.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@larksuiteoapi/node-sdk": "^1.78.0",
-    "markdown-it": "^15.0.3",
+    "markdown-it": "^15.2.1",
     "pg": "^8.23.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "ajv": "^8.20.0",
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "playwright-core": "1.66.0",
-    "typescript": "^7.0.2"
+    "playwright-core": "1.66.1",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=22.18.0"
