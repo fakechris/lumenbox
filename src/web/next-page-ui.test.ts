@@ -6045,3 +6045,23 @@ test("the panel says work is held for authority from what the host says of it, n
     "held: why, whatever was written on the work after the host's own line");
   assert.equal(needBlock({ ...row, history: [{ note: "mandate stale: requester-cannot-drive" }] })!.kids[0]!.text, "mandate stale: requester-cannot-drive", "and a note that only begins like the host's line explains nothing by itself");
 });
+
+test("desktop measures an attachment until acceptance and the first question until its own reply", async () => {
+  const f = chatComposerTest();
+  const events: unknown[][] = [];
+  f.context.window.lumenboxShell = { journey: (...fields: unknown[]) => events.push(fields) };
+  const run = (code: string) => vm.runInContext(code, f.context);
+  run('chat.loadedFor = "ada"; attachFiles([{ name: "private.txt", type: "text/plain", size: 5 }])');
+  Object.assign(f.uploads[0]!, { status: 200, responseText: JSON.stringify({ id: "upload", path: "/secret" }) });
+  f.uploads[0]!.onload!();
+  f.input.value = "private question";
+  const sending = f.press();
+  await f.settle();
+  f.posts[0]!.accept();
+  await sending;
+  f.context.id = (f.posts[0]!.body as { messageId: string }).messageId;
+  run('journeyRead(chatTarget(), [{ role: "user", causedBy: [id], turnId: "a" }, { role: "assistant", turnId: "b", text: "unrelated" }])');
+  assert.deepEqual(events, [[1, "share", "started", "none"], [2, "first_reply", "started", "none"], [1, "share", "success", "none"]]);
+  run('journeyRead(chatTarget(), [{ role: "assistant", turnId: "a", text: "private answer" }])');
+  assert.deepEqual(events[3], [2, "first_reply", "success", "none"]);
+});

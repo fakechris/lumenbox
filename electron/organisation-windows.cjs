@@ -47,7 +47,7 @@ async function signInWindow(address, { parent, openOutside, show = true }) {
   return token;
 }
 
-function organisationWindows({ store, views, personalOrigin, parentWindow, openOutside, log, show = true, onConnectionsChanged = () => {} }) {
+function organisationWindows({ signIn = signInWindow, store, views, personalOrigin, parentWindow, openOutside, log, show = true, onConnectionsChanged = () => {} }) {
 
   /**
    * Signs in to an organisation in a window of the app: its own sign-in page (an invite code, or
@@ -57,7 +57,7 @@ function organisationWindows({ store, views, personalOrigin, parentWindow, openO
   async function join(addressInput, name) {
     const address = parseOrganisationAddress(addressInput);
     if (address.origin === personalOrigin) throw new JoinRefused("personal-installation");
-    const token = await signInWindow(address, { parent: parentWindow(), openOutside, show });
+    const token = await signIn(address, { parent: parentWindow(), openOutside, show });
     if (token === undefined) return { cancelled: true };
     const who = await readOrganisation(address.origin, token);
     const record = await store.add({ origin: address.origin, name: typeof name === "string" && name.trim() ? name.trim() : new URL(address.origin).host, identity: who.identity, person: who.name, role: who.role }, token);
