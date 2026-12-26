@@ -3,13 +3,13 @@ import { type BoxPlace, toolsDir } from "./box-paths.ts";
 import { residenceActor, residenceIntent, type ResidenceSkill } from "./skill-residence.ts";
 
 type Reader = Pick<BoxClient, "jobs" | "readFile">;
-type Sample = { source: number; processed: number; nextReceived?: number; observedAt: number };
+type Sample = { source: number; processed: number; nextReceived?: number; observedAt: number; nextCheckBy?: number };
 export interface DutyView {
   slug: string;
   restart: "always" | "no" | "disabled";
   stopRequested?: true;
   process: "listed" | "not_listed" | "unknown";
-  progress: "caught_up_at_sample" | "behind" | "gap_at_sample" | "unknown";
+  progress: "caught_up_at_sample" | "behind" | "gap_at_sample" | "sample_overdue" | "unknown";
   reportedBySkill?: Sample;
   missingAtSample?: { first: number; last: number };
   delivery: "unverified";
@@ -20,21 +20,33 @@ async function sample(box: Reader, path: string, slug: string, start: number): P
   try {
     const { content } = await box.readFile(path, { startLine: 1, endLine: 1 });
     if (content.length > 1024) return;
-    const { service, source, processed, nextReceived, observedAt } = JSON.parse(content);
+    const { service, source, processed, nextReceived, observedAt, nextCheckBy } = JSON.parse(content);
     if (service !== slug || !Number.isFinite(start) || !Number.isSafeInteger(observedAt)
       || observedAt < start || observedAt > Date.now()) return;
     if (!Number.isSafeInteger(source) || !Number.isSafeInteger(processed) || processed < 0 || processed > source) return;
-    if (nextReceived === undefined) return { source, processed, observedAt };
-    if (!Number.isSafeInteger(nextReceived) || nextReceived <= processed || nextReceived > source) return;
-    return { source, processed, observedAt, nextReceived };
+    const report: Sample = { source, processed, observedAt };
+    if (nextReceived !== undefined) {
+      if (!Number.isSafeInteger(nextReceived) || nextReceived <= processed || nextReceived > source) return;
+      report.nextReceived = nextReceived;
+    }
+    if (nextCheckBy !== undefined) {
+      if (!Number.isSafeInteger(nextCheckBy) || nextCheckBy <= observedAt) return;
+      report.nextCheckBy = nextCheckBy;
+    }
+    return report;
   } catch { return; }
 }
 
 function progressAt(report?: Sample): Pick<DutyView, "progress" | "missingAtSample"> {
   if (!report) return { progress: "unknown" };
+  const overdue = report.nextCheckBy !== undefined && Date.now() > report.nextCheckBy;
   if (report.nextReceived !== undefined && report.nextReceived > report.processed + 1) {
-    return { progress: "gap_at_sample", missingAtSample: { first: report.processed + 1, last: report.nextReceived - 1 } };
+    return {
+      progress: overdue ? "sample_overdue" : "gap_at_sample",
+      missingAtSample: { first: report.processed + 1, last: report.nextReceived - 1 },
+    };
   }
+  if (overdue) return { progress: "sample_overdue" };
   return { progress: report.processed < report.source ? "behind" : "caught_up_at_sample" };
 }
 

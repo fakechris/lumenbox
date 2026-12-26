@@ -121,3 +121,20 @@ test("a desired stop does not prove that the daemon exited", async () => {
   assert.equal(paused?.stopRequested, undefined);
   assert.equal(paused?.restart, "disabled");
 });
+
+test("a missed check supersedes apparent parity without inferring a crash or dropping historical evidence", async () => {
+  const view = async (nextCheckBy: unknown, fields = {}) => (await dutyViews([daemon],
+    reader({ ...report, processed: 3, nextCheckBy, ...fields }), place, true))[0]!;
+  const due = observedAt + 1;
+  const stale = await view(due);
+  assert.equal(stale.progress, "sample_overdue");
+  assert.deepEqual(stale.reportedBySkill, { source: 3, processed: 3, observedAt, nextCheckBy: due });
+  assert.equal(stale.process, "listed");
+  assert.equal(stale.delivery, "unverified");
+  assert.deepEqual((await view(due, { processed: 1, nextReceived: 3 })).missingAtSample, { first: 2, last: 2 });
+  assert.equal((await view(Date.now() + 60_000)).progress, "caught_up_at_sample");
+  assert.equal((await view(undefined)).progress, "caught_up_at_sample");
+  for (const invalid of [observedAt, 0, "soon", 1.5, null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await view(invalid)).progress, "unknown");
+  }
+});

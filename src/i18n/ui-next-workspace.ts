@@ -763,6 +763,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.skills.noProcess": ["进程状态未知", "Process status unknown"],
   "ui.next.skills.stopPending": ["已要求停用，仍在等待进程退出", "Disabled, waiting for the process to exit"],
   "ui.next.skills.noRestart": ["自动启动已停用", "Automatic start disabled"],
+  "ui.next.skills.overdue": ["采样未按时更新，当前进度未知", "Check overdue, current progress unknown"],
   "ui.next.skills.gapOne": ["缺少序号{first}", "Missing event {first}"],
   "ui.next.skills.gapRange": ["缺少序号{first}至{last}", "Missing events {first} through {last}"],
   "ui.next.skills.sample": ["程序自报 · {time}已处理至{processed}，来源至{source}", "Service report · {time} processed through {processed}, source through {source}"],

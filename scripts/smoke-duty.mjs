@@ -21,6 +21,7 @@ const listener = String.raw`
 import json, os, sqlite3, time
 from pathlib import Path
 os.chdir(Path(os.environ["LUMENBOX_TOOLS"]) / "state" / "builds")
+Path("watch.pid").write_text(str(os.getpid()))
 db = sqlite3.connect("consumer.db")
 db.executescript("""
 create table if not exists pending(id integer primary key);
@@ -44,6 +45,7 @@ while True:
             db.execute("delete from pending where id=?", (done,))
         first = db.execute("select min(id) from pending").fetchone()[0]
     sample = dict(service="builds", source=source["head"], processed=done, observedAt=int(time.time()*1000))
+    sample["nextCheckBy"] = sample["observedAt"] + 3000
     if first is not None:
         sample["nextReceived"] = first
     Path("sample.tmp").write_text(json.dumps(sample))
@@ -208,10 +210,28 @@ PY`);
   await declare("mode: auto");
   await connect();
   await check("caught_up_at_sample", [1, 2, 3, 4, 5]);
-  await inject(7, [7]);
-  await check("gap_at_sample", [1, 2, 3, 4, 5], 7);
+  // Freeze the disposable consumer after a sample with no lag. The old sample
+  // cannot prove health, and an expired check must not cause a second launch.
+  const pid = await exec(`cat '${state}/watch.pid'`);
+  assert.match(pid, /^[1-9][0-9]+$/);
+  await exec(`kill -STOP ${pid}`);
+  await inject(6, [6]);
+  await connect();
+  await check("sample_overdue", [1, 2, 3, 4, 5]);
+  assert.equal((await jobs()).length, 1);
+  await declare("mode: observe");
+  await connect();
+  for (let i = 0; i < 30 && (await jobs()).length; i++) await delay(200);
+  assert.equal((await jobs()).length, 0);
+  await exec(`export LUMENBOX_TOOLS='${toolsDir(place)}' && ${daemonLockProbe(slug)}`);
+  await declare("mode: auto");
+  await connect();
+  await check("caught_up_at_sample", [1, 2, 3, 4, 5, 6]);
+  console.log("PASS overdue while frozen, no competing job, explicit recovery");
+  await inject(8, [8]);
+  await check("gap_at_sample", [1, 2, 3, 4, 5, 6], 8);
   await reconcileReceipt();
-  await check("gap_at_sample", [1, 2, 3, 4, 5], 7);
+  await check("gap_at_sample", [1, 2, 3, 4, 5, 6], 8);
   console.log("PASS late acknowledgement did not advance a new instance across a gap");
   console.log("PASS pause, stop by job ID, lock released, no revival after replacement");
   console.log("PASS gap, persisted buffer, paused replacement, duplicate replay, backlog and single consumer");

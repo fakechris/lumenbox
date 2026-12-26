@@ -221,6 +221,7 @@ restart: always
 - For a source with consecutive sequence numbers, keep events beyond a gap and defer decisions about them until it closes. Confirm the first live result, the next trigger and the destination separately.
 - For one continuous ordered stream, opt in with \`progress_report: offsets\`. Atomically replace \`$LUMENBOX_TOOLS/state/<slug>/progress.json\` with one line such as
    \`{"service":"example","observedAt":1800000000000,"source":12,"processed":9}\`.
+  If the service checks even when idle, include \`nextCheckBy\` (Unix ms) for the latest expected refresh. Advance it only on a fresh observation.
   If later events are buffered, optionally include \`nextReceived\`, the smallest buffered sequence above processed, never the largest seen.
   On a gap, backfill the missing range from the source and deduplicate by stream, epoch and event ID. If history expired, report the gap and keep the contiguous cursor.
   Check retention against expected downtime. An online listener cannot promise timely decisions while the decision maker is offline.

@@ -346,6 +346,12 @@ service knows how to query its source, deduplicate on replay and close the gap.
 Keep the cursor before a missing event even when the source has discarded its history.
 Processing gives no evidence of external delivery.
 
+A service that periodically samples its source even while idle can include `nextCheckBy`
+in Unix milliseconds after `observedAt`, allowing for normal polling delays. Only renew it on
+a fresh observation. Once overdue, the next inspection shows the last positions as historical
+and marks current progress unknown. Check the source and consumer independently before
+restarting. An event-only listener without a polling deadline should omit this field.
+
 ## 3. Where skills come from
 
 All three end up as the same thing: a directory under `SKILLS_DIR`. Nothing is installed by

@@ -62,6 +62,7 @@ export async function jobsTool(input: Record<string, unknown>, context: ToolCont
       "Visible Box daemon skills only. At observedAt (ms) the service reports sequence positions, not counts.",
       "source is the upstream tip, processed the contiguous completed position, nextReceived the first buffered position.",
       "missingAtSample is the inclusive gap to check at the source.",
+      "sample_overdue means the promised check is late. Verify current input and progress before deciding whether to restart.",
       "Delivery is unknown here. Check the destination or receipt before any resend. A missing receipt alone never proves failure.",
     ].join(" ");
     return { text: JSON.stringify({ services, scope }) };

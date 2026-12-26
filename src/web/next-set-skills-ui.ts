@@ -204,6 +204,7 @@ function renderSkillHealthCard(item, boxId) {
     var progress = sample ? t("ui.next.skills.sample", {
       time: new Date(sample.observedAt).toLocaleString(), processed: sample.processed, source: sample.source
     }) : t("ui.next.skills.noProgress");
+    if (d.progress === "sample_overdue") progress = t("ui.next.skills.overdue") + " · " + progress;
     if (sample && d.missingAtSample) {
       var first = d.missingAtSample.first, last = d.missingAtSample.last;
       progress += " · " + (first === last ? t("ui.next.skills.gapOne", { first }) : t("ui.next.skills.gapRange", { first, last }));
