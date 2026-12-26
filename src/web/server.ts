@@ -1,3 +1,4 @@
+import { orgAdminPage, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
@@ -3241,31 +3242,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         return owner !== undefined && caller.userId !== undefined && (principals.byId(owner)?.id ?? owner) === personOf();
       };
 
-      /**
-       * Refuses a request the caller's role is too low for.
-       *
-       * The web token holder is the machine's operator — they run it, they are admin;
-       * a gateway that asserts a userId resolves that identity through the roster. So
-       * the local UI is unrestricted (as it always was) while a channel-authenticated
-       * or gateway user is held to their role.
-       */
-      /**
-       * Prices, from configuration.
-       *
-       * Re-read per request rather than cached: an operator who has just added a rate to fix
-       * a blank money column should see it on the next refresh, not the next restart.
-       */
-      const configuredRates = (): Rates => {
-        try {
-          return (
-            (JSON.parse(readFileSync(join(agentboxHome(), "config.json"), "utf8")) as { rates?: Rates })
-              .rates ?? {}
-          );
-        } catch {
-          return {};
-        }
-      };
-
+      const configuredRates = (): Rates => readConfiguredRates(agentboxHome());
       const refusedRole = (need: Role, role = callerRole): boolean => {
         // One vocabulary (INV-537): the gateway's words were translated in `callerOf`, so
         // what arrives here is already `viewer | driver | admin` — or nothing, which is the
@@ -3334,6 +3311,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const requestedBox = url.searchParams.get("boxId");
           if ((requestedAgent && registry.has(requestedAgent) && !mayReadAgent(requestedAgent)) ||
             (requestedBox && !mayReadBox(requestedBox))) { send(res, 403, apiError("box-not-yours")); return; }
+        }
+        if (route === "GET /admin" || route === "POST /api/admin/role") {
+          if (!organisation()) { send(res, 404, {}); return; }
+          if (refusedRole("admin")) return;
+          if (req.method === "GET") { send(res, 200, orgAdminPage(localeOf(req, url)), "text/html"); return; }
+          const body = await readJson(req);
+          principals.reload();
+          if (refusedRole("admin", currentCallerRole())) return;
+          const result = changeOrgRole(principals, body, caller.userId ?? "operator", adminAct);
+          send(res, result.status, result.body);
+          return;
         }
         if (route === "GET /") {
           const chosen = pageChoice(req, url); if (chosen.remember) res.appendHeader("set-cookie", chosen.remember); // appended: a first visit also sets the sign-in cookie // whichever page was switched to stays (INV-1825)
@@ -6249,7 +6237,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         log(`error on ${route}: ${message}`);
         if (!res.headersSent) { const { status, ...reply } = routeErrorReply(error, localeOf(req, url)); send(res, status ?? (error instanceof UnknownAgentError ? 400 : 500), { error: message, ...reply }); }
       }
-    })();
+    })().catch(() => { if (res.headersSent) res.destroy(); else send(res, 503, apiError("org-store-unavailable")); });
   });
 
   /**

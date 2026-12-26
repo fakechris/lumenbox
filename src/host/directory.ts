@@ -1,5 +1,6 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -38,8 +39,9 @@ export class Directories {
   private readonly syncing = new Set<string>();
   constructor(private readonly path = join(agentboxHome(), "directory.json")) {}
   private read(): Record<string, DirectoryRecord> {
-    if (!existsSync(this.path)) return {};
-    const parsed: unknown = JSON.parse(readFileSync(this.path, "utf8"));
+    const raw = readOrg(this.path);
+    if (raw === undefined) return {};
+    const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Repair directory.json before allocating boxes");
     for (const [id, value] of Object.entries(parsed)) {
       const record = value as DirectoryRecord;
@@ -54,6 +56,7 @@ export class Directories {
   private save(record: DirectoryRecord): void {
     const records = this.read();
     Object.defineProperty(records, record.source.channelId, { value: record, enumerable: true, writable: true, configurable: true });
+    if (writeOrg(this.path, records)) return;
     mkdirSync(dirname(this.path), { recursive: true });
     const temp = `${this.path}.${randomUUID()}.tmp`;
     writeFileSync(temp, JSON.stringify(records), { mode: 0o600 });

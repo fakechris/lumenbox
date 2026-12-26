@@ -1,3 +1,4 @@
+import { databaseAt, type OrgDatabase } from "./org-db.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -69,6 +70,7 @@ interface Options {
 
 export class AutoPersonalBoxes {
   private readonly path: string;
+  private readonly store?: OrgDatabase;
   /** People waiting their turn: to have a box made, or (`retry`) to have the failed one started again. */
   private readonly queue: Array<{ person: { id: string; name: string }; name: string; retry?: string }> = [];
   private starting = 0;
@@ -77,6 +79,8 @@ export class AutoPersonalBoxes {
   constructor(private readonly options: Options) {
     mkdirSync(options.home, { recursive: true, mode: 0o700 });
     this.path = join(options.home, "auto-personal-box.sqlite");
+    this.store = databaseAt(join(options.home, ".."));
+    if (this.store) return;
     this.db((db) => db.exec("CREATE TABLE IF NOT EXISTS done (owner TEXT PRIMARY KEY, outcome TEXT NOT NULL, at TEXT NOT NULL)"));
     chmodSync(this.path, 0o600);
   }
@@ -90,11 +94,20 @@ export class AutoPersonalBoxes {
     }
   }
   private outcome(owner: string): Outcome | undefined {
+    if (this.store) return this.store.query("SELECT outcome FROM org_provision WHERE owner=?", owner)[0]?.outcome as Outcome | undefined;
     return this.db((db) => (db.prepare("SELECT outcome FROM done WHERE owner=?").get(owner) as { outcome: Outcome } | undefined)?.outcome);
   }
   /** "had" never replaces "created": another process may have just reserved this person's box, and its record says it is the one made here. */
   private write(owner: string, outcome: Outcome | undefined): void {
     const guard = outcome === "had" ? " WHERE outcome<>'created'" : "";
+    if (this.store) {
+      if (outcome === undefined) this.store.query("DELETE FROM org_provision WHERE owner=?", owner);
+      else {
+        const where = outcome === "had" ? " WHERE org_provision.outcome<>'created'" : "";
+        this.store.query("INSERT INTO org_provision VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET outcome=excluded.outcome, at=excluded.at" + where, owner, outcome, new Date().toISOString());
+      }
+      return;
+    }
     this.db((db) => outcome === undefined ? db.prepare("DELETE FROM done WHERE owner=?").run(owner)
       : db.prepare(`INSERT INTO done VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET outcome=excluded.outcome, at=excluded.at${guard}`).run(owner, outcome, new Date().toISOString()));
   }
@@ -242,7 +255,8 @@ export class AutoPersonalBoxes {
   /** The people whose box waits for an Admin to raise their quota. */
   waiting(): Set<string> {
     if (this.options.when() === "never") return new Set();
-    const owners = this.db((db) => (db.prepare("SELECT owner FROM done WHERE outcome='quota'").all() as { owner: string }[]).map((row) => row.owner));
+    const owners = this.store ? this.store.query("SELECT owner FROM org_provision WHERE outcome='quota'").map(row => row.owner!)
+      : this.db((db) => (db.prepare("SELECT owner FROM done WHERE outcome='quota'").all() as { owner: string }[]).map((row) => row.owner));
     return new Set(owners.filter((owner) => this.options.boxes.list(owner).length === 0));
   }
 }

@@ -312,10 +312,45 @@ lines, so two exports compare by position only across a stretch nothing compacte
 
 ## 5. The Admin's console
 
-The console is the Settings panes an Admin sees (today: Model, Boxes, Channels, Team, Mine,
-Memory, Supervision, Guests). It stays inside Settings — the landing page is the agents and the
-conversation (the product's rule) — and is organised by the questions an Admin asks, not by the
-ledgers:
+An organisation Admin opens `/admin` directly or from Settings → Organisation. It has its own
+navigation and uses the current server sign-in. A member cannot open the console. Existing
+administration routes still enforce their own checks. The first Admin starts at `/bootstrap`.
+The overview links to identity, models and quotas, which still use the settings editors.
+Onboarding activates people from the directory or issues invitations. Members changes one role
+at a time and can sign somebody out or remove them while retaining their computers. Handovers
+uses the existing consent and clearing rules. Audit shows the latest 100 rows. The detailed
+settings and export remain available in the app.
+
+### Organisation database on a single server
+
+From a source checkout with dependencies installed, stop all writers and back up the home and
+volumes. Use an empty organisation home for a new installation. With an existing installation,
+use its current home, with the standard roster path. Choose one command before starting the server.
+
+```sh
+node --experimental-transform-types scripts/org-db.mjs "$AGENTBOX_HOME" sqlite
+node --experimental-transform-types scripts/org-db.mjs "$AGENTBOX_HOME" postgres /run/secrets/organisation-database-uri
+```
+
+The second command expects a file readable by the server containing a PostgreSQL URI. Mount
+it outside the home, with access restricted to the server. Use a dedicated empty database per
+installation. The importer needs schema creation rights. It reads back the imported records
+before selecting the destination. Legacy installations keep their files until migrated.
+A SQLite installation can use the second command to move to an empty PostgreSQL database.
+Keep the original home and its selection files together for rollback before accepting new
+writes. After new writes, reconcile them first. Never remove the database selection files to
+switch modes. If the database is unavailable, restore connectivity and restart the server.
+
+The database owns the roster, directory, session epochs, activations, administration and token
+ledgers, personal box records and automatic provisioning outcomes. The host still needs its
+persistent home, including identities for the installation, credentials, settings, agent files,
+other ledgers and local operation locks. Run one server. A home backup carries a SQLite copy of
+the managed tables so that an isolated restore cannot write to the original PostgreSQL database.
+Restore the other files and volumes at their original paths and verify ownership and revoked
+access before allowing sign-ins. A live home backup cannot guarantee one point in time across
+the database and volumes. Stop writers for a coordinated restore point.
+
+### Related settings
 
 | Pane | Answers | State |
 |---|---|---|

@@ -11,7 +11,11 @@ const out = process.argv[2] ? resolve(process.argv[2]) : box;
 const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const buildCommit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 
+const worker = await build({
+  absWorkingDir: root, entryPoints: ["src/host/org-pg-worker.ts"], bundle: true, write: false, platform: "node", target: "node22", format: "cjs",
+});
 await build({
+  define: { ORG_PG_WORKER: JSON.stringify(worker.outputFiles[0].text) },
   absWorkingDir: root, entryPoints: ["src/cli.ts"], outfile: join(out, "hostd.mjs"),
   bundle: true, platform: "node", target: "node22", format: "esm", logLevel: "info",
   banner: { js: [

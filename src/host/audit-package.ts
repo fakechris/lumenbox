@@ -1,3 +1,5 @@
+import { basename as streamName } from "node:path";
+import { orgStream } from "./org-db.ts";
 /**
  * The pieces an audit package is made of and read back with (INV-2314, docs/111 §7): a ledger's lines read one at
  * a time, the chain that links each exported line to the one before it, and a `.tar.gz` written and read as a
@@ -20,12 +22,15 @@ export const PACKAGE_ROOT = "audit";
  * generation (`.1`, egress/events.ts), then the live file. One stream, as it stands when it is read.
  */
 export function ledgerSources(path: string): string[] {
+  if (orgStream(path)) return [path];
   return [...archivePaths(path), ...(existsSync(`${path}.1`) ? [`${path}.1`] : []), path].filter(existsSync);
 }
 
 /** Every non-blank line of the sources in order, read as a stream. A blank line is no line: positions skip it. */
 export async function* streamLines(paths: readonly string[]): AsyncGenerator<string> {
   for (const path of paths) {
+    const db = orgStream(path);
+    if (db) { yield* db.iterate(streamName(path)); continue; }
     const lines = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
     for await (const line of lines) if (line.trim() !== "") yield line;
   }

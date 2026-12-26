@@ -1,3 +1,5 @@
+import { snapshotOrganisation } from "./org-migrate.ts";
+import { databaseAt, marker } from "./org-db.ts";
 /**
  * Copying the one part of this system that cannot be rebuilt.
  *
@@ -108,7 +110,12 @@ export function backupNow(options: { stamp: string; from?: string; to?: string }
   // only double the backup, and a copy of a WAL database taken mid-write is not one anyway. The kept files'
   // shared blobs likewise: a copy follows no hard link, every entry carries its whole bytes, and the blob
   // would be them a second time (kept-files.ts).
-  cpSync(from, partial, { recursive: true, dereference: false, filter: source => !basename(source).startsWith(TRANSCRIPT_INDEX_FILENAME) && !isKeptBlobs(source) });
+  const org = databaseAt(from);
+  cpSync(from, partial, { recursive: true, dereference: false, filter: source => {
+    if (org && dirname(source) === from && (basename(source).startsWith("organisation.sqlite") || basename(source) === marker)) return false;
+    return !basename(source).startsWith(TRANSCRIPT_INDEX_FILENAME) && !isKeptBlobs(source);
+  } });
+  if (org) snapshotOrganisation(from, partial);
   chmodSync(partial, 0o700);
   rmSync(path, { recursive: true, force: true });
   // Rename, not a second copy: `partial` and the final name are both under `root`, so they are on

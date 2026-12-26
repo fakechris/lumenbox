@@ -1,0 +1,100 @@
+import { HOME_LOCK_FILE } from "./home-lock.ts";
+import { reserveWriter } from "../process-lock.ts";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { deepStrictEqual } from "node:assert";
+import { databaseAt, marker, OrgDatabase, streams, type OrgConfig } from "./org-db.ts";
+import { ledgerSources } from "./audit-package.ts";
+import { withRosterLock } from "./roster-lock.ts";
+
+function legacy(home: string, file: string, table: string) {
+  const path = join(home, "personal-boxes", file);
+  if (!existsSync(path)) return [];
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return db.prepare("SELECT * FROM " + table).all() as Record<string, string>[]; }
+  finally { db.close(); }
+}
+
+/** Offline only. Do not change the active store until the imported values have been read back. */
+export function migrateOrganisation(directory: string, target: Omit<OrgConfig, "installation">): void {
+  const home = resolve(directory);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const unlock = reserveWriter(join(home, HOME_LOCK_FILE), () => new Error("Stop the organisation server before migration"));
+  try { withRosterLock(join(home, "principals.json"), () => importRecords(home, target)); }
+  finally { unlock(); }
+}
+
+function importRecords(home: string, target: Omit<OrgConfig, "installation">): void {
+    const source = databaseAt(home);
+    if (source?.config.backend === target.backend) throw new Error("Already using this database mode");
+    const config = { ...target, installation: source?.config.installation ?? randomUUID() };
+    const dest = new OrgDatabase(home, config, true);
+    try {
+      dest.transaction(() => {
+        dest.initialize();
+        for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
+          const path = join(home, name);
+          const raw = source ? source.document(name) : existsSync(path) ? readFileSync(path, "utf8") : undefined;
+          if (raw === undefined) continue;
+          const parsed = JSON.parse(raw);
+          if (name === "principals.json") {
+            if (!Array.isArray(parsed.principals) || (parsed.installation?.mode && parsed.installation.mode !== "organisation")) throw new Error("Organisation roster required");
+            const ids = parsed.principals.map((p: { id: string }) => p.id);
+            if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) throw new Error("Invalid principal IDs");
+          } else if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Invalid organisation record");
+          else if (name === "session-epochs.json" && Object.values(parsed).some(v => !Number.isSafeInteger(v) || Number(v) < 0)) throw new Error("Invalid session epochs");
+          dest.put(name, raw);
+          deepStrictEqual(JSON.parse(dest.document(name)!), parsed);
+        }
+        for (const stream of streams) {
+          const lines = source ? source.lines(stream) : ledgerSources(join(home, stream)).flatMap(path => readFileSync(path, "utf8").split("\n").filter(line => line.trim()));
+          for (const line of lines) { JSON.parse(line); dest.append(stream, line); }
+          deepStrictEqual(dest.lines(stream), lines);
+        }
+        const boxes = source ? source.query("SELECT * FROM org_boxes") : legacy(home, "personal-boxes.sqlite", "boxes");
+        for (const row of boxes) {
+          const data = JSON.parse(row.data!);
+          if (data.id !== row.id || data.owner !== row.owner || data.request !== row.request) throw new Error("Invalid box record");
+          dest.saveBox(row.id!, row.owner!, row.request!, row.data!);
+        }
+        const done = source ? source.query("SELECT * FROM org_provision") : legacy(home, "auto-personal-box.sqlite", "done");
+        for (const row of done) dest.query("INSERT INTO org_provision VALUES(?,?,?)", row.owner!, row.outcome!, row.at!);
+        const ordered = (rows: Record<string, string>[], key: string) => rows.map(row => ({ ...row })).sort((a,b) => a[key]!.localeCompare(b[key]!));
+        deepStrictEqual(ordered(dest.query("SELECT * FROM org_boxes"), "id"), ordered(boxes, "id"));
+        deepStrictEqual(ordered(dest.query("SELECT * FROM org_provision"), "owner"), ordered(done, "owner"));
+      });
+      const path = join(home, marker);
+      const temporary = path + "." + randomUUID();
+      writeFileSync(temporary, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+      if (!source) writeFileSync(join(home, "organisation-db.required"), config.installation, { mode: 0o600, flag: "wx" });
+      renameSync(temporary, path);
+      source?.close();
+    } finally { dest.close(); }
+}
+
+/** A restored file backup must never reconnect to the live PostgreSQL database.
+ * Keep a portable, transactionally consistent SQLite image alongside the other home files. */
+export function snapshotOrganisation(from: string, output: string): void {
+  const source = databaseAt(from);
+  if (!source) return;
+  const config: OrgConfig = { backend: "sqlite", installation: source.config.installation };
+  const dest = new OrgDatabase(output, config, true);
+  try {
+    source.transaction(() => dest.transaction(() => {
+      dest.initialize();
+      for (const row of source.query("SELECT name,data FROM org_documents")) {
+        dest.query("INSERT INTO org_documents VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", row.name!, row.data!);
+      }
+      for (const row of source.query("SELECT * FROM org_members")) {
+        dest.query("INSERT INTO org_members VALUES(?,?,?,?,?)", row.id!, String(row.position_no), row.name!, row.role!, row.data!);
+      }
+      for (const row of source.query("SELECT * FROM org_sessions")) dest.query("INSERT INTO org_sessions VALUES(?,?)", row.principal!, String(row.epoch));
+      for (const row of source.query("SELECT * FROM org_boxes")) dest.query("INSERT INTO org_boxes VALUES(?,?,?,?)", row.id!, row.owner!, row.request!, row.data!);
+      for (const row of source.query("SELECT * FROM org_provision")) dest.query("INSERT INTO org_provision VALUES(?,?,?)", row.owner!, row.outcome!, row.at!);
+      for (const stream of streams) for (const line of source.iterate(stream)) dest.append(stream, line);
+    }));
+    writeFileSync(join(output, marker), JSON.stringify(config), { mode: 0o600, flag: "wx" });
+  } finally { dest.close(); }
+}
