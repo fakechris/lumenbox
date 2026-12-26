@@ -49,7 +49,7 @@ function host() {
   }, () => ({ waitForJob: async request => { await ended; return { running: false, exit_code: 0, log_path: `/jobs/${request.job_id}.log`, tail: "built", reason: "exited" as const }; }, killJob: async () => {} }),
     () => false, () => {}, { retryMs: 5, pollMs: 5, mergeMs: 1 });
   const closed = () => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { event: string; how?: string; why?: string }).filter(row => row.event !== "prepared").map(row => row.how ?? row.why ?? row.event);
-  return { attention, ledger, inbox, watch, turns, end, closed, real, owed: () => ledger.open().filter(row => row.kind === "job-wake") };
+  return { attention, ledger, inbox, watch, turns, end, closed, real, inboxPath: join(dir, "inbox.jsonl"), owed: () => ledger.open().filter(row => row.kind === "job-wake") };
 }
 
 for (const then of ["untouched", "taken up again", "set aside", "answered", "stopped"] as const) {
@@ -128,3 +128,18 @@ for (const where of ["main", "fork/main-1"] as const) for (const when of ["befor
     h.watch.stop();
   });
 }
+
+test("an instruction the host queued for a fork is not a result: when the focus moves before the fork reads it, it does not become a notice in the owner's conversation", async () => {
+  const h = host(), focus = h.attention;
+  const first = focus.begin("mia", "main", [person("m1")])!;
+  for (const [id, text] of [["brief", "You are a fork. Compile the numbers."], ["steer", "Guidance from the one who started you: use the June ledger."]] as const)
+    h.real.sendFromUser("mia", text, { messageId: id, conversation: "fork/main-1", work: first, execution: { kind: "derived", source: "child", id: "pw-1" }, steerable: false, origin: "host:fork" } as never);
+  assert.equal(h.inbox.pending().length, 2, "both queued for the fork, under the request");
+  focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })]);
+  h.real.discardRevoked();
+  // Read back from disk, as a restart would.
+  const onDisk = new Inbox<InboundMessage>(h.inboxPath).pending().map(row => row.message);
+  assert.deepEqual(onDisk.filter(message => message.noticeOf !== undefined || (message.conversation ?? "main") === "main"), [], "nothing of it is in the owner's conversation, as a notice or otherwise");
+  assert.deepEqual(onDisk.map(message => message.text).filter(text => /fork|Guidance/.test(text)), [], "the instructions went with the standing they were sent under, as before");
+  h.watch.stop();
+});
