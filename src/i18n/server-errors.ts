@@ -177,6 +177,7 @@ export const SERVER_ERRORS = {
   "err.personal-box-params": ["沙盒操作的参数不对。", "The sandbox action has invalid parameters."],
   "err.personal-box-managed": ["这个沙盒属于一个人：请用 设置 → 沙盒 管理它。", "This sandbox is one person's: manage it in Settings → Sandboxes."],
   "err.personal-box-remove": ["请在 设置 → 沙盒 删除它，并选择是否保留数据。", "Delete it in Settings → Sandboxes, and choose whether to keep its data."],
+  "err.quota-conflict": ["配额已变更，请刷新后重新确认。", "The quota changed. Refresh and check the new value."],
   "err.quota-range": ["personalBoxQuota 必须是 0–99，或 null（不限）。", "personalBoxQuota must be 0–99 or null (unlimited)."],
   "err.person-quotas-shape": ["personBoxQuotas 必须是一个对象。", "personBoxQuotas must be an object."],
   "err.person-quota-entry": ["每一条覆盖都要指向一个已知的人，限额为 0–99 或 null。", "Each override must name a known principal and a quota 0–99 or null."],

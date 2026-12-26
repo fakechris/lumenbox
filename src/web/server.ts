@@ -1,3 +1,6 @@
+import { databaseAt } from "../host/org-db.ts";
+import { quotaPatch } from "./org-quotas.ts";
+import { organisationStorage, standardRoster } from "../host/org-storage.ts";
 import { orgAdminPage, readyStatus, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
@@ -167,7 +170,7 @@ const workRootOf = (box: BoxPlace): string => process.env.AGENTBOX_WORK_DIR ?? w
  */
 export const RESTART_EXIT_CODE = 75;
 import {
-  agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken, isPersonalBoxQuota,
+  agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken,
   trustsGatewayIdentity, loadConfig, reapplyConfigEnv, saveConfig, type AgentboxConfig,
 } from "../config.ts";
 type AgentboxConfigHostExec = NonNullable<AgentboxConfig["hostExec"]>;
@@ -795,6 +798,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const webhookStartup = new WebhookStartup(startGate);
   const inHand = inHandFor(orchestrator, () => deliveries.pending());
   const openDesktops = new OpenDesktops();
+  if (databaseAt(agentboxHome()) && !standardRoster(agentboxHome(), principalsPath())) throw new Error("Organisation database requires the standard roster path");
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
     const retiredSignIn = (person: Principal, identity: string): boolean => {
     const expiresAt = principals.browserSignInExpiresAt(person.id, identity);
@@ -3283,7 +3287,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       let eventRevision = ""; const gatewayRoster = assertedByGateway && principals.list().length === 0;
       const mayReadEvent = (event: unknown): boolean => {
         if (caller.userId === undefined) return true;
-        const revision = `${fileRevision(principalsPath())}/${fileRevision(configPath())}/${personalBoxes.revision()}`;
+        const store = databaseAt(agentboxHome());
+        const access = store ? store.accessRevision() : fileRevision(principalsPath()) + "/" + personalBoxes.revision();
+        const revision = access + "/" + fileRevision(configPath());
         if (revision !== eventRevision) {
           principals.reload(); unavailableBoxes = unavailableHere(); eventRevision = revision;
         }
@@ -3312,9 +3318,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if ((requestedAgent && registry.has(requestedAgent) && !mayReadAgent(requestedAgent)) ||
             (requestedBox && !mayReadBox(requestedBox))) { send(res, 403, apiError("box-not-yours")); return; }
         }
-        if (route === "GET /admin" || route === "POST /api/admin/role") {
+        if (route === "GET /admin" || route === "GET /api/admin/storage" || route === "POST /api/admin/role") {
           if (!organisation()) { send(res, 404, {}); return; }
           if (refusedRole("admin")) return;
+          if (route === "GET /api/admin/storage") { send(res, 200, organisationStorage(agentboxHome())); return; }
           if (req.method === "GET") { send(res, 200, orgAdminPage(localeOf(req, url)), "text/html"); return; }
           const body = await readJson(req);
           principals.reload();
@@ -3618,34 +3625,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           if (req.method === "POST") {
             const body = await readJson(req);
-            const valid = (value: unknown) => value === null || isPersonalBoxQuota(value);
-            if (body.personalBoxQuota !== undefined && !valid(body.personalBoxQuota)) {
-              send(res, 400, apiError("quota-range")); return;
-            }
-            const overrides = body.personBoxQuotas;
-            if (overrides !== undefined && (overrides === null || typeof overrides !== "object" || Array.isArray(overrides))) {
-              send(res, 400, apiError("person-quotas-shape")); return;
-            }
-            const patch: Record<string, number | null> = Object.create(null);
-            for (const [id, value] of Object.entries(overrides ?? {})) {
-              if (!principals.list().some(person => person.id === id) || !valid(value)) {
-                send(res, 400, apiError("person-quota-entry")); return;
-              }
-              patch[id] = value as number | null;
-            }
-            if (refusedRole("admin")) return;
-            const departmentPatch: Record<string, number | null> = Object.create(null);
-            const departmentOverrides = body.departmentBoxQuotas;
-            if (departmentOverrides !== undefined && (!departmentOverrides || typeof departmentOverrides !== "object" || Array.isArray(departmentOverrides))) {
-              send(res, 400, apiError("department-quotas-shape")); return;
-            }
-            const knownDepartments = new Set(directoryDepartments().map(item => item.key));
-            for (const [key, value] of Object.entries(departmentOverrides ?? {})) {
-              if (!valid(value) || (!knownDepartments.has(key) && !(value === null && Object.hasOwn(loadConfig().departmentBoxQuotas ?? {}, key)))) {
-                send(res, 400, apiError("department-quota-entry")); return;
-              }
-              departmentPatch[key] = value as number | null;
-            }
+            principals.reload();
+            if (refusedRole("admin", currentCallerRole())) return;
+            const edits = quotaPatch(body, principals.list(), directoryDepartments(), loadConfig());
+            if ("error" in edits) { send(res, edits.error === "quota-conflict" ? 409 : 400, apiError(edits.error)); return; }
+            const { patch, departmentPatch } = edits;
             if (adminActRefused(...quotaActs(body.personalBoxQuota, patch, departmentPatch))) return;
             saveConfig({ ...(body.personalBoxQuota !== undefined ? { personalBoxQuota: body.personalBoxQuota as number | null } : {}), personBoxQuotas: patch, departmentBoxQuotas: departmentPatch });
             log(`Personal-box quotas updated by ${caller.userId ?? "operator"}`);

@@ -131,6 +131,9 @@ export class OrgDatabase {
           this.query(sql, id, String(index), name, role, payload);
         }
         for (const id of held.keys()) if (!seen.has(id!)) this.query("DELETE FROM org_members WHERE id=?", id!);
+        // The legacy file no longer changes. Invalidate open event streams in the
+        // same transaction as the membership or role change.
+        this.put("rosterRevision", crypto.randomUUID());
         document = JSON.stringify(installation);
       } else if (name === "session-epochs.json") {
         for (const [id, epoch] of Object.entries(JSON.parse(data))) {
@@ -156,6 +159,10 @@ export class OrgDatabase {
       if (!rows.length) throw new Error("Missing organisation ledger records");
       for (const row of rows) { cursor = String(row.seq); yield row.data!; }
     }
+  }
+  /** One round trip per event, including on older databases without a roster revision yet. */
+  accessRevision(): string {
+    return JSON.stringify(this.query("SELECT name,data FROM org_documents WHERE name IN ('boxRevision','rosterRevision') ORDER BY name"));
   }
   saveBox(id: string, owner: string, request: string, data: string): void {
     this.query("INSERT INTO org_boxes VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,request=excluded.request,data=excluded.data", id, owner, request, data);

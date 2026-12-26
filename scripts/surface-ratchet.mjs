@@ -66,7 +66,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 /** The S4 list of docs/106 §3, as `agentbox <command> [sub]`. The list is the promise; what each takes is read from the code. */
 export const STABLE_COMMANDS = [
   "box up", "box down", "box status", "box upgrade", "box rollback", "box rebuild", "box logs", "box attach", "box detach", "box list",
-  "backup", "web", "chat", "agents", "agent new",
+  "backup", "org-db", "web", "chat", "agents", "agent new",
   "template import", "template share", "template download",
   "mcp", "usage", "usage export", "audit export", "control up", "control status", "events",
 ];

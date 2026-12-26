@@ -121,6 +121,40 @@ try {
   const member = await login("Ada");
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
+  assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);
+  assert.equal((await member.request.post(base+"/api/quotas",{data:{personalBoxQuota:0}})).status(),403);
+  const report=await (await admin.request.get(base+"/api/admin/storage")).json();
+  assert.deepEqual(Object.keys(report).sort(),["backend","counts","schema"]);
+  assert.equal(report.backend,legacy?"legacy":uri&&!migration?"postgres":"sqlite");
+  if(!legacy)assert.equal(report.counts.members,3);
+  await checkLayout("zh","dark",360,"storage");
+  await checkLayout("en","light",1280,"storage");
+  await checkLayout("zh","dark",360,"quotas");
+  await checkLayout("en","light",1280,"quotas");
+  const quotas=async()=>await (await admin.request.get(base+"/api/quotas")).json();
+  const quotaFor=async name=>(await quotas()).people.find(p=>p.name===name);
+  async function setLimit(label,value){
+    const r=row(label);
+    await r.locator("input").fill(value);
+    await click(r,"Save","quotas");
+  }
+  await setLimit("The default for everyone","5");
+  assert.equal((await quotas()).personalBoxQuota,5);
+  const departmentText=await row("By department").textContent();
+  assert.ok(departmentText.includes("fixture") && departmentText.includes("10"));
+  assert.ok(!departmentText.includes((await quotas()).departments[0].key));
+  await setLimit("By department","3");
+  assert.equal((await quotaFor("Sam")).quota,3);
+  await page.getByRole("searchbox").fill("Sam");
+  assert.equal(await row("Ada").isVisible(),false);
+  await setLimit("Sam","2");
+  assert.equal((await quotaFor("Sam")).quota,2);
+  const staleQuota=await admin.request.post(base+"/api/quotas",{data:{personBoxQuotas:{"fixture:Sam":0},previousQuota:null}});
+  assert.equal(staleQuota.status(),409);
+  assert.equal((await quotaFor("Sam")).quota,2);
+  await setLimit("Sam","");
+  assert.equal((await quotaFor("Sam")).quota,3);
+  console.log("Admin storage access and quota inheritance, conflicts and filters verified");
   const owner = new Principals().list().find(person=>person.role==="admin");
   assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:owner.id,role:"viewer",previous:"admin"}})).status(),409);
   assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"viewer"}})).status(),409);
@@ -128,7 +162,9 @@ try {
   await checkLayout("en","light",1280,"people");
   for(const role of ["viewer","driver"]){
     await row("Ada").locator("select").selectOption(role);
+    const revision=databaseAt(home)?.accessRevision();
     await click(row("Ada"),"Save role","admin/role");
+    if(!legacy)assert.notEqual(databaseAt(home).accessRevision(),revision);
     assert.equal(new Principals().byId("fixture:Ada").role,role);
   }
   const {DatabaseSync}=await import("node:sqlite");
@@ -169,7 +205,9 @@ try {
     console.log("Docker handover verified: old profile marker cleared and work retained");
   }
   await open("audit");
-  await page.getByText("people.role",{exact:true}).first().waitFor();
+  for(const act of ["people.role","quota.default","quota.department","quota.person"]){
+    await page.getByText(act,{exact:true}).first().waitFor();
+  }
   if(databaseAt(home)?.config.backend==="postgres"){
     const db=databaseAt(home);
     assert.equal((await admin.request.get(base+"/readyz")).status(),200);
