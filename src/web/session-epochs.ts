@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "../host/org-db.ts";
 /**
  * Signing one person out of everywhere (INV-537).
  *
@@ -13,7 +14,7 @@
  * does not belong in it. Same directory, same 0600, its own concern.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -30,9 +31,10 @@ export class SessionEpochs {
 
   reload(): void {
     this.epochs = new Map();
-    if (!existsSync(this.path)) return;
+    const raw = readOrg(this.path);
+    if (raw === undefined) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as Record<string, unknown>;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
       for (const [id, value] of Object.entries(parsed)) {
         if (typeof value === "number" && Number.isFinite(value)) this.epochs.set(id, value);
       }
@@ -57,6 +59,7 @@ export class SessionEpochs {
   }
 
   private save(): void {
+    if (writeOrg(this.path, Object.fromEntries(this.epochs))) return;
     mkdirSync(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(Object.fromEntries(this.epochs), null, 2)}\n`, { mode: 0o600 });

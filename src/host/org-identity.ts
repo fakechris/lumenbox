@@ -1,0 +1,8 @@
+// A service endpoint can change targets between connections. Pin each session to this home.
+export const identityQuery = "SELECT name,data FROM org_documents WHERE name IN ('schema','installation')";
+export function checkIdentity(rows: Array<Record<string, unknown>>, installation: string): void {
+  if (rows.length !== 2 || !rows.some(r => r.name === "schema" && r.data === "1")
+      || !rows.some(r => r.name === "installation" && r.data === installation)) {
+    throw new Error("Organisation database identity mismatch");
+  }
+}

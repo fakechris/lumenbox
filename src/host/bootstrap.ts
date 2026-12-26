@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { newPersonId } from "./principals.ts";
@@ -8,13 +9,15 @@ interface Roster { principals: unknown[]; bootstrap?: BootstrapState }
 const TTL = 24 * 60 * 60 * 1000;
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
 function read(path: string): Roster {
-  if (!existsSync(path)) return { principals: [] };
-  const value = JSON.parse(readFileSync(path, "utf8")) as Roster;
+  const raw = readOrg(path);
+  if (raw === undefined) return { principals: [] };
+  const value = JSON.parse(raw) as Roster;
   if (!value || !Array.isArray(value.principals)) throw new Error("Repair the roster before bootstrap");
   if (value.bootstrap !== undefined && (!value.bootstrap || typeof value.bootstrap !== "object")) throw new Error("Repair bootstrap state");
   return value;
 }
 function write(path: string, value: Roster): void {
+  if (writeOrg(path, value)) return;
   const temp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
   renameSync(temp, path);

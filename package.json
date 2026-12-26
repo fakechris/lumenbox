@@ -12,7 +12,7 @@
     "build:licenses": "node scripts/third-party-licenses.mjs",
     "build:vendor": "node scripts/build-vendor.mjs",
     "build:hostd": "node scripts/build-hostd.mjs",
-    "build:cli": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/cli.js && node scripts/copy-catalog-data.mjs",
+    "build:cli": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/cli.js && esbuild src/host/org-pg-worker.ts --bundle --packages=external --platform=node --target=node22 --format=esm --outfile=dist/org-pg-worker.js && node scripts/copy-catalog-data.mjs",
     "build:boxd": "node scripts/build-boxd.mjs",
     "build:xwatchdog": "node scripts/build-xwatchdog.mjs",
     "build:box": "npm run build:boxd && npm run build:hostd && npm run build:vendor && npm run build:xwatchdog",
@@ -54,11 +54,13 @@
     "@anthropic-ai/sdk": "^1.20.0",
     "@larksuiteoapi/node-sdk": "^1.78.0",
     "markdown-it": "^15.0.3",
+    "pg": "^8.23.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "ajv": "^8.20.0",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",

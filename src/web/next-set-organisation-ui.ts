@@ -45,6 +45,10 @@ function focusOrganisationTarget(view) {
 
 function organisationAdminBlock() {
   var section = el("section", "setting"), links = el("div", "list");
+  if (!organisationSecurity.signedOut && !organisationSecurity.tokenError && !organisationSecurity.auditError) {
+    var consoleLink = el("a", "act", t("ui.org.console.open"));
+    consoleLink.href = "/admin"; consoleLink.target = "_blank"; consoleLink.rel = "noopener"; section.appendChild(consoleLink);
+  }
   var entries = [
     { title: t("ui.org.admin.people"), about: t("ui.org.admin.people.about"), pane: "team", target: "org-admin-people" },
     { title: t("ui.org.admin.skills"), about: t("ui.org.admin.skills.about"), pane: "team", target: "org-admin-skills" },

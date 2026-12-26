@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 /**
  * The people. A Principal is a person the system can name, place in a role, and
@@ -38,7 +39,7 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -213,9 +214,10 @@ export class Principals {
     this.byAlias.clear();
     this.twice = new Set();
     this.mode = { mode: "organisation" };
-    if (!existsSync(this.path)) return;
+    const raw = readOrg(this.path);
+    if (raw === undefined) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile;
+      const parsed = JSON.parse(raw) as PrincipalsFile;
       this.mode = installationOf(parsed);
       for (const contact of parsed.contacts ?? []) {
         if (contact && typeof contact.identity === "string" && contact.incarnation === this.incarnationOf(contact.identity)) {
@@ -378,7 +380,8 @@ export class Principals {
     const row = channelContact(identity, incarnation, name, allowed);
     if (!row || this.isKnown(identity) || incarnation !== this.incarnationOf(identity)) return false;
     return withRosterLock(this.path, () => {
-      const file = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile : { principals: [] };
+      const raw = readOrg(this.path);
+      const file = raw !== undefined ? JSON.parse(raw) as PrincipalsFile : { principals: [] };
       if (file.principals.some(person => person.identities?.some(link => asLink(link)?.identity === identity))) return false;
       file.contacts = [...(file.contacts ?? []).filter(item => item.identity !== identity), row];
       this.persist(file);
@@ -418,7 +421,8 @@ export class Principals {
   /** Writes the roster, first ending what any sign-in no longer linked to the person who held it made. */
   private write(principals: Principal[], browserSignIn: { identity: string; expiresAt: number } | undefined, by: string): void {
     withRosterLock(this.path, () => {
-    const previousFile = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile : undefined;
+    const raw = readOrg(this.path);
+    const previousFile = raw !== undefined ? JSON.parse(raw) as PrincipalsFile : undefined;
     const before = (Array.isArray(previousFile?.principals) ? previousFile.principals : []).flatMap(person =>
       (Array.isArray(person?.identities) ? person.identities : []).flatMap(entry => { const link = asLink(entry); return link ? [{ person: String(person.id), identity: link.identity }] : []; }));
     const browserExpiries = new Map<string, number>();
@@ -500,6 +504,7 @@ export class Principals {
   }
 
   private persist(file: PrincipalsFile): void {
+    if (writeOrg(this.path, file)) { this.reload(); return; }
     mkdirSync(dirname(this.path), { recursive: true });
     const temp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(file, null, 2)}\n`, {

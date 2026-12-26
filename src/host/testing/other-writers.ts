@@ -70,6 +70,8 @@ export const otherWriters = new Map<string, string>([
   ["host/jsonl.ts", "appendFileSync appendLine fsyncSync:2 writeSync"],
   ["snapshot-file.ts", "fsyncSync rename renameSync writeSync"],
   // Administrative identity, consent policy, spend settings and standing grants. Distinct from request custody.
+  // Offline installation selection only. org-db.test.ts checks failed imports and reopening.
+  ["host/org-migrate.ts", "renameSync writeFileSync:3"],
   ["host/activations.ts", "appendLineDurably"],
   ["host/admin-ledger.ts", "appendLineDurably:2 writeSync:2"],
   ["host/ask-every-step.ts", "renameSync"],

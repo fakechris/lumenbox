@@ -1,3 +1,4 @@
+import { appendOrg } from "./org-db.ts";
 /**
  * The administration ledger (docs/111 §3, §7; INV-2298, INV-2313): `<home>/administration.jsonl`.
  *
@@ -145,7 +146,7 @@ export class AuditLedger {
   append(line: Record<string, unknown>, revoking: boolean): void {
     this.flush();
     if (this.backlog.length === 0) {
-      try { appendLineDurably(this.path, JSON.stringify(line)); return; }
+      try { const raw = JSON.stringify(line); if (!appendOrg(this.path, raw)) appendLineDurably(this.path, raw); return; }
       catch (error) { this.failed(error); }
     }
     if (!revoking) throw new Error(`${this.path} cannot be written (${this.failing?.reason ?? "other"}): the act is refused`);
@@ -159,7 +160,7 @@ export class AuditLedger {
   /** Writes what waits, oldest first, each with when it was written; stops at the first that still cannot be. */
   flush(): void {
     while (this.backlog.length > 0) {
-      try { appendLineDurably(this.path, JSON.stringify({ ...this.backlog[0], recordedLate: this.now().toISOString() })); }
+      try { const raw = JSON.stringify({ ...this.backlog[0], recordedLate: this.now().toISOString() }); if (!appendOrg(this.path, raw)) appendLineDurably(this.path, raw); }
       catch (error) { this.failed(error); return; }
       this.backlog.shift();
       this.keepReserve();

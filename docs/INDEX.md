@@ -34,7 +34,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-25 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-12-15 |
-| [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
+| [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-26 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-26 |

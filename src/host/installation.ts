@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 /**
  * Owner and Admin: what kind of installation this is (INV-1685, docs/22 §1a).
  *
@@ -20,7 +21,7 @@
  *   organisation and stays one; `openRoster` says so in one `upgrade:` line.
  */
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { tr } from "../i18n/messages.ts";
@@ -109,14 +110,16 @@ export type OwnerOutcome = "server" | "not-empty" | "closed" | "created" | "crea
 interface RosterFile { principals?: unknown[]; bootstrap?: { hash?: unknown; disabled?: unknown; redeemedAt?: unknown }; installation?: unknown }
 
 function readRoster(path: string): RosterFile {
-  if (!existsSync(path)) return { principals: [] };
-  const value = JSON.parse(readFileSync(path, "utf8")) as RosterFile;
+  const raw = readOrg(path);
+  if (raw === undefined) return { principals: [] };
+  const value = JSON.parse(raw) as RosterFile;
   if (!value || typeof value !== "object" || !Array.isArray(value.principals)) throw new Error("Repair the roster before creating the Owner");
   if (value.bootstrap !== undefined && (value.bootstrap === null || typeof value.bootstrap !== "object")) throw new Error("Repair bootstrap state");
   return value;
 }
 
 function writeRoster(path: string, value: RosterFile): void {
+  if (writeOrg(path, value)) return;
   const temp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   renameSync(temp, path);
@@ -180,7 +183,7 @@ export function editionEvidence(file: unknown, desktop: boolean): Edition {
 export function openRoster(deps: { desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
   try {
     const outcome = ensureOwner(deps.path, deps.codePath, { desktop: deps.desktop });
-    const roster = existsSync(deps.path) ? readRoster(deps.path) : undefined;
+    const roster = readRoster(deps.path);
     if (roster && editionEvidence(roster, deps.desktop).why === "people") deps.log("edition: this desktop needs an ownership decision and stays an organisation until then.");
     if (installationOf(roster).conversion !== undefined) {
       deps.log("upgrade: this installation was converted from one Owner to an organisation before INV-1689; it stays an organisation, unchanged, and a personal installation is no longer converted.");
@@ -203,12 +206,12 @@ export function openRoster(deps: { desktop: boolean; path: string; codePath: str
  * organisation (docs/96 §0.3): `box connect` refuses, and a node refuses to run there (INV-1697).
  */
 export function holdsInstallation(home: string): boolean {
-  return ["principals.json", "config.json"].some(name => existsSync(join(home, name)));
+  return ["principals.json", "config.json", "organisation-db.json"].some(name => existsSync(join(home, name)));
 }
 
 /** For CLI callers without an open roster. The desktop records its choice at startup. */
 export function installationModeAt(path: string): InstallationMode {
   let file: unknown;
-  try { file = JSON.parse(readFileSync(path, "utf8")); } catch { file = undefined; }
+  try { file = JSON.parse(readOrg(path) ?? "null"); } catch { file = undefined; }
   return installationOf(file).mode;
 }

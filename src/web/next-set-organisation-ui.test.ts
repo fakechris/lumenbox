@@ -83,6 +83,7 @@ test("the organisation hub is admin-only and its links open the existing panes a
   await admin.settle();
   view = admin.draw();
 
+  assert.ok(view.all().some(node => node.tag === "a" && node.href === "/admin"));
   for (const title of ["ui.org.admin.people", "ui.org.admin.skills", "ui.org.admin.tokens", "ui.org.admin.boxes", "ui.org.admin.audit"]) {
     assert.ok(view.text().includes(tr(title, "en")));
   }

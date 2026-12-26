@@ -1,3 +1,4 @@
+import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 /**
  * The rebuilt page (INV-1825, docs/99 §6). Its main line is what a person remembers: which agent, on
@@ -104,33 +105,9 @@ import { NEXT_ACCOUNT_CSS, NEXT_ACCOUNT_HTML, NEXT_ACCOUNT_JS } from "./next-acc
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 import { NEXT_READING_CSS } from "./next-reading-ui.ts";
 const STYLE = `
-:root {
-  --reading-measure: 40em; --sidebar: var(--rail); --radius-input: 8px;
-  --bg: #fdfdfc; --rail: #f5f5f4; --surface: #ffffff; --border: #e6e6e4; --border-strong: #d4d4d2;
-  --text: #222326; --soft: #46484e; --muted: #676971;
-  --accent: #373855; --accent-soft: #e9e9f3; --blue: #2563bb; --blue-soft: #dbe7f7;
-  --ok: #2f7d52; --ok-soft: #e4f0e8; --warn: #88510b; --warn-soft: #fff4e1; --bad: #b04545; --bad-soft: #fbe9e7;
-}
-html[data-theme="dark"] {
-  --bg: #17181b; --rail: #131417; --surface: #202125; --border: #303136; --border-strong: #45474e;
-  --text: #e6edf5; --soft: #c2cfde; --muted: #aaadb7;
-  --accent: #cbccef; --accent-soft: #333447; --blue: #6aa5f8; --blue-soft: rgba(59,130,246,.18);
-  --ok: #4ecb86; --ok-soft: rgba(34,197,94,.15); --warn: #f0b34a; --warn-soft: rgba(245,158,11,.14); --bad: #f08a8a; --bad-soft: rgba(240,90,90,.14);
-}
-html[data-theme="dark"] .brand .logo { background: #e6edf5; color: #17181b; border-color: #e6edf5; }
-html[data-theme="dark"] .act-primary { color: #17181b; } html[data-theme="dark"] .act { --btn-border: #56657a; }
-html[data-theme="dark"] .agent:hover { background: rgba(255,255,255,.04); }
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body { font: 14px/1.55 "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif; color: var(--text); background: var(--bg); display: flex; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
-a { color: inherit; }
-[hidden] { display: none !important; }
-.side { width: 248px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 6px; min-height: 0; }
-.brand { font-size: 16px; letter-spacing: -.025em; display: flex; align-items: center; gap: 10px; font-weight: 600; padding: 0 6px 8px; }
-.brand .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
-.brand-home { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; color: inherit; text-decoration: none; }
-a.brand-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+${LUMEN_BASE}html[data-theme="dark"] .agent:hover { background: rgba(255,255,255,.04); }
+${LUMEN_TYPE}.side { width: 248px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 6px; min-height: 0; }
+${LUMEN_BRAND}
 .needs { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
 .agents { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .agent { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; text-align: left; width: 100%; }
@@ -204,12 +181,7 @@ h2.group:first-child { margin-top: 0; }
 .chip.stuck { background: var(--bad-soft); color: var(--bad); }
 /* Three tiers, so what can be pressed is never read as a label (INV-2189): filled accent for the one answer the card
    expects, a raised outline for the others, red outline for what cannot be undone. Chips stay flat and borderless. */
-.act, .act-primary, .act-danger { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--btn-border, var(--border-strong)); background: var(--surface); color: var(--text); }
-.act, .act-primary, .act-danger { font-size: 13px; font-weight: 500; flex: none; cursor: pointer; box-shadow: none; }
-.act:hover { background: var(--rail); border-color: var(--soft); } .act-danger:hover { background: var(--bad-soft); }
-.act-primary { background: var(--accent); color: #fff; border-color: var(--accent); } .act-primary:hover { filter: brightness(.92); }
-.act-danger { color: var(--bad); border-color: var(--bad); } .act:disabled, .act-primary:disabled { opacity: .5; cursor: default; }
-.acts { display: flex; gap: 6px; flex: none; }
+${LUMEN_ACTIONS}.acts { display: flex; gap: 6px; flex: none; }
 .empty { color: var(--muted); padding: 48px 0; text-align: center; max-width: 880px; }
 .board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px; align-items: start; }
 .col { background: var(--rail); border-radius: 14px; padding: 12px; }
@@ -713,13 +685,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 </head>
 <body>
 <script>
-// Before anything is drawn: the theme the person chose, else the one their system asks for. The key is the classic page's.
-(function () {
-  var saved = null; try { saved = localStorage.getItem("lumen-theme"); } catch (error) {}
-  var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-})();
-</script>
+${LUMEN_THEME}</script>
 <nav class="side" aria-label="{{ui.next.nav.label}}">
   <div class="brand">{{@brand.home}}
     <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>

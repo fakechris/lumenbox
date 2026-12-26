@@ -1,3 +1,4 @@
+import { databaseAt, OrgDatabase } from "./org-db.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,7 +105,9 @@ interface Options {
   driver: PersonalBoxDriver;
 }
 /** Durable reservations precede Docker effects; worker ownership outlives HTTP requests. */
+type BoxDB = DatabaseSync | OrgDatabase;
 export class PersonalBoxes {
+  private readonly store?: OrgDatabase;
   private readonly path: string;
   private readonly locks = new Map<string, DatabaseSync>();
   private readonly active = new Map<string, Promise<PersonalBoxRecord>>();
@@ -113,7 +116,10 @@ export class PersonalBoxes {
   constructor(private readonly options: Options) {
     mkdirSync(options.home, { recursive: true, mode: 0o700 });
     this.path = join(options.home, "personal-boxes.sqlite");
+    this.store = databaseAt(join(options.home, ".."));
+    if (this.store) return;
     this.transaction((db) => {
+      if (db instanceof OrgDatabase) return;
       db.exec(
       "CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, owner TEXT NOT NULL, request TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(owner,request))",
       );
@@ -151,8 +157,13 @@ export class PersonalBoxes {
     this.locks.get(id)?.close();
     this.locks.delete(id);
   }
-  private transaction<T>(action: (db: DatabaseSync) => T): T {
+  private transaction<T>(action: (db: BoxDB) => T): T {
     const before = new Set(this.locks.keys());
+    if (this.store) {
+      const store = this.store;
+      try { return store.transaction(() => action(store)); }
+      catch (error) { for (const id of this.locks.keys()) if (!before.has(id)) this.release(id); throw error; }
+    }
     const db = new DatabaseSync(this.path);
     try {
       db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
@@ -169,12 +180,14 @@ export class PersonalBoxes {
       db.close();
     }
   }
-  private records(db: DatabaseSync): PersonalBoxRecord[] {
+  private records(db: BoxDB): PersonalBoxRecord[] {
+    if (db instanceof OrgDatabase) return db.query("SELECT data FROM org_boxes").map(row => JSON.parse(row.data!));
     return (db.prepare("SELECT data FROM boxes").all() as { data: string }[]).map(
       (row) => JSON.parse(row.data) as PersonalBoxRecord,
     );
   }
-  private save(db: DatabaseSync, record: PersonalBoxRecord): void {
+  private save(db: BoxDB, record: PersonalBoxRecord): void {
+    if (db instanceof OrgDatabase) { db.saveBox(record.id, record.owner, record.request, JSON.stringify(record)); return; }
     db.prepare("INSERT INTO boxes VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, request=excluded.request, data=excluded.data").run(
       record.id,
       record.owner,
@@ -182,7 +195,7 @@ export class PersonalBoxes {
       JSON.stringify(record),
     );
   }
-  private own(db: DatabaseSync, owner: string, id: string): PersonalBoxRecord {
+  private own(db: BoxDB, owner: string, id: string): PersonalBoxRecord {
     const record = this.records(db).find((row) => row.owner === owner && row.id === id);
     if (!record) throw new Error("Personal box not found");
     return record;
@@ -204,7 +217,7 @@ export class PersonalBoxes {
   quotaEntries(): BoxEntry[] {
     return this.transaction((db) => this.combined(db));
   }
-  private combined(db: DatabaseSync): BoxEntry[] {
+  private combined(db: BoxDB): BoxEntry[] {
     const rows = this.records(db);
     const managed = new Set(rows.map(row => row.id));
     return [
@@ -212,7 +225,8 @@ export class PersonalBoxes {
       ...rows.filter(row => !row.retained && personalBoxUsesQuota(row.status)).map(row => this.entry(row)),
     ];
   }
-  private read<T>(action: (db: DatabaseSync) => T): T {
+  private read<T>(action: (db: BoxDB) => T): T {
+    if (this.store) return action(this.store);
     const db = new DatabaseSync(this.path, { readOnly: true });
     try {
       return action(db);
@@ -221,6 +235,7 @@ export class PersonalBoxes {
     }
   }
   revision(): string {
+    if (this.store) return this.store.document("boxRevision") ?? "empty";
     const stat = statSync(this.path, { bigint: true });
     return `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
   }
@@ -344,7 +359,7 @@ export class PersonalBoxes {
       ...this.summary(row), ...(status ? { podStatus: await status(row.name).catch(() => "Unavailable") } : {}),
     })));
   }
-  private reserve(db: DatabaseSync, row: PersonalBoxRecord): void {
+  private reserve(db: BoxDB, row: PersonalBoxRecord): void {
     this.allowed(row.owner);
     const quota = this.options.quota(row.owner);
     const held = personalBoxesOf(this.combined(db), row.owner).filter((entry) => entry.id !== row.id).length;

@@ -1,3 +1,4 @@
+import { appendOrg, orgStream } from "./org-db.ts";
 /**
  * Admission to an organisation by an Admin's activation (INV-2202, INV-2220, docs/109 §2–§3).
  *
@@ -173,8 +174,7 @@ export class Activations {
   private readonly sources = new Map<string, SourceState>();
 
   constructor(private readonly path = join(agentboxHome(), "activations.jsonl"), private readonly now: () => Date = () => new Date()) {
-    if (!existsSync(path)) return;
-    for (const line of readFileSync(path, "utf8").split("\n")) {
+    for (const line of this.lines()) {
       if (line.trim() === "") continue;
       // A torn last line is the act that did not happen; every whole line before it did.
       try { this.apply(JSON.parse(line) as ActivationEvent); } catch { /* not a record */ }
@@ -235,7 +235,8 @@ export class Activations {
   private record(event: Unstamped): void {
     const stamped = { ...event, at: this.now().toISOString() } as ActivationEvent;
     mkdirSync(dirname(this.path), { recursive: true });
-    appendLineDurably(this.path, JSON.stringify(stamped));
+    const line = JSON.stringify(stamped);
+    if (!appendOrg(this.path, line)) appendLineDurably(this.path, line);
     this.apply(stamped);
   }
 
@@ -375,9 +376,11 @@ export class Activations {
   }
 
   /** The acts as written, newest last: the audit an Admin reads. */
+  private lines(): string[] {
+    return orgStream(this.path)?.lines("activations.jsonl") ?? (existsSync(this.path) ? readFileSync(this.path, "utf8").split("\n") : []);
+  }
   audit(limit = 200): ActivationEvent[] {
-    if (!existsSync(this.path)) return [];
-    const lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "").slice(-limit);
+    const lines = this.lines().filter(line => line.trim() !== "").slice(-limit);
     return lines.flatMap(line => { try { return [JSON.parse(line) as ActivationEvent]; } catch { return []; } });
   }
 }

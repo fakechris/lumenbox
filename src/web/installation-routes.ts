@@ -9,7 +9,7 @@ import { unrecorded } from "./admin-act.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import { apiError } from "./api-error.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { readOrg } from "../host/org-db.ts";
 import { editionEvidence, holdsSeveralPeople, PersonalInstallationOnly } from "../host/installation.ts";
 import type { Principals } from "../host/principals.ts";
 import { cleanName, type InstallationIdentity } from "./installation-identity.ts";
@@ -59,7 +59,8 @@ export async function mergeRoute(route: string, deps: {
   if (deps.refusedAdmin()) return { status: 0, body: undefined };
   if (route === "GET /api/installation/merge") {
     const paths = deps.paths();
-    const roster: unknown = existsSync(paths.roster) ? JSON.parse(readFileSync(paths.roster, "utf8")) : undefined;
+    const raw = readOrg(paths.roster);
+    const roster: unknown = raw === undefined ? undefined : JSON.parse(raw);
     return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition: editionEvidence(roster, deps.desktop) } };
   }
   const body = await deps.readJson();
