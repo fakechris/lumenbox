@@ -131,7 +131,7 @@ for (const ownerId of ["local:owner", "chat:owner"]) test(`INV-2311: the desktop
   assert.ok(!screen.panes.includes("organisation"), "no Settings → Organisation on the desktop");
   const steps = screen.steps.join("\n");
   // The suite has no credential, so no model is set; a run with one has nothing to choose (the logic test below holds both).
-  if (screen.setup.key === false) assert.match(steps, /No model is chosen yet\. \| Choose a model/); else assert.doesNotMatch(steps, /Model/);
+  if (screen.setup.key === false) assert.match(steps, /No model is chosen yet \| Choose a model/); else assert.doesNotMatch(steps, /Model/);
   assert.match(steps, /Your sandbox · (Stopped \| Start it|Failed · .+ \| (Try again|Get Docker Desktop))/);
   assert.doesNotMatch(steps, /Create it/, "the desktop has its sandbox: nothing offers to make another");
   assert.match(steps, /Your agent \| Talk to Ada/);
@@ -174,7 +174,7 @@ test("INV-2311: an organisation's Admin and member — each their own sandbox; t
   assert.equal(admin.panes[0], "organisation", "Settings → Organisation leads the Admin's list");
   assert.ok(!member.panes.includes("organisation"));
   if (admin.setup.key === false) {
-    assert.match(admin.steps.join("\n"), /No model is chosen yet\. \| Choose a model/);
+    assert.match(admin.steps.join("\n"), /No model is chosen yet \| Choose a model/);
     assert.match(member.steps.join("\n"), /Your Admin has not chosen a model yet\./);
   }
   assert.equal(member.setup.key, admin.setup.key, "a member is told whether a model is set, as the Admin is");

@@ -77,7 +77,10 @@ function quotaBlock() {
   box.appendChild(labelled(t("ui.next.boxset.quotaAll"), everyone));
   (boxMore.directories || []).forEach(function (directory) {
     var line = el("div", "fact"), sync = el("button", "act", t("ui.next.boxset.sync"));
-    line.appendChild(el("span", "", directory.channelId + " · " + t("ui.next.boxset.sync." + directory.status) + " · " + t("ui.next.boxset.directory", { people: directory.people || 0, departments: directory.departments || 0 })));
+    var chName = directory.channelId === "feishu" ? t("ui.next.chatChannels.brand.feishu") : directory.channelId === "dingtalk" ? t("ui.next.chatChannels.brand.dingtalk") : directory.channelId;
+    var missingCreds = directory.status === "missing-credentials" || directory.status === "unconfigured" || directory.status === "no-credentials";
+    if (missingCreds) sync.disabled = true;
+    line.appendChild(el("span", "", chName + " · " + t("ui.next.boxset.sync." + directory.status) + " · " + t("ui.next.boxset.directory", { people: directory.people || 0, departments: directory.departments || 0 })));
     sync.addEventListener("click", function () { sync.disabled = true; postJson("/api/directories/sync", { channelId: directory.channelId }).then(loadBoxMore, function (error) { sync.disabled = false; failed(error); }); });
     line.appendChild(sync); box.appendChild(line);
   });

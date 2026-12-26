@@ -161,6 +161,13 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .model-key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .model-key-row input { flex: 1 1 220px; width: auto; }
 .settings-stage .tc-connect input { min-width: min(320px, 100%); }
+body[data-view="boxes"] .row { align-items: flex-start; }
+.setting > label.box-backup-check, .box-backup-check { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+.setting > label.box-backup-check input[type="checkbox"], .box-backup-check input[type="checkbox"] { width: auto; flex: none; margin: 3px 0 0; }
+.box-backup-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#work-system { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; }
+#work-system[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+body[data-view="auto"] #view > .empty { text-align: left; max-width: 560px; padding-left: 4px; }
 @media (max-width: 860px) {
   .settings-shell { grid-template-columns: minmax(0, 1fr); gap: var(--set-stage-gap); }
   .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: var(--set-border-card); gap: 4px; }

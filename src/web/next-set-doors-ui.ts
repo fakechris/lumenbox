@@ -78,7 +78,15 @@ function channelsBlock(channels) {
     line.classList.add("channel-row");
     var status = t(state.connection === "connected" ? "ui.next.doors.on" : state.connection === "reconnecting" ? "ui.next.chatChannels.reconnecting" : record.credentialsSet ? "ui.next.doors.off" : "ui.next.doors.noCredentials");
     var detail = record.credentialsSet ? state.detail : t(record.type === "telegram" ? "ui.channels.telegram-setup" : "ui.channels.add-credentials");
-    text.appendChild(el("b", "", record.name || record.id)); text.appendChild(el("div", "why", record.type + " · " + status + (detail ? " · " + detail : "")));
+    var brandLabel = function (id, type) {
+      var k = String(type || id || "").toLowerCase();
+      if (k === "feishu") return t("ui.next.chatChannels.brand.feishu");
+      if (k === "dingtalk") return t("ui.next.chatChannels.brand.dingtalk");
+      if (k === "telegram") return "Telegram";
+      return id || type;
+    };
+    var titleText = record.name && record.name !== record.id ? record.name : brandLabel(record.id, record.type);
+    text.appendChild(el("b", "", titleText)); text.appendChild(el("div", "why", brandLabel(record.id, record.type) + " · " + status + (detail ? " · " + detail : "")));
     var options = [["", t("ui.next.config.default")]].concat((data.agents || []).filter(function (agent) {
       return !record.boxId || agent.boxId === record.boxId;
     }).map(function (agent, _, rows) {

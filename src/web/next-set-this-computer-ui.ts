@@ -32,6 +32,7 @@ var thisComputer = { view: null, reading: false, note: "", asking: "", agent: ""
 function tcShell() { return (window.lumenboxShell || {}).thisComputer; }
 
 function loadThisComputer() {
+  if (typeof isOrganisation === "function" && isOrganisation()) return;
   if (thisComputer.reading) return;
   thisComputer.reading = true;
   var before = JSON.stringify(thisComputer.view);
