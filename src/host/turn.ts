@@ -2234,7 +2234,7 @@ ${outcome.text}`;
       // The transcript takes custody before inbox.start. Startup reconciles causedBy
       // against this open turn, including a crash between the two writes.
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
-        role: "user", ...turnOpener(batch), at: new Date().toISOString(),
+        role: "user", ...turnOpener(batch, "steering"), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
         ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
@@ -2250,7 +2250,7 @@ ${outcome.text}`;
       }
       deps.usage?.sources.join(turnId, steered);
       delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
-      const steer = turnOpener(steered);
+      const steer = turnOpener(steered, "steering");
       observed?.said(steer);
       messages.push({ role: "user", content: steer.text });
     }
