@@ -26,7 +26,7 @@ import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import type { TellContext } from "./tell.ts";
 import { ensureService, needsServiceValidation } from "./box-service.ts";
-import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { SIDE_TOOLS, withSideTools } from "./side-tools.ts"; import type { CommentsContext } from "./comments-tool.ts";
+import { jobStarted, routineJobWait, foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { SIDE_TOOLS, withSideTools } from "./side-tools.ts"; import type { CommentsContext } from "./comments-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -2430,7 +2430,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     // a forged or replayed call on a turn a person is waiting on. The engine ends the turn
     // itself when the tool was offered (turn.ts), so this is the refusal, never the success.
     case ROUTINE_OUTCOME_TOOL:
-      return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION, context.routineRunOf);
+      return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION, context.routineRunOf, context);
 
     case ROUTINE_OUTBOUND_TOOL:
       return dispatchRoutineOutbound(context, input);
@@ -2605,13 +2605,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
           ...callFor(context, jobId),
         });
-        context.jobWatch?.watch({ ...childExecution(context, "job", started.job_id), agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
+        const child = context.jobWatch && childExecution(context, "job", started.job_id);
+        context.jobWatch?.watch({ ...child, agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
         return {
           pendingJob: started, outcome: "unknown", text:
-            (gated.notice ?? "") + `Started as ${started.job_id} (pid ${started.pid}).\n` +
-            `Its output is going to ${started.log_path} — read_file it any time.\n` +
-            `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
-            `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
+            (gated.notice ?? "") + jobStarted(started, !!child?.execution) + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
         };
       }
       const foregroundMs = foregroundWindowMs();
@@ -2670,7 +2668,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}),
         });
       }
-      const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
+      const shown = (result.still_running && context.jobWatch && routineOwner(context)?.execution ? routineJobWait + "\n" : "") + formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
       return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""),

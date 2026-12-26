@@ -577,3 +577,53 @@ test("grant records that cannot be read are unverifiable, never 'not granted yet
     assert.match(answer.said ?? "", why, what);
   }
 });
+
+test("a routine sees the ordinary jobs still holding its run, without borrowing a peer's jobs", async t => {
+  const { PendingWork } = await import("./pending-work.ts");
+  const { JobWatch } = await import("./job-watch.ts");
+  const ledger = new PendingWork(join(tempDir("routine-wait-"), "pending.jsonl"));
+  const w = world();
+  const execution = { root: "this-run", id: "this-run", boot: "boot" };
+  const live: RoutineRunMarks = { id: execution.root, execution, state: "taken", routineSlug: "ops-watch" };
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const box = Object.assign(w.box, {
+    startJob: async (_command: string, { jobId }: { jobId: string }) => ({ job_id: jobId, pid: 1, log_path: "log" }),
+    exec: async () => ({
+      stdout: "", stderr: "", exit_code: 0, timed_out: false,
+      still_running: { job_id: "overrun", pid: 2, log_path: "log" },
+    }),
+    waitForJob: async () => {
+      await gate;
+      return { running: false, exit_code: 0, log_path: "log", tail: "", reason: "exited" };
+    },
+  });
+  const jobWatch = new JobWatch({ ledger: () => ledger, box: () => box as never, log() {}, wake: async () => {} });
+  t.after(() => { finish(); jobWatch.stop(); });
+  const context = { ...w.context, box: box as never, jobWatch, routineRunId: execution.root, routineRunOf: () => live };
+  const report = async () => (await dispatchTool("ReportRoutineOutcome", { outcome: "blocked", reason: "Checking delivery" }, context)).text;
+  const started = await dispatchTool("bash", { command: "sleep 30", background: true }, context);
+  assert.ok(started.pendingJob, started.text);
+  assert.match(started.text, /routine waits/i);
+  const id = started.pendingJob.job_id;
+  const overrun = await dispatchTool("bash", { command: "sleep 40", on_end: "record" }, context);
+  assert.match(overrun.text, /routine waits/i);
+  const owner = context.agent.id, conversation = "routine/ops-watch";
+  for (const [agentId, root, parent, jobId] of [
+    [owner, "other", conversation, "foreign-run"],
+    ["peer", execution.root, conversation, "foreign-agent"],
+    [owner, execution.root, "fork/child", "foreign-conversation"],
+  ] as const) {
+    jobWatch.watch({ agentId, conversation: parent, execution: { ...execution, root, id: jobId }, jobId, command: "private", onEnd: "record" });
+  }
+  const note = await report();
+  assert.ok(note.includes(id), note);
+  assert.match(note, /overrun/);
+  assert.doesNotMatch(note, /foreign|private/);
+  assert.equal(live.declared?.outcome, "blocked");
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  const cleared = await report();
+  assert.ok(!cleared.includes(id));
+  assert.doesNotMatch(cleared, /overrun|still waits/);
+});
