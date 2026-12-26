@@ -169,16 +169,26 @@ test("Settings → System renders in two-column shell, reads same-source Usage &
   assert.ok(activeNav, "System entry exists in Settings left nav");
   assert.equal(activeNav.attributes["aria-current"], "page");
 
-  // 2. Same-source Usage & Health report gateways read `/api/usage-report` and `/api/health-report`
+  // 2. Overview sub-tab shows same-source Usage & Health report gateways reading `/api/usage-report` and `/api/health-report`
   assert.ok(reads.some(r => r.startsWith("/api/usage-report?")), "reads /api/usage-report for System gateway");
   assert.ok(reads.some(r => r.startsWith("/api/health-report?")), "reads /api/health-report for System gateway");
   const fullText = view.text();
   assert.match(fullText, /128\.00K/, "shows 7-day token KPI from /api/usage-report");
   assert.match(fullText, /80\.0%/, "shows 7-day turn completion rate from /api/health-report");
-  assert.match(fullText, /在册内部记录共 42 条 · 当前仍在运行或被依赖 7 条 · 可安全归档 35 条/, "explains all three internal record counts without contradiction");
 
-  // 3. Events card shows honest `more` badge ("最近 1 条（还有更早记录）") and loads older page via `after=ev-1`
-  assert.match(fullText, /最近 1 条（还有更早记录）/);
+  // 3. Governance & diagnostics sub-tab explains all three internal record counts without contradiction
+  const govTab = view.all().find(n => n.dataset.systemTab === "governance");
+  assert.ok(govTab, "renders Governance & diagnostics sub-tab");
+  govTab.handlers.get("click")!();
+  await settle();
+  assert.match(view.text(), /在册内部记录共 42 条 · 当前仍在运行或被依赖 7 条 · 可安全归档 35 条/, "explains all three internal record counts without contradiction");
+
+  // 4. Event intake sub-tab shows honest `more` badge ("最近 1 条（还有更早记录）") and loads older page via `after=ev-1`
+  const eventsTab = view.all().find(n => n.dataset.systemTab === "events");
+  assert.ok(eventsTab, "renders Event intake sub-tab");
+  eventsTab.handlers.get("click")!();
+  await settle();
+  assert.match(view.text(), /最近 1 条（还有更早记录）/);
   const loadMoreBtn = view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.events.loadMore"));
   assert.ok(loadMoreBtn, "renders Load older events button when more=true");
   loadMoreBtn.handlers.get("click")!();

@@ -229,7 +229,7 @@ export const UI_WORK_MANAGEMENT: Record<string, readonly [string, string]> = {
     "Automation inventory is incomplete; absence of future triggers cannot be asserted.",
   ],
   "ui.wg.offlineBoxUnknown": [
-    "离线 box 内可能还有未读取的规则，当前清单无法覆盖它们。",
+    "离线沙盒内可能还有未读取的规则，当前清单无法覆盖它们。",
     "An offline box may contain unread rules outside this inventory.",
   ],
   "ui.wg.goalContinuation": [

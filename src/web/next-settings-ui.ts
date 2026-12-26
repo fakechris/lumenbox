@@ -7,7 +7,7 @@
  * itself, when next, and a switch.
  */
 export const NEXT_SETTINGS_JS = `
-var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null };
+var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null, filter: "" };
 
 function canOperateInstallation() { return !!settings.me && settings.me.role === "admin"; }
 function canDriveAgents() { return canOperateInstallation() || (!!settings.me && settings.me.role === "driver"); }
@@ -55,12 +55,43 @@ function renderSettings(view, sysStage) {
   var active = isSys ? "system" : panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0];
   var shell = el("div", "settings-shell"), nav = el("nav", "settings-nav"), stage = el("div", "settings-stage");
   nav.setAttribute("aria-label", t("ui.next.side.settings"));
+  var filterInput = el("input", "settings-nav-search");
+  filterInput.type = "search";
+  filterInput.value = settings.filter || "";
+  filterInput.placeholder = t("ui.next.settings.filterPlaceholder");
+  filterInput.dataset.settingsFilter = "1";
+  filterInput.setAttribute("aria-label", t("ui.next.settings.filterPlaceholder"));
+  filterInput.addEventListener("input", function () {
+    settings.filter = filterInput.value;
+    render();
+    var again = document.querySelector('[data-settings-filter="1"]');
+    if (again) { again.focus(); try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) {} }
+  });
+  filterInput.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && (filterInput.value || settings.filter)) {
+      event.preventDefault();
+      event.stopPropagation();
+      filterInput.value = "";
+      settings.filter = "";
+      render();
+    }
+  });
+  nav.appendChild(filterInput);
+  var q = String(settings.filter || "").trim().toLowerCase();
+  var matchesPane = function (key) {
+    if (!q) return true;
+    return (t("ui.pane." + key) + " " + t("ui.pane." + key + ".about") + " " + key).toLowerCase().indexOf(q) >= 0;
+  };
   var groups = typeof settingsGroupsFor === "function" ? settingsGroupsFor(panes) : [{ key: "general", panes: panes }];
+  var shownNav = 0;
   groups.forEach(function (group) {
+    var matched = group.panes.filter(matchesPane);
+    if (!matched.length) return;
+    shownNav += matched.length;
     var box = el("div", "settings-group");
     box.dataset.settingsGroup = group.key;
     box.appendChild(el("div", "settings-group-title", t("ui.next.settings.group." + group.key)));
-    group.panes.forEach(function (key) {
+    matched.forEach(function (key) {
       var item = el("button", "settings-item");
       item.dataset.settingsPane = key;
       if (key === active) item.setAttribute("aria-current", "page");
@@ -70,7 +101,8 @@ function renderSettings(view, sysStage) {
     });
     nav.appendChild(box);
   });
-  if (admin) {
+  if (admin && matchesPane("system")) {
+    shownNav += 1;
     var sysGroup = el("div", "settings-group"), status = el("button", "settings-item");
     sysGroup.dataset.settingsGroup = "system";
     sysGroup.appendChild(el("div", "settings-group-title", t("ui.next.settings.group.system")));
@@ -80,6 +112,15 @@ function renderSettings(view, sysStage) {
     status.addEventListener("click", function () { system.state = null; navigateView("system"); });
     sysGroup.appendChild(status);
     nav.appendChild(sysGroup);
+  }
+  if (q && shownNav === 0) {
+    var emptyNav = el("div", "settings-nav-empty");
+    emptyNav.setAttribute("data-settings-filter-empty", "1");
+    emptyNav.appendChild(el("span", "", t("ui.next.settings.filterEmpty")));
+    var clearBtn = el("button", "act", t("ui.next.settings.filterClear"));
+    clearBtn.addEventListener("click", function () { settings.filter = ""; render(); });
+    emptyNav.appendChild(clearBtn);
+    nav.appendChild(emptyNav);
   }
   var head = el("div", "settings-stage-head"), headCopy = el("div");
   headCopy.appendChild(el("h2", "", t("ui.pane." + active)));
@@ -100,7 +141,6 @@ function renderSettings(view, sysStage) {
       stage.appendChild(permission);
     }
     if (active !== "model" && typeof model !== "undefined") { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; }
-    if (admin && !settings.pane) renderLongWork(stage);
     renderSettingsPaneContent(stage, active, admin);
   }
   shell.appendChild(nav);
@@ -114,11 +154,17 @@ function renderLongWork(view) {
     return;
   }
   // One rough choice; the numbers behind it are for whoever wants them, folded away.
-  var long = el("section", "setting"), fields = el("div", "fields"), save = el("button", "act-primary", t("ui.next.settings.save")), levels = el("div", "acts"), own = el("details", "fold");
+  var long = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  long.setAttribute("data-setting-card", "long-work");
+  var fields = el("div", "fields"), save = el("button", "act-primary", t("ui.next.settings.save")), levels = el("div", "acts"), own = el("details", "fold");
   var slices = numberField(t("ui.next.settings.slices"), settings.long.continuations, 0, 1000);
   var hours = numberField(t("ui.next.settings.hours"), settings.long.activeHours, 1, 168);
-  long.appendChild(el("h2", "group", t("ui.next.settings.long")));
-  long.appendChild(el("p", "", t("ui.next.settings.effortNote")));
+  left.appendChild(el("h2", "group", t("ui.next.settings.long")));
+  var effortWord = settings.long.custom ? t("ui.next.model.effortCustom") : t("ui.next.settings.effort." + (settings.long.effort || "standard"));
+  left.appendChild(el("span", "chip", effortWord));
+  head.appendChild(left);
+  long.appendChild(head);
+  long.appendChild(el("p", "why", t("ui.next.settings.effortNote")));
   ["lean", "standard", "open"].forEach(function (level) {
     var pick = el("button", "seg", t("ui.next.settings.effort." + level));
     pick.setAttribute("aria-pressed", String(!settings.long.custom && settings.long.effort === level));

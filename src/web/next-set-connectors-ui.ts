@@ -6,22 +6,34 @@
 export const NEXT_SET_CONNECTORS_CSS = `
 .apps-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .apps-bar .tabs { flex: none; }
-.apps-search { flex: 1; min-width: 160px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; font-size: 13px; }
-.apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.app-card { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.apps-search { flex: 1; min-width: 160px; padding: 6px 10px; border-radius: var(--set-radius-control); border: var(--set-border-strong); background: var(--set-surface-inset); font: inherit; font-size: var(--set-fs-body); }
+.apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--set-card-gap); }
+.app-card {
+  background: var(--set-surface-card); border: var(--set-border-card); border-radius: var(--set-radius-card);
+  box-shadow: var(--set-shadow-card); padding: var(--set-card-pad); display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
 .app-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.app-card-name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
-.app-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--muted); }
-.app-card-desc { font-size: 12.5px; color: var(--soft); overflow-wrap: anywhere; }
+.app-card-name { font-weight: 600; font-size: var(--set-fs-card); overflow-wrap: anywhere; }
+.app-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--set-fs-label); color: var(--muted); }
+.app-card-desc { font-size: var(--set-fs-meta); color: var(--soft); overflow-wrap: anywhere; }
 .app-card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 4px; }
-.mcp-wizard { border: 1px solid var(--border-strong); border-radius: 12px; padding: 14px; background: var(--bg); margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.mcp-wizard {
+  border: var(--set-border-strong); border-radius: var(--set-radius-card); padding: var(--set-card-pad-lg);
+  background: var(--set-surface-inset); margin-bottom: 14px; display: flex; flex-direction: column; gap: var(--set-card-gap);
+}
 .mcp-wizard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mcp-wizard textarea { width: 100%; min-height: 110px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: 12.5px/1.5 "IBM Plex Mono", ui-monospace, monospace; }
-.mcp-wizard input[type="text"], .mcp-wizard input[type="url"], .mcp-wizard input[type="password"] { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
-.mcp-check { display: flex; flex-direction: row !important; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+.mcp-wizard textarea {
+  width: 100%; min-height: 110px; padding: 8px 10px; border-radius: var(--set-radius-control);
+  border: var(--set-border-strong); background: var(--set-surface-card); font: 12.5px/1.5 "IBM Plex Mono", ui-monospace, monospace;
+}
+.mcp-wizard input[type="text"], .mcp-wizard input[type="url"], .mcp-wizard input[type="password"] {
+  width: 100%; padding: 7px 10px; border-radius: var(--set-radius-control);
+  border: var(--set-border-strong); background: var(--set-surface-card); font: inherit;
+}
+.mcp-check { display: flex; flex-direction: row !important; align-items: center; gap: 8px; font-size: var(--set-fs-body); color: var(--soft); }
 .mcp-check input { width: auto !important; }
 .mcp-tools-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 10px;
-  padding: 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); max-height: 180px; overflow: auto; }
+  padding: 8px; border-radius: var(--set-radius-control); background: var(--set-surface-card); border: var(--set-border-card); max-height: 180px; overflow: auto; }
 `;
 
 export const NEXT_SET_CONNECTORS_JS = `

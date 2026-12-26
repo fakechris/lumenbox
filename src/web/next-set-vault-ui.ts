@@ -5,14 +5,14 @@
  */
 
 export const NEXT_SET_VAULT_CSS = `
-.vault-banner { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--ok-soft); color: var(--ok); font-size: 13px; }
-.vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
-.vault-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.vault-banner { display: flex; align-items: flex-start; gap: var(--set-card-gap); padding: var(--set-card-pad); border-radius: var(--set-radius-card); background: var(--ok-soft); color: var(--ok); font-size: var(--set-fs-body); }
+.vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--set-card-gap); }
+.vault-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .vault-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.vault-card-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vault-meta { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.vault-form { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); }
-.vault-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vault-card-title { font-weight: 600; font-size: var(--set-fs-card); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-meta { font-size: var(--set-fs-meta); color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vault-form { display: flex; flex-direction: column; gap: var(--set-card-gap); padding: var(--set-card-pad-lg); border-radius: var(--set-radius-card); border: var(--set-border-strong); background: var(--set-surface-card); }
+.vault-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--set-card-gap); }
 @media (max-width: 720px) { .vault-form-row { grid-template-columns: 1fr; } }
 `;
 
@@ -158,7 +158,7 @@ function renderVaultPane(view) {
   var banner = el("div", "vault-banner");
   banner.appendChild(el("span", "", t("ui.next.vault.banner")));
   view.appendChild(banner);
-  if (vaultUi.error) view.appendChild(el("p", "why", vaultUi.error));
+  if (vaultUi.error) view.appendChild(el("p", "setting-error", vaultUi.error));
 
   var topActs = el("div", "acts");
   var addBtn = el("button", "act-primary", t("ui.next.vault.addBtn"));
@@ -173,27 +173,31 @@ function renderVaultPane(view) {
 
   if (vaultUi.adding) view.appendChild(vaultAddForm(admin));
 
-  var webSec = el("section", "setting");
-  webSec.appendChild(el("h2", "group", t("ui.next.vault.websitesTitle")));
+  var webSec = el("section", "setting"), webHead = el("div", "setting-head"), webLeft = el("div", "setting-head-left");
+  webLeft.appendChild(el("h2", "group", t("ui.next.vault.websitesTitle")));
+  if (!vaultUi.error) webLeft.appendChild(el("span", "chip", t("ui.next.vault.count", { n: (data.websites || []).length })));
+  webHead.appendChild(webLeft); webSec.appendChild(webHead);
   webSec.appendChild(el("p", "why", t("ui.next.vault.websitesDesc")));
   if (data.websites && data.websites.length) {
     var webGrid = el("div", "vault-grid");
     data.websites.forEach(function (item) { webGrid.appendChild(vaultCredentialCard(item)); });
     webSec.appendChild(webGrid);
-  } else {
-    webSec.appendChild(el("p", "why", t("ui.next.vault.websitesEmpty")));
+  } else if (!vaultUi.error) {
+    webSec.appendChild(el("p", "empty", t("ui.next.vault.websitesEmpty")));
   }
   view.appendChild(webSec);
 
-  var apiSec = el("section", "setting");
-  apiSec.appendChild(el("h2", "group", t("ui.next.vault.apiTitle")));
+  var apiSec = el("section", "setting"), apiHead = el("div", "setting-head"), apiLeft = el("div", "setting-head-left");
+  apiLeft.appendChild(el("h2", "group", t("ui.next.vault.apiTitle")));
+  if (!vaultUi.error) apiLeft.appendChild(el("span", "chip", t("ui.next.vault.count", { n: (data.apiKeys || []).length })));
+  apiHead.appendChild(apiLeft); apiSec.appendChild(apiHead);
   apiSec.appendChild(el("p", "why", t("ui.next.vault.apiDesc")));
   if (data.apiKeys && data.apiKeys.length) {
     var apiGrid = el("div", "vault-grid");
     data.apiKeys.forEach(function (item) { apiGrid.appendChild(vaultCredentialCard(item)); });
     apiSec.appendChild(apiGrid);
-  } else {
-    apiSec.appendChild(el("p", "why", t("ui.next.vault.apiEmpty")));
+  } else if (!vaultUi.error) {
+    apiSec.appendChild(el("p", "empty", t("ui.next.vault.apiEmpty")));
   }
   view.appendChild(apiSec);
 }

@@ -8,17 +8,20 @@
  */
 
 export const NEXT_SET_TOPOLOGY_CSS = `
-.topo-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.topo-stat { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 2px; }
-.topo-stat-val { font-size: 20px; font-weight: 700; }
-.topo-stat-lbl { font-size: 12px; color: var(--muted); }
-.topo-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.topo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
-.topo-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.topo-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--set-card-gap); margin-bottom: 12px; }
+.topo-stat {
+  padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card);
+  background: var(--set-surface-card); box-shadow: var(--set-shadow-card); display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums;
+}
+.topo-stat-val { font-size: var(--set-fs-kpi); font-weight: 700; }
+.topo-stat-lbl { font-size: var(--set-fs-meta); color: var(--muted); }
+.topo-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.topo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--set-card-gap); }
+.topo-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .topo-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.topo-card-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.topo-card-title { font-weight: 600; font-size: var(--set-fs-card); display: flex; align-items: center; gap: 8px; }
 .topo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.topo-impact { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+.topo-impact { padding: var(--set-inset-pad); border-radius: var(--set-radius-inset); background: var(--warn-soft); font-size: var(--set-fs-meta); display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 720px) { .topo-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 `;
 
@@ -178,24 +181,14 @@ function renderTopologyPane(view) {
     return;
   }
   var admin = canOperateInstallation();
+  if (topoUi.error) {
+    view.appendChild(el("p", "setting-error", t("ui.next.topo.readFailed", { error: topoUi.error })));
+    return;
+  }
   var data = topoUi.data || { summary: {}, members: [], sandboxes: [], machines: [] };
   var sum = data.summary || {};
 
-  var sec = el("section", "setting");
-  sec.dataset.topologyWorkspace = "1";
-  if (!admin) {
-    sec.appendChild(el("p", "why", t("ui.next.topo.privacyNote")));
-  }
-  if (topoUi.error) sec.appendChild(el("p", "why", topoUi.error));
-
-  var stats = el("div", "topo-stats");
-  stats.appendChild(topoStatCard(t("ui.next.topo.statMembers"), sum.memberCount || 0));
-  stats.appendChild(topoStatCard(t("ui.next.topo.statSandboxes"), sum.sandboxCount || 0));
-  stats.appendChild(topoStatCard(t("ui.next.topo.statTeamSandboxes"), sum.teamSandboxes || 0));
-  stats.appendChild(topoStatCard(t("ui.next.topo.statMachines"), sum.machineCount || 0));
-  sec.appendChild(stats);
-
-  var tabs = el("div", "topo-tabs");
+  var tabs = el("div", "settings-subtabs");
   ["members", "sandboxes", "machines"].forEach(function (pivot) {
     var btn = el("button", "seg", t("ui.next.topo.pivot." + pivot));
     btn.dataset.topoPivot = pivot;
@@ -203,7 +196,20 @@ function renderTopologyPane(view) {
     btn.addEventListener("click", function () { topoUi.pivot = pivot; render(); });
     tabs.appendChild(btn);
   });
-  sec.appendChild(tabs);
+  view.appendChild(tabs);
+
+  var sec = el("section", "setting");
+  sec.dataset.topologyWorkspace = "1";
+  if (!admin) {
+    sec.appendChild(el("p", "why", t("ui.next.topo.privacyNote")));
+  }
+
+  var stats = el("div", "topo-stats");
+  stats.appendChild(topoStatCard(t("ui.next.topo.statMembers"), sum.memberCount || 0));
+  stats.appendChild(topoStatCard(t("ui.next.topo.statSandboxes"), sum.sandboxCount || 0));
+  stats.appendChild(topoStatCard(t("ui.next.topo.statTeamSandboxes"), sum.teamSandboxes || 0));
+  stats.appendChild(topoStatCard(t("ui.next.topo.statMachines"), sum.machineCount || 0));
+  sec.appendChild(stats);
 
   if (topoUi.pivot === "members") sec.appendChild(renderTopoMembers(data, admin));
   else if (topoUi.pivot === "sandboxes") sec.appendChild(renderTopoSandboxes(data, admin));

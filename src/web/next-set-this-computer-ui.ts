@@ -112,8 +112,10 @@ function tcFolderRow(grant, shell) {
 }
 
 function tcFoldersBlock(view, shell) {
-  var box = el("section", "setting"), grants = view.grants || [];
-  box.appendChild(el("h2", "group", t("ui.tc.folders")));
+  var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), grants = view.grants || [];
+  left.appendChild(el("h2", "group", t("ui.tc.folders")));
+  left.appendChild(el("span", "chip", t("ui.next.vault.count", { n: grants.length })));
+  head.appendChild(left); box.appendChild(head);
   if (thisComputer.note) box.appendChild(el("p", "tc-note", thisComputer.note));
   if (!grants.length) box.appendChild(el("p", "why", t("ui.tc.none")));
   grants.forEach(function (grant) { box.appendChild(tcFolderRow(grant, shell)); });

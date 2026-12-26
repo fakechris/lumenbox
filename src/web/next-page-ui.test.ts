@@ -1624,7 +1624,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   renderSettings(view);
   const shell = view.kids[0]!;
   assert.equal(shell.cls, "settings-shell");
-  const navGroups = shell.kids[0]!.kids.map(group => ({
+  const navGroups = shell.kids[0]!.kids.filter(group => group.dataset.settingsGroup).map(group => ({
     key: group.dataset.settingsGroup,
     panes: group.kids.slice(1).map(item => item.dataset.settingsPane),
   }));
