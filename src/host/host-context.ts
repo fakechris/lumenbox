@@ -1,0 +1,213 @@
+/**
+ * The host's context stays where it was sent, and a later turn adds only what changed.
+ *
+ * Where the volatile tier rides (INV-767). With breakpoints the stable block is cached on its own and
+ * the volatile one may sit beside it. An automatic prefix cache has none: MiniMax's matches at message
+ * boundaries and treats tools, system and the first message as one unit, so one changed byte of
+ * system (the memory selected for this request, a todo ticked) misses everything. Measured
+ * 2026-09-26: 33 of 41 first rounds read exactly 128 tokens. There the tier goes at the end of the
+ * newest message, and the system prompt and the tools are the same bytes turn after turn.
+ *
+ * It used to be put there for one request and left out of the history afterwards, so the next turn
+ * changed a message the provider had already cached and everything from there on was read again:
+ * about one whole turn, at the start of every turn. What was sent is now kept beside the transcript
+ * and sent again in the same place, byte for byte, and the newest message carries what differs.
+ *
+ * Kept beside the transcript and not in it. The transcript is what was said, and it is read by the
+ * page, the search and the exports; this holds memory and the roster. Losing the file costs one
+ * uncached turn and nothing else.
+ *
+ * What a later turn may not be shown is not sent again:
+ *   - each audience has a chain of its own: the person the turn is for, the lane, the context mode
+ *     and whether it is an audit. Another person's turn never carries this one's;
+ *   - a chain that showed a memory which is no longer kept ends, and the next turn starts over;
+ *   - Forget removes every kept file.
+ */
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { redactEntry } from "./admitted-text.ts";
+import { activeWindow, CHARS_PER_TOKEN, type HistoryEntry } from "./compaction.ts";
+import { appendLine } from "./jsonl.ts";
+import { memoryProjectionManifest, type MemoryRecall } from "./memory.ts";
+
+/** One named piece of the volatile tier. */
+export interface ContextSection {
+  name: string;
+  text: string;
+}
+
+/** What one turn's newest message carried after the words that opened it. */
+interface Sent {
+  audience: string;
+  turnId: string;
+  at: string;
+  /** Carries the whole tier; the records after it carry changes to it. */
+  base: boolean;
+  /** Every section as it stood after this message: its name, a digest of its text, its headings. */
+  state: [name: string, digest: string, headings: string[]][];
+  /** The memories it showed (memory.ts `memoryProjectionManifest`). */
+  memory: string[];
+  after: string;
+}
+
+export interface HostContextInput {
+  /** The transcript this turn's history is read from. */
+  transcript: string;
+  audience: readonly unknown[];
+  /** Every memory this turn may be shown, and the ones it is shown. */
+  kept: MemoryRecall["records"];
+  shown: readonly MemoryRecall[];
+  /** How many entries of the window the request can carry. */
+  limit: number;
+  /** Where this model's history is compacted: what the changes may add up to is a share of it. */
+  triggerTokens: number;
+}
+
+type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string };
+
+const SUFFIX = ".host-context";
+/** Audiences whose chains are kept in one conversation; the oldest go first. */
+const KEPT_AUDIENCES = 6;
+/** Changes add up; past this share of the compaction trigger the whole tier is sent afresh and they go. */
+const CHANGES_SHARE = 0.3;
+/** Repeated beside every request even when unchanged: what the agent is doing, and the recap that is always last (prompt.ts). */
+const ALWAYS: ReadonlySet<string> = new Set(["plan", "goal", "critical"]);
+
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 22);
+/** What a section is called in the text: its headings, or its first words where it has none. */
+const headingsOf = ({ text }: ContextSection): string[] => {
+  const found = [...text.matchAll(/^#+ (.+)$/gm)].map(match => match[1]!.trim());
+  return found.length > 0 ? found : [text.trim().split("\n")[0]!.slice(0, 60)];
+};
+const keyOf = (entry: { at?: string; turnId?: string }) => `${entry.turnId}|${entry.at}`;
+
+/** By entry, never on it: nothing that copies, stores or exports an entry takes this along. */
+const kept = new WeakMap<object, string>();
+
+/** What followed this entry's words in the request that carried it. Empty for every entry this turn did not place. */
+export function contextAfter(entry: object): string {
+  return kept.get(entry) ?? "";
+}
+
+/** The whole tier, as the newest message carries it. */
+export function wholeContext(volatile: string): string {
+  return (
+    "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
+    "that would otherwise be system text. Not the person's words — the request is the " +
+    `message above.\n\n${volatile}\n</host_context>`
+  );
+}
+
+function changedContext(changed: readonly ContextSection[], gone: readonly string[]): string {
+  return (
+    "<host_context>\nAssembled by the host for this turn. Not the person's words — the request is the message above. " +
+    "The host context earlier in this conversation still holds, except where this one differs: a section here " +
+    `replaces the earlier one under the same heading.${gone.length > 0 ? ` No longer in force: ${gone.map(one => `"${one}"`).join(", ")}.` : ""}\n\n` +
+    `${changed.map(section => section.text).join("\n\n---\n\n")}\n</host_context>`
+  );
+}
+
+function read(path: string): Sent[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").split("\n").flatMap(line => {
+    try {
+      const one = JSON.parse(line) as Sent;
+      return typeof one.after === "string" && Array.isArray(one.state) && Array.isArray(one.memory) ? [one] : [];
+    } catch {
+      return []; // a torn or empty line: the chain is shorter, or starts over
+    }
+  });
+}
+
+/** One turn's view of what earlier turns of the same audience were sent. */
+export class HostContext {
+  private readonly path: string;
+  private readonly audience: string;
+  private readonly allowed: ReadonlySet<string>;
+  private readonly input: HostContextInput;
+  private state: Sent["state"] | undefined;
+  private pending: Pick<Sent, "base" | "state"> | undefined;
+
+  constructor(input: HostContextInput) {
+    this.input = input;
+    this.path = input.transcript + SUFFIX;
+    this.audience = digest(input.audience);
+    this.allowed = new Set(memoryProjectionManifest({ records: input.kept, omitted: 0 }).body);
+  }
+
+  /**
+   * The history with each earlier message carrying what it was sent with. All of the chain or none:
+   * a change without the tier it changes says nothing, so once a summary has replaced the base the
+   * next message carries the whole tier.
+   */
+  place<T>(history: readonly T[]): T[] {
+    const chain = new Map(this.chain().map(one => [keyOf(one), one]));
+    const seen = (activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[])
+      .filter(entry => entry.role === "user" && entry.kind === undefined && (entry.text ?? "").trim() !== "")
+      .flatMap(entry => chain.get(keyOf(entry)) ?? []);
+    const whole = seen.length > 0 && seen.length === chain.size;
+    this.state = whole ? seen.at(-1)!.state : undefined;
+    return history.map(entry => {
+      const one = chain.get(keyOf(entry as Entry));
+      if (one === undefined || (entry as Entry).kind !== undefined || (entry as Entry).role !== "user") return entry;
+      const copy = { ...entry };
+      if (whole) kept.set(copy as object, one.after);
+      return copy;
+    });
+  }
+
+  /** The newest whole tier this audience was sent and the changes after it, while all of it may still be shown. */
+  private chain(): Sent[] {
+    const mine = read(this.path).filter(one => one.audience === this.audience);
+    const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
+    if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
+    return chain.slice(1).reduce((sum, one) => sum + one.after.length, 0) > this.input.triggerTokens * CHARS_PER_TOKEN * CHANGES_SHARE ? [] : chain;
+  }
+
+  /** What the newest message carries: the whole tier, or what differs from what the history already holds. */
+  tail(all: readonly ContextSection[], volatile: string): string {
+    const sections = all.filter(section => section.text.trim() !== "");
+    const state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
+    this.pending = { base: this.state === undefined, state };
+    if (this.state === undefined) return wholeContext(volatile);
+    const now = new Map(state.map(([name, is, headings]) => [name, { is, headings }]));
+    const before = new Map(this.state.map(([name, was]) => [name, was]));
+    const changed = sections.filter(({ name }) => ALWAYS.has(name) || before.get(name) !== now.get(name)!.is);
+    // A heading that went is named, also where the rest of its section stands: silence would leave it in force.
+    const gone = this.state.flatMap(([name, , headings]) => headings.filter(one => !now.get(name)?.headings.includes(one)));
+    return changedContext(changed, gone);
+  }
+
+  /** Records what the message that opened this turn was sent with, before it is sent. */
+  keep(opened: { turnId: string; at: string }, after: string): void {
+    if (this.pending === undefined) return;
+    const one: Sent = { audience: this.audience, ...opened, ...this.pending, memory: this.input.shown.map(memoryProjectionManifest).flatMap(one => [...one.body, ...one.index]), after };
+    const line = JSON.stringify(redactEntry(one));
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      if (!one.base) {
+        appendLine(this.path, line);
+        return;
+      }
+      // A new base ends the chain before it, so the file stays as small as what is still sent.
+      const others = read(this.path).filter(other => other.audience !== this.audience);
+      const recent = new Set([...new Set(others.map(other => other.audience).reverse())].slice(0, KEPT_AUDIENCES - 1));
+      const temp = `${this.path}.${process.pid}.tmp`;
+      writeFileSync(temp, others.filter(other => recent.has(other.audience)).map(other => `${JSON.stringify(other)}\n`).join("") + `${line}\n`, "utf8");
+      renameSync(temp, this.path);
+    } catch (error) {
+      // Not worth a turn: the next one finds no chain, or a shorter one, and sends the whole tier.
+      rmSync(this.path, { force: true });
+      console.error(`[context] could not keep what was sent: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+/** Removes every kept context under an agent's directory (forget.ts). The next turn of each conversation sends it afresh. */
+export function dropHostContexts(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true }))
+    if (entry.isFile() && entry.name.endsWith(SUFFIX)) rmSync(join(entry.parentPath, entry.name), { force: true });
+}

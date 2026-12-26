@@ -1,0 +1,237 @@
+/**
+ * Whether what the host put beside a message is still there on the next turn, and what a later turn
+ * may not be shown is not (host-context.ts). Read off the request each wire sends, because that is
+ * what a prefix cache compares.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { test } from "node:test";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
+import { TestBus } from "../agents/testing/bus.ts";
+import { useTempDirCleanup } from "../testing/temp-dir.ts";
+import { estimateTokens, type HistoryEntry } from "./compaction.ts";
+import { dropHostContexts, HostContext } from "./host-context.ts";
+import { toOpenAIRequest } from "./openai-wire.ts";
+import type { ProviderProfile } from "./provider.ts";
+import { fakeModelReplying } from "./testing/fake-model.ts";
+import { type Capture, fixture, message, textBlock } from "./testing/turn-fixture.ts";
+import { historyToMessages, runTurn, type TranscriptEntry, type TurnDeps } from "./turn.ts";
+
+useTempDirCleanup();
+
+const PROVIDER: ProviderProfile = {
+  label: "test", model: "deepseek-test", maxTokens: 32_000, vision: true, adaptiveThinking: false,
+  effort: false, promptCaching: false, auth: "bearer", keyEnv: "TEST_KEY",
+};
+const call = (name: string, input: unknown, id: string) =>
+  message([{ type: "tool_use", id, name, input } as Anthropic.ContentBlock], "tool_use");
+const answer = (text: string) => message([textBlock(text)]);
+
+type Params = Anthropic.MessageCreateParams;
+/** The messages as each wire carries them, one string per message. */
+const WIRES: Record<string, (params: Params) => string[]> = {
+  "Anthropic-compatible": params => params.messages.map(one => JSON.stringify(one)),
+  "OpenAI-compatible": params => toOpenAIRequest(params as Anthropic.MessageCreateParamsNonStreaming).messages.map(one => JSON.stringify(one)),
+};
+const headOf = (params: Params) => JSON.stringify([params.system, params.tools]);
+const newest = (params: Params) => String(params.messages.at(-1)!.content);
+const everything = (params: Params) => JSON.stringify(params.messages);
+
+/** One conversation driven turn by turn, keeping every request. */
+function conversation(registry: AgentRegistry, ada: AgentRecord, deps: Partial<TurnDeps> = {}) {
+  const requests: Params[] = [];
+  let n = 0;
+  return {
+    requests,
+    say: async (text: string, replies: Anthropic.Message[] = [answer(`answer ${n}`)], more: Partial<TurnDeps> = {}) => {
+      const capture: Capture = { params: [] };
+      const client = fakeModelReplying(replies, { capture, streamText: true });
+      await runTurn(ada, [{ id: `m-${++n}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "" }], new AbortController().signal,
+        { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined, provider: PROVIDER, ...deps, ...more });
+      const sent = capture.params as Params[];
+      requests.push(...sent);
+      return sent;
+    },
+  };
+}
+const remember = (registry: AgentRegistry, id: string, text: string) =>
+  registry.appendMemoryRecords(id, [{ at: "2026-12-01T00:00:00.000Z", kind: "fact", text }]);
+
+for (const [wire, messagesOf] of Object.entries(WIRES)) {
+  test(`${wire}: a request only ever adds to the one before it, across turns, while the plan, the todos and the memory change`, async () => {
+    const { registry, cleanup } = fixture();
+    try {
+      const ada = registry.create({ name: "Ada" });
+      const chat = conversation(registry, ada);
+      await chat.say("look into the build");
+      await chat.say("make a list", [call("SetTodos", { todos: [{ text: "read the log", status: "pending" }] }, "t1"), answer("listed")]);
+      remember(registry, ada.id, "The build runs on Fridays.");
+      await chat.say("go on", [call("SetPlan", { plan: "Read the log, then fix the step." }, "p1"), answer("planned")]);
+      registry.writeTodos(ada.id, []);
+      await chat.say("and now");
+      await chat.say("last one");
+      assert.equal(chat.requests.length, 7);
+      for (let i = 1; i < chat.requests.length; i++) {
+        const before = messagesOf(chat.requests[i - 1]!), after = messagesOf(chat.requests[i]!);
+        assert.equal(headOf(chat.requests[i]!), headOf(chat.requests[i - 1]!), `request ${i}: the same system prompt and tools`);
+        assert.ok(after.length > before.length, `request ${i} is longer than the one before it`);
+        assert.deepEqual(after.slice(0, before.length), before, `request ${i} changed a message that was already sent`);
+      }
+    } finally { cleanup(); }
+  });
+}
+
+test("a later turn says what changed, names what went, and says it again when it comes back", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    const turn = async (text: string) => newest((await chat.say(text))[0]!);
+    const first = await turn("one");
+    assert.match(first, /^one\n\n<host_context>/, "the person's words come first");
+    assert.match(first, /# Your memory/);
+
+    const quiet = await turn("two");
+    assert.doesNotMatch(quiet, /# Your memory|## Your closing message/, "what did not change is not said twice");
+    assert.match(quiet, /# Before you answer[\s\S]*<\/host_context>/, "the recap is beside every request");
+    assert.ok(quiet.length < first.length / 4, `${quiet.length} characters against ${first.length}`);
+
+    registry.writePlan(ada.id, "Ship on Friday.");
+    registry.writeTodos(ada.id, [{ text: "write the note", status: "pending" }]);
+    assert.match(await turn("three"), /Ship on Friday\.[\s\S]*write the note/);
+    assert.match(await turn("four"), /Ship on Friday\./, "the plan is beside every request while there is one");
+
+    registry.writePlan(ada.id, "Ship on Monday.");
+    registry.writeTodos(ada.id, []);
+    const todosGone = await turn("five");
+    assert.match(todosGone, /Ship on Monday\./);
+    assert.match(todosGone, /No longer in force: "[^"]*[Tt]odo[^"]*"/, "part of a section that went is named, though the plan stands");
+
+    registry.writePlan(ada.id, "Ship on Friday.");
+    assert.match(await turn("six"), /Ship on Friday\./, "a value that came back is said again, not left to an earlier message");
+  } finally { cleanup(); }
+});
+
+test("another person's turn, and an unattended one, are sent none of what this person's turn was shown", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    const as = (userId: string) => ({ caller: { userId, personId: userId }, person: (id?: string) => `## About the person\n\nThis is ${id}, private-${id}.` }) as Partial<TurnDeps>;
+    const [first] = await chat.say("hello", undefined, as("ann"));
+    assert.match(everything(first!), /private-ann/);
+    const [other] = await chat.say("hi, Ben here", undefined, as("ben"));
+    assert.doesNotMatch(everything(other!), /private-ann/, "Ben's request holds what Ann said, not what Ann's turn was shown");
+    assert.match(everything(other!), /hello[\s\S]*private-ben/);
+
+    const [back] = await chat.say("Ann again", undefined, as("ann"));
+    assert.doesNotMatch(everything(back!), /private-ben/);
+    assert.equal(JSON.stringify(back!.messages[0]), JSON.stringify(first!.messages[0]), "Ann's own chain is as it was");
+    assert.doesNotMatch(newest(back!), /private-ann/, "and is not said twice");
+  } finally { cleanup(); }
+});
+
+test("a memory that is no longer kept is not sent again: the next turn starts over without it", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    remember(registry, ada.id, "The door code is kingfisher.");
+    remember(registry, ada.id, "The office is on the third floor.");
+    assert.match(everything((await chat.say("what is the door code of the office"))[0]!), /kingfisher/);
+    assert.match(everything((await chat.say("and the floor"))[0]!), /kingfisher/, "still kept, still where it was sent");
+    registry.forgetMemoryMentioning("kingfisher");
+    const [after] = await chat.say("which floor is the office on");
+    assert.doesNotMatch(everything(after!), /kingfisher/);
+    assert.match(newest(after!), /# Your memory[\s\S]*third floor/, "the whole tier again");
+    const [then] = await chat.say("four");
+    assert.deepEqual(then!.messages.slice(0, after!.messages.length), after!.messages, "and the new chain holds");
+  } finally { cleanup(); }
+});
+
+test("forget removes what earlier turns were shown, and a lost or torn file costs one whole tier and no turn", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    await chat.say("one");
+    const path = `${registry.transcriptPathFor(ada.id)}.host-context`;
+    assert.ok(existsSync(path));
+    assert.doesNotMatch(readFileSync(registry.transcriptPathFor(ada.id), "utf8"), /host_context/, "the transcript keeps what was said");
+    assert.deepEqual(registry.listConversations(ada.id).map(one => one.id), ["main"], "it is not a conversation");
+    dropHostContexts(registry.dirFor(ada.id));
+    assert.ok(!existsSync(path));
+    assert.match(newest((await chat.say("two"))[0]!), /# Your memory/);
+    writeFileSync(path, readFileSync(path, "utf8").slice(0, -40));
+    const [torn] = await chat.say("three");
+    assert.match(newest(torn!), /# Your memory/);
+    assert.equal(everything(torn!).split("<host_context>").length, 2, "one whole tier, and nothing left of the torn one");
+  } finally { cleanup(); }
+});
+
+test("what is sent is what is counted, and no request says an earlier context stands without holding it", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const compactAtTokens = 20_000;
+    const chat = conversation(registry, ada, { provider: { ...PROVIDER, compactAtTokens } });
+    const entries = () => registry.readTranscript(ada.id) as HistoryEntry[];
+    let words = 0;
+    for (let i = 0; i < 40 && !entries().some(entry => "kind" in entry && entry.kind === "summary"); i++) {
+      words = estimateTokens(entries());
+      await chat.say(`turn ${i}`, [answer(`Answer ${i}. ${"It went well. ".repeat(280)}`)]);
+    }
+    assert.ok(words < compactAtTokens, `the words alone had not reached the trigger: ${words}`);
+    assert.ok(chat.requests.at(-1)!.messages.length < chat.requests.at(-2)!.messages.length, "the history was cut for what is sent beside them");
+    for (let i = 0; i < 12; i++) await chat.say(`after ${i}`);
+    for (const request of chat.requests) assert.match(everything(request), /that would otherwise be system text/);
+  } finally { cleanup(); }
+});
+
+test("once a summary has replaced the whole tier, nothing of the chain is sent and the next message carries it whole", () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({ name: "Ada" }).id);
+    const turn = (n: number) => ({ role: "user" as const, text: `turn ${n}`, at: `2026-12-01T00:00:0${n}.000Z`, turnId: `t${n}` });
+    const roster = { name: "team", text: "# Your teammates\n\nBob" }, open = () => new HostContext({ transcript, audience: ["ann"], kept: [], shown: [], limit: 400, triggerTokens: 60_000 });
+    const history: HistoryEntry[] = [];
+    for (const n of [1, 2, 3]) {
+      const context = open();
+      context.place(history);
+      context.keep(turn(n), `\n\n${context.tail([roster], roster.text)}`);
+      history.push(turn(n));
+    }
+    const whole = open(), sent = historyToMessages(whole.place(history) as TranscriptEntry[]);
+    assert.equal(JSON.stringify(sent).split("Bob").length, 2, "one whole tier, and changes that do not repeat it");
+    assert.doesNotMatch(whole.tail([roster], roster.text), /Bob/);
+
+    const summary = { role: "user", kind: "summary", covers: 1, text: "what came before", at: "2026-12-01T00:00:09.000Z" } as HistoryEntry;
+    const cut = open(), after = historyToMessages(cut.place([...history, summary]) as TranscriptEntry[]);
+    assert.doesNotMatch(JSON.stringify(after), /host_context/, "a change is not sent without the tier it changes");
+    assert.match(cut.tail([roster], roster.text), /Bob/);
+  } finally { cleanup(); }
+});
+
+test("changes that add up past their share of the trigger are let go for one whole tier", () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const transcript = registry.transcriptPathFor(ada.id);
+    const history: { role: "user"; text: string; at: string; turnId: string }[] = [];
+    const sizes: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      const context = new HostContext({ transcript, audience: ["ann"], kept: [], shown: [], limit: 400, triggerTokens: 10_000 });
+      const placed = context.place(history);
+      sizes.push(estimateTokens(placed as HistoryEntry[]));
+      const heard = { name: "heard", text: `# Said in the room\n\n${String(i).repeat(1_000)}` };
+      const after = `\n\n${context.tail([heard], heard.text)}`;
+      const entry = { role: "user" as const, text: `turn ${i}`, at: `2026-12-01T00:00:${String(i).padStart(2, "0")}.000Z`, turnId: `t${i}` };
+      context.keep(entry, after);
+      history.push(entry);
+    }
+    assert.ok(Math.max(...sizes) < 5_000, `bounded: ${Math.max(...sizes)}`);
+    assert.ok(sizes.some((size, i) => i > 0 && size < sizes[i - 1]!), "it started over at least once");
+  } finally { cleanup(); }
+});

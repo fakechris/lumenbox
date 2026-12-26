@@ -32,6 +32,7 @@ import { isHostAuthored } from "./legacy-host-prompts.ts";
 import { chooseGoverning, renderPersonWords } from "./governing-words.ts";
 export { renderPersonWords };
 import { admittedText } from "./admitted-text.ts";
+import { contextAfter } from "./host-context.ts";
 import { entryChannel } from "./model-text.ts";
 import { atGenerationBound, carriedSummaries, MAX_SUMMARY_GENERATIONS, shedToFit } from "./summary-carry.ts";
 
@@ -141,12 +142,9 @@ export function estimateTokens(entries: readonly HistoryEntry[]): number {
   for (const entry of entries) {
     chars += MESSAGE_OVERHEAD_CHARS;
     if (!("kind" in entry) || entry.kind === "summary") {
-      chars += (entry as { text: string }).text.length;
-      // A summary's pinned entries are sent too, so they weigh too.
-      const pinned = (entry as SummaryEntry).pinned;
-      if (pinned !== undefined && pinned.length > 0) {
-        chars += estimateTokens(pinned) * CHARS_PER_TOKEN;
-      }
+      chars += (entry as { text: string }).text.length + contextAfter(entry).length;
+      // A summary's pinned entries are sent too.
+      chars += estimateTokens((entry as SummaryEntry).pinned ?? []) * CHARS_PER_TOKEN;
       const words = (entry as SummaryEntry).personWords;
       if (words !== undefined && words.length > 0) {
         chars += renderPersonWords(words, (entry as SummaryEntry).personWordsOmitted ?? 0).length + MESSAGE_OVERHEAD_CHARS;

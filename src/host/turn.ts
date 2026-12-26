@@ -134,8 +134,10 @@ import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answer
 import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import { closeDiagrams } from "./diagram.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
+import { contextAfter, HostContext } from "./host-context.ts";
+import { turnReminderFor } from "./turn-reminder.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
-  chatFilesRoot, turnReminderFor, WORK_SCOPE_NOTE,
+  chatFilesRoot, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
 import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
 import { malformedNudge, malformedOutput, sanitizeHistoryText } from "./output-integrity.ts";
@@ -1183,7 +1185,7 @@ export function historyToMessages(
       // A reply stored before the output gate existed (INV-761) may be a call written as
       // text; it goes back to the model cut at the markup, so a conversation that already
       // holds one recovers without anyone editing the record.
-      messages.push({ role: entry.role, content: entry.role === "assistant" ? sanitizeHistoryText(entry.text) : entry.text });
+      messages.push({ role: entry.role, content: entry.role === "assistant" ? sanitizeHistoryText(entry.text) : entry.text + contextAfter(entry) });
     }
   }
   // Last, over the assembled request rather than over the entries: an unpaired call does not
@@ -1593,8 +1595,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   if (sideWork) builtPromptParts.stable += SIDE_TURN_NOTE;
   if (work?.isolated) builtPromptParts.stable += WORK_SCOPE_NOTE;
   const promptParts = isolated ? {
+    ...builtPromptParts,
     stable: `${builtPromptParts.stable}\n\n---\n\n## ${clean ? "Clean" : "Recovery"} context\n\n${clean ? "Clean context is active." : "Recovery context is active for one isolated revision. Treat only the host recovery packet in the current conversation as request evidence; do not reconstruct facts from omitted history."} Only the host's safety and authority rules, this agent's configured identity, and messages in this new context are loaded. Earlier conversations, personal and shared long-term memory, learned skills, tasks, plans, heard-room context, and other threads are excluded. No tools are available and nothing in this context may be learned into long-term or shared memory. Messages are still recorded for continuity and audit; this is not incognito mode.\n\nThis overrides every instruction above about tools, looking things up, forks or background work: none of it applies here. Answer in words from what this conversation holds. A tool call written out as text is never executed and never reaches the person as an answer, so do not write one in any format. When a request needs a search, files, code or anything else only a tool can reach, say so plainly, answer the part you can, and tell the person that sending /new returns to a normal context where tools are available.`,
-    volatile: builtPromptParts.volatile,
   } : builtPromptParts;
 
   // A section that rendered nothing for a suspicious reason says so, once, into the log.
@@ -1623,18 +1625,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     ? ({ cache_control: { type: "ephemeral" } } as const)
     : {};
   const forkLine = isForkConversation(conversation) ? `\n\n${FORK_PROMPT_LINE}` : "";
-  // Where the volatile tier rides (INV-767). With breakpoints, the stable block is cached on its own and the
-  // volatile one may sit beside it. An automatic prefix cache has no breakpoints — MiniMax's matches at message
-  // boundaries and treats tools + system + the first message as one unit — so one changed byte of system (the
-  // memory selected for *this* request, a todo ticked) misses the whole prefix: measured 2026-09-26, 33 of 41
-  // first rounds read exactly 128 tokens, and two turns with a byte-identical system prompt and no tools still
-  // read 128. There the volatile tier goes to the end of the newest message, which is where MiniMax's own
-  // guidance puts dynamic content; the system prompt and the tools are then the same bytes turn after turn.
+  // Where the volatile tier rides: beside its own breakpoint, or without one at the end of the newest message (host-context.ts).
   const volatileInTail = !provider.promptCaching && process.env.AGENTBOX_VOLATILE_TAIL !== "0";
-  const hostContext = (volatile: string): string =>
-    "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
-    "that would otherwise be system text. Not the person's words — the request is the " +
-    `message above.\n\n${volatile}\n</host_context>`;
   // A fallback can change the model inside a turn. Keep the model ID out of history and Box state.
   const stable = () => `${promptParts.stable}\n\nCurrent model ID: ${JSON.stringify(answering.model)}`;
   const identity = (): Anthropic.TextBlockParam => ({ type: "text", text: stable(), ...cache });
@@ -1649,7 +1641,17 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
-  let history = readHistory();
+  // What earlier turns of this audience were sent stays where it was sent (host-context.ts).
+  const sentBefore = volatileInTail ? new HostContext({
+    transcript: registry.transcriptPathFor(agent.id, historyConversation),
+    audience: [personOf(deps.caller), inbound[0] && laneOf(inbound[0]), contextMode, !!audit],
+    kept: [...ownMemory, ...sharedMemory], shown: [memoryRecall, sharedMemoryRecall],
+    limit: HISTORY_LIMIT - 1, triggerTokens: policyForModel(provider).triggerTokens,
+  }) : undefined;
+  const placed = (entries: TranscriptEntry[]) => sentBefore?.place(entries) ?? entries;
+  const contextTail = (from: string, { sections, volatile }: typeof promptParts) => sentBefore?.tail(
+    [{ name: "sources", text: from }, ...sections, { name: "fork", text: forkLine }], [from, volatile + forkLine].filter(Boolean).join("\n\n"));
+  let history = placed(readHistory());
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
   // trailing assistant entry's tool_use blocks are the durable record of what was asked — nothing here mutates
@@ -1911,7 +1913,7 @@ ${outcome.text}`;
     }
     emit({ ...event, agentId: agent.id });
   };
-  if (!audit) history = await compactHistory({
+  if (!audit) history = placed(await compactHistory({
     history, readKept, agent, registry, client, provider,
     log: line => console.error(`[compaction] ${turnId} ${line}`),
     onCompacted, observed,
@@ -1920,12 +1922,13 @@ ${outcome.text}`;
       : {}),
     conversation: historyConversation,
     meter,
-  });
+  }));
 
+  const openedAt = new Date().toISOString();
   if (!continuing) noticeHistory(registry, bus.workAttention, agent.id, conversation, inbound[0]?.noticeOf).appendTranscript(agent.id, {
     role: "user",
     ...openerText,
-    at: new Date().toISOString(),
+    at: openedAt,
     // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
     ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
@@ -1947,17 +1950,19 @@ ${outcome.text}`;
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
   const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
   const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
-  const initialSources = sources();
+  const initialSources = sources(), tail = contextTail(initialSources, promptParts);
   if (initialSources) {
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
     if (!volatileInTail) system[1] = { type: "text", text: promptParts.volatile + forkLine, ...cache };
   }
-  const tail = volatileInTail ? hostContext(promptParts.volatile + forkLine) : undefined;
+  const beside = [endedNote, standingNotice, tail, opener].filter(Boolean).map(part => `\n\n${part}`).join("");
+  // Only where this history holds the words it follows.
+  if (!continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "") sentBefore?.keep({ turnId, at: openedAt }, beside);
   const messages: Anthropic.MessageParam[] = continuing
     ? historyToMessages(requestHistory(history, provider, readKept))
     : [
         ...historyToMessages(requestHistory(history, provider, readKept)),
-        { role: "user", content: [turnText, endedNote, standingNotice, tail, opener].filter(part => part !== undefined).join("\n\n") },
+        { role: "user", content: turnText + beside },
       ];
   showEvidence(messages, readKept);
   // A continuation ending on the model’s own words needs a user message.
@@ -1965,11 +1970,7 @@ ${outcome.text}`;
     messages.push({ role: "user", content: "[The host restarted while you were working. Carry on.]" });
   }
   // A continued turn still needs its volatile tier somewhere: on the message the wire ends with.
-  if (continuing && tail !== undefined) {
-    const last = messages[messages.length - 1]!;
-    if (typeof last.content === "string") last.content = `${last.content}\n\n${tail}`;
-    else last.content = [...last.content, { type: "text", text: tail }];
-  }
+  if (continuing && tail !== undefined) appendUserNudge(messages, tail);
 
   // The prompt in three digests (INV-782): stable prefix, volatile tail, canonical tools. Raw order is compared at fetch.
   // Compare with the previous turn in this conversation
@@ -2141,20 +2142,17 @@ ${outcome.text}`;
   async function refreshContext(reason: string): Promise<void> {
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
-    history = await compactHistory({
-      history: readHistory(), readKept, agent, registry, client, provider: answering,
+    history = placed(await compactHistory({
+      history: placed(readHistory()), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${turnId} ${line}`),
       onCompacted, observed, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
-    });
+    }));
     const fresh = messages.splice(0);
     messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
-    const rebuilt = [sources(), buildParts(memoryRecall).volatile + forkLine].filter(Boolean).join("\n\n");
-    if (volatileInTail) {
-      const last = messages.at(-1);
-      if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
-      else messages.push({ role: "user", content: hostContext(rebuilt) });
-    } else system[1] = { type: "text", text: rebuilt, ...cache };
+    const from = sources(), parts = buildParts(memoryRecall), rebuilt = contextTail(from, parts);
+    if (rebuilt !== undefined) appendUserNudge(messages, rebuilt);
+    else system[1] = { type: "text", text: [from, parts.volatile + forkLine].filter(Boolean).join("\n\n"), ...cache };
     const restored = retainLiveResults(fresh, messages, answering, system, tools);
     pressure.refreshed(answering, estimateRequestTokens({ messages, system, tools }), restored, reason);
     showEvidence(messages, readKept);
