@@ -252,6 +252,12 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
   assert.match(sections[0]!.text(), /示范学习技能草稿.*待审阅 1/, "pending teaching draft leads Settings → Skills");
   assert.equal(sections[1]!.dataset.skillsWorkspace, "1");
 
+  const dutyCard = vm.runInContext(`renderSkillHealthCard({
+    slug: "stream", name: "Stream", health: "ready", enabled: true,
+    duty: { process: "listed", restart: "disabled", reportedBySkill: { observedAt: 1000, processed: 1, source: 3 } }
+  }, "default")`, ctx) as FakeNode;
+  assert.match(dutyCard.text(), /常驻进程运行中.*自动启动已停用.*程序自报.*已处理至 1，来源至 3.*未核实外部送达/);
+
   // Global Search view renders standalone search workspace
   const searchView = new FakeNode("div");
   vm.runInContext("renderSearch(searchView)", Object.assign(ctx, { searchView }));

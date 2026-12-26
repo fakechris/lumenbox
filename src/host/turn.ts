@@ -1497,7 +1497,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // The skills this turn's prompt lists — narrowed by the box's bundles, then by who may see each —
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
-  const visibleSkillCount = visibleTo(offeredSkills, agent.profile.name).length;
+  const dutySkills = visibleTo(offeredSkills, agent.profile.name);
+  const visibleSkillCount = dutySkills.length;
   // Project history against the same admission policy used to describe the final tool roster.
   const openingRun = inbound[0]?.routineRunId ? deps.routineRunOf?.(conversation, workId) : undefined;
   if (inbound[0]?.routineRunId && openingRun?.id !== workId && deps.routineRunOf)
@@ -3228,6 +3229,7 @@ ${outcome.text}`;
             handOver: personCanAnswer ? deps.handOver : undefined,
             docReader: deps.docReader,
             ...(deps.webFetch !== undefined ? { webFetch: deps.webFetch } : {}), ...(deps.poppyManager !== undefined ? { poppyManager: deps.poppyManager } : {}),
+            duty: { skills: dutySkills, hooks: deps.hooks },
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,
             workId,
             pendingWork: deps.pendingWork,

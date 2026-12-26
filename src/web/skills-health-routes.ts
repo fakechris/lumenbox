@@ -9,6 +9,7 @@
  *   - `ready`: all declared prerequisites satisfied
  */
 
+import { dutyViews, type DutyView } from "../host/duty-view.ts";
 import type { Skill } from "../host/skills.ts";
 import type { UnreadSkill } from "../host/skills-unread.ts";
 import {
@@ -91,6 +92,7 @@ export interface SkillHealthItem {
 interface LoadedSkills { skills: readonly Skill[]; problems: readonly string[]; unread?: readonly UnreadSkill[] }
 
 export interface SkillsHealthDeps {
+  duties?(id: string, skills: readonly Skill[]): Promise<DutyView[]>;
   loadSkills(boxId?: string): Promise<LoadedSkills>;
   connectedConnectors(): readonly string[];
   availableSecrets(): readonly string[];
@@ -226,6 +228,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
 
   if (ctx.route === "GET /api/skills/health") {
     const loaded = await deps.loadSkills(ctx.boxId);
+    const duties = new Map((await deps.duties?.(ctx.boxId, loaded.skills) ?? []).map(d => [d.slug, d]));
     const connectedSet = new Set(deps.connectedConnectors().map(c => c.toLowerCase()));
     const secretsSet = new Set(deps.availableSecrets());
     const consents = new Map(deps.pendingConsents(ctx.boxId).map(c => [c.slug, c]));
@@ -268,7 +271,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
     }));
     ctx.send(200, {
       boxId: ctx.boxId,
-      skills: items,
+      skills: items.map(item => duties.has(item.slug) ? { ...item, duty: duties.get(item.slug) } : item),
       problems: loaded.problems,
       unread: loaded.unread ?? [],
     });
@@ -282,7 +285,9 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
 }
 
 export function buildServerSkillsDeps(
-  orchestrator: { skills: { refresh(): Promise<LoadedSkills> }; skillsFor(b: string): { refresh(): Promise<LoadedSkills> } },
+  orchestrator: {
+    registry?: { boxById(id: string): import("../host/box-paths.ts").BoxPlace };
+    boxClientById?(id: string): import("../box/client.ts").BoxClient | undefined; skills: { refresh(): Promise<LoadedSkills> }; skillsFor(b: string): { refresh(): Promise<LoadedSkills> } },
   oauth: { connected(): readonly { provider: string }[] },
   customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
   vault: { list(): readonly { id: string }[] },
@@ -300,6 +305,12 @@ export function buildServerSkillsDeps(
   localBox?: { client: (b: string) => InstallSkillBox | undefined; skillsDir: (b: string) => string | undefined },
 ): SkillsHealthDeps {
   return {
+    duties: async (id, skills) => {
+      if (!scope.visibleBoxIds.includes(id) || !skills.some(s => s.residence?.daemon)) return [];
+      const place = orchestrator.registry?.boxById(id);
+      if (!place || place.kind === "host") return [];
+      return dutyViews(skills, orchestrator.boxClientById?.(id), place, true);
+    },
     loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
     connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible(scope).filter(c => c.enabled).map(c => c.name)],
     availableSecrets: () => vault.list().map(s => s.id),

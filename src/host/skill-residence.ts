@@ -38,6 +38,7 @@ export const ON_BOOT_TIMEOUT_MS = 60_000;
 export const RESIDENCE_EVERY_MS = 30_000;
 
 export interface Residence {
+  reportsProgress?: boolean;
   onBoot?: string;
   daemon?: string;
   /** `always` starts a daemon again after it exits. `no` starts it once each time the box connects. */
@@ -74,7 +75,7 @@ export function residenceFrom(slug: string, meta: Record<string, string>): { res
     `or a program under $LUMENBOX_TOOLS or $LUMENBOX_WORK, or state under ~/.config. "${line}" names none of those, so it would be gone after the next upgrade.`;
   if (onBoot !== undefined && !keptResidenceLine(onBoot)) return { problem: unkept("on_boot", onBoot) };
   if (daemon !== undefined && !keptResidenceLine(daemon)) return { problem: unkept("daemon", daemon) };
-  return { residence: { ...(onBoot !== undefined ? { onBoot } : {}), ...(daemon !== undefined ? { daemon } : {}), restart: restartText === "no" ? "no" : "always" } };
+  return { residence: { ...(meta.progress_report === "offsets" ? { reportsProgress: true } : {}), ...(onBoot !== undefined ? { onBoot } : {}), ...(daemon !== undefined ? { daemon } : {}), restart: restartText === "no" ? "no" : "always" } };
 }
 
 /**

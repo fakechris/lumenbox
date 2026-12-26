@@ -52,7 +52,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; readActions?: rea
   read_file: { explore: true, routineDefault: true, tier: "observe" },
   list_dir: { explore: true, routineDefault: true, tier: "observe" },
   Teammates: { explore: true, tier: "observe" },
-  Jobs: { tier: "self", mixed: true, readActions: ["list"] },
+  Jobs: { tier: "self", mixed: true, readActions: ["list", "duty"] },
   ReadHistory: { explore: true, tier: "observe" }, SearchHistory: { explore: true, tier: "observe" }, // every conversation it may read (INV-1751)
   ReadKept: { explore: true, tier: "observe" },
   OtherThreads: { tier: "observe" },

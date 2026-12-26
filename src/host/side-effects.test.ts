@@ -186,6 +186,7 @@ test("only the designated read actions of mixed tools can yield after dispatch",
     assert.equal(requiresReconciliation(name, { action: read }), false);
     for (const action of [mutation, "new-action", undefined]) assert.equal(requiresReconciliation(name, { action }), true);
   }
+  assert.equal(requiresReconciliation("Jobs", { action: "duty" }), false);
   assert.equal(requiresReconciliation("Jobs", { action: "wait" }), true);
   assert.equal(requiresReconciliation("browser_scroll", {}), true);
 });

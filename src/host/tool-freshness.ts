@@ -5,7 +5,7 @@ export function needsFreshObservation(name: string, input: Record<string, unknow
   // External annotations never remove the repeat budget, including through the gateway.
   if (name === "UseMcpTool" || external.some(tool => tool.name === name)) return false;
   if (idempotencyOf(name).kind === "read" || name === "WebFetch" || name === "WebSearch") return true;
-  if (name === "Jobs") return input.action === undefined || input.action === "list" || input.action === "wait";
+  if (name === "Jobs") return input.action === undefined || input.action === "list" || input.action === "wait" || input.action === "duty";
   if (name === "Tasks") return input.action === undefined || input.action === "list";
   if (name === "Goal") return input.action === "status";
   if (name === "connector_request") return idempotencyOfHttp(String(input.method ?? "GET")).kind === "read";
