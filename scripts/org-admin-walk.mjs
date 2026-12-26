@@ -1,6 +1,7 @@
 /** Run in the test environment against an empty disposable database. No network identity or real box required. */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -8,7 +9,11 @@ import { chromium } from "playwright-core";
 import { hermeticEnv } from "./test-env.mjs";
 
 const home = mkdtempSync(join(tmpdir(), "org-admin-walk-"));
-const [, , chrome, uri, image, socket, migration] = process.argv;
+// To exercise upgrade and rollback with no migration, supply --legacy and a trusted old checkout after Chrome.
+const [, , chrome, mode, third, fourth, fifth] = process.argv;
+const legacy = mode === "--legacy";
+const [uri,image,socket,migration] = legacy ? [undefined,fourth,fifth,undefined] : [mode,third,fourth,fifth];
+if(legacy && !third) throw Error("Supply the previous checkout after --legacy");
 if (migration && (!uri || migration !== "migrate")) throw Error("Migration requires an empty PostgreSQL database");
 if (image && !socket?.startsWith("unix:///")) throw Error("Supply a local Docker socket");
 const { execFileSync } = await import("node:child_process");
@@ -33,12 +38,14 @@ const { directorySource } = await import("../src/host/directory.ts");
 const { databaseAt } = await import("../src/host/org-db.ts");
 const { migrateOrganisation } = await import("../src/host/org-migrate.ts");
 const { Principals } = await import("../src/host/principals.ts");
+const previous = legacy ? await import(pathToFileURL(resolve(third,"src/web/server.ts")).href) : undefined;
+const serverToken=randomUUID();
 let browser, base, stop;
 const save = (name,data) => writeFileSync(join(home,name),JSON.stringify(data));
-async function boot() {
+async function boot(server=startWebServer) {
   const dial = async () => { throw Error("Unexpected connection"); };
-  stop = await startWebServer({
-    port: 0, host: "127.0.0.1", token: randomUUID(), onReady: url => { base = url; }, onLog: () => {},
+  stop = await server({
+    port: 0, host: "127.0.0.1", token: serverToken, onReady: url => { base = url; }, onLog: () => {},
     boxProvisioner: { kind: "docker", boxName: "test-box", label: "Docker", connect: dial, endpoint: dial },
     personalBoxDriver: driver ?? { start: async () => "http://127.0.0.1:1", remove: async () => {} },
     loginFetch: async (url, init) => {
@@ -62,10 +69,20 @@ try {
   save("config.json",{personalBoxQuota:4,env:{FIXTURE_APP_ID:"app",FIXTURE_APP_SECRET:randomUUID()}});
   save("directory.json",{fixture:{source:directorySource("fixture",1,"app","feishu"),syncedAt:new Date().toISOString(),
     snapshot:{departments:[{vendorId:"10",name:"Team",parentVendorId:null}],people:["Ada","Sam"].map(name=>({vendorSubject:name,name,departmentVendorIds:["10"]}))}}});
-  migrateOrganisation(home, uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"});
-  await boot();
+  if(!legacy) migrateOrganisation(home, uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"});
+  await boot(previous?.startWebServer);
   browser = await chromium.launch({executablePath:chrome,headless:true});
   const admin = await login("Owner",readFileSync(join(home,"bootstrap-code"),"utf8").trim());
+  if(legacy){
+    assert.equal((await admin.request.get(base+"/api/me")).status(),200);
+    stop();stop=undefined;
+    const rosterBefore=readFileSync(join(home,"principals.json"),"utf8");
+    await boot();
+    assert.equal(databaseAt(home),undefined);
+    assert.equal(readFileSync(join(home,"principals.json"),"utf8"),rosterBefore);
+    assert.equal((await admin.request.get(base+"/api/me")).status(),200);
+    console.log("Previous roster unchanged and admin session valid");
+  }
   const page = await admin.newPage();
   page.setDefaultTimeout(6000);
   page.on("pageerror",e=>console.log(e.name));
@@ -114,7 +131,13 @@ try {
     await click(row("Ada"),"Save role","admin/role");
     assert.equal(new Principals().byId("fixture:Ada").role,role);
   }
-  const records = () => databaseAt(home).query("SELECT data FROM org_boxes").map(x=>JSON.parse(x.data));
+  const {DatabaseSync}=await import("node:sqlite");
+  const records = (dir=home) => {
+    if(!legacy)return databaseAt(dir).query("SELECT data FROM org_boxes").map(x=>JSON.parse(x.data));
+    assert.equal(databaseAt(dir),undefined);
+    const db=new DatabaseSync(join(dir,"personal-boxes","personal-boxes.sqlite"),{readOnly:true});
+    try{return db.prepare("SELECT data FROM boxes").all().map(x=>JSON.parse(x.data))}finally{db.close()}
+  };
   if(driver){
     for(let retry=0;retry<180 && (records().length < 2 || records().some(x=>x.status==="provisioning"));retry++)await new Promise(r=>setTimeout(r,500));
     assert.deepEqual(records().map(x=>x.status),["ready","ready"]);
@@ -147,7 +170,7 @@ try {
   }
   await open("audit");
   await page.getByText("people.role",{exact:true}).first().waitFor();
-  if(databaseAt(home).config.backend==="postgres"){
+  if(databaseAt(home)?.config.backend==="postgres"){
     const db=databaseAt(home);
     assert.equal((await admin.request.get(base+"/readyz")).status(),200);
     assert.throws(()=>db.transaction(()=>{
@@ -170,24 +193,30 @@ try {
   const copy = mkdtempSync(join(tmpdir(),"org-walk-restore-"));
   try {
     const restored = backupNow({from:home,to:copy,stamp:"walk"}).path;
-    const db = databaseAt(restored);
-    assert.equal(db.config.backend,"sqlite");
-    assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
-    assert.equal(db.query("SELECT id FROM org_members WHERE id=?","fixture:Ada").length,0);
-    assert.ok(db.lines("administration.jsonl").length>0);
-    db.close();
+    if(legacy){
+      assert.equal(records(restored).find(x=>x.id===box.id).owner,"fixture:Sam");
+    }else{
+      const db = databaseAt(restored);
+      assert.equal(db.config.backend,"sqlite");
+      assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
+      assert.equal(db.query("SELECT id FROM org_members WHERE id=?","fixture:Ada").length,0);
+      assert.ok(db.lines("administration.jsonl").length>0);
+      db.close();
+    }
   } finally { rmSync(copy,{recursive:true,force:true}); }
-  databaseAt(home).close();
+  databaseAt(home)?.close();
   if(migration){
     migrateOrganisation(home,{backend:"postgres",uriPath:resolve(uri)});
     assert.equal(databaseAt(home).config.backend,"postgres");
     console.log("Populated SQLite to PostgreSQL migration verified");
   }
-  await boot();
+  await boot(previous?.startWebServer);
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
   assert.equal(new Principals().byId("fixture:Ada"),undefined);
   assert.ok(new Principals().byId("fixture:Sam"));
-  console.log(databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
+  assert.equal((await admin.request.get(base+"/api/me")).status(),200);
+  assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
+  console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
 } finally {
   await browser?.close();
   stop?.();
