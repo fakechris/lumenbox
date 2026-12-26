@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { cli } from "../testing/home-format-kit.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { marker } from "./org-db.ts";
@@ -9,7 +9,11 @@ import { Principals } from "./principals.ts";
 
 useTempDirCleanup();
 
-test("the installed command inspects legacy storage without opting in and verifies a migrated roster after restart", async t => {
+test("the installed command checks the configured roster before a migration and verifies it after restart", async t => {
+  await Promise.all([migrate(t), refuse(t, ["status"]), refuse(t, ["migrate", "sqlite"])]);
+});
+
+async function migrate(t: Parameters<typeof cli>[0]) {
   const home = tempDir("org-cli-");
   const people = new Principals(join(home, "principals.json"));
   people.save([{ id: "one", name: "One", role: "admin", identities: ["web:one"] }]);
@@ -29,4 +33,14 @@ test("the installed command inspects legacy storage without opting in and verifi
   assert.deepEqual(JSON.parse(current.stdout), {
     backend: "sqlite", schema: "1", counts: { members: 1, boxes: 0, epochs: 0, provisions: 0 },
   });
-});
+}
+
+async function refuse(t: Parameters<typeof cli>[0], args: string[]) {
+  const home = tempDir("org-override-");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ env: { AGENTBOX_PRINCIPALS: join(home, "elsewhere.json") } }));
+  const result = await cli(t, home, ["org-db", ...args]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /AGENTBOX_PRINCIPALS/);
+  assert.equal(result.stdout, "");
+  for (const file of [marker, "organisation-db.required", "organisation.sqlite"]) assert.equal(existsSync(join(home, file)), false);
+}

@@ -1440,6 +1440,16 @@ Environment:
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const [command, ...rest] = argv;
+  if (command === "org-db") {
+    // Match web's shell-over-config precedence before even a home format upgrade.
+    // Applying the whole environment here would also migrate unrelated provider settings.
+    const saved = loadConfig(() => { throw new Error("Check the installation configuration before inspecting or migrating organisation storage."); });
+    const roster = process.env.AGENTBOX_PRINCIPALS ?? saved.env?.AGENTBOX_PRINCIPALS;
+    if (roster !== undefined && !(await import("./host/org-storage.ts")).standardRoster(agentboxHome(), roster)) {
+      err("Organisation storage requires the standard roster path. Check AGENTBOX_PRINCIPALS.");
+      return 1;
+    }
+  }
   // The one place every command passes: a command that uses the installation's home has it brought to this version's format, or refused, first (docs/05 §2.0).
   if (opensHome(command, rest[0])) openInstallationHome(agentboxHome(), packageVersion(), line => err(dim(line)));
 
