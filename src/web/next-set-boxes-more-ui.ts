@@ -142,6 +142,7 @@ function megabytes(bytes2) { return typeof bytes2 === "number" ? Math.round(byte
 function diagnosticsBlock() {
   if (!(settings.me && settings.me.role === "admin")) return null;
   var box = el("section", "setting"), fold = el("details", "fold"), body = el("div", "fold-body");
+  fold.setAttribute("data-diagnostics-fold", "1");
   fold.appendChild(el("summary", "", t("ui.next.boxset.diagnostics"))); fold.appendChild(body); box.appendChild(fold);
   fold.open = boxMore.resources !== null;
   fold.addEventListener("toggle", function () {

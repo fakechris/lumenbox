@@ -1,0 +1,2 @@
+section: Organisation administration
+Redesigned the remaining Settings panes onto the unified `docs/138` workspace spec with a semantic `--set-*` CSS token layer, sidebar quick filter (`⌘F` / `Ctrl+F`), ASD-STE100 bilingual terminology, permanent placement of Unattended work effort under Model, sub-tabbed System/Skills/Sandboxes views, host process diagnostics moved to System, removal of the unavailable Browser bridge placeholder card, and honest error states on Secrets and Topology.

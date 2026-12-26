@@ -8,17 +8,23 @@
  */
 
 export const NEXT_SET_PERMISSIONS_CSS = `
-.perm-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.perm-mode { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.perm-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--set-card-gap); }
+.perm-mode {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: var(--set-card-pad);
+  border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card);
+}
 .perm-mode:hover { border-color: var(--border-strong); }
 .perm-mode[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.perm-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13.5px; }
-.perm-mode-desc { font-size: 12.5px; color: var(--muted); }
+.perm-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: var(--set-fs-nav); }
+.perm-mode-desc { font-size: var(--set-fs-meta); color: var(--muted); }
 .perm-ledger { display: flex; flex-direction: column; gap: 6px; }
-.perm-drill { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface); text-align: left; }
+.perm-drill {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--set-card-gap); width: 100%;
+  padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); text-align: left;
+}
 .perm-drill:hover { border-color: var(--border-strong); }
 .perm-drill-right { display: flex; align-items: center; gap: 8px; flex: none; }
-.perm-detail { padding: 10px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.perm-detail { padding: var(--set-inset-pad); border-radius: var(--set-radius-inset); background: var(--set-surface-inset); border: var(--set-border-card); display: flex; flex-direction: column; gap: 6px; }
 .perm-reset-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 @media (max-width: 720px) { .perm-modes { grid-template-columns: 1fr; } }
 `;

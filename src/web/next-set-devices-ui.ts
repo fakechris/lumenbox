@@ -6,16 +6,16 @@
  */
 
 export const NEXT_SET_DEVICES_CSS = `
-.dev-layer { display: flex; flex-direction: column; gap: 10px; }
-.dev-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
-.dev-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.dev-layer { display: flex; flex-direction: column; gap: var(--set-card-gap); }
+.dev-head { display: flex; align-items: center; justify-content: space-between; gap: var(--set-card-gap); flex-wrap: wrap; }
+.dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--set-card-gap); }
+.dev-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .dev-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dev-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; min-width: 0; }
-.dev-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.dev-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--set-fs-card); min-width: 0; }
+.dev-dot { width: 8px; height: 8px; border-radius: var(--set-radius-pill); flex: none; background: var(--muted); }
 .dev-dot-ok { background: var(--ok); }
 .dev-dot-warn { background: var(--warn); }
-.dev-meta { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dev-meta { font-size: var(--set-fs-meta); color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dev-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 `;
 
@@ -77,29 +77,6 @@ function renderThisComputerCard() {
   return card;
 }
 
-function renderBrowserBridgeCard(sandboxes) {
-  var card = el("div", "dev-card");
-  card.dataset.deviceCard = "browser-bridge";
-  var anyReady = Array.isArray(sandboxes) && sandboxes.some(function (b) {
-    return b && b.connected !== false && b.state !== "stopped" && b.state !== "failed";
-  });
-  var head = el("div", "dev-card-head");
-  var title = el("div", "dev-card-title");
-  var dot = el("span", "dev-dot");
-  if (anyReady) dot.classList.add("dev-dot-ok");
-  title.appendChild(dot);
-  title.appendChild(el("span", "", t("ui.next.devices.browserBridge")));
-  head.appendChild(title);
-  head.appendChild(el("span", "chip", t(anyReady ? "ui.next.devices.sandboxBrowserReady" : "ui.next.devices.offline")));
-  card.appendChild(head);
-
-  card.appendChild(el("p", "why", t("ui.next.devices.browserBridgeDesc")));
-  var note = el("div", "dev-meta");
-  note.appendChild(el("span", "chip", t("ui.next.devices.browserBridgeUnavailable")));
-  card.appendChild(note);
-  return card;
-}
-
 function renderPhonesCard() {
   var card = el("div", "dev-card");
   card.dataset.deviceCard = "phones";
@@ -134,19 +111,28 @@ function renderDevicesLayeredWorkspace(view) {
   var known = typeof boxesKnown === "function" ? boxesKnown() : [];
   var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known;
 
-  var link = el("button", "act", t("ui.next.side.boxes2"));
+  // Layer 1: Sandbox workspace gateway card (no naked button outside .setting)
+  var gw = el("section", "setting"), gwHead = el("div", "setting-head"), gwLeft = el("div", "setting-head-left");
+  gw.dataset.devicesCard = "sandboxes";
+  gwLeft.appendChild(el("h2", "group", t("ui.next.boxes.gatewayTitle")));
+  gwLeft.appendChild(el("span", "chip", t("ui.next.boxes.sandboxCount", { n: sandboxes.length })));
+  gwHead.appendChild(gwLeft);
+  var link = el("button", "act-primary", t("ui.next.side.boxes2"));
   link.dataset.devicesLayer = "sandboxes";
   link.addEventListener("click", function () { navigateView("boxes"); });
-  view.appendChild(link);
+  gwHead.appendChild(link);
+  gw.appendChild(gwHead);
+  gw.appendChild(el("p", "why", t("ui.next.boxes.gatewayDesc")));
+  view.appendChild(gw);
 
-  // Layer 2: My devices (This computer, Browser bridge, Paired phones)
-  var layer2 = el("section", "setting");
+  // Layer 2: My devices (This computer & Paired phones; expired unavailable Browser bridge card removed)
+  var layer2 = el("section", "setting"), l2Head = el("div", "setting-head");
   layer2.dataset.devicesLayer = "devices";
-  layer2.appendChild(el("h2", "group", t("ui.next.devices.layer2Title")));
+  l2Head.appendChild(el("h2", "group", t("ui.next.devices.layer2Title")));
+  layer2.appendChild(l2Head);
   layer2.appendChild(el("p", "why", t("ui.next.devices.layer2Desc")));
   var grid2 = el("div", "dev-grid");
   grid2.appendChild(renderThisComputerCard());
-  grid2.appendChild(renderBrowserBridgeCard(sandboxes));
   grid2.appendChild(renderPhonesCard());
   layer2.appendChild(grid2);
   view.appendChild(layer2);

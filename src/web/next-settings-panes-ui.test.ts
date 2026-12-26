@@ -20,6 +20,11 @@ import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts";
 import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
+import { NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
+import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
+import { NEXT_SET_VAULT_JS } from "./next-set-vault-ui.ts";
+import { NEXT_SET_TOPOLOGY_JS } from "./next-set-topology-ui.ts";
+import { NEXT_SETTINGS_WORKSPACE_CSS } from "./next-settings-workspace-ui.ts";
 
 class FakeNode {
   children: FakeNode[] = [];
@@ -437,3 +442,73 @@ test("Memory pane separates agents, org review and org knowledge with explicit e
   view.all().find(n => n.dataset.memoryTab === "org")!.click();
   assert.match(view.text(), /组织知识库暂无条目/);
 });
+
+test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds legacy hostExec; Secrets & Topology show honest error states; CSS exposes --set-* tokens", async () => {
+  assert.match(NEXT_SETTINGS_WORKSPACE_CSS, /--set-radius-card:/, "exposes semantic --set-* token layer for theme tuning");
+  assert.match(NEXT_SETTINGS_WORKSPACE_CSS, /--set-surface-card:/, "exposes surface alias token");
+
+  let view = new FakeNode("div");
+  const boxCtx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "boxes", me: { role: "admin" } },
+    canOperateInstallation: () => true,
+    isOrganisation: () => true,
+    settingsPanes: () => ["boxes", "machine", "mine"],
+    boxesKnown: () => [{ id: "b1", name: "Sandbox 1", connected: true }],
+    mySandboxes: (x: unknown[]) => x,
+    loadBoxMore: () => {},
+    browserSitesBlock: () => null,
+    quotaBlock: () => el("section", "setting", "quotas-card"),
+    nodesBlock: () => null,
+    getJson: (path: string) => {
+      if (path === "/api/config") return Promise.resolve({ config: { boxRegion: "global", startupItem: false }, hostExec: { enabled: false } });
+      if (path.startsWith("/api/boxes")) return Promise.resolve({ backend: "docker", boxes: [] });
+      if (path === "/api/devices") return Promise.resolve({ devices: [] });
+      return Promise.resolve({});
+    },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderBoxesPane(view)", Object.assign(boxCtx, { view })); },
+  }));
+  vm.runInContext(NEXT_SET_DEVICES_JS + "\n" + NEXT_SET_BOXES_JS, boxCtx);
+  boxCtx.render();
+  await settle();
+
+  assert.deepEqual(view.all().filter(n => n.dataset.boxesTab).map(n => n.dataset.boxesTab), ["overview", "environment", "quotas"]);
+  assert.equal(view.all().some(n => n.dataset.deviceCard === "browser-bridge"), false, "removes dead unavailable Browser bridge card");
+  assert.ok(view.all().some(n => n.tag === "section" && n.dataset.devicesCard === "sandboxes"), "renders Sandboxes gateway inside a .setting card");
+  assert.ok(view.all().some(n => n.tag === "button" && n.dataset.devicesLayer === "sandboxes"), "keeps clickable sandboxes gateway button");
+
+  view.all().find(n => n.dataset.boxesTab === "environment")!.click();
+  const legacyFold = view.all().find(n => n.tag === "details" && n.text().includes("旧版机器命令执行"));
+  assert.ok(legacyFold, "folds legacy hostExec under Environment & network");
+  assert.equal(legacyFold.open, false, "keeps legacy hostExec collapsed when disabled");
+
+  // Topology honest error state: renders .setting-error and no fake 0 stat cards
+  let topoView = new FakeNode("div");
+  const topoCtx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "topology", me: { role: "admin" } },
+    canOperateInstallation: () => true,
+    getJson: () => Promise.reject(new Error("topology offline")),
+    render: () => { topoView = new FakeNode("div"); vm.runInContext("renderTopologyPane(view)", Object.assign(topoCtx, { view: topoView })); },
+  }));
+  vm.runInContext(NEXT_SET_TOPOLOGY_JS, topoCtx);
+  topoCtx.render();
+  await settle();
+  assert.ok(topoView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("topology offline")));
+  assert.equal(topoView.all().some(n => n.className.includes("topo-stats")), false, "must not render fake 0 stat cards on read error");
+
+  // Secrets honest error state & count chips
+  let vaultView = new FakeNode("div");
+  const vaultCtx = vm.createContext(baseCtx({
+    next: { view: "settings" },
+    settings: { pane: "vault", me: { role: "driver" } },
+    canOperateInstallation: () => false,
+    getJson: () => Promise.reject(new Error("vault offline")),
+    render: () => { vaultView = new FakeNode("div"); vm.runInContext("renderVaultPane(view)", Object.assign(vaultCtx, { view: vaultView })); },
+  }));
+  vm.runInContext(NEXT_SET_VAULT_JS, vaultCtx);
+  vaultCtx.render();
+  await settle();
+  assert.ok(vaultView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("vault offline")));
+});
+

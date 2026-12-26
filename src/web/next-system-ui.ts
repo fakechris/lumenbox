@@ -4,7 +4,7 @@
  * execution & archive governance — rendered inside the unified two-column Settings workspace shell.
  */
 export const NEXT_SYSTEM_JS = `
-var system = { state: null, exceptions: null, history: null, archive: null, archived: null, usageToday: null, usageWeek: null, healthWeek: null, wrongLimit: 30, failed: false, loading: false };
+var system = { state: null, exceptions: null, history: null, archive: null, archived: null, usageToday: null, usageWeek: null, healthWeek: null, wrongLimit: 30, failed: false, loading: false, tab: "overview" };
 
 function systemWindowQuery(daysBack) {
   var tz = "UTC";
@@ -226,11 +226,39 @@ function drawSystemStage(stage) {
     stage.appendChild(el("p", "empty", t("ui.next.system.unreadable"))); stage.appendChild(again);
     return;
   }
+  var openCount = 0;
+  ((system.exceptions && system.exceptions.groups) || []).forEach(function (group) {
+    group.entries.forEach(function (entry) { if (!entry.resolvedAt) openCount++; });
+  });
+  var active = system.tab || "overview";
+  var tabs = el("div", "settings-subtabs");
+  [
+    ["overview", t("ui.next.system.tab.overview"), openCount],
+    ["events", t("ui.next.system.tab.events"), 0],
+    ["governance", t("ui.next.system.tab.governance"), 0],
+  ].forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.systemTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () { system.tab = entry[0]; render(); });
+    tabs.appendChild(btn);
+  });
+  stage.appendChild(tabs);
+
+  if (active === "events") {
+    stage.appendChild(eventsBlock());
+    return;
+  }
+  if (active === "governance") {
+    stage.appendChild(systemGovernanceBlock());
+    var diag = typeof diagnosticsBlock === "function" ? diagnosticsBlock() : null;
+    if (diag) stage.appendChild(diag);
+    return;
+  }
   stage.appendChild(componentVersions(system.state, boxes.list, system.meta));
   stage.appendChild(reportsGatewayBlock());
   stage.appendChild(exceptionsBlock());
-  stage.appendChild(eventsBlock());
-  stage.appendChild(systemGovernanceBlock());
 }
 
 function renderSystem(view) {

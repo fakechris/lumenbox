@@ -41,7 +41,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [134-work-causality](134-work-causality.md) | Work causality: whose a result is, and what may run because of it | current | 2026-12-23 |
 | [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-25 |
 | [136-health-figures](136-health-figures.md) | Health figures: how the work went, what each number means and what it may not claim | current | 2026-12-25 |
-| [138-settings-workspace](138-settings-workspace.md) | The Settings workspace: shell, pane anatomy, placement and figure honesty | current | 2026-12-25 |
+| [138-settings-workspace](138-settings-workspace.md) | The Settings workspace: design system, IA, components, terminology and figure honesty | current | 2026-12-25 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-22 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |

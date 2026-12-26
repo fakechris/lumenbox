@@ -8,21 +8,21 @@
  */
 
 export const NEXT_SET_SKILLS_CSS = `
-.skills-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.skills-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--set-card-gap); flex-wrap: wrap; margin-bottom: 10px; }
 .skills-search { flex: 1 1 220px; max-width: 340px; }
-.skills-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
-.skill-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.skills-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--set-card-gap); }
+.skill-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .skill-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.skill-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; min-width: 0; }
+.skill-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--set-fs-card); min-width: 0; }
 .skill-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.skill-consent-box { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--text); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.skill-consent-box { padding: var(--set-inset-pad); border-radius: var(--set-radius-inset); background: var(--warn-soft); color: var(--text); display: flex; flex-direction: column; gap: 8px; font-size: var(--set-fs-meta); }
 .unread-note { margin: 12px 0; }
-.skill-install-box { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
-.skill-diff-box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-subtle, var(--surface)); display: flex; flex-direction: column; gap: 8px; }
+.skill-install-box { padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-strong); background: var(--set-surface-card); display: flex; flex-direction: column; gap: 8px; }
+.skill-diff-box { padding: var(--set-inset-pad); border-radius: var(--set-radius-inset); border: var(--set-border-card); background: var(--set-surface-inset); display: flex; flex-direction: column; gap: 8px; }
 `;
 
 export const NEXT_SET_SKILLS_JS = `
-var skillsUi = { data: null, catalog: null, loading: false, loadSeq: 0, error: "", query: "", reviewSlug: "", showInstall: false, diffSlug: "", diffs: new Map(), updating: "" };
+var skillsUi = { data: null, catalog: null, loading: false, loadSeq: 0, error: "", query: "", reviewSlug: "", showInstall: false, diffSlug: "", diffs: new Map(), updating: "", tab: "installed" };
 
 function loadSkillsUi() {
   var seq = ++skillsUi.loadSeq;
@@ -409,10 +409,49 @@ function renderSkillsPane(view) {
     return;
   }
   var admin = canOperateInstallation();
-  if (admin && typeof renderSkillsTeachingSection === "function" && typeof teachPendingCount === "function" && teachPendingCount() > 0) {
+  if (admin && typeof teach !== "undefined" && teach.drafts === null && !teach.loading && typeof loadTeach === "function") loadTeach();
+  var data = skillsUi.data || { skills: [], problems: [] };
+  var pendingTeach = admin && typeof teachPendingCount === "function" ? teachPendingCount() : 0;
+  var tabEntries = [
+    ["installed", t("ui.next.skills.tab.installed"), 0],
+    ["catalog", t("ui.next.skills.tab.catalog"), 0],
+  ];
+  if (admin && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
+  if (admin && typeof orgSkillsBlock === "function") tabEntries.push(["org", t("ui.next.skills.tab.org"), 0]);
+  var active = tabEntries.some(function (e) { return e[0] === skillsUi.tab; }) ? skillsUi.tab : "installed";
+
+  var subtabs = el("div", "settings-subtabs");
+  tabEntries.forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.dataset.skillsTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
+    btn.addEventListener("click", function () { skillsUi.tab = entry[0]; render(); });
+    subtabs.appendChild(btn);
+  });
+  view.appendChild(subtabs);
+
+  if (active === "catalog") {
+    renderOrgSharedCatalogSection(view, data);
+    if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
+    return;
+  }
+  if (active === "teaching") {
+    if (typeof renderSkillsTeachingSection === "function") renderSkillsTeachingSection(view);
+    return;
+  }
+  if (active === "org") {
+    if (typeof orgSkillsBlock === "function") {
+      var host = el("div");
+      orgSkillsBlock(host);
+      view.appendChild(host);
+    }
+    return;
+  }
+
+  if (admin && typeof renderSkillsTeachingSection === "function" && pendingTeach > 0) {
     renderSkillsTeachingSection(view);
   }
-  var data = skillsUi.data || { skills: [], problems: [] };
   var q = skillsUi.query.trim().toLowerCase();
   var list = (data.skills || []).filter(function (s) {
     if (!q) return true;
@@ -421,16 +460,11 @@ function renderSkillsPane(view) {
       String(s.description || "").toLowerCase().indexOf(q) >= 0;
   });
 
-  var sec = el("section", "setting");
+  var sec = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   sec.dataset.skillsWorkspace = "1";
-  var bar = el("div", "skills-bar");
-  var search = el("input", "skills-search");
-  search.placeholder = t("ui.next.skills.searchPlaceholder");
-  search.value = skillsUi.query;
-  search.dataset.skillsSearch = "1";
-  search.addEventListener("input", function () { skillsUi.query = search.value; render(); });
-  bar.appendChild(search);
-
+  left.appendChild(el("h2", "group", t("ui.next.skills.tab.installed")));
+  if (!skillsUi.error) left.appendChild(el("span", "chip", t("ui.next.skills.count", { n: (data.skills || []).length })));
+  head.appendChild(left);
   var acts = el("div", "acts");
   var createBtn = el("button", "act-primary", t("ui.next.skills.createByChat"));
   createBtn.dataset.skillsCreate = "1";
@@ -440,10 +474,19 @@ function renderSkillsPane(view) {
   installBtn.addEventListener("click", function () { skillsUi.showInstall = !skillsUi.showInstall; render(); });
   acts.appendChild(createBtn);
   acts.appendChild(installBtn);
-  bar.appendChild(acts);
+  head.appendChild(acts);
+  sec.appendChild(head);
+
+  var bar = el("div", "skills-bar");
+  var search = el("input", "skills-search");
+  search.placeholder = t("ui.next.skills.searchPlaceholder");
+  search.value = skillsUi.query;
+  search.dataset.skillsSearch = "1";
+  search.addEventListener("input", function () { skillsUi.query = search.value; render(); });
+  bar.appendChild(search);
   sec.appendChild(bar);
 
-  if (skillsUi.error) sec.appendChild(el("p", "why", skillsUi.error));
+  if (skillsUi.error) sec.appendChild(el("p", "setting-error", skillsUi.error));
   var unread = data.unread || [];
   if (unread.length) sec.appendChild(unreadNotice(unread, "skills", function () { skillsUi.data = null; render(); }));
   if (skillsUi.showInstall) {
@@ -461,22 +504,8 @@ function renderSkillsPane(view) {
     list.forEach(function (item) { grid.appendChild(renderSkillHealthCard(item, data.boxId || "")); });
     sec.appendChild(grid);
   } else if (q || !unread.length) {
-    sec.appendChild(el("p", "why", t("ui.next.skills.empty")));
+    sec.appendChild(el("p", "empty", t("ui.next.skills.empty")));
   }
   view.appendChild(sec);
-  renderOrgSharedCatalogSection(view, data);
-  if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
-  if (admin && typeof renderSkillsTeachingSection === "function" && (typeof teachPendingCount !== "function" || teachPendingCount() === 0)) {
-    renderSkillsTeachingSection(view);
-  }
-
-  if (admin && typeof orgSkillsBlock === "function") {
-    var adv = el("details", "fold");
-    adv.appendChild(el("summary", "", t("ui.next.skills.adminOrgLibrary")));
-    var host = el("div", "fold-body");
-    orgSkillsBlock(host);
-    adv.appendChild(host);
-    view.appendChild(adv);
-  }
 }
 `;

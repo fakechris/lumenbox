@@ -58,7 +58,10 @@ function renderOrganisationsPane(view) {
     return;
   }
   var again = function () { shellSet.connections = null; render(); };
-  box.appendChild(el("h2", "group", t("ui.organisations.organisations")));
+  var head = el("div", "setting-head"), left = el("div", "setting-head-left");
+  left.appendChild(el("h2", "group", t("ui.organisations.organisations")));
+  left.appendChild(el("span", "chip", t("ui.next.vault.count", { n: shellSet.connections.length })));
+  head.appendChild(left); box.appendChild(head);
   if (shellSet.note) box.appendChild(el("p", "why", shellSet.note));
   if (!shellSet.connections.length) box.appendChild(el("p", "why", t("ui.organisations.not-connected-to-any-organisation")));
   shellSet.connections.forEach(function (connection) {

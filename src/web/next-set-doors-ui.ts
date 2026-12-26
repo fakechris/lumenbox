@@ -243,7 +243,7 @@ function renderDoorsPane(view) {
     if (typeof renderAppsConnectorsBlock === "function") renderAppsConnectorsBlock(view);
     if (!canOperateInstallation()) return;
     if (doors.data === null) { loadDoors(); return; }
-    if (doors.error) { view.appendChild(el("p", "why", doors.error)); return; }
+    if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
     var oauthBox = connectorsBlock();
     if (oauthBox) view.appendChild(oauthBox);
     return;
@@ -251,14 +251,9 @@ function renderDoorsPane(view) {
   if (typeof renderChatChannelsWorkspace === "function") renderChatChannelsWorkspace(view);
   if (!canOperateInstallation()) return;
   if (doors.data === null) { loadDoors(); return; }
-  if (doors.error) { view.appendChild(el("p", "why", doors.error)); return; }
-  var adv = el("details", "fold");
-  adv.open = doors.adminOpen;
-  adv.addEventListener("toggle", function () { doors.adminOpen = adv.open; });
-  adv.appendChild(el("summary", "", t("ui.next.chatChannels.adminManage")));
-  var body = el("div", "fold-body");
-  [knocksBlock(), contactsBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) { if (block) body.appendChild(block); });
-  adv.appendChild(body);
-  view.appendChild(adv);
+  if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
+  [knocksBlock(), contactsBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) {
+    if (block) view.appendChild(block);
+  });
 }
 `;

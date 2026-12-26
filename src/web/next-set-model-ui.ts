@@ -700,6 +700,7 @@ function renderModelPane(view) {
   var errs = model.auxErrors || {};
   if (active === "provider") {
     [modelForm(), typeof modelDefaultsBlock === "function" ? modelDefaultsBlock() : null].forEach(function (b) { if (b) view.appendChild(b); });
+    if (typeof renderLongWork === "function") renderLongWork(view);
   } else if (active === "fallbacks") {
     if (errs.fallbacks) view.appendChild(el("p", "setting-error", t("ui.next.model.auxFailed", { part: t("ui.next.model.fallbacks"), error: errs.fallbacks })));
     var fb = typeof fallbackBlock === "function" ? fallbackBlock() : null;

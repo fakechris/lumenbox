@@ -5,7 +5,7 @@
  * person does every day with a computer is in the computers view; this is its set-up.
  */
 export const NEXT_SET_BOXES_JS = `
-var boxSet = { config: null, image: null, limits: null, list: null, error: "", note: "", timer: 0, confirming: "" };
+var boxSet = { config: null, image: null, limits: null, list: null, error: "", note: "", timer: 0, confirming: "", tab: "overview" };
 
 function loadBoxImage() {
   clearTimeout(boxSet.timer);
@@ -134,20 +134,29 @@ function limitsAndResetBlock() {
 function hostBlock() {
   var config = boxSet.config || {}, saved = config.config || {}, host = config.hostExec || {}, box = el("section", "setting");
   if (!(settings.me && settings.me.role === "admin")) return null;
+  var head = el("div", "setting-head");
   var on = el("input"), onLabel = el("label", "tool"), cwd = el("input"), startup = el("input"), startupLabel = el("label", "tool"), image = el("input"), save = el("button", "act-primary", t("ui.next.settings.save"));
-  box.appendChild(el("h2", "group", t("ui.next.boxset.host")));
-  // The old door folded into this computer's folders (INV-2394): said where it went, with the way there.
-  var moved = el("p", "tc-note", t("ui.tc.hostMoved")), go = el("button", "act", t("ui.tc.openMachine"));
-  go.addEventListener("click", function () { openSettingsPane("machine"); });
-  box.appendChild(moved); box.appendChild(go);
+  head.appendChild(el("h2", "group", t("ui.next.boxset.host")));
+  box.appendChild(head);
   on.type = "checkbox"; on.checked = !!host.enabled; onLabel.appendChild(on); onLabel.appendChild(document.createTextNode(" " + t("ui.next.boxset.hostOn")));
   cwd.value = host.cwd || ""; cwd.placeholder = t("ui.next.boxset.hostDir");
   startup.type = "checkbox"; startup.checked = !!saved.startupItem; startupLabel.appendChild(startup); startupLabel.appendChild(document.createTextNode(" " + t("ui.next.boxset.startup")));
   image.value = saved.boxImage || ""; image.placeholder = t("ui.next.boxset.imageDefault");
-  box.appendChild(onLabel); box.appendChild(labelled(t("ui.next.boxset.hostDirLabel"), cwd));
-  if (host.unavailableReason) box.appendChild(el("p", "guidance", host.unavailableReason === "Host execution is turned off. An operator enables it in Settings." ? t("ui.next.boxset.hostOff") : host.unavailableReason));
   box.appendChild(startupLabel); box.appendChild(labelled(t("ui.next.boxset.imageOverride"), image));
+  // Legacy hostExec door folded away unless still enabled; everyday local access lives in Settings → This computer (INV-2394).
+  var legacy = el("details", "fold"), legacyBody = el("div", "fold-body");
+  legacy.setAttribute("data-legacy-host-fold", "1");
+  legacy.open = !!host.enabled;
+  legacy.appendChild(el("summary", "", t("ui.next.boxes.legacyHostFold")));
+  var moved = el("p", "tc-note", t("ui.tc.hostMoved")), goRow = el("div", "acts"), go = el("button", "act", t("ui.tc.openMachine"));
+  go.addEventListener("click", function () { openSettingsPane("machine"); });
+  goRow.appendChild(go);
+  legacyBody.appendChild(moved); legacyBody.appendChild(goRow);
+  legacyBody.appendChild(onLabel); legacyBody.appendChild(labelled(t("ui.next.boxset.hostDirLabel"), cwd));
+  if (host.unavailableReason) legacyBody.appendChild(el("p", "guidance", host.unavailableReason === "Host execution is turned off. An operator enables it in Settings." ? t("ui.next.boxset.hostOff") : host.unavailableReason));
+  legacy.appendChild(legacyBody); box.appendChild(legacy);
   if (boxSet.note) box.appendChild(el("p", "why", boxSet.note));
+  var acts = el("div", "acts");
   save.addEventListener("click", function () {
     if (on.checked && !cwd.value.trim()) { cwd.focus(); toast(t("ui.next.boxset.hostNeedsDir")); return; }
     // Only this pane's settings are sent: what is not named, the server leaves as it is.
@@ -157,12 +166,13 @@ function hostBlock() {
       if (error.data && error.data.saved) { boxSet.note = t("ui.next.doors.restart"); loadBoxSet(); } else failed(error);
     });
   });
-  box.appendChild(save);
+  acts.appendChild(save);
   if (boxSet.note === t("ui.next.doors.restart")) {
     var restart = el("button", "act", t("ui.next.boxset.restart"));
     restart.addEventListener("click", function () { postJson("/api/restart", {}).then(function () { toast(t("ui.next.boxset.restarting")); }, failed); });
-    box.appendChild(restart);
+    acts.appendChild(restart);
   }
+  box.appendChild(acts);
   return box;
 }
 
@@ -242,29 +252,58 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
-  if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
-  if (!canOperateInstallation()) return;
+  if (!canOperateInstallation()) {
+    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
+    return;
+  }
   if (boxSet.config === null) {
+    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
     var loading = el("p", "empty", t("ui.next.auto.reading"));
     loading.id = "org-admin-boxes"; loading.setAttribute("tabindex", "-1");
     view.appendChild(loading);
     if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
     loadBoxSet(); return;
   }
-  if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
-  var backend = boxSet.list && boxSet.list.backend;
-  var blocks = (backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), hostBlock()] : [])
-    .concat([isOrganisation() ? quotaBlock() : null, browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).filter(function (block) { return !!block; });
-  if (blocks.length) {
-    var adv = el("details", "fold");
-    adv.open = true;
-    adv.id = "org-admin-boxes"; adv.setAttribute("tabindex", "-1");
-    adv.appendChild(el("summary", "", t("ui.next.devices.advancedAdmin")));
-    var body = el("div", "fold-body");
-    blocks.forEach(function (block) { body.appendChild(block); });
-    adv.appendChild(body);
-    view.appendChild(adv);
+  if (boxSet.error) view.appendChild(el("p", "setting-error", boxSet.error));
+  var hasQuotasTab = isOrganisation() || (typeof boxMore !== "undefined" && Array.isArray(boxMore.nodes) && boxMore.nodes.length > 0);
+  var tabEntries = [
+    ["overview", t("ui.next.boxes.tab.overview")],
+    ["environment", t("ui.next.boxes.tab.environment")],
+  ];
+  if (hasQuotasTab) tabEntries.push(["quotas", t("ui.next.boxes.tab.quotas")]);
+  if (typeof organisationPendingTarget !== "undefined" && organisationPendingTarget === "org-admin-boxes" && hasQuotasTab) {
+    boxSet.tab = "quotas";
   }
+  var active = tabEntries.some(function (e) { return e[0] === boxSet.tab; }) ? boxSet.tab : "overview";
+  var tabs = el("div", "settings-subtabs");
+  tabEntries.forEach(function (entry) {
+    var btn = el("button", "seg", entry[1]);
+    btn.setAttribute("data-boxes-tab", entry[0]);
+    if (btn.dataset) btn.dataset.boxesTab = entry[0];
+    btn.setAttribute("aria-pressed", String(active === entry[0]));
+    btn.addEventListener("click", function () {
+      if (typeof organisationPendingTarget !== "undefined") organisationPendingTarget = "";
+      boxSet.tab = entry[0]; render();
+    });
+    tabs.appendChild(btn);
+  });
+  view.appendChild(tabs);
+
+  var backend = boxSet.list && boxSet.list.backend;
+  var anchor = el("div");
+  anchor.id = "org-admin-boxes"; anchor.setAttribute("tabindex", "-1");
+  if (active === "overview") {
+    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
+    if (backend === "kubernetes") {
+      [strandedBlock(), clusterBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
+    }
+  } else if (active === "environment") {
+    (backend === "kubernetes" ? [browserSitesBlock()] : [regionBlock(), browserSitesBlock(), hostBlock()])
+      .forEach(function (block) { if (block) anchor.appendChild(block); });
+  } else {
+    [isOrganisation() ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
+  }
+  view.appendChild(anchor);
   if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 `;

@@ -8,13 +8,12 @@
  */
 
 export const NEXT_SET_CHAT_CHANNELS_CSS = `
-.doors-tabs { display: flex; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.chat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.chat-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.chat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--set-card-gap); }
+.chat-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .chat-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.chat-card-name { font-weight: 600; font-size: 14px; }
-.chat-wizard { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); }
-.chat-agent-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.chat-card-name { font-weight: 600; font-size: var(--set-fs-card); }
+.chat-wizard { display: flex; flex-direction: column; gap: var(--set-card-gap); padding: var(--set-card-pad-lg); border-radius: var(--set-radius-card); border: var(--set-border-strong); background: var(--set-surface-card); }
+.chat-agent-row { display: flex; align-items: center; gap: var(--set-card-gap); flex-wrap: wrap; }
 `;
 
 export const NEXT_SET_CHAT_CHANNELS_JS = `
@@ -63,7 +62,7 @@ function chatChannelConnection(ch) {
 }
 
 function renderDoorsTabBar(view) {
-  var bar = el("div", "doors-tabs");
+  var bar = el("div", "settings-subtabs");
   ["apps", "chat"].forEach(function (tab) {
     var btn = el("button", "seg", t("ui.next.doors.tab." + tab));
     btn.dataset.doorsTab = tab;
