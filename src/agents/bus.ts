@@ -4,7 +4,7 @@ import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, unfinishedFor } from "./late-result.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, queuedOnceStale, unfinishedFor, writtenAs } from "./late-result.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
@@ -642,7 +642,7 @@ export class AgentBus {
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
       ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
-      ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
+      ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}), ...(options?.jobBatch ? { jobBatch: options.jobBatch } : {}),
       ...(options?.noticeOf ? { noticeOf: options.noticeOf } : {}), ...(options?.sourcesOf ? { sourcesOf: options.sourcesOf } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
@@ -683,10 +683,9 @@ export class AgentBus {
 
   private dropStaleWork(agentId: string): void {
     const queue = this.pending.get(agentId) ?? [];
-    const kept = queue.filter(message => {
-      if (!this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(message.admission); return false; }
-      if (!this.workAttention || message.informational || !message.work || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId)) return true;
-      this.inbox?.drop(message.admission); return false;
+    const kept = queue.flatMap(message => {
+      const stays = !this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message) ? undefined : this.workAttention ? queuedOnceStale(this.workAttention, agentId, message) : message;
+      return writtenAs(this.inbox, agentId, message, stays);
     });
     if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
   }
@@ -996,4 +995,4 @@ export class AgentBus {
   }
 }
 type SystemOptions = { personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
-  forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };
+  forkReceipt?: string; jobBatch?: InboundMessage["jobBatch"]; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };

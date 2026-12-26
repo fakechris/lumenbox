@@ -14,6 +14,7 @@
  * at start settles its own again, so a process that ended between the two leaves neither a lost result nor a debt nobody can pay.
  */
 import type { InboundMessage } from "./admitted-message.ts";
+import type { Inbox } from "./inbox.ts";
 import type { AgentRegistry } from "./registry.ts";
 import { noticeHistory, type WorkAttention, type WorkReturning, type WorkStamp } from "./work-attention.ts";
 
@@ -73,6 +74,36 @@ export function noticeKept(registry: AgentRegistry, focus: WorkAttention | undef
   if (inbound.length === 0 || !inbound.every(message => message.noticeOf !== undefined && focus?.noteOf(message.noticeOf, agent, conversation)?.aside === true)) return false;
   noticeHistory(registry, focus, agent, conversation, inbound[0]!.noticeOf).appendTranscript(agent, { role: "assistant", text: NOTICE_KEPT, at: new Date().toISOString(), host: true, ...turn }, conversation);
   return true;
+}
+
+/**
+ * What becomes of a queued message once its work no longer lets `agent` act: asked by the queue's cleanup, which runs whenever
+ * the focus may have moved. It is dropped, as a message for work that is over or replaced must be. Except what the host carried
+ * back to a request's owner — a fork's report, a command's end — while the request had the focus, and which was not read before
+ * the person turned to something else. That result is the request's and the request still stands, so it stays: as a notice of
+ * it with nothing to act with, exactly what it would have been had it arrived a moment later (INV-3529). A result is what the
+ * host issued as one and marked so: a fork's report by its receipt, a command's end by its batch. Nothing else the host
+ * queued under the request is kept this way — a fork's opening brief or a steer is an instruction to act, not something that
+ * came back, and it goes with the standing it was sent under. Whose it is, is read
+ * from the request it carries, not from where it was queued: a fork's command ends in the fork's conversation, and its request
+ * is in the owner's, where the notice goes. Only what is the owner's own is moved this way; nothing is passed from one agent
+ * to another here. Taken up again before it was read, it is read where it is, at the request as it is now.
+ */
+export function queuedOnceStale(focus: WorkAttention, agent: string, message: InboundMessage): InboundMessage | undefined {
+  const conversation = message.conversation ?? message.work?.conversation ?? "";
+  if (message.informational || !message.work || focus.admittedPerson(agent, conversation, message) || focus.valid(message.work, agent)) return message;
+  const own = message.forkReceipt !== undefined || message.jobBatch !== undefined ? focus.noteOf(message.work, agent, message.work.conversation) : undefined;
+  if (!own) return undefined;
+  if (!own.aside) return { ...message, work: own.work, ...(message.childScope ? { childScope: atRequest(message.childScope, own.work) } : {}) };
+  const { work, childScope: _scope, routineRunId: _run, jobBatch: _batch, ...kept } = message;
+  return { ...kept, conversation: work.conversation, execution: { kind: "host", source: "notice" }, noticeOf: work.id, toolScope: [], steerable: false };
+}
+
+/** The durable record of what the cleanup decided: gone, or kept in the form it has now, so a restart finds the notice and not the message it was. */
+export function writtenAs(inbox: Inbox<InboundMessage> | undefined, agent: string, was: InboundMessage, stays: InboundMessage | undefined): InboundMessage[] {
+  if (!stays) { inbox?.drop(was.admission); return []; }
+  if (stays !== was && was.admission !== undefined) try { inbox?.revise(was.admission, agent, stays, was.receivedAt); } catch { /* not written: it is kept in this process as it is queued */ }
+  return [stays];
 }
 
 /** What a host note keeps when it becomes a notice of a request set aside: what it is found by and how long it may be. Nothing that lets it act. */

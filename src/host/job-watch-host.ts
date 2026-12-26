@@ -120,9 +120,9 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
     wake: async (agent, conversation, text, work, receipts, execution, scope) => {
       if (closed()) throw new Error("the host is stopping"); // not told: the next start brings the notice back
-      await host.registry.withContext(agent, conversation, async () => {
+      return await host.registry.withContext(agent, conversation, async () => {
         const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
-        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return "gone" as const;
         if (work && !host.bus.workAttention?.valid(work, agent)) {
           // Whoever started it is no longer at the request: what it was asked ended and the request was set aside, or the focus is
           // elsewhere. The end is still the request's, so its owner is told under it; a request already over keeps nothing. Its own
@@ -132,7 +132,11 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
           const ends = (receipts ?? []).map(receipt => `- ${receipt.jobId}: ${receipt.brief ?? "how it ended is not known here"}`).join("\n");
           const told = agent === work.owner ? text : `[Background work ${name} started under this request has ended after ${name} had left it. Nobody is acting on it.]\n${ends}\n\n` +
             `What it ran and what it printed are not passed on. If the outcome matters, check what it was meant to produce or ask ${name}; nothing has been retried.`;
-          host.bus.deliverSystem(work.owner, told, work.conversation, work.id); // by id: the request as it is now, set aside or taken up again
+          // By id: the request as it is now, set aside or taken up again. One that is over keeps nothing, and then nobody was told.
+          // It goes marked as what it is, a command's end, so it is kept as one if the focus moves again before it is read. The
+          // mark names the jobs and how they ended, never what they ran or printed: that stays with whoever started them.
+          const ended = { receipts: (receipts ?? []).map(receipt => ({ jobId: receipt.jobId, note: "", ...(receipt.brief !== undefined ? { brief: receipt.brief } : {}) })) };
+          if (host.bus.deliverSystem(work.owner, told, work.conversation, work.id, undefined, undefined, undefined, { jobBatch: ended }).how !== "queued") return "gone" as const;
           void host.bus.wake(work.owner);
           return;
         }
