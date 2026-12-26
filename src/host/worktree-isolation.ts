@@ -351,8 +351,8 @@ export async function projectParentChanges(
     return { projected: false, notice: [`${HEAD_FALLBACK}（${reason}）。`, untrackedNote(untracked)].filter(Boolean).join(" ") };
   };
   if (out.includes("__DIFF_FAILED__") || !out.includes("__END__")) return fallback("无法读取父目录的未提交改动", 0);
-  const patchBytes = Number(/__PATCH_BYTES__(\d+)/.exec(out)?.[1] ?? "0");
-  const untracked = Number(/__UNTRACKED__(\d+)/.exec(out)?.[1] ?? "0");
+  const patchBytes = Number(/__PATCH_BYTES__[ \t]*(\d+)/.exec(out)?.[1] ?? "0");
+  const untracked = Number(/__UNTRACKED__[ \t]*(\d+)/.exec(out)?.[1] ?? "0");
   const changed = section("__CHANGED__", "__MODES__");
   if (changed.length === 0 || patchBytes === 0) {
     await drop();
