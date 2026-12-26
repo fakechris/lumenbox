@@ -28,6 +28,7 @@ import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TestBus } from "../agents/testing/bus.ts";
+import { toldBy } from "./testing/told.ts";
 
 useTempDirCleanup();
 
@@ -111,7 +112,7 @@ test("maintenance names a disagreement across layers; the turn shows it as one d
     // The pair in the prompt: layers, dates, sources, and which one outranks.
     const systems: string[] = [];
     const client = fakeModel(({ params }) => {
-      systems.push((params.system as Anthropic.TextBlockParam[]).map(block => block.text).join("\n"));
+      systems.push(toldBy(params));
       return { id: "m", type: "message", role: "assistant", model: "fake", content: [{ type: "text", text: "ok", citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Message;
     });
     const bus = new TestBus(registry, async () => {});

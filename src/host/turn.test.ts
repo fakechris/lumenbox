@@ -28,7 +28,7 @@ import { type Capture, fixture, message, textBlock } from "./testing/turn-fixtur
 import { AgentBus } from "../agents/bus.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { fakeModel, fakeModelReplying } from "./testing/fake-model.ts";
-import { toldBy } from "./host-context.ts";
+import { toldBy } from "./testing/told.ts";
 import { HookRunner } from "./hooks.ts";
 import type { BoxClient } from "../box/client.ts";
 import { DisplayLease } from "../box/display-lease.ts";

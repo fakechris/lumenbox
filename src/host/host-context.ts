@@ -29,7 +29,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type Anthropic from "@anthropic-ai/sdk";
 import { redactEntry } from "./admitted-text.ts";
 import { activeWindow, CHARS_PER_TOKEN, type HistoryEntry } from "./compaction.ts";
 import { appendLine } from "./jsonl.ts";
@@ -106,7 +105,7 @@ export function contextAfter(entry: object): string {
 }
 
 /** How a whole tier opens. */
-const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
+export const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
 
 /** The whole tier, as the newest message carries it. */
 export function wholeContext(volatile: string): string {
@@ -240,17 +239,4 @@ export function dropHostContexts(dir: string): void {
   if (!existsSync(dir)) return;
   for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true }))
     if (entry.isFile() && entry.name.endsWith(SUFFIX)) rmSync(join(entry.parentPath, entry.name), { force: true });
-}
-
-/**
- * What the host tells the model in one request, as one text: the system prompt, then the newest whole
- * tier and what changed since. For a reader of requests, a scripted model or a test, that asks what
- * an agent was told and not where it stood.
- */
-export function toldBy(params: Pick<Anthropic.MessageCreateParams, "system" | "messages">): string {
-  const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(block => block.text).join("\n");
-  const texts = params.messages.flatMap(({ content }) => typeof content === "string" ? [content]
-    : (content as Anthropic.ContentBlockParam[]).flatMap(block => block.type === "text" ? [block.text] : []));
-  const blocks = texts.flatMap(text => [...text.matchAll(/<host_context>\n[\s\S]*?\n<\/host_context>/g)].map(match => match[0]));
-  return [system, ...blocks.slice(Math.max(0, blocks.findLastIndex(block => block.includes(WHOLE))))].join("\n\n");
 }

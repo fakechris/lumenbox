@@ -43,7 +43,6 @@ import type { HistoryEntry } from "./compaction.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { runGoalTurn, type GoalLoop } from "./goal-loop.ts";
-import { toldBy } from "./host-context.ts";
 import type { JobWatch } from "./job-watch.ts";
 import type { McpManager } from "./mcp.ts";
 import { memoryRef } from "./memory.ts";
@@ -62,6 +61,7 @@ import type { SpendLimits } from "./spend-limits.ts"; import type { PersonRecord
 import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+import { saidIn, toldBy } from "./testing/told.ts";
 import { scenarioRunOf } from "./scenario-routine.ts";
 import { runTurn, type TurnEvent } from "./turn.ts";
 import { runForOutcome } from "./turn-run.ts";
@@ -79,7 +79,7 @@ export type ScriptedReply =
 export interface ScriptContext {
   /** The agent this call is for. */
   agent: string;
-  /** Its system prompt and the host's context in force beside the messages (host-context.ts `toldBy`), so a script can assert on what the agent was told. */
+  /** Its system prompt and the host's context in force beside the messages (testing/told.ts), so a script can assert on what the agent was told. */
   system: string;
   /** How many model calls this conversation has already made. */
   round: number;
@@ -513,12 +513,12 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     const round = rounds.get(agent) ?? 0;
     rounds.set(agent, round + 1);
     void key;
-    const first = params.messages[0];
+    const first = saidIn(params.messages.slice(0, 1))[0];
     const opened = typeof first?.content === "string" ? first.content : "";
     const offered = (params.tools ?? []).map(tool => ("name" in tool ? String(tool.name) : ""));
     const toolSchemaBytes = Buffer.byteLength(JSON.stringify(params.tools ?? []), "utf8");
     const toolChoice = params.tool_choice;
-    const reply = await options.script!({ agent, system, round, opened, offered, toolChoice, toolSchemaBytes, messages: params.messages });
+    const reply = await options.script!({ agent, system, round, opened, offered, toolChoice, toolSchemaBytes, messages: saidIn(params.messages) });
     if (reply === undefined) return message([{ type: "text", text: "" } as Anthropic.ContentBlock], "end_turn");
     if ("say" in reply) {
       observations.push({ at: clock++, agent, kind: "say", text: reply.say });

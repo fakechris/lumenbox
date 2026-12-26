@@ -25,6 +25,7 @@ import { personOf, resumeRefusal, turnCaller } from "./turn-principal.ts";
 import { resumeSelection, StepLedger, TurnLedger } from "./resume.ts";
 import { canShareTurn, type InboundMessage } from "../agents/admitted-message.ts";
 import { UsageLog } from "./usage.ts";
+import { toldBy } from "./testing/told.ts";
 
 useTempDirCleanup();
 
@@ -43,7 +44,7 @@ test("in a whole turn, Ada signed in on the web and from a chat reads the same b
     const systems: string[] = [];
     const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     const client = fakeModel(({ params }) => {
-      systems.push(JSON.stringify(params.system));
+      systems.push(toldBy(params));
       return { id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
         content: [{ type: "text", text: "ok", citations: null }] } as unknown as Anthropic.Message;
     });

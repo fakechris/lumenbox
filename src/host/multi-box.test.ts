@@ -21,6 +21,7 @@ import { fakeModel } from "./testing/fake-model.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TestBus } from "../agents/testing/bus.ts";
+import { toldBy } from "./testing/told.ts";
 
 useTempDirCleanup();
 
@@ -109,7 +110,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
       // after the tool results ends it. Per turn, not per client, because there are two turns.
       const last = params.messages[params.messages.length - 1];
       if (last?.role === "user" && typeof last.content === "string") {
-        const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(block => ("text" in block ? block.text : "")).join("\n");
+        const system = toldBy(params);
         seenSkills.push(system);
         return message([toolUse("t1", "write_file", { path: "/home/box/work/note.md", content: "hello from my own box" }), toolUse("t2", "RememberFact", { fact: "The transcripts live under ~/work/out on this machine." })], "tool_use");
       }
