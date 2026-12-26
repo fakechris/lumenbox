@@ -37,7 +37,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
-| [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-23 |
+| [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-25 |
 | [134-work-causality](134-work-causality.md) | Work causality: whose a result is, and what may run because of it | current | 2026-12-25 |
 | [135-usage-attribution](135-usage-attribution.md) | Usage attribution: whose work a model call was, and what the usage page may say | current | 2026-12-25 |
 | [136-health-figures](136-health-figures.md) | Health figures: how the work went, what each number means and what it may not claim | current | 2026-12-25 |
