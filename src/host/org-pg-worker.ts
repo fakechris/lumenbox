@@ -4,25 +4,53 @@ import { workerData } from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
+import { checkIdentity, identityQuery } from "./org-identity.ts";
 
-const { channel, uriPath } = workerData as { channel: MessagePort; uriPath: string };
+const { channel, uriPath, installation, create } = workerData as {
+  channel: MessagePort; uriPath: string; installation: string; create: boolean;
+};
 let client: Client | undefined;
-let broken = false;
-channel.on("message", async ({ sql, values, signal }) => {
+let retryAt = 0, delay = 250;
+
+function discard(connection: Client) {
+  if (connection !== client) return;
+  client = undefined;
+  retryAt = Date.now() + delay;
+  delay = Math.min(5000, delay * 2);
+  void connection.end().catch(() => {});
+}
+
+async function connect(): Promise<Client> {
+  const connectionString = readFileSync(uriPath, "utf8").trim();
+  if (!/^postgres(ql)?:\/\//.test(connectionString)) throw new Error();
+  const connection = new Client({
+    connectionString, application_name: "lumenbox", connectionTimeoutMillis: 3500,
+    statement_timeout: 4000, idle_in_transaction_session_timeout: 10000,
+  });
+  client = connection;
+  connection.on("error", () => discard(connection));
+  await connection.connect();
+  // Creation is one offline transaction, without an identity until initialization.
+  if (!create) checkIdentity((await connection.query(identityQuery)).rows, installation);
+  delay = 250;
+  return connection;
+}
+
+channel.on("message", async ({ sql, values, signal, inside }) => {
+  let connected = false;
   try {
-    if (broken) throw new Error();
-    if (!client) {
-      client = new Client({
-        connectionString: readFileSync(uriPath, "utf8").trim(),
-        application_name: "lumenbox", connectionTimeoutMillis: 3500, statement_timeout: 4000, idle_in_transaction_session_timeout: 10000,
-      });
-      client.on("error", () => { broken = true; });
-      await client.connect();
-    }
-    const result = await client.query(sql, values);
+    // Never continue a transaction on a new connection or replay an ambiguous write.
+    if (!client && (inside || Date.now() < retryAt)) throw new Error();
+    const connection = client ?? await connect();
+    connected = true;
+    const result = await connection.query(sql, values);
+    if (sql === "COMMIT" && result.command !== "COMMIT") throw new Error();
     channel.postMessage({ rows: result.rows });
-  } catch {
-    // Neither driver diagnostics nor connection strings cross the process boundary.
+  } catch (error) {
+    // Statement errors (e.g. duplicate IDs) leave the session usable for ROLLBACK.
+    // Never reuse a failed handshake or a connection with an ambiguous outcome.
+    const statementError = error instanceof Error && "severity" in error && error.severity === "ERROR";
+    if (client && (!connected || !statementError || sql === "ROLLBACK")) discard(client);
     channel.postMessage({ failed: true });
   } finally {
     Atomics.store(signal, 0, 1);

@@ -68,7 +68,6 @@ try {
   const admin = await login("Owner",readFileSync(join(home,"bootstrap-code"),"utf8").trim());
   const page = await admin.newPage();
   page.setDefaultTimeout(6000);
-  page.on("dialog",d=>d.accept());
   page.on("pageerror",e=>console.log(e.name));
   page.on("response",r=>{if(r.status()>=400)console.log(r.status(),new URL(r.url()).pathname)});
   const open = async key => { await page.goto(base+"/admin?lang=en#"+key); await page.locator(".row").first().waitFor(); };
@@ -76,11 +75,26 @@ try {
   async function click(r,name,path) {
     const res = page.waitForResponse(x=>new URL(x.url()).pathname==="/api/"+path&&x.request().method()==="POST",{timeout:90000});
     await r.getByRole("button",{name,exact:true}).click();
+    await r.getByRole("button",{name:"Confirm",exact:true}).click();
     assert.equal((await res).status(),200);
     await page.getByText("Submitted.",{exact:false}).waitFor();
   }
   await open("home");
   assert.equal(await page.locator(".grid a").count(),3);
+  const checkLayout = async (lang,theme,width,key) => {
+    await page.setViewportSize({width,height:800});
+    await page.evaluate(t=>localStorage.setItem("lumen-theme",t),theme);
+    const url=base+"/admin?lang="+lang+"#"+key;
+    if(page.url()===url)await page.reload();else await page.goto(url);
+    await page.locator(".row").first().waitFor();
+    assert.equal(await page.locator("html").getAttribute("lang"),lang);
+    assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
+    assert.equal(await page.locator("nav [aria-current=page]").getAttribute("href"),"#"+key);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontSize),"18px");
+  };
+  await checkLayout("zh","dark",390,"home");
+  await checkLayout("en","light",1280,"home");
   await open("join");
   await page.getByLabel("Department").selectOption("10");
   for(const name of ["Ada","Sam"]) {
@@ -93,7 +107,8 @@ try {
   const owner = new Principals().list().find(person=>person.role==="admin");
   assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:owner.id,role:"viewer",previous:"admin"}})).status(),409);
   assert.equal((await admin.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"viewer"}})).status(),409);
-  await open("people");
+  await checkLayout("zh","dark",360,"people");
+  await checkLayout("en","light",1280,"people");
   for(const role of ["viewer","driver"]){
     await row("Ada").locator("select").selectOption(role);
     await click(row("Ada"),"Save role","admin/role");
@@ -110,6 +125,9 @@ try {
     assert.ok(disposable.has(box.name));
     docker("exec","-u","box",box.name,"sh","-c","mkdir -p /home/box/.config && touch /home/box/.config/example-session /home/box/work/example-document");
   }
+  await row("Ada").getByRole("button",{name:"Offboard"}).click();
+  await row("Ada").getByRole("button",{name:"Cancel"}).click();
+  assert.ok(new Principals().byId("fixture:Ada"));
   await click(row("Ada"),"Offboard","principals/remove");
   assert.ok(!new Principals().byId("fixture:Ada"));
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
@@ -129,6 +147,24 @@ try {
   }
   await open("audit");
   await page.getByText("people.role",{exact:true}).first().waitFor();
+  if(databaseAt(home).config.backend==="postgres"){
+    const db=databaseAt(home);
+    assert.equal((await admin.request.get(base+"/readyz")).status(),200);
+    assert.throws(()=>db.transaction(()=>{
+      db.query("UPDATE org_boxes SET owner=? WHERE id=?","fixture:Ada",box.id);
+      db.query("SELECT pg_terminate_backend(pg_backend_pid())");
+    }),/Organisation database query failed/);
+    assert.equal((await admin.request.get(base+"/readyz")).status(),503);
+    await assert.doesNotReject(async()=>{
+      for(let i=0;i<25;i++){
+        await new Promise(resolve=>setTimeout(resolve,100));
+        if((await admin.request.get(base+"/readyz")).status()===200)return;
+      }
+      assert.fail("PostgreSQL readiness did not recover");
+    });
+    assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
+    console.log("PostgreSQL connection loss rolled back ownership and readiness recovered");
+  }
   stop(); stop=undefined;
   const { backupNow } = await import("../src/host/backup.ts");
   const copy = mkdtempSync(join(tmpdir(),"org-walk-restore-"));

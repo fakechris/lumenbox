@@ -1,3 +1,4 @@
+import { checkIdentity, identityQuery } from "./org-identity.ts";
 import { DatabaseSync } from "node:sqlite";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import { basename, dirname, join, resolve } from "node:path";
@@ -23,7 +24,7 @@ export function databaseAt(home: string): OrgDatabase | undefined {
   if (readFileSync(join(home, "organisation-db.required"), "utf8") !== config.installation) throw new Error("Wrong organisation configuration");
   const db = new OrgDatabase(home, config);
   try {
-    if (db.document("schema") !== "1" || db.document("installation") !== db.config.installation) throw new Error("Organisation database identity mismatch");
+    db.checkReady();
   } catch (error) { db.close(); throw error; }
   stores.set(home, db);
   return db;
@@ -48,12 +49,13 @@ export class OrgDatabase {
       this.port = port1;
       const bundled = typeof ORG_PG_WORKER !== "undefined";
       this.worker = new Worker(bundled ? ORG_PG_WORKER : new URL(import.meta.url.endsWith(".ts") ? "./org-pg-worker.ts" : "./org-pg-worker.js", import.meta.url), {
-        eval: bundled, workerData: { channel: port2, uriPath: config.uriPath }, transferList: [port2],
+        eval: bundled, workerData: { channel: port2, uriPath: config.uriPath, installation: config.installation, create }, transferList: [port2],
       });
       this.worker.on("error", () => { this.stopped = true; });
       this.worker.unref();
     } else throw new Error("Invalid organisation database configuration");
   }
+  checkReady(): void { checkIdentity(this.query(identityQuery), this.config.installation); }
   close(): void {
     if (stores.get(this.home) === this) stores.delete(this.home);
     this.stopped = true;
@@ -66,7 +68,7 @@ export class OrgDatabase {
     if (this.sqlite) return this.sqlite.prepare(sql).all(...values) as Row[];
     let index = 0;
     const signal = new Int32Array(new SharedArrayBuffer(4));
-    this.port!.postMessage({ sql: sql.replaceAll("?", () => "$" + ++index), values, signal });
+    this.port!.postMessage({ sql: sql.replaceAll("?", () => "$" + ++index), values, signal, inside: this.inside });
     if (Atomics.wait(signal, 0, 0, 9000) === "timed-out") {
       this.close();
       throw new Error("Organisation database timed out");

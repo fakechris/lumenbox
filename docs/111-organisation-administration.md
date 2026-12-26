@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: organisation-administration
-     updated: 2026-12-06
+     updated: 2026-12-26
 -->
 # Administering an organisation: who may do what, what is recorded, and the Admin's console
 
@@ -313,7 +313,10 @@ lines, so two exports compare by position only across a stretch nothing compacte
 ## 5. The Admin's console
 
 An organisation Admin opens `/admin` directly or from Settings → Organisation. It has its own
-navigation and uses the current server sign-in. A member cannot open the console. Existing
+navigation and uses the current server sign-in. It shares the workspace brand, saved theme,
+type, actions and [Settings layout](138-settings-workspace.md). Role changes, sign-out,
+offboarding and transfers require confirmation in the affected row. Cancel or Escape
+leaves the server unchanged. A member cannot open the console. Existing
 administration routes still enforce their own checks. The first Admin starts at `/bootstrap`.
 The overview links to identity, models and quotas, which still use the settings editors.
 Onboarding activates people from the directory or issues invitations. Members changes one role
@@ -341,7 +344,16 @@ before selecting the destination. Legacy installations keep their files until mi
 A SQLite installation can use the second command to move to an empty PostgreSQL database.
 Keep the original home and its selection files together for rollback before accepting new
 writes. After new writes, reconcile them first. Never remove the database selection files to
-switch modes. If the database is unavailable, restore connectivity and restart the server.
+switch modes.
+
+Use `/readyz` for readiness only. It checks the selected database's schema and installation
+identity and returns HTTP 503 on failure. The server never switches backends on an outage.
+After a dropped PostgreSQL session, a subsequent request can reconnect using the current
+URI file, with retries spaced from 250 ms up to 5 seconds. Use a direct PostgreSQL connection
+or session pooling. The host does not replay a failed write or resume a transaction on a new
+connection. If a commit response was lost, check ownership, membership and the audit record
+before trying the action again. For a worker timeout or persistent outage, verify the target
+database and connectivity before restarting the host.
 
 The database owns the roster, directory, session epochs, activations, administration and token
 ledgers, personal box records and automatic provisioning outcomes. The host still needs its

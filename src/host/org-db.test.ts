@@ -48,6 +48,15 @@ test("offline migration preserves membership, session revocation and audit order
     assert.equal(databaseAt(dir)!.query("SELECT owner FROM org_boxes WHERE id=?", "box1")[0]?.owner, "one");
     databaseAt(dir)!.close();
   }
+  const selected = databaseAt(home)!;
+  for (const key of ["schema", "installation"]) {
+    const value = selected.document(key)!;
+    selected.put(key, "other");
+    assert.throws(() => selected.checkReady(), /identity mismatch/);
+    selected.put(key, value);
+    selected.checkReady();
+  }
+  selected.close();
   renameSync(join(home,marker),join(home,"old"));
   assert.throws(() => new Principals(roster), /Missing organisation database/);
 });

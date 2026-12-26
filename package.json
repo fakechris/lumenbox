@@ -12,7 +12,7 @@
     "build:licenses": "node scripts/third-party-licenses.mjs",
     "build:vendor": "node scripts/build-vendor.mjs",
     "build:hostd": "node scripts/build-hostd.mjs",
-    "build:cli": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/cli.js && esbuild src/host/org-pg-worker.ts --platform=node --target=node22 --format=esm --outfile=dist/org-pg-worker.js && node scripts/copy-catalog-data.mjs",
+    "build:cli": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/cli.js && esbuild src/host/org-pg-worker.ts --bundle --packages=external --platform=node --target=node22 --format=esm --outfile=dist/org-pg-worker.js && node scripts/copy-catalog-data.mjs",
     "build:boxd": "node scripts/build-boxd.mjs",
     "build:xwatchdog": "node scripts/build-xwatchdog.mjs",
     "build:box": "npm run build:boxd && npm run build:hostd && npm run build:vendor && npm run build:xwatchdog",

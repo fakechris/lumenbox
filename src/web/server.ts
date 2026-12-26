@@ -1,4 +1,4 @@
-import { orgAdminPage, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
+import { orgAdminPage, readyStatus, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
@@ -308,7 +308,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import type { Rates } from "../host/spend.ts"; import { adminReport, isAdminReport } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
+import { adminReport, isAdminReport } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -2980,7 +2980,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (originRefusal(req, exposure?.publicOrigin, false, exposure?.hsts === true) !== undefined) { send(res, 403, apiError("cross-origin")); return; }
       const boxSide = boxSideRefusal(req.headers.host, url.pathname); if (boxSide !== undefined) { send(res, 403, { error: boxSide }); return; } // INV-1543
       if (route === "GET /readyz") {
-        if (startGate.isOpen()) send(res, 200, { ready: true }); else startingResponse(res);
+        if (startGate.isOpen()) send(res, 200, readyStatus()); else startingResponse(res);
         return;
       }
       const webhook = /^\/hooks\/([A-Za-z0-9_-]{6,64})\/?$/.exec(url.pathname);
@@ -3242,7 +3242,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         return owner !== undefined && caller.userId !== undefined && (principals.byId(owner)?.id ?? owner) === personOf();
       };
 
-      const configuredRates = (): Rates => readConfiguredRates(agentboxHome());
+      const configuredRates = () => readConfiguredRates(agentboxHome());
       const refusedRole = (need: Role, role = callerRole): boolean => {
         // One vocabulary (INV-537): the gateway's words were translated in `callerOf`, so
         // what arrives here is already `viewer | driver | admin` — or nothing, which is the
