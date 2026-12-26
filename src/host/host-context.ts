@@ -1,8 +1,9 @@
 /**
  * The host's context stays where it was sent, and a later turn adds only what changed.
  *
- * Where the volatile tier rides (INV-767). With breakpoints the stable block is cached on its own and
- * the volatile one may sit beside it. An automatic prefix cache has none: MiniMax's matches at message
+ * Where the volatile tier rides (INV-767). In the system prompt it stands before the conversation, so
+ * a change to it is a change to everything behind it, whether the endpoint caches by itself or where it
+ * is told to (cache-marks.ts). An automatic prefix cache is stricter still: MiniMax's matches at message
  * boundaries and treats tools, system and the first message as one unit, so one changed byte of
  * system (the memory selected for this request, a todo ticked) misses everything. Measured
  * 2026-09-26: 33 of 41 first rounds read exactly 128 tokens. There the tier goes at the end of the
@@ -103,12 +104,13 @@ export function contextAfter(entry: object): string {
   return kept.get(entry) ?? "";
 }
 
+/** How a whole tier opens. */
+export const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
+
 /** The whole tier, as the newest message carries it. */
 export function wholeContext(volatile: string): string {
   return (
-    "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
-    "that would otherwise be system text. Not the person's words — the request is the " +
-    `message above.\n\n${volatile}\n</host_context>`
+    `<host_context>\n${WHOLE} Not the person's words — the request is the message above.\n\n${volatile}\n</host_context>`
   );
 }
 

@@ -25,6 +25,7 @@ import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TestBus } from "../agents/testing/bus.ts";
+import { toldBy } from "./testing/told.ts";
 
 useTempDirCleanup();
 
@@ -128,7 +129,7 @@ test("only admitted, recall-surfaced, verified and current items are recalled; t
     assert.doesNotMatch(recall.text, /playbook|pending|CFO|hearsay/);
     const systems: string[] = [];
     const client = fakeModel(({ params }) => {
-      systems.push((params.system as Anthropic.TextBlockParam[]).map(block => block.text).join("\n"));
+      systems.push(toldBy(params));
       return { id: "m", type: "message", role: "assistant", model: "fake", content: [{ type: "text", text: "ok", citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Message;
     });
     await runTurn(ada, [{ id: "m1", fromId: "user", fromName: "user", text: "who approves refunds?", priority: false, receivedAt: "" }], new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, orgKnowledge: ledger });

@@ -46,6 +46,7 @@ import { loadSkills, type OrgSkillRoot, parseSkillFile, renderSkills, type Skill
 import { fakeModel } from "./testing/fake-model.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { toldBy } from "./testing/told.ts";
 
 useTempDirCleanup();
 
@@ -121,7 +122,7 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     const client = fakeModel(({ params }) => {
       const last = params.messages[params.messages.length - 1];
       if (last?.role === "user" && typeof last.content === "string") {
-        prompts.push(typeof params.system === "string" ? params.system : (params.system ?? []).map(block => ("text" in block ? block.text : "")).join("\n"));
+        prompts.push(toldBy(params));
         return message([{ type: "tool_use", id: "t1", name: "read_file", input: { path: `${ROOT}/dingtalk-cli/SKILL.md` } } as Anthropic.ContentBlock], "tool_use");
       }
       reads.push(JSON.stringify(last?.content));

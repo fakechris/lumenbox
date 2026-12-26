@@ -9,6 +9,7 @@
  * report the app's daemon as running, which is what puts a command on this computer before the person.
  */
 import { neutralBrief } from "../src/host/testing/brief.ts";
+import { saidIn } from "../src/host/testing/told.ts";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -403,6 +404,8 @@ const model = createServer((req, res) => {
       return;
     }
     const body = JSON.parse(raw || "{}");
+    // What was said, without the host's context beside it: the task board there holds the titles of other requests.
+    if (Array.isArray(body.messages)) body.messages = saidIn(body.messages);
     // Only the newest user message. The phrase stays in history after the turn, and a later turn must still be answered.
     if (latestUserText(body).includes(WORDS[lang].modelConnect)) { res.destroy(); return; }
     const ready = latestUserText(body).includes(WORDS[lang].stopPeer) ? stopPeer : Promise.resolve();

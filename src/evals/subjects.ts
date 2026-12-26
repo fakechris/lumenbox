@@ -197,9 +197,9 @@ export const starterSkills = (): ReturnType<typeof starterSkillSet> => (starterS
 const skillPath = (slug: string): string => `${SKILLS_DIR}/${slug}/SKILL.md`;
 const DEFAULT_CAP = 4;
 const OPENS_WITH = "read_file";
-/** Whether a request names this file in its system prompt and carries the tool that reads it. */
+/** Whether a request names this file in its system prompt or beside a message, and carries the tool that reads it. */
 function offers(params: Anthropic.MessageCreateParams, path: string): boolean {
-  return (params.tools ?? []).some(tool => "name" in tool && tool.name === OPENS_WITH) && JSON.stringify(params.system ?? "").includes(path);
+  return (params.tools ?? []).some(tool => "name" in tool && tool.name === OPENS_WITH) && JSON.stringify([params.system, params.messages]).includes(path);
 }
 /** How a reply the harness wrote in the model's place begins: never read as the model's answer. */
 const CUT = "(cut:";

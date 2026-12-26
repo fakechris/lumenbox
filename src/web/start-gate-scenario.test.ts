@@ -60,8 +60,8 @@ function signal<T = void>() {
 
 /**
  * What each scripted answer is for, read from the newest thing the model was shown — the words in it,
- * not the host's context: on a provider without prompt caching the task board rides at the end of
- * the newest message, and its titles are other requests' words (INV-3006).
+ * not the host's context: the task board rides at the end of the newest message, and its titles are
+ * other requests' words (INV-3006).
  */
 function answerTo(params: Anthropic.MessageCreateParams): string {
   const latest = JSON.stringify(params.messages.at(-1)?.content ?? "").split("<host_context>")[0]!;
@@ -71,18 +71,15 @@ function answerTo(params: Anthropic.MessageCreateParams): string {
   return "Here is the summary.";
 }
 
-/**
- * Where the host's context rides, per call: in the newest message (a provider without prompt
- * caching) or in the system prompt. Recorded so each run below says which placement it covered.
- */
+/** Whether the host's context rode in the newest message of a call, where every provider's does (host-context.ts). */
 const inTail = (params: Anthropic.MessageCreateParams) => JSON.stringify(params.messages.at(-1)?.content ?? "").includes("<host_context>");
 
-// Both placements on purpose, each with its provider named (INV-3006): an Orchestrator given no provider
-// once took the first one with a key in the shell, so which placement a run covered depended on where it ran.
-for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) {
-  test(`requests that arrive while a host recovers are kept and run once after it, and the interrupted turn is continued once (${name}: the host's context ${tail ? "at the end of the newest message" : "in the system prompt"})`, async () => {
+// A provider told where to cache and one that caches by itself, each named (INV-3006): an Orchestrator given no
+// provider once took the first one with a key in the shell, so which of them a run covered depended on where it ran.
+for (const [name, promptCaching] of [["anthropic", true], ["deepseek", false]] as const) {
+  test(`requests that arrive while a host recovers are kept and run once after it, and the interrupted turn is continued once (${name})`, async () => {
     const provider = resolveProviderPreset(name)!;
-    assert.equal(provider.promptCaching, !tail);
+    assert.equal(provider.promptCaching, promptCaching);
     const home = tempDir("agentbox-start-gate-");
     process.env.AGENTBOX_HOME = home;
     const registry = new AgentRegistry(join(home, "agents"));
@@ -228,7 +225,7 @@ for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) 
     assert.equal(await boxAsked.promise, "open");
     await eventsRecovered.promise;
     assert.equal(eventsLookedAt, "open");
-    assert.deepEqual(placements, modelCalls.map(() => tail), `every call carried the host's context ${tail ? "in its newest message" : "in the system prompt"}`);
+    assert.deepEqual(placements, modelCalls.map(() => true), "every call carried the host's context in its newest message");
     channels.stop();
   });
 }

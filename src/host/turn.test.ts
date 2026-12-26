@@ -28,6 +28,7 @@ import { type Capture, fixture, message, textBlock } from "./testing/turn-fixtur
 import { AgentBus } from "../agents/bus.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { fakeModel, fakeModelReplying } from "./testing/fake-model.ts";
+import { toldBy } from "./testing/told.ts";
 import { HookRunner } from "./hooks.ts";
 import type { BoxClient } from "../box/client.ts";
 import { DisplayLease } from "../box/display-lease.ts";
@@ -418,14 +419,13 @@ test("a turn caches the system prompt and sends the tool set", async () => {
     const params = capture.params[0]!;
     assert.equal(params.model, "claude-opus-5");
 
-    // Two blocks, split at the stability boundary, each with its own breakpoint:
-    // writing a memory must not re-process the invariant prompt and the tools.
+    // The stable tier alone, marked: writing a memory re-processes neither the invariant prompt and the
+    // tools nor the conversation behind them, because the volatile tier rides the message (host-context.ts).
     const system = params.system as Anthropic.TextBlockParam[];
-    assert.equal(system.length, 2, "stable and volatile tiers are separate blocks");
+    assert.equal(system.length, 1, "the volatile tier is not system text");
     assert.equal(system[0]!.cache_control?.type, "ephemeral");
-    assert.equal(system[1]!.cache_control?.type, "ephemeral");
     assert.match(system[0]!.text, /Your name is Ada/, "identity is in the stable tier");
-    assert.match(system[1]!.text, /memory/i, "memory is in the volatile tier");
+    assert.match(String(params.messages.at(-1)!.content), /<host_context>[\s\S]*# Your memory/, "memory is beside the message");
     assert.doesNotMatch(
       system[0]!.text,
       /Teammates you can message|memory file is empty/,
@@ -919,13 +919,14 @@ test("an oversized history is summarised before the request, and the summary per
   const previousKeep = process.env.AGENTBOX_COMPACT_KEEP_TOKENS;
   try {
     const ada = registry.create({ name: "Ada" });
-    for (const entry of bulkyHistory(20, 2_000)) {
+    for (const entry of bulkyHistory(80, 2_000)) {
       registry.appendTranscript(ada.id, entry as never);
     }
 
     // Set on the module's own policy object: the defaults were read at import time, so setting
     // the environment here would change nothing and the test would pass for the wrong reason.
-    DEFAULT_POLICY.triggerTokens = 5_000;
+    // Below what this history measures even with its old results cleared, and above what a summary, its tail and the kept host context come to.
+    DEFAULT_POLICY.triggerTokens = 9_000;
     DEFAULT_POLICY.keepTailTokens = 2_000;
 
     const bus = new TestBus(registry, async () => {});
@@ -977,7 +978,7 @@ test("an oversized history is summarised before the request, and the summary per
     assert.match(firstText, /Earlier in this conversation/, "the request opens with the summary");
     assert.ok(
       JSON.stringify(sent).length < 40_000,
-      `the request should be far smaller than the ~80KB history, was ${JSON.stringify(sent).length}`
+      `the request should be far smaller than the ~160KB history, was ${JSON.stringify(sent).length}`
     );
 
     // What was stored: everything, plus the summary. The record is not what got trimmed.
@@ -1342,6 +1343,8 @@ for (const prune of [true, false]) test(prune
   const { registry, cleanup } = fixture();
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   const previousKeep = DEFAULT_POLICY.keepTailTokens;
+  // The band is set from this history alone, a thousand tokens: the volatile tier stays out of it, in the system prompt.
+  process.env.AGENTBOX_VOLATILE_TAIL = "0";
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
@@ -1430,6 +1433,7 @@ for (const prune of [true, false]) test(prune
       "and it was persisted"
     );
   } finally {
+    delete process.env.AGENTBOX_VOLATILE_TAIL;
     DEFAULT_POLICY.triggerTokens = previousTrigger;
     DEFAULT_POLICY.keepTailTokens = previousKeep;
     cleanup();
@@ -1719,10 +1723,10 @@ test("a plan and todo list survive a compaction that replaces the conversation",
     );
 
     const params = capture.params[0]!;
-    const system = (params.system as Anthropic.TextBlockParam[]).map(block => block.text).join("\n");
+    const system = toldBy(params);
 
     // Compaction happened — the history was replaced by a summary that mentions neither.
-    const sent = JSON.stringify(params.messages);
+    const sent = JSON.stringify(params.messages).replace(/<host_context>.*<\/host_context>/, "");
     assert.match(sent, /Earlier in this conversation/, "the conversation was compacted");
     assert.ok(!sent.includes("Ruled out regexes"), "and the summary did not carry the plan");
 
@@ -2914,12 +2918,8 @@ test("a continuation keeps the memory selection made for the request", async () 
     assert.equal(asked, 1, "the selector is consulted once, at turn start");
     const sizes = capture.params.map(params => params.messages.length);
     assert.ok(sizes.some((size, index) => index > 0 && size < sizes[index - 1]!), "a continuation ran");
-    const systemText = (params: (typeof capture.params)[number]) =>
-      (Array.isArray(params.system) ? params.system : [{ text: params.system ?? "" }])
-        .map(block => (block as { text: string }).text)
-        .join("\n");
     for (const [index, params] of capture.params.entries()) {
-      assert.ok(systemText(params).includes("FACT-1 "), `request ${index} carries the selected memory`);
+      assert.ok(toldBy(params as Anthropic.MessageCreateParams).includes("FACT-1 "), `request ${index} carries the selected memory`);
     }
   } finally {
     if (previousRounds === undefined) delete process.env.AGENTBOX_MAX_ROUNDS;
@@ -3695,7 +3695,7 @@ test("an allowlist names an MCP service with server__* or every service with mcp
   try {
     const calls: string[] = [];
     const fakeMcp = {
-      forBox() { return this; }, toolsFor: () => ["notion__search", "notion__create_page", "slack__post"].map(name => ({
+      forBox() { return this; }, toolsFor: () => ["notion__create_page", "notion__search", "slack__post"].map(name => ({
         name, description: name, inputSchema: { type: "object" },
       })),
       owns: (name: string) => name.includes("__"),
@@ -3718,10 +3718,10 @@ test("an allowlist names an MCP service with server__* or every service with mcp
     // Exact names only, as before: every MCP tool withheld, because none was known to name.
     assert.deepEqual((await offered(["read_file"])).names.filter(name => name.includes("__")), []);
     // One service.
-    assert.deepEqual((await offered(["read_file", "notion__*"])).names.filter(name => name.includes("__")), ["notion__search", "notion__create_page"]);
+    assert.deepEqual((await offered(["read_file", "notion__*"])).names.filter(name => name.includes("__")), ["notion__create_page", "notion__search"]);
     // Every service the box carries, and still no built-in the list did not name.
     const all = await offered(["read_file", "mcp:*"]);
-    assert.deepEqual(all.names.filter(name => name.includes("__")), ["notion__search", "notion__create_page", "slack__post"]);
+    assert.deepEqual(all.names.filter(name => name.includes("__")), ["notion__create_page", "notion__search", "slack__post"]);
     assert.ok(!all.names.includes("bash"));
 
     const readOnly = await offered(["read_file", "mcp:*"], [

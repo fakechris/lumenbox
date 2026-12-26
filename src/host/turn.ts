@@ -1621,12 +1621,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     console.error(`[context] ${agent.profile.name}: ${fault}`);
   }
 
-  // Two breakpoints, one per stability tier: the tool definitions and the invariant prompt, then memory and the roster, all
-  // that is re-processed when the agent writes a memory. Dropped where the endpoint does not implement caching, not sent and ignored.
+  // The breakpoint after the tool definitions and the invariant prompt; the conversation's are put on as the request
+  // leaves (cache-marks.ts). Dropped entirely where the endpoint does not implement caching, rather than sent and ignored.
   const cache = provider.promptCaching ? ({ cache_control: { type: "ephemeral" } } as const) : {};
   const forkLine = isForkConversation(conversation) ? `\n\n${FORK_PROMPT_LINE}` : "";
-  // Where the volatile tier rides: beside its own breakpoint, or without one at the end of the newest message (host-context.ts).
-  const volatileInTail = !provider.promptCaching && process.env.AGENTBOX_VOLATILE_TAIL !== "0";
+  // The volatile tier rides at the end of the newest message (host-context.ts); "0" keeps it a second system block, for comparison.
+  const volatileInTail = process.env.AGENTBOX_VOLATILE_TAIL !== "0";
   // A fallback can change the model inside a turn. Keep the model ID out of history and Box state.
   const stable = () => `${promptParts.stable}\n\nCurrent model ID: ${JSON.stringify(answering.model)}`;
   const identity = (): Anthropic.TextBlockParam => ({ type: "text", text: stable(), ...cache });

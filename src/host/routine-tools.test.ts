@@ -13,6 +13,7 @@ import { runEpisode } from "./scenario.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { ROUTINE_DEFAULT_WITHHELD_TOOLS, routineAllowsGatewayTool, routineAllowsTool } from "./tools.ts";
 import { extractForwardedRequest, FORK_PROMPT_LINE, formatForkPrompt, formatForkSteerPrompt, parseForkSpecs } from "./fork-handoff.ts";
+import { toldBy } from "./testing/told.ts";
 
 const SCHEDULED_TRIGGER =
   "[scheduled] This turn was started by a timer, not by a person. Run the **cluster-watch** routine (`skills/cluster-watch/SKILL.md`).";
@@ -221,9 +222,7 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
       await bus.idle();
     },
     client: fakeModel(async ({ params }) => {
-      const system = (typeof params.system === "string"
-        ? params.system
-        : (params.system ?? []).map(b => ("text" in b ? b.text : "")).join("\n"));
+      const system = toldBy(params);
       const isChild = system.includes("# You are a fork");
       if (isChild) {
         childSystem = system;
@@ -300,7 +299,7 @@ test("a Fork from a routine outside routine/* gets its delegation on spawn and o
       await bus.idle();
     },
     client: fakeModel(async ({ params }) => {
-      const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(b => ("text" in b ? b.text : "")).join("\n");
+      const system = toldBy(params);
       if (system.includes("# You are a fork")) {
         const lastUser = [...params.messages].reverse().find(m => m.role === "user");
         const content = typeof lastUser?.content === "string" ? lastUser.content : Array.isArray(lastUser?.content) ? lastUser.content.map(b => ("text" in b ? b.text : "")).join("\n") : "";
@@ -345,7 +344,7 @@ test("a routine's child that names a tool it was not started with is told which 
       await bus.idle();
     },
     client: fakeModel(async ({ params }) => {
-      const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(b => ("text" in b ? b.text : "")).join("\n");
+      const system = toldBy(params);
       if (system.includes("# You are a fork")) {
         childCalls++;
         if (childCalls === 1) return call("child-1", "bash", { command: "ls" });
