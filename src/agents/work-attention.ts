@@ -367,13 +367,13 @@ export class WorkAttention {
     return value && value.generation === stamp.generation && this.focused(value) ? value : undefined;
   }
   /**
-   * Whether `participant` may act under this request. Its owner and its members, at its generation and with the focus. Apart
-   * from that only a member holding an open delegation, who goes on with what it was asked wherever the focus is and whatever
-   * the generation has become. That gives nothing new: `link` still refuses whoever is not at the request as it is now.
+   * Whether `participant` may act under this request (INV-3521): its owner, at its generation and with the focus; anybody else only while holding an open delegation
+   * of it, wherever the focus is and whatever the generation has become. Never by being among its participants (`peers`, `member`): that says who has had to do with
+   * the request, and whose word is the request's own (the sender side of `eligible`). Somebody only told something, or whose delegation has ended, is on it and may do nothing under it.
    */
   valid(stamp: WorkStamp, participant: string): boolean {
     const value = this.live(stamp), request = value ?? this.request(stamp);
-    if (value) return value.owner === participant || value.peers.includes(participant);
+    if (value?.owner === participant) return true;
     return !!request && openDelegations(request).some(item => item.to === participant);
   }
   /** The conversations in which `owner` has a request that still stands: neither answered, ended, stopped nor replaced. */
@@ -620,7 +620,7 @@ export class WorkAttention {
       !message.informational &&
       message.work &&
       (!this.valid(message.work, agent) || // what was asked while the request stood, and what answers it, were admitted when they were sent
-        (!this.valid(message.work, message.fromId) && message.fromId !== "system" && !(message.fromId === "user" && message.synthetic) &&
+        (!(this.live(message.work)?.peers.includes(message.fromId) || this.valid(message.work, message.fromId)) && message.fromId !== "system" && !(message.fromId === "user" && message.synthetic) &&
           !this.asked(message.work, message.id, agent) && message.settles?.request !== message.work.id))
     )
       return false;
@@ -632,7 +632,7 @@ export class WorkAttention {
       !!message.work &&
       message.work.id === current.id &&
       message.work.generation === current.generation &&
-      (message.fromId === "system" || (message.fromId === "user" && message.synthetic) || this.valid(message.work, message.fromId)) &&
+      (message.fromId === "system" || (message.fromId === "user" && message.synthetic) || (this.live(message.work)?.peers.includes(message.fromId) || this.valid(message.work, message.fromId))) &&
       this.valid(message.work, agent)
     );
   }

@@ -274,7 +274,7 @@ test("a host approval notice wakes a member to retry the unexecuted call without
   finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-for (const expectResult of [true, false]) test(`web task SendToAgent runs the recipient and returns its result (expect_result=${expectResult}, INV-1993)`, async () => {
+for (const expectResult of [true, false]) test(`web task SendToAgent reaches the recipient without failing its turn; only an asked one acts and answers (expect_result=${expectResult}, INV-1993, INV-3521)`, async () => {
   const dir = tempDir("peer-task-binding-");
   const exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   const tasks = new TaskStore(null);
@@ -314,7 +314,9 @@ for (const expectResult of [true, false]) test(`web task SendToAgent runs the re
     try {
       assert.deepEqual(exceptions.list(), [], "no failed turns appear in exceptions");
       assert.ok(rexCalls > 0, "Rex actually called the model");
-      assert.ok(episode.observations.some(o => o.kind === "message" && o.agent === "Rex" && o.to === "Ada" && o.text?.includes("REX_RESULT")));
+      const answered = episode.observations.some(o => o.kind === "message" && o.agent === "Rex" && o.to === "Ada" && o.text?.includes("REX_RESULT"));
+      // Told is not asked (INV-3521): word with no reply expected is read, and gives its reader nothing to act with under the request
+      assert.equal(answered, expectResult, expectResult ? "the asked colleague's result came back" : "a colleague who was only told sent nothing under the request");
     } finally { episode.cleanup(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -626,18 +628,18 @@ test("a new install work excludes tool calls and peer instructions from a mixed 
   episode.cleanup();
 });
 
-test("a collaborator's asynchronous string workId callback advances the owner's request (INV-1797)", async () => {
+test("a command a collaborator left running ends after its delegation: the owner hears and the request advances, the collaborator is not started again (INV-1797, INV-3521)", async () => {
   const {JobWatch}=await import("./job-watch.ts"), {WorkAttention}=await import("../agents/work-attention.ts");
   const focus=new WorkAttention();let finishJob!:()=>void, zedRounds=0, miaRounds=0, received=false;
   const completion=new Promise<void>(resolve=>{finishJob=resolve;});
   const episode=await runEpisode({workAttention:focus,team:[{name:"Mia"},{name:"Zed"}],says:[],
     box:{waitForJob:(async()=>{await completion;return {running:false,exit_code:0,log_path:"/job.log",tail:"PACKAGE_JOB_FINISHED"};}) as never},
     jobWatch:({bus,box})=>{box.exec=(async()=>({stdout:"",stderr:"",exit_code:0,still_running:{job_id:"peer-job",pid:1,log_path:"/job.log"}})) as never;
-      return new JobWatch({box:()=>box as never,mergeMs:1,log:()=>{},started:job=>{if(job.work)focus.hold(job.work,job.jobId);},released:job=>{if(job.work)focus.release(job.work,job.jobId);},wake:async(agent,conversation,text,work)=>{bus.deliverSystem(agent,text,conversation,work?.id);}});},
+      return new JobWatch({box:()=>box as never,mergeMs:1,log:()=>{},started:job=>{if(job.work)focus.hold(job.work,job.jobId);},released:job=>{if(job.work)focus.release(job.work,job.jobId);},wake:async(agent,conversation,text,work)=>{const left=!!work&&!focus.valid(work,agent);bus.deliverSystem(left?work.owner:agent,text,left?"main":conversation,work?.id);if(left)void bus.wake(work.owner);}});},
     script:({agent,messages})=>{
       const text=JSON.stringify(messages);
-      if(agent==="Zed") {if(text.includes("PACKAGE_JOB_FINISHED"))return {say:"FINAL_PACKAGE_RECEIPT"};if(zedRounds++===0)return {call:"bash",input:{command:"build-package"}};return {say:"Waiting for the package job."};}
-      if(text.includes("FINAL_PACKAGE_RECEIPT")){received=true;return {say:"Your package is verified."};}
+      if(agent==="Zed") {if(text.includes("PACKAGE_JOB_FINISHED"))throw new Error("a member whose delegation ended was started again");if(zedRounds++===0)return {call:"bash",input:{command:"build-package"}};return {say:"Waiting for the package job."};}
+      if(text.includes("PACKAGE_JOB_FINISHED")){received=true;return {say:"Your package is verified."};}
       if(miaRounds++===0)return {call:"SendToAgent",input:{target_id:"Zed",message:"Build and verify the package"}};
       return {say:"Waiting for the package verification."};
     },

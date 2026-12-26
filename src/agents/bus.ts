@@ -234,14 +234,15 @@ export class AgentBus {
     const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering, input.relayed === true) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
     const targetWork = back ? undefined : this.workAttention?.get(target.id, MAIN_CONVERSATION), id = randomUUID();
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
-    const work = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
-    if (input.work && !work && !late) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
+    const linked = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
+    if (input.work && !linked && !late) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
+    const told = !expectsResult && !back && !!linked && !this.workAttention!.valid(linked, target.id), work = told ? undefined : linked; // told is not asked (INV-3521): no request to act under, no tools
     const message: InboundMessage = late ? lateResult(late.work, id, SYSTEM_SENDER, late.settles, fromName, text) : {
       execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
-      ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
+      ...(told ? { toolScope: [], steerable: false } : input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
       id, ...(input.by?.turnId !== undefined ? { sentBy: input.by } : {}),
       fromId: input.fromId,
       fromName,
