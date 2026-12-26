@@ -18,7 +18,7 @@ import { authorizeInboxReply, getInboxReply, recoverInboxReply } from "./inbox-r
 import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
-import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, updateRoutine } from "./ledgers.ts";
+import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, requireRunLink, updateRoutine } from "./ledgers.ts";
 import { listSkills, listTemplates, startConversation } from "./start.ts";
 import { meOf } from "./me.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
@@ -31,7 +31,7 @@ export const HANDLERS: Handlers = {
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),
-  listConversations, listMessages, markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
+  listConversations, listMessages: call => listMessages(call, requireRunLink), markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 

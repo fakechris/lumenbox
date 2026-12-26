@@ -172,6 +172,9 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     if (options.replies === true) seedReplies();
   }
   const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
+  const { routineConversation } = await import("../../../host/routine-session.ts");
+  registry.appendTranscript(writer.id, { role: "assistant", text: "12 new subscribers this week.", at: asked }, routineConversation("digest"));
+  registry.appendTranscript(writer.id, { role: "assistant", text: "Monthly summary", at: asked }, routineConversation("monthly digest"));
   const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
   // Routines' files in the installation's box (INV-2264): the Writer's `digest` on Monday mornings and `unfilled`, paused with a
   // placeholder left; and `pat-digest`, which wakes PatBot, whom only Pat may read.
@@ -362,6 +365,8 @@ async function seedLedgers(home: string, agents: { writer: string; patBot: strin
   const [accepted, answered, refused, pat] = intake.list().map(event => event.id) as [string, string, string, string];
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
   const runs = [
+    { slug: "monthly digest", at: at(150), event: "started", agent: agents.writer, conversation: routineConversation("monthly digest") },
+    { slug: "monthly digest", at: at(149), event: "finished", agent: agents.writer, result: "done", ms: 1_000 },
     { slug: "digest", at: at(120), event: "started", agent: agents.writer, conversation: routineConversation("digest"), deliver: "feishu:oc_news" },
     { slug: "digest", at: at(119), event: "finished", agent: agents.writer, result: "done", ms: 42_000, tokens: 900, said: "12 new subscribers this week." },
     { slug: "digest", at: at(60), event: "unchanged", agent: agents.writer, reason: "its check found nothing new: no new sign-ups" },

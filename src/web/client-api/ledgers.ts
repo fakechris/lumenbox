@@ -17,13 +17,13 @@ import type { EventRecord, EventSource } from "../../host/event-intake.ts";
 import { type EventView, eventOfEntry, eventsFor, eventView } from "../../host/event-ledger.ts";
 import type { Scheduler } from "../../host/schedule.ts";
 import { conversationIdOf } from "./conversations.ts";
-import type { Call } from "./frame.ts";
+import type { AgentFact, Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
 import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 import { type ReadRun, type ReadStall, distinctRoutines, routineRunsFor, runLookup } from "../routine-runs-read.ts";
-import { routineKeyIn } from "../../host/routine-ledger.ts";
+import { routineKeyIn, routineOfKey } from "../../host/routine-ledger.ts";
 
 /** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
 export interface LedgerAccess {
@@ -94,12 +94,16 @@ export function inboxEventOf(call: Call, entryId: string) {
 
 const NO_TURN: ReadonlySet<string> = new Set(["skipped", "unchanged", "ended", "observed"]);
 
+function runConversationId(run: ReadRun) {
+  if (NO_TURN.has(run.outcome) || run.agentId === undefined || run.conversation === undefined) return undefined;
+  return conversationIdOf(run.agentId, run.conversation);
+}
+
 function runResource(call: Call, run: ReadRun, redact: (text: string) => string) {
   const showText = canReadChatText(call);
   const ended = run.ms !== undefined && run.outcome !== "running" ? { endedAt: apiTime(new Date(Date.parse(run.at) + run.ms).toISOString()) } : {};
-  // A window that started no model turn ran in no conversation.
-  const turned = !NO_TURN.has(run.outcome);
-  const where = turned && run.agentId !== undefined && run.conversation !== undefined && showText ? { conversationId: conversationIdOf(run.agentId, run.conversation) } : {};
+  const conversationId = showText ? runConversationId(run) : undefined;
+  const where = conversationId === undefined ? {} : { conversationId };
   const showReason = run.reason !== undefined && (run.outcome !== "unchanged" || showText);
   return {
     startedAt: apiTime(run.at), ...ended, outcome: run.outcome, ...(showReason ? { reason: redact(run.reason!) } : {}), ...(run.code !== undefined ? { code: run.code } : {}),
@@ -182,8 +186,8 @@ export async function updateRoutine(call: Call) {
   return routineResource(after, routineSeen(call, ledgers, after).agent, listed, own);
 }
 
-export async function listRoutineRuns(call: Call) {
-  const ledgers = ledgersOf(call), id = String(call.params.id), sight = sightOf(call), own = ledgers.registry.box.id;
+async function visibleHistory(call: Call, id: string, limit: number) {
+  const ledgers = ledgersOf(call), sight = sightOf(call), own = ledgers.registry.box.id;
   const reach = call.deps.world.reachOf(call.caller!.person);
   const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, mayReadBox: (box: string | undefined) => reach.box(box ?? own), conversationOf: conversationIdFor };
   // `slug@boxId` names the box; a bare id is a slug (a slug never holds `@`).
@@ -195,10 +199,29 @@ export async function listRoutineRuns(call: Call) {
   const named = routinesNamed(seen, own, id);
   if (named.length !== 1 && routinesNamed(all, own, id).length > 0) return refuse("api-not-found");
   const known = named.length === 1 ? named[0] : undefined;
-  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known !== undefined ? known.boxId ?? own : asked ?? own);
+  const read = await routineRunsFor(ledgers.scheduler, slug, limit, look, known !== undefined ? known.boxId ?? own : asked ?? own);
   if (read === undefined) return refuse("api-not-found");
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
+  return { ledgers, known, own, slug, asked, read };
+}
+
+// Only the messages endpoint follows a routine link. A guessed thread name is not a grant.
+export async function requireRunLink(call: Call, agent: AgentFact, conversation: string) {
+  if (!call.caller!.credential.scopes.includes("work:read")) return refuse("api-not-found");
+  // Thread names normalize slugs. Resolve the original key from recorded starts, never by reversing the name.
+  const { scheduler, registry } = ledgersOf(call);
+  const keys = [...scheduler.keysForConversation(conversation)].filter(key => (routineOfKey(key).boxId ?? registry.box.id) === agent.boxId);
+  if (keys.length !== 1) return refuse("api-not-found");
+  const id = keys[0]!;
+  // Check the full range offered by GET /routines/{id}/runs, independent of message pagination.
+  const { read } = await visibleHistory(call, id, 100);
+  const target = conversationIdOf(agent.id, conversation);
+  if (!read.runs.some(run => runConversationId(run) === target)) return refuse("api-not-found");
+}
+
+export async function listRoutineRuns(call: Call) {
+  const { ledgers, known, own, slug, asked, read } = await visibleHistory(call, String(call.params.id), limitOf(call, 20));
   return {
     routineId: known !== undefined ? routineId(known, own) : routineKeyIn(slug, asked, own), ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run, text => ledgers.redact(text))),
     ...(read.stall !== null ? { stall: stallResource(read.stall) } : {}), ...(read.hold !== null ? { hold: { at: apiTime(read.hold.at), by: read.hold.by, code: read.hold.code, reason: read.hold.reason } } : {}),

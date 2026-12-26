@@ -84,6 +84,24 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
     runs.runs.map(run => [Math.floor(Date.parse(run.at) / 1000) * 1000, run.outcome, run.reason, run.said, run.manual]));
   assert.deepEqual(history.items.map(run => run.outcome), ["failed", "unchanged", "done"], "why the middle window started no model turn reads as its outcome and reason");
   assert.equal(history.items[2]!.conversationId, conversationIdOf(ids.writer, routineConversation("digest")), "the run opens its own conversation");
+  const id = history.items[2]!.conversationId!;
+  const messages = await v1("listMessages", { id });
+  assert.equal(messages.status, 200);
+  assert.deepEqual((messages.body.items as { text: string; routineId: string }[]).map(row => [row.text, row.routineId]), [["12 new subscribers this week.", "digest"]]);
+  assert.ok(!((await v1("listConversations")).body.items as { id: string }[]).some(row => row.id === id));
+  // A removed folder's original slug is still in history, not recoverable from the normalized thread name.
+  const monthly = (await v1("listRoutineRuns", { id: "monthly digest" })).body.items as { conversationId: string }[];
+  const linked = await v1("listMessages", { id: monthly[0]!.conversationId });
+  assert.deepEqual((linked.body.items as { text: string }[]).map(row => row.text), ["Monthly summary"]);
+  const chatOnly = (await box.mint({ principalId: "dee", label: "chat", scopes: ["chat:read"] })).token;
+  const blind = (await box.mint({ kind: "service", principalId: "ann", label: "blind", scopes: ["chat:read", "work:read"], view: { allAgents: true } })).token;
+  for (const token of [chatOnly, blind]) assert.equal((await v1("listMessages", { id, token })).status, 404);
+  assert.equal((await v1("listMessages", { id: conversationIdOf(ids.patBot, routineConversation("pat-digest")) })).status, 404);
+  assert.equal((await v1("listMessages", { id: conversationIdOf(ids.writer, routineConversation("unfilled")) })).status, 404);
+  assert.equal((await v1("listMessages", { id: conversationIdOf(ids.hidden, routineConversation("digest")) })).status, 404);
+  assert.equal((await box.call(box.op("sendMessage"), { id, token: dee, body: { clientMessageId: "routine-write-0001", text: "Hello" } })).status, 404);
+  assert.equal((await v1("stopTurn", { id })).status, 404);
+  assert.equal((await v1("listMessages", { id })).status, 200);
   assert.equal(Date.parse(history.items[2]!.endedAt!) - Date.parse(history.items[2]!.startedAt), 42_000);
   // Its skipped windows: how many, since when, what is in the way and what ends it — the stall the exception list keeps.
   const stuck = await page("/api/schedules/runs?slug=stuck") as { stall: { count: number; since: string; code: string; by: string; wayOut: string } };
