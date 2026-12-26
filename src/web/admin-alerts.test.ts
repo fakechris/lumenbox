@@ -93,3 +93,14 @@ test("admin-only routing choices persist without changing budget policy", async 
   assert.equal(limits.note({ agentId: "agent", agentName: "Example", turnId: "t", model: "unknown",
     inputTokens: 101, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }).kind, "hit_wake");
 });
+
+test("an interrupted private send stays unconfirmed on restart and is never replayed", async () => {
+  const { alerts, load, sent } = fixture();
+  const item = alerts.publish("unused", "agent", calls)!;
+  // Open the durable snapshot before the channel acknowledgement reaches the writer.
+  assert.equal(item.deliveries[0]?.status, "pending");
+  const restored = load();
+  await tick();
+  assert.equal(restored.view().recent?.[0]?.deliveries[0]?.status, "unknown");
+  assert.equal(sent.length, 1);
+});

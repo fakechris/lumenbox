@@ -168,6 +168,8 @@ export const otherWriters = new Map<string, string>([
   ["host/detail-archive.ts", "renameSync:2 writeFileSync:2"],
   // Web authentication, API request cache, preferences, uploads and UI event projections.
   ["web/activity.ts", "appendFileSync renameSync writeFileSync"],
+  // Private alert preferences and delivery history only. Restart marks pending sends unknown and never replays them.
+  ["web/admin-alerts.ts", "renameSync writeFileSync"],
   ["web/box-register-routes.ts", "writeFileSync"],
   ["web/client-api/change-ledger.ts", "appendLine renameSync writeFileSync"],
   ["web/desktop-streams.ts", "appendLine"],
