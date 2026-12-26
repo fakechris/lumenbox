@@ -74,3 +74,12 @@ export function recordedEndsNote(ends: readonly { jobId: string; command: string
   });
   return `[host] Since your last turn, ${ends.length === 1 ? "a command you started ended" : `${ends.length} commands you started ended`}; nothing woke you for ${ends.length === 1 ? "it" : "them"}:\n${lines.join("\n")}`;
 }
+
+export const routineJobWait = "This routine waits for the job to exit. Use Jobs to inspect it. Check Jobs duty before replacing a supervised daemon. For ongoing work use a Skill daemon or an authorized named service.";
+
+export function jobStarted(job: import("../protocol/index.ts").JobStartedResult, routine: boolean): string {
+  const use = routine
+    ? routineJobWait
+    : "Use Jobs to wait for it, watch for a line, or stop it. It keeps running whether or not you wait.";
+  return `Started as ${job.job_id} (pid ${job.pid}).\nIts output is going to ${job.log_path} — read_file it any time.\n${use}`;
+}

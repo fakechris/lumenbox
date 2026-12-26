@@ -403,6 +403,13 @@ export class JobWatch {
   }
   /** Ends a job nobody waits on: a command a person stopped before it became one (INV-2421). On the box itself, as the cap's kill is: its work is already settled. */
   async kill(jobId: string, agentId?: string): Promise<void> { await this.deps.box(agentId ?? this.open.get(jobId)?.agentId)?.killJob(jobId); }
+  // Use the same open records as settleWork. A wake can still be outstanding after process exit.
+  routineJobs(root: string, agent: string, conversation: string): string[] {
+    return (this.deps.ledger?.()?.open() ?? []).flatMap(row =>
+      row.kind === JOB_WAKE && row.workId === root && row.agentId === agent && row.parent === conversation &&
+      typeof row.data?.jobId === "string" ? [row.data.jobId] : []);
+  }
+
   /** The jobs of a work that are running as far as anybody can tell: one whose box cannot be asked is not counted as running (INV-2851). */
   workJobs(workId: string): WatchedJob[] { return this.watchedJobs(workId).filter(job => !this.out.has(job)); }
   /** Every job of a work still watched, reachable or not: what a stop must stop. */

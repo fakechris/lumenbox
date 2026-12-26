@@ -157,7 +157,8 @@ export function markRoutineParked(runOf: RoutineRunOf | undefined, conversation:
 export function dispatchRoutineOutcome(
   input: Record<string, unknown>,
   conversation: string,
-  runOf?: RoutineRunOf
+  runOf?: RoutineRunOf,
+  caller?: Pick<import("./tools.ts").ToolContext, "agent" | "jobWatch">
 ): { text: string; isError?: true } {
   if (!isRoutineConversation(conversation)) {
     return {
@@ -203,10 +204,14 @@ export function dispatchRoutineOutcome(
   }
   run.declared = parsed.declaration;
   const note = chooseMainReport(run, input.mainReport);
+  const jobs = run.execution && caller?.jobWatch?.routineJobs(run.execution.root, caller.agent.id, conversation);
+  const waiting = jobs?.length
+    ? `\nThis run still waits for job exit or notification: ${jobs.join(", ")}. Check Jobs. Reporting an outcome does not detach jobs.`
+    : "";
   return {
     text: (reason !== undefined
       ? `Routine outcome recorded: ${outcome} (${reason}).`
-      : `Routine outcome recorded: ${outcome}.`) + note,
+      : `Routine outcome recorded: ${outcome}.`) + note + waiting,
   };
 }
 
