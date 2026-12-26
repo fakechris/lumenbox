@@ -101,6 +101,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [128-unattended-alert-loop](128-unattended-alert-loop.md) | The unattended alert loop: setting it up, and how its acceptance was tested | current | 2026-12-16 |
 | [128-unattended-alert-loop.zh](128-unattended-alert-loop.zh.md) | 无人值守告警循环：怎么配置，以及验收怎么测的 | current | 2026-12-16 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
+| [139-release-health](139-release-health.md) | Release health and safe startup | current | 2026-12-26 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
 | [37-onboarding](37-onboarding.md) | Getting started, every way in | current | 2026-12-01 |

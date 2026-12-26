@@ -81,6 +81,7 @@ let tray = null;
 /** The first level (INV-1691): which installation the main window shows. */
 let installations = null;
 let quitting = false;
+let health;
 let crashRestarts = 0;
 /** The last lines the server wrote, for the dialog when it will not stay up. */
 let recentLog = [];
@@ -182,6 +183,7 @@ function startServer() {
       child.once("close", () => {
         const refusal = homeRefusal(recentLog);
         log(`server refused the home: ${refusal.message}`);
+        health.failed();
         dialog.showErrorBox(refusal.title, refusal.message);
         app.quit();
       });
@@ -200,6 +202,7 @@ function startServer() {
     }
 
     log(`server exited (code ${code}, signal ${signal})`);
+    if (code !== 0 && crashRestarts >= 0) health.crash();
     crashRestarts += 1;
     if (crashRestarts <= 3) {
       setTimeout(() => {
@@ -487,10 +490,12 @@ function whenServerReady(callback, deadline = Date.now() + 60_000) {  const requ
     }
     retry();
   });
+  request.setTimeout(5000, () => request.destroy());
   request.on("error", retry);
   function retry() {
     if (Date.now() > deadline) {
       log("server did not come up within a minute");
+      health.failed();
       return;
     }
     setTimeout(() => whenServerReady(callback, deadline), 500);
@@ -516,6 +521,20 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
   });
   mainWindow.setMenuBarVisibility(false);
+  let loaded = false;
+  mainWindow.webContents.on("did-navigate", (_event, url, status) => {
+    loaded = url.startsWith("data:text/html") || (url.startsWith(PAGE) && status >= 200 && status < 400);
+    if (!loaded) health.failed();
+  });
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (loaded) health.ready();
+  });
+  mainWindow.webContents.on("did-fail-load", (_event, code, _reason, _url, mainFrame) => {
+    if (mainFrame && code !== -3) {
+      loaded = false;
+      health.failed();
+    }
+  });
   const personalOrigin = new URL(PAGE).origin;
   restrictClipboard(mainWindow.webContents.session, personalOrigin);
   attachPersonalAuth(
@@ -558,6 +577,7 @@ function loadShellPage() {
   if (shellMode === "personal") { whenServerReady(() => mainWindow?.loadURL(uiAuth.bootstrapUrl(PAGE))); return; }
   firstRunPage().then(html => mainWindow?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}${shellMode === "node" ? "#node" : ""}`)).catch(err => {
     log(`first-run page: ${err.message}`);
+    health.failed();
     dialog.showErrorBox("LumenBox could not start", err.message);
   });
 }
@@ -735,8 +755,21 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.setName("LumenBox");
+  health = require("./release-health.cjs").startHealth(app, process.env, process);
 
   app.whenReady().then(() => {
+    if (health.safeMode) {
+      const zh = app.getLocale().startsWith("zh");
+      const choice = dialog.showMessageBoxSync({
+        type: "warning",
+        message: zh ? "连续两次启动未完成" : "Two launches did not finish",
+        detail: zh ? "安全模式会暂时关闭硬件加速。成功打开后，下次将正常启动。" :
+          "Safe mode disables hardware acceleration for this launch. Once the window loads, the next launch will be normal.",
+        buttons: zh ? ["以安全模式打开", "退出"] : ["Open in safe mode", "Quit"],
+        cancelId: 1,
+      });
+      if (choice !== 0) return app.quit();
+    }
     // The BrowserWindow icon option is Windows/Linux only; on macOS the Dock icon
     // comes from the app bundle — which, unpackaged, is Electron's own. Set it at
     // runtime so the mark from the brand sheet shows in every mode. (The name beside
