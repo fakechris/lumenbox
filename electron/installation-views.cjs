@@ -39,7 +39,7 @@ const RAIL_CSS_PX = 76;
  * `onCounts(organisations)` hears every finished count read: the organisation entries of the
  * first level (ids, names, numbers — installations.cjs installationList), never a token.
  */
-function installationViews({ store, mainWindow, openOutside, log, onCounts = () => {} }) {
+function installationViews({ store, traceSends, mainWindow, openOutside, log, onCounts = () => {} }) {
   /** connection id → { view, origin } for the window they were made in. */
   const views = new Map();
   const counts = new Map();
@@ -94,6 +94,14 @@ function installationViews({ store, mainWindow, openOutside, log, onCounts = () 
     });
     await ses.cookies.set({ url: record.origin, name: SESSION_COOKIE, value: token, path: "/", httpOnly: true, secure: record.origin.startsWith("https:"), sameSite: "lax" });
     const view = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    if (traceSends && record.origin.startsWith("https:")) {
+      const trace = require("./ui-auth.cjs").sendHeaders(record.origin, true, ses.webRequest);
+      ses.webRequest.onBeforeSendHeaders((details, callback) => {
+        const headers = { ...details.requestHeaders };
+        if (details.webContentsId === view.webContents.id) trace(details, headers);
+        callback({ requestHeaders: headers });
+      });
+    }
     view.webContents.setUserAgent(`${view.webContents.getUserAgent()} LumenBoxOrgView/1`);
     view.webContents.setWindowOpenHandler(({ url }) => windowOpenAction(url, record.origin, openOutside));
     view.webContents.on("will-navigate", (event, url) => { if (windowOpenAction(url, record.origin, openOutside).action === "deny") event.preventDefault(); });

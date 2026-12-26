@@ -369,7 +369,7 @@ export class AgentBus {
     agentId: string,
     message: InboundMessage,
     onQueued?: (id: string, receivedAt: string) => void,
-    onAdmitted?: (id: string, receivedAt: string) => void,
+    onAdmitted?: (id: string, receivedAt: string, queued: object) => void,
   ): number | undefined | NotStarted {
     // Persist before queueing or acknowledging. Only a fresh human admission can unpause a chain.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
@@ -390,7 +390,7 @@ export class AgentBus {
     }
     queue.push({ ...message, admission });
     this.pending.set(agentId, queue);
-    onAdmitted?.(message.id, message.receivedAt);
+    onAdmitted?.(message.id, message.receivedAt, queue[queue.length - 1]!);
 
     if (isSteering(message)) {
       const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);

@@ -302,3 +302,15 @@ test("INV-3584: export failure logs never contain credentials from the collector
     assert.ok(logs.every(l => !secrets.test(l)), logs.join("\n"));
   }
 });
+
+test("send correlation never goes to disk, even when the same failed batch contains durable model spans", async () => {
+  const dir = join(tempDir(), "spool");
+  const tracer = otlpTracer("http://collector:4318", { fetchImpl: collector({ up: false }, []), spoolDir: dir });
+  tracer.start("send.received", {}, { expiresAt: Date.now() + 60000 }).end();
+  tracer.start("chat agentbox").end();
+  await tracer.flush();
+  const [file] = spoolFiles(dir);
+  assert.ok(file);
+  const stored = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  assert.deepEqual(spanNames(JSON.parse(stored.body)), ["chat agentbox"]);
+});

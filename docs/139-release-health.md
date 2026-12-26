@@ -126,3 +126,46 @@ composer (import by attaching files, first question in a loaded conversation wit
 no prior user message). The reply must match the question or its turn in the
 loaded transcript. Switching away can delay observation until the next read.
 Remote organisation views and standalone browsers do not get the desktop bridge.
+
+## Following one send from the app to the model
+
+Off by default. Set LUMENBOX_SEND_TRACE=1 **in addition to** a valid self-hosted
+health policy before launching Electron. Local diagnostics alone never opt in.
+This sends a header to each connected installation (personal loopback or HTTPS
+organisation), not to the health service. Only enable it for trusted hosts.
+The host needs AGENTBOX_TRACE_URL pointing to your private OTLP collector.
+Leave AGENTBOX_TRACE_MESSAGES off: that separate option captures content.
+Unset the send flag and restart to stop adding headers. No tracing is needed to send.
+
+Desktop POST /api/prompt and mobile POST /api/v1/conversations and
+/api/v1/conversations/{id}/messages use this optional header inside the authenticated transport:
+
+    X-LumenBox-Send-Trace: v1:<platform>:<id>:<submittedAtMs>
+
+Platforms: desktop, ios, android, android-gms. With explicit consent, generate
+a fresh random UUID v4 (32 lowercase hex digits without dashes) per send and
+stamp its first submission in Unix milliseconds. Reuse the entire value on
+transport retry, not on another press of Send. Drop it on withdrawal or after
+15 minutes; never regenerate it for a pending retry. It is neither a credential
+nor a message ID. Keep existing idempotency keys and bodies unchanged.
+
+In the collector look up the ID as an OTLP trace ID:
+
+- send.received counts authorized submissions reaching the handler, including
+  cached replays. send.submit_to_receive estimates elapsed time since first
+  submission, including offline time; clock skew can distort it.
+- send.queued marks actual admission. send.admission measures time from receipt.
+- send.execution records the Agent taking the message. send.queue_wait measures
+  time from admission. Count distinct agentbox.execution_id values, not spans:
+  steering and several messages may share one running execution.
+- send.model links to the existing chat agentbox span for each model attempt.
+  Follow its OTLP link for duration and status. Retries and tool rounds can
+  produce many links in one execution.
+
+Three receipts and one distinct execution show one observed execution, not
+three. Missing stages are unknown, not proof of failure or permission to retry.
+Invalid, future and expired headers are ignored. Restart, expiry or an unavailable
+collector can break the chain: send spans are never spooled to disk. Set retention
+and header redaction independently on your collector and reverse proxy; expiry
+does not erase spans already delivered. Client-supplied IDs are diagnostic hints,
+not an audit guarantee or proof of exactly-once external effects.

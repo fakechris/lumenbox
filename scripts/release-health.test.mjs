@@ -98,6 +98,16 @@ test("two incomplete starts disable GPU before ready; successful load resets pro
   assert.equal(existsSync(file), false);
 });
 
+test("send tracing needs separate consent and a valid outbound policy", t => {
+  const app = Object.assign(new EventEmitter(), { getPath: () => fixture(t).dir, disableHardwareAcceleration() {} });
+  const runtime = Object.assign(new EventEmitter(), { getSystemVersion: () => "15.1", platform: "darwin" });
+  const launch = env => desktop.startHealth(app, env, runtime).traceSends;
+  const config = { LUMENBOX_HEALTH: "self-hosted", LUMENBOX_HEALTH_ORIGIN: "https://example.org", LUMENBOX_HEALTH_TOKEN: randomUUID() };
+  assert.equal(launch({ LUMENBOX_SEND_TRACE: "1" }), false);
+  assert.equal(launch({ ...config }), false);
+  assert.equal(launch({ ...config, LUMENBOX_SEND_TRACE: "1" }), true);
+});
+
 test("local by default, only submit a prior opted-in terminal record to its own collector", t => {
   const { dir, file } = fixture(t);
   const send = t.mock.fn(async () => ({ status: 204 }));

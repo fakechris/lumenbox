@@ -8,12 +8,15 @@
  * and the agent's reply follows it there: context two readers see differently is the failure everything else avoids.
  */
 
+import { randomUUID } from "node:crypto";
 import { personRoot } from "../agents/principal-root.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { isContextCommand } from "../host/context-recovery.ts";
 import { isGoalCommand } from "../host/goal-mode.ts";
 import { isForkChild } from "../host/pending-work.ts";
+import { receiveSend, type SendReceipt } from "../host/send-trace.ts";
+import type { Tracer } from "../host/trace.ts";
 import type { PromptOptions } from "../host/prompt-options.ts";
 import { isRetryCommand } from "../host/retry-recovery.ts";
 import { isRecoveryCommand } from "../host/task-recovery.ts";
@@ -46,6 +49,7 @@ export interface SendMessageDeps {
 }
 
 export interface SendMessage {
+  sendReceipt?: SendReceipt;
   chatModel?: unknown;
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   agentId: string;
@@ -68,8 +72,13 @@ export interface SendMessage {
   questionId?: string;
 }
 
-export function consolePrompt(body: Record<string, unknown>) {
+export function promptId(body: Record<string, unknown>) {
+  return typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
+}
+
+export function consolePrompt(body: Record<string, unknown>, headers: NodeJS.Dict<string | string[]>, tracer?: Tracer) {
   return {
+    sendReceipt: receiveSend(tracer, headers),
     chatModel: body.chatModel, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
     ...(body.capture === true ? { capture: true } : {}),
     surfaceAction: body.surfaceAction, workRelation: body.workRelation, sendNow: body.sendNow === true,
@@ -151,6 +160,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
     };
     const caller = input.userId !== undefined ? { userId: input.userId, ...(input.personId !== undefined ? { personId: input.personId } : {}) } : {};
     void deps.turn(agentId, text, caller, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
+      ...(input.sendReceipt ? { sendReceipt: input.sendReceipt } : {}),
       ...(input.capture ? { solo: true } : {}),
       ...(typeof input.chatModel === "string" ? { chatModel: input.chatModel } : {}),
       ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: !input.capture && input.sendNow === true })

@@ -38,7 +38,7 @@ export interface SendFromUserOptions {
   principalId?: string;
   personId?: string;
   onQueued?: (id: string, receivedAt: string) => void;
-  onAdmitted?: (id: string, receivedAt: string) => void;
+  onAdmitted?: (id: string, receivedAt: string, queued: object) => void;
   resumeOf?: ResumeMarker;
   work?: WorkStamp;
   workRelation?: "new" | "continue";

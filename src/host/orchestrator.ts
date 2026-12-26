@@ -473,7 +473,7 @@ export class Orchestrator {
   /** The summary-side pair for the default provider: the Rememberer reads it through getters. */
   private remembererRuntime: { client: Anthropic; profile: ProviderProfile };
   /** Where LLM-call spans go (trace.ts); undefined when no collector is configured. */
-  private readonly tracer: Tracer | undefined;
+  readonly tracer: Tracer | undefined;
 
   /**
    * The team's task board. One per process, like the usage log: its file is
@@ -2335,7 +2335,7 @@ export class Orchestrator {
       ...(options.sendNow ? { onQueued: (messageId: string) => {
         this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId, personId: person });
       } } : {}),
-      ...(options.onAdmitted !== undefined ? { onAdmitted: (_messageId: string, at: string) => { receivedAt = at; } } : {}),
+      ...(options.onAdmitted !== undefined ? { onAdmitted: (_, at, queued) => { receivedAt = at; options.sendReceipt?.(queued); } } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
       ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),

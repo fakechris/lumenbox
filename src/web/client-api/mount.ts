@@ -110,6 +110,7 @@ export function mountClientApi(server: {
     work(personId: string, taskId: string, decision: "done" | "keep-open" | "put-off" | "stop", until?: string, note?: string): Promise<{ ok: true } | { ok: false; why: string }>;
   };
   /** Conversations: what the page draws of them, its send path and Stop, a chat's files (chat-access.ts). */
+  tracer?: ClientApiDeps["tracer"];
   chat: ChatWorld;
   /** The task board's file, beside which the kept copies are (task-deliverables.ts); undefined with no board. And whether an agent's sandbox has a desktop to watch now. */
   tasksFile(): string | undefined;
@@ -341,6 +342,7 @@ export function mountClientApi(server: {
     files,
     desktops,
     decisions: decisionAccess,
+    tracer: server.tracer,
     chat: chat.access,
     // A device's access token to the device store, any other to the token store: each prefix has one home.
     tokens: {

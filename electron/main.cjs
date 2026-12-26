@@ -542,7 +542,8 @@ function createWindow() {
     mainWindow.webContents.session,
     personalOrigin,
     () => (shellMode === "personal" && personalStarted ? uiAuth.token : undefined),
-    () => mainWindow?.webContents.id
+    () => mainWindow?.webContents.id,
+    health.traceSends
   );
   // The Manual link and any other off-origin link open in the system browser: not a bare
   // child window, and not in place of the app when a link has no target="_blank".
@@ -603,7 +604,7 @@ function firstRunPage() {
 function startOrganisations(onConnectionsChanged) {
   const store = connectionStore({ file: path.join(app.getPath("userData"), "organisations.json"), keychain: systemKeychain() });
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
-  installations = installationViews({ store, mainWindow: () => mainWindow, openOutside, log, onCounts: organisations => signals.organisationsRead(organisations) });
+  installations = installationViews({ store, traceSends: health.traceSends, mainWindow: () => mainWindow, openOutside, log, onCounts: organisations => signals.organisationsRead(organisations) });
   const windows = organisationWindows({ signIn: measuredSignIn, store, views: installations, personalOrigin: new URL(PAGE).origin, parentWindow: () => mainWindow, openOutside, log, onConnectionsChanged });
   windows.handle(() => mainWindow?.webContents);
   installations.start();

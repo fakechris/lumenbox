@@ -68,7 +68,7 @@ export async function once(call: Call, conversationId: string, what: string, req
 /** The page's send path, its refusals in v1's words. */
 export async function sendThrough(call: Call, found: { id: string; agent: { id: string }; conversation: string }, text: string, messageId: string, surfaceAction?: unknown) {
   const sent = await call.deps.chat.send({ agentId: found.agent.id, text, conversation: found.conversation, userId: call.caller!.person.id, personId: call.caller!.person.id,
-    messageId, ...(surfaceAction !== undefined ? { surfaceAction } : {}) });
+    messageId, ...(call.sendReceipt ? { sendReceipt: call.sendReceipt } : {}), ...(surfaceAction !== undefined ? { surfaceAction } : {}) });
   if ("failed" in sent) throw new Error(`a message was not admitted: ${sent.failed}`);
   if ("refused" in sent) {
     if (sent.refused === "agent-unknown") return refuse("api-not-found");
@@ -90,8 +90,10 @@ export async function sendThrough(call: Call, found: { id: string; agent: { id: 
   return { messageId, clientMessageId: String(call.body.clientMessageId), conversationId: found.id, acceptedAt: apiTime(new Date().toISOString()) };
 }
 
+export const messageTarget = (call: Call) => writable(call, String(call.params.id));
+
 export async function sendMessage(call: Call) {
-  const found = writable(call, String(call.params.id));
+  const found = messageTarget(call);
   const ids = call.body.attachmentIds;
   const files = attachedUploads(call.deps.chat.uploads, ids, call.caller!.person.id, found.id);
   if (files === "too-many") return refuse("api-param-invalid", { name: "attachmentIds", why: "at most 10 upload ids" });
