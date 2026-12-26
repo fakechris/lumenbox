@@ -1,0 +1,3 @@
+section: Fixed
+inv: INV-3521
+A teammate who was only told something under a request (a message sent with no reply expected) can no longer act under that request: it reads the message and has nothing to act with, so it runs no command, asks nobody onward and leaves the request waiting on nothing more. A teammate whose part in a request has ended is likewise not started again under it; when a background command it left running finishes, the request's owner is told instead. Teammates who were asked for something act and hand back as before, and a result already handed back is kept. To have a teammate act, ask them rather than tell them.

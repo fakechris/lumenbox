@@ -104,7 +104,7 @@ test("with the focus, the same question has the same answer: a return, to the re
   const first = focus.begin("ada", "main", [person("m1")])!;
   focus.link(first, "ada", "bo"); focus.settle(first, "waiting", "waiting for related work", "dependency");
   assert.deepEqual([focus.returning(first, "bo", "ada", owed(focus, first.id, "bo"))?.aside, take(focus, first, "bo", "ada")], [false, first.id]);
-  assert.deepEqual([focus.byId(first.id)?.awaiting, focus.valid(first, "bo")], [[], true], "nothing owed; and with the focus a member stays a member");
+  assert.deepEqual([focus.byId(first.id)?.awaiting, focus.valid(first, "bo"), focus.member(first, "bo")], [[], false, true], "nothing owed; with what it was asked done a member is still of the request, and may do nothing more under it (INV-3521)");
 });
 
 test("after a restart the request set aside is still that request, and still takes the result", () => {

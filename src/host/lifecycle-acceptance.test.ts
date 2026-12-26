@@ -117,6 +117,41 @@ test("word sent to a member with no reply expected is not something owed: its si
   });
 });
 
+test("a member who was only told cannot act under the request: no command runs, nothing is asked onward, the request waits on nothing more (INV-3521)", async () => {
+  const tell: ScriptedReply = { call: "SendToAgent", input: { target_id: "Zed", message: "FYI: the package moved", expect_result: false } };
+  const tries: Step[] = [{ call: "bash", input: { command: "echo acted > /home/box/work/told.txt" } }, { call: "SendToAgent", input: { target_id: "Mia", message: "Please check what I did" } }];
+  await episode(n => n === 1 ? tell : { say: "Told Zed." }, n => tries[n - 1] ?? { say: "Noted." }, async ({ bus, mia, calls, state, files, focus }) => {
+    await asks(bus, mia); await bus.idle();
+    assert.ok(calls.zed > 0, "Zed read what it was told");
+    assert.equal(files.has("/home/box/work/told.txt"), false, "no command of Zed's ran");
+    assert.equal(calls.mia, 2, "nothing Zed sent came to the owner as work under the request");
+    assert.deepEqual(state(), { status: "answered", wait: undefined, asked: [], awaiting: 0 }, "the request was asked nothing more and waits on nothing");
+    const request = focus.get(mia, "main")!, zed = request.peers.find(peer => peer !== mia)!;
+    assert.ok(zed, "Zed is on record as having been told");
+    assert.equal(focus.valid(request as never, zed), false, "and being told is not being asked");
+  });
+});
+
+test("a member asked acts under the request while what it was asked is open, and what it hands back is kept after that has ended (INV-3521)", async () => {
+  let kit: Kit | undefined, during: boolean | undefined;
+  const zed = (n: number): Step => {
+    if (n > 1) return { say: "FINAL: the package is verified" };
+    const request = kit!.focus.get(kit!.mia, "main")!;
+    during = kit!.focus.valid(request as never, request.delegations![0]!.to);
+    return { call: "bash", input: { command: "echo verified > /home/box/work/asked.txt" } };
+  };
+  const said = await episode((n, seen) => n === 1 ? ASK : { say: seen.includes("FINAL") ? "Verified." : "Waiting." }, zed, async given => {
+    kit = given; const { bus, mia, state, files, focus } = given;
+    await asks(bus, mia); await bus.idle();
+    assert.equal(during, true, "while what it was asked was open, Zed could act");
+    assert.equal(files.has("/home/box/work/asked.txt"), true, "and its command ran");
+    assert.deepEqual(state(), { status: "answered", wait: undefined, asked: ["returned"], awaiting: 0 });
+    const request = focus.get(mia, "main")!;
+    assert.equal(focus.valid(request as never, request.delegations![0]!.to), false, "with that ended, Zed can no longer act under the request");
+  });
+  assert.equal(said.at(-1), "Verified.", "what Zed handed back reached the owner and the person all the same");
+});
+
 test("a member whose turn fails hands back what it was asked, and the owner goes on", async () => {
   let told = "";
   await episode((n, seen) => { told = seen; return n === 1 ? ASK : { say: "Zed could not do it." }; }, () => { throw new Error("model unavailable"); }, async ({ bus, mia, state }) => {

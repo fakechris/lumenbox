@@ -171,7 +171,7 @@ everywhere would hand a fork child, or a late notice, whatever the request may d
 
 | Who is running | Under what | May act while |
 |---|---|---|
-| The owner's turn | the request, current generation, focus on it | as today (`valid` for owner and members) |
+| The owner's turn | the request, current generation, focus on it | the owner only. Nobody else acts by this row: being among the request's participants gives no standing (INV-3521) |
 | A member answering a delegation | the open delegation | the delegation is open, wherever the focus is and whatever the generation (shipped, #1673) |
 | A fork child, a watched command | its open obligation, as the one it was issued to | the obligation is open, it is this participant's to run, and the request stands; with at most what `issued` gave, narrowed by what the holder has now. A fork child has this since INV-3529's first batch (`mayAct`, asked by `lineageCurrent` and the box guard): its obligation is the open ledger record of this agent whose own conversation the turn runs in, kept for this request. A turn started in this process also names its fork and the two must agree; one picked up after a restart names the interrupted turn, so the conversation is the fact both have. A watched command does not have it yet |
 | A turn opened by a returned result | the request, current generation | row 1 or 2 only; under row 3 or 4 there is no such turn |
@@ -257,6 +257,25 @@ Defaults keep what each entry does today, as read from the code and not yet run 
 A person's stop, a withdrawn grant and an epoch change override every policy: none of them lets a
 child keep running on authority that was taken away.
 
+## Told is not asked
+
+Who may execute under a request (INV-3521):
+
+| Who | May execute under the request |
+|---|---|
+| Its owner | yes, within stop and cancel as before |
+| A member holding an open delegation | yes |
+| A member who was only told something (`expect_result: false`) | no |
+| A member whose delegation has ended | no |
+| A fork holding an open execution record | by the fork rules above |
+| A watched command ending after its starter left the request | the starter is not started again; the owner is told under the request |
+
+A message that expects no reply creates no standing and no piece of work of its own. Sent to somebody who holds no open
+delegation of the request, it arrives without the request and with no tools: its reader reads it. Whoever needs that
+member to act asks them, which opens a delegation. The request's participants (`peers`, `member`) stay as they were:
+they record who has had to do with the request and whose a result is, so a result handed back after its delegation
+ended is still the request's own. They are no longer read as permission.
+
 ## One question becomes four readings
 
 `WorkAttention.valid(stamp, participant)` answers identity, obligation, authority and focus at once.
@@ -267,7 +286,7 @@ them and makes each caller say which it asks.
 |---|---|---|
 | `standing(id)` | is it still that request (ownership) | `request`, by id and epoch, no generation |
 | `owes(id, obligation, holder)` | is that obligation open | the obligation's record |
-| `mayAct(stamp, participant)` | may this participant execute under it now | today's `valid`, unchanged in meaning |
+| `mayAct(stamp, participant)` | may this participant execute under it now | `valid`: the owner at the request's generation with the focus, or the holder of an open delegation. Not `peers` (INV-3521, below) |
 | `onFocus(id)` | is the conversation on it | `focused` |
 
 The synthesis counted 27 callers; the count is 26 — one line it counted is the task progress

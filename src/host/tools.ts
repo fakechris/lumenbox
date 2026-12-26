@@ -1264,7 +1264,7 @@ export function buildTools(
       input_schema: {
         type: "object",
         properties: {
-          expect_result: {type:"boolean",description:"False only for informational updates that need no reply. Default true: the user work remains waiting for a related result."},
+          expect_result: {type:"boolean",description:"False only to inform: the recipient reads, cannot act. Default true: the user work remains waiting for a related result."},
           target_id: {
             type: "string",
             description:
