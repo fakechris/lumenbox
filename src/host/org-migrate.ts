@@ -1,3 +1,4 @@
+import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
 import { reserveWriter } from "../process-lock.ts";
 import { randomUUID } from "node:crypto";
@@ -21,8 +22,21 @@ function legacy(home: string, file: string, table: string) {
 export function migrateOrganisation(directory: string, target: Omit<OrgConfig, "installation">): void {
   const home = resolve(directory);
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  offline(home, () => importRecords(home, target));
+}
+
+export function upgradeOrganisation(directory: string) {
+  const home = resolve(directory);
+  return offline(home, () => {
+    const db = databaseAt(home);
+    if (!db) throw new Error("Select an organisation database first");
+    return upgradeSchema(db);
+  });
+}
+
+function offline<T>(home: string, run: () => T): T {
   const unlock = reserveWriter(join(home, HOME_LOCK_FILE), () => new Error("Stop the organisation server before migration"));
-  try { withRosterLock(join(home, "principals.json"), () => importRecords(home, target)); }
+  try { return withRosterLock(join(home, "principals.json"), run); }
   finally { unlock(); }
 }
 
@@ -34,6 +48,7 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
     try {
       dest.transaction(() => {
         dest.initialize();
+        if (source) copyHistory(source, dest);
         for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
           const path = join(home, name);
           const raw = source ? source.document(name) : existsSync(path) ? readFileSync(path, "utf8") : undefined;
@@ -83,7 +98,9 @@ export function snapshotOrganisation(from: string, output: string): void {
   const dest = new OrgDatabase(output, config, true);
   try {
     source.transaction(() => dest.transaction(() => {
-      dest.initialize();
+      const { current } = schemaPlan(source);
+      dest.initialize(current);
+      copyHistory(source, dest);
       for (const row of source.query("SELECT name,data FROM org_documents")) {
         dest.query("INSERT INTO org_documents VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", row.name!, row.data!);
       }

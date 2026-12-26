@@ -1,3 +1,4 @@
+import { initializeBaseline, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
 import { DatabaseSync } from "node:sqlite";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
@@ -24,7 +25,7 @@ export function databaseAt(home: string): OrgDatabase | undefined {
   if (readFileSync(join(home, "organisation-db.required"), "utf8") !== config.installation) throw new Error("Wrong organisation configuration");
   const db = new OrgDatabase(home, config);
   try {
-    db.checkReady();
+    schemaPlan(db);
   } catch (error) { db.close(); throw error; }
   stores.set(home, db);
   return db;
@@ -91,17 +92,11 @@ export class OrgDatabase {
       throw error;
     } finally { this.inside = false; }
   }
-  initialize(): void {
-    this.query("CREATE TABLE org_documents (name TEXT PRIMARY KEY, data TEXT NOT NULL)");
-    this.query("CREATE TABLE org_members (id TEXT PRIMARY KEY, position_no INTEGER NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, data TEXT NOT NULL)");
-    this.query("CREATE TABLE org_sessions (principal TEXT PRIMARY KEY, epoch BIGINT NOT NULL CHECK(epoch >= 0))");
-    this.query("CREATE TABLE org_boxes (id TEXT PRIMARY KEY, owner TEXT NOT NULL, request TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(owner,request))");
-    this.query("CREATE TABLE org_provision (owner TEXT PRIMARY KEY, outcome TEXT NOT NULL, at TEXT NOT NULL)");
-    const sequence = this.sqlite ? "INTEGER PRIMARY KEY" : "BIGSERIAL PRIMARY KEY";
-    this.query("CREATE TABLE org_events (seq " + sequence + ", stream TEXT NOT NULL, data TEXT NOT NULL)");
-    this.query("CREATE INDEX org_stream ON org_events(stream,seq)");
-    this.put("schema", "1");
-    this.put("installation", this.config.installation);
+  initialize(version?: number): void {
+    this.transaction(() => {
+      initializeBaseline(this);
+      upgradeSchema(this, version);
+    });
   }
   document(name: string): string | undefined {
     const raw = this.query("SELECT data FROM org_documents WHERE name=?", name)[0]?.data;

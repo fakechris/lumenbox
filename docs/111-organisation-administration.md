@@ -357,6 +357,26 @@ Keep the original home and its selection files together for rollback before acce
 writes. After new writes, reconcile them first. Never remove the database selection files to
 switch modes.
 
+### Schema changes on an existing database
+
+`agentbox org-db plan` reports the current version, latest supported version and pending
+changes. `agentbox org-db validate` checks the selected installation, expected table and
+index names, column order and migration history. Both fail on an unknown version. A valid
+database may still have pending upgrades. These commands do not apply database migrations.
+The CLI still opens the installation home using the normal home format rules.
+
+For an upgrade, stop writers and take a coordinated backup of the home and volumes. Run
+`agentbox org-db upgrade` with permission to create schema objects, then validate again
+and check that pending is empty. Restart the service using its runtime credentials.
+Version 1 remains supported. Its first upgrade registers the baseline in
+`org_schema_migrations`. Released SQL is append-only. Each entry records a checksum
+covering both dialects, its application time, duration and application version.
+The upgrade holds the home and roster locks and applies all pending changes in one
+transaction. After interruption, run plan again before deciding whether to retry.
+A second upgrade does nothing when current. Restore the complete pre-upgrade backup
+to return to an older application that cannot read the new version. Account for writes
+since the backup first. Never edit schema markers by hand.
+
 Use `/readyz` for readiness only. It checks the selected database's schema and installation
 identity and returns HTTP 503 on failure. The server never switches backends on an outage.
 After a dropped PostgreSQL session, a subsequent request can reconnect using the current

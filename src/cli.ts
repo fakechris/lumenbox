@@ -1293,6 +1293,9 @@ Templates (through the running web server; docs/29):
 
 State:
   org-db status             Verify organisation storage and show counts as JSON.
+  org-db plan               Show pending schema migrations.
+  org-db validate           Check the schema and migration history.
+  org-db upgrade            Apply pending migrations offline.
   org-db migrate sqlite     Move organisation records offline to a new SQLite database.
   org-db migrate postgres <uri-file>
                             Move offline to an empty PostgreSQL database. Supply a file path.
