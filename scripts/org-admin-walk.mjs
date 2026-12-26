@@ -360,12 +360,31 @@ try {
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
   assert.equal(new Principals().byId("fixture:Ada"),undefined);
   assert.ok(new Principals().byId("fixture:Sam"));
-  assert.equal((await sam.request.get(base+"/api/admin/storage")).status(),legacy?403:200);
+  // Releases before the Admin console have no storage route, even for the owner.
+  const ownerStatus = (await admin.request.get(base+"/api/admin/storage")).status();
+  assert.ok(ownerStatus === 200 || (legacy && ownerStatus === 404));
+  assert.equal((await sam.request.get(base+"/api/admin/storage")).status(),legacy ? (ownerStatus === 404 ? 404 : 403) : 200);
   assert.equal((await sam.request.get(base+"/api/quotas")).status(),403);
   assert.equal((await admin.request.get(base+"/api/me")).status(),200);
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
   assert.equal(databaseAt(home)?.document("schema"),initial);
   if(initial==="3")assert.equal(databaseAt(home).query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
+  if(legacy){
+    stop(); stop=undefined;
+    migrateOrganisation(home,{backend:"sqlite"});
+    const db=databaseAt(home);
+    assert.equal(db.document("schema"),"3");
+    assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
+    assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id=?",target.id)[0].duty,"storage");
+    assert.equal(db.query("SELECT * FROM org_members WHERE id=?","fixture:Ada").length,0);
+    assert.ok(db.lines("administration.jsonl").length>0);
+    db.close();
+    await boot();
+    assert.equal((await sam.request.get(base+"/api/admin/storage")).status(),200);
+    assert.equal((await sam.request.get(base+"/api/quotas")).status(),403);
+    assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
+    console.log("PASS explicit SQLite migration after legacy rollback and restart");
+  }
   console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
 } finally {
   await browser?.close();
