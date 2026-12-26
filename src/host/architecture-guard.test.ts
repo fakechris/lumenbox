@@ -509,6 +509,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/connectors/begin": { not: "starts an authorization; the connection is connector.connect's act" },
   "POST /api/connectors/connect": { acts: ["connector.connect"] },
   // Models, quotas and spend
+  "POST /api/admin/selection": { acts: ["model.settings"] },
   "POST /api/config": { acts: ["model.settings"] },
   "POST /api/jev": { acts: ["model.decision-settings"] },
   "POST /api/agents/config-versions/restore": { acts: ["agent.update"] },

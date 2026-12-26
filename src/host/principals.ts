@@ -1,3 +1,5 @@
+import { asLink, parseAdminScopes, type IdentityLink, type AdminScope } from "./org-access.ts";
+export { ADMIN_SCOPES, parseAdminScopes, type AdminScope, type IdentityLink } from "./org-access.ts";
 import { readOrg, writeOrg } from "./org-db.ts";
 import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 /**
@@ -99,13 +101,6 @@ export interface Principal {
 export function soleAdmin(people: readonly { id: string; role: string }[]): string | undefined {
   const admins = people.filter(person => person.role === "admin");
   return admins.length === 1 ? admins[0]!.id : undefined;
-}
-
-/** A link as stored: the identity plus the incarnation it was bound under. */
-export interface IdentityLink {
-  identity: string;
-  incarnation: number;
-  browserExpiresAt?: number;
 }
 
 interface StoredPrincipal {
@@ -614,26 +609,6 @@ export class Principals {
 
 }
 
-function asLink(entry: string | IdentityLink | unknown): IdentityLink | undefined {
-  if (typeof entry === "string") {
-    const identity = entry.trim();
-    // Plain strings predate incarnations; they were all bound under the
-    // grandfathered incarnation, which is 1 by definition.
-    return identity === "" ? undefined : { identity, incarnation: 1 };
-  }
-  if (typeof entry === "object" && entry !== null) {
-    const link = entry as Partial<IdentityLink>;
-    if (typeof link.identity === "string" && link.identity.trim() !== "") {
-      return {
-        identity: link.identity.trim(),
-        incarnation: typeof link.incarnation === "number" ? link.incarnation : 1,
-        browserExpiresAt: Number.isFinite(link.browserExpiresAt) ? link.browserExpiresAt : undefined,
-      };
-    }
-  }
-  return undefined;
-}
-
 // Reject a stale grant if a sign-in moved between rendering the form and saving it.
 function bindingOf(items: Array<string | IdentityLink>): string {
   const links = items.map(item => {
@@ -641,13 +616,4 @@ function bindingOf(items: Array<string | IdentityLink>): string {
     return JSON.stringify([link?.identity, link?.incarnation]);
   }).sort();
   return createHash("sha256").update(JSON.stringify(links)).digest("hex");
-}
-
-export const ADMIN_SCOPES = ["quotas", "audit", "storage"] as const;
-export type AdminScope = typeof ADMIN_SCOPES[number];
-
-export function parseAdminScopes(value: unknown): AdminScope[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const scopes = ADMIN_SCOPES.filter(key => value.includes(key));
-  return scopes.length === value.length ? scopes : undefined;
 }

@@ -1,3 +1,4 @@
+import { relationalMembers, storeMembers, indexDirectory } from "./org-relations.ts";
 import { initializeBaseline, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -45,6 +46,7 @@ export class OrgDatabase {
       this.sqlite = new DatabaseSync(path);
       chmodSync(path, 0o600);
       this.sqlite.exec("PRAGMA busy_timeout=4000");
+      this.sqlite.exec("PRAGMA foreign_keys=ON");
     } else if (config.backend === "postgres" && config.uriPath && /^postgres(ql)?:\/\//.test(readFileSync(config.uriPath, "utf8").trim())) {
       const { port1, port2 } = new MessageChannel();
       this.port = port1;
@@ -98,11 +100,14 @@ export class OrgDatabase {
       upgradeSchema(this, version);
     });
   }
+  usesRelations(): boolean {
+    return Number(this.document("schema")) >= 3;
+  }
   document(name: string): string | undefined {
     const raw = this.query("SELECT data FROM org_documents WHERE name=?", name)[0]?.data;
     if (raw === undefined) return undefined;
     if (name === "principals.json") {
-      const principals = this.query("SELECT id,name,role,data FROM org_members ORDER BY position_no").map(({ id, name, role, data }) => ({ ...JSON.parse(data!), id, name, role }));
+      const principals = this.usesRelations() ? relationalMembers(this) : this.query("SELECT id,name,role,data FROM org_members ORDER BY position_no").map(({ id, name, role, data }) => ({ ...JSON.parse(data!), id, name, role }));
       return JSON.stringify({ ...JSON.parse(raw), principals });
     }
     if (name === "session-epochs.json") return JSON.stringify(Object.fromEntries(this.query("SELECT principal,epoch FROM org_sessions").map(row => [row.principal, Number(row.epoch)])));
@@ -114,22 +119,27 @@ export class OrgDatabase {
       if (name === "principals.json") {
         const { principals, ...installation } = JSON.parse(data);
         if (!Array.isArray(principals) || installation.installation?.mode === "single-machine") throw new Error("Expected organisation members");
-        const held = new Map(this.query("SELECT * FROM org_members").map(row => [row.id, row]));
-        const seen = new Set<string>();
-        for (const [index, { id, name, role, ...rest }] of principals.entries()) {
-          if (typeof id !== "string" || typeof name !== "string" || !["admin", "driver", "viewer"].includes(role)) throw new Error("Invalid member");
-          if (!id || seen.has(id)) throw new Error("Duplicate or empty member ID");
-          seen.add(id);
-          const old = held.get(id), payload = JSON.stringify(rest);
-          if (old && Number(old.position_no) === index && old.name === name && old.role === role && old.data === payload) continue;
-          const sql = "INSERT INTO org_members VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET position_no=excluded.position_no,name=excluded.name,role=excluded.role,data=excluded.data";
-          this.query(sql, id, String(index), name, role, payload);
+        if (this.usesRelations()) storeMembers(this, principals);
+        else {
+          const held = new Map(this.query("SELECT * FROM org_members").map(row => [row.id, row]));
+          const seen = new Set<string>();
+          for (const [index, { id, name, role, ...rest }] of principals.entries()) {
+            if (typeof id !== "string" || typeof name !== "string" || !["admin", "driver", "viewer"].includes(role)) throw new Error("Invalid member");
+            if (!id || seen.has(id)) throw new Error("Duplicate or empty member ID");
+            seen.add(id);
+            const old = held.get(id), payload = JSON.stringify(rest);
+            if (old && Number(old.position_no) === index && old.name === name && old.role === role && old.data === payload) continue;
+            const sql = "INSERT INTO org_members VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET position_no=excluded.position_no,name=excluded.name,role=excluded.role,data=excluded.data";
+            this.query(sql, id, String(index), name, role, payload);
+          }
+          for (const id of held.keys()) if (!seen.has(id!)) this.query("DELETE FROM org_members WHERE id=?", id!);
         }
-        for (const id of held.keys()) if (!seen.has(id!)) this.query("DELETE FROM org_members WHERE id=?", id!);
         // The legacy file no longer changes. Invalidate open event streams in the
         // same transaction as the membership or role change.
         this.put("rosterRevision", crypto.randomUUID());
         document = JSON.stringify(installation);
+      } else if (name === "directory.json" && this.usesRelations()) {
+        indexDirectory(this, data);
       } else if (name === "session-epochs.json") {
         for (const [id, epoch] of Object.entries(JSON.parse(data))) {
           this.query("INSERT INTO org_sessions VALUES(?,?) ON CONFLICT(principal) DO UPDATE SET epoch=excluded.epoch WHERE org_sessions.epoch<excluded.epoch", id, String(epoch));

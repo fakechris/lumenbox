@@ -1,3 +1,4 @@
+import { backfillRelations } from "./org-relations.ts";
 import { changes, migrations, statements } from "./org-changes.ts";
 import type { OrgDatabase } from "./org-db.ts";
 import { packageVersion } from "./build-info.ts";
@@ -57,6 +58,7 @@ export function upgradeSchema(db: OrgDatabase, target = migrations.length) {
       if (step.version > target) break;
       const started = Date.now();
       for (const sql of statements(changes[step.version - 1]!, db.config.backend)) db.query(sql);
+      if (step.version === 3) backfillRelations(db);
       if (step.version === 2) record(db, 1, 0);
       record(db, step.version, Date.now() - started);
       db.put("schema", String(step.version));

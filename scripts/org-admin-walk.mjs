@@ -69,7 +69,9 @@ try {
   save("config.json",{personalBoxQuota:4,env:{FIXTURE_APP_ID:"app",FIXTURE_APP_SECRET:randomUUID()}});
   save("directory.json",{fixture:{source:directorySource("fixture",1,"app","feishu"),syncedAt:new Date().toISOString(),
     snapshot:{departments:[{vendorId:"10",name:"Team",parentVendorId:null}],people:["Ada","Sam"].map(name=>({vendorSubject:name,name,departmentVendorIds:["10"]}))}}});
-  if(!legacy) migrateOrganisation(home, uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"});
+  const backend=uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"};
+  if(!legacy) migrateOrganisation(home, backend);
+  const initial=databaseAt(home)?.document("schema");
   await boot(previous?.startWebServer);
   browser = await chromium.launch({executablePath:chrome,headless:true});
   const admin = await login("Owner",readFileSync(join(home,"bootstrap-code"),"utf8").trim());
@@ -178,9 +180,45 @@ try {
   await click(row("Organisation default"),"Save","config");
   await row("In use").getByText(/fixture-model/).waitFor();
   assert.equal(await page.getByLabel("API Key").inputValue(),"");
-  console.log("Delegation, live revocation, identity draft and default model verified");
+  const duties=["sessions","directory","selection"];
+  assert.equal((await update(duties,["storage"])).status(),200);
+  const getAsMember=path=>member.request.get(base+"/api/"+path);
+  const targetAdmin=new Principals().list().find(p=>p.role==="admin");
+  assert.equal((await postAsMember("principals/logout",{principalId:targetAdmin.id})).status(),403);
+  assert.equal((await postAsMember("principals/remove",{principalId:"fixture:Sam"})).status(),403);
+  assert.equal((await getAsMember("people")).status(),403);
+  assert.equal((await getAsMember("admin/identity")).status(),403);
+  assert.equal((await postAsMember("config",{model:"not-a-preset"})).status(),403);
+  const samSession=await login("Sam");
+  await delegated.goto(base+"/admin?lang=en#sessions");
+  await delegated.reload();
+  await delegated.getByRole("button",{name:"Sign out",exact:true}).click();
+  await delegated.getByRole("button",{name:"Confirm",exact:true}).click();
+  await delegated.getByText("Submitted.",{exact:false}).waitFor();
+  assert.ok([401,403].includes((await samSession.request.get(base+"/api/me")).status()));
+  await delegated.getByRole("link",{name:"Directory sync"}).click();
+  await delegated.locator(".row").filter({hasText:"fixture"}).waitFor();
+  assert.equal((await postAsMember("directories/sync",{channelId:"unknown"})).status(),400);
+  const choice=await (await getAsMember("admin/selection")).json();
+  assert.equal(choice.provider,"openai");
+  assert.ok(choice.models.length);
+  const change={provider:choice.provider,previous:choice.current,model:choice.models[0]};
+  for(const extra of [{baseUrl:"https://example.invalid"},{provider:"custom"},{model:"not-a-preset"},{hostExec:{enabled:true}}]){
+    assert.equal((await postAsMember("admin/selection",{...change,...extra})).status(),409);
+  }
+  await delegated.getByRole("link",{name:"Model selection"}).click();
+  await delegated.getByLabel("Model",{exact:true}).selectOption(change.model);
+  await delegated.getByRole("button",{name:"Save",exact:true}).click();
+  await delegated.getByRole("button",{name:"Confirm",exact:true}).click();
+  await delegated.getByText("Submitted.",{exact:false}).waitFor();
+  assert.equal((await (await getAsMember("admin/selection")).json()).current,change.model);
+  assert.equal((await update(["storage"],duties)).status(),200);
+  for(const path of ["admin/sessions","directories","admin/selection"])assert.equal((await getAsMember(path)).status(),403);
+  assert.equal((await postAsMember("admin/selection",change)).status(),403);
+  console.log("Delegation, session revocation, directory scope, restricted model changes and identity draft verified");
   const report=await (await admin.request.get(base+"/api/admin/storage")).json();
   assert.deepEqual(Object.keys(report).sort(),["backend","counts","schema"]);
+  assert.equal(report.schema,initial??null);
   assert.equal(report.backend,legacy?"legacy":uri&&!migration?"postgres":"sqlite");
   if(!legacy)assert.equal(report.counts.members,3);
   await checkLayout("zh","dark",360,"storage");
@@ -299,6 +337,12 @@ try {
     }else{
       const db = databaseAt(restored);
       assert.equal(db.config.backend,"sqlite");
+      assert.equal(db.document("schema"),initial);
+      if(initial==="3") {
+        assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id=?",target.id)[0].duty,"storage");
+        assert.equal(db.query("SELECT * FROM org_identities WHERE member_id=?","fixture:Ada").length,0);
+        assert.equal(db.query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
+      }
       assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
       assert.equal(db.query("SELECT id FROM org_members WHERE id=?","fixture:Ada").length,0);
       assert.deepEqual(new Principals(join(restored,"principals.json")).adminScopes(target.id),["storage"]);
@@ -320,6 +364,8 @@ try {
   assert.equal((await sam.request.get(base+"/api/quotas")).status(),403);
   assert.equal((await admin.request.get(base+"/api/me")).status(),200);
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
+  assert.equal(databaseAt(home)?.document("schema"),initial);
+  if(initial==="3")assert.equal(databaseAt(home).query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
   console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
 } finally {
   await browser?.close();

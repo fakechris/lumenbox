@@ -317,6 +317,10 @@ test("a sync that would sign many people out at once is held: nothing changes un
 
     // One of thirty leaves: believed, applied.
     org.listed = [...active.slice(0, 29), ...others];
+    const beforeRevokedSync = directories.of("ding");
+    await assert.rejects(door.sync("ding", () => false), /Previous complete snapshot retained/);
+    assert.deepEqual(directories.of("ding"), beforeRevokedSync, "revocation during the fetch cannot publish a new directory");
+    assert.equal(principals.isKnown("ding:a30"), true);
     assert.deepEqual(await door.sync("ding"), { left: 1, held: 0 });
     assert.equal(principals.isKnown("ding:a30"), false);
     assert.equal(epochs.of("ding:a30"), 1);
