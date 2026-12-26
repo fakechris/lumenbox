@@ -77,7 +77,7 @@ export function owedWorldOf(host: {
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[]; settlements?: { on(listener: () => unknown): () => void } };
   bus?: { relatedPending?(agentId: string, work: WorkStamp): number };
   pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void; forks?: import("./pending-work.ts").PendingWork["forks"] };
-  registry?: Parameters<typeof unreadReports>[0]["registry"];
+  registry?: Partial<Parameters<typeof unreadReports>[0]["registry"]>;
 }): LiveOwedWorld {
   const sources = [
     ...(host.pendingWork?.onSettled !== undefined ? [(listener: () => void) => host.pendingWork!.onSettled!(() => listener())] : []),
@@ -87,7 +87,7 @@ export function owedWorldOf(host: {
     approvals: () => host.policy?.pending() ?? [],
     queued: (agentId, work) => host.bus?.relatedPending?.(agentId, work) ?? 0,
     ledger: () => host.pendingWork?.open() ?? [],
-    reports: work => host.registry ? unreadReports({ registry: host.registry, pendingWork: host.pendingWork as never }, work) : [],
+    reports: work => host.registry?.readTranscript ? unreadReports({ registry: host.registry as never, pendingWork: host.pendingWork as never }, work) : [],
     ...(sources.length > 0 ? {
       onSettled: listener => {
         const offs = sources.map(source => source(listener));

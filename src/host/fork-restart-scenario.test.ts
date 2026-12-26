@@ -26,7 +26,6 @@ import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES } from "./resume.ts";
 import { type FakeCall, fakeModel } from "./testing/fake-model.ts";
 import { owedTo } from "./work-owed.ts";
-import { unreadReports } from "./fork-report.ts";
 import { conversationProgress } from "../web/work-attention.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -305,7 +304,7 @@ test("a fork reported and the process died before anybody was told: after the re
     assert.deepEqual([second.bus.workAttention!.byId(request.id)?.status, second.bus.queuedCount(f.ada.id, "main")], ["waiting", 0], "the request still waits, with nothing queued for it");
     assert.match(forksOf(second, f.ada.id)[0]!.handed?.text ?? "", /EAST_RESULT/, "and its report is still on record");
     // What the page is given for the conversation: the request was interrupted, which report is unread, and what there is to do.
-    const page = () => conversationProgress(second.registry, second.bus, f.ada.id, "main", work => unreadReports(second, work)).attention;
+    const page = () => conversationProgress(second, f.ada.id, "main").attention;
     assert.deepEqual([page()?.status, page()?.wait], ["waiting", "interrupted"], "the page shows it where it shows an interrupted request");
     assert.match(page()?.said ?? "", new RegExp(`A fork's report \\(${fork.id}\\) for this request is on record and has not been read\\. Nothing is running for it and nothing will start by itself\\.`));
 

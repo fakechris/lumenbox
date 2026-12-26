@@ -1,5 +1,4 @@
 import { resultScope } from "./derived-execution.ts";
-import { unreadReports } from "./fork-report.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
 import { noteJobEnd } from "./exceptions.ts";
@@ -8,7 +7,7 @@ import type { PendingWork } from "./pending-work.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { Task } from "./tasks.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
-import { reconsider, STRANDED_GRACE_MS, WaitingSweep, type WaitingWorld } from "./work-owed.ts";
+import { owedWorldOf, reconsider, STRANDED_GRACE_MS, WaitingSweep, type WaitingWorld } from "./work-owed.ts";
 
 interface WatchHost {
   scheduler?: Pick<import("./schedule.ts").Scheduler, "liveRunIn">;
@@ -28,10 +27,7 @@ export function waitingWorldOf(host: WatchHost): WaitingWorld | undefined {
   if (attention === undefined) return undefined;
   return {
     attention,
-    approvals: () => host.policy?.pending() ?? [],
-    queued: (agentId, work) => host.bus.relatedPending(agentId, work),
-    ledger: () => host.pendingWork?.open() ?? [],
-    reports: work => host.registry.readTranscript ? unreadReports({ registry: host.registry as never, pendingWork: host.pendingWork }, work) : [],
+    ...owedWorldOf(host),
     active: (agentId, conversation) => host.bus.isActive(agentId, conversation),
     ...(host.tasks !== undefined ? { tasks: host.tasks } : {}),
     wake: agentId => { void host.bus.wake(agentId); },

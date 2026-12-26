@@ -444,7 +444,8 @@ export class AgentBus {
   get admittedThrough(): number | undefined { return this.inbox?.through; }
 
   hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number }): boolean {
-    return !!this.inbox?.pending().some(row => row.agentId === agentId && (row.message.conversation ?? MAIN_CONVERSATION) === conversation && row.seq === ref.inboxSeq);
+    return !!this.inbox?.pending().some(row => row.agentId === agentId &&
+      (row.message.conversation ?? MAIN_CONVERSATION) === conversation && row.seq === ref.inboxSeq);
   }
 
   /**
@@ -992,5 +993,6 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { /** The message's id, when what it carries already has one on record (a fork's report). */ id?: string; personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
+/** `id`: the message's id, when what it carries already has one on record (a fork's report). */
+type SystemOptions = { id?: string } & { personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
   forkReceipt?: string; jobBatch?: InboundMessage["jobBatch"]; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };

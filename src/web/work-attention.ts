@@ -2,6 +2,8 @@
 import { workStateConversation } from "../agents/work-attention.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
+import { unreadReports } from "../host/fork-report.ts";
+import type { PendingWork } from "../host/pending-work.ts";
 
 /**
  * The host's own words for an interruption it has nothing more to say about: a restart (agents/work-attention.ts
@@ -18,16 +20,19 @@ export const interruptionSaid = (work: { wait?: string; reason?: string }): stri
  * page says so where it says a request was interrupted, with what there is to do. Read off the records each time; no state is kept for it.
  */
 export function unreadReportSaid(bus: Pick<AgentBus, "relatedPending" | "isActive">, work: { status: string; wait?: string; owner: string; conversation: string }, unread: readonly string[]): string | undefined {
-  if (unread.length === 0 || work.status !== "waiting" || work.wait !== "dependency" || bus.isActive(work.owner, work.conversation) || bus.relatedPending(work.owner, work as never) > 0) return undefined;
-  const which = unread.length === 1 ? `A fork's report (${unread[0]})` : `${unread.length} forks' reports (${unread.join(", ")})`;
-  return `${which} for this request ${unread.length === 1 ? "is" : "are"} on record and ${unread.length === 1 ? "has" : "have"} not been read. Nothing is running for it and nothing will start by itself. ` +
+  if (unread.length === 0 || work.status !== "waiting" || work.wait !== "dependency") return undefined;
+  if (bus.isActive(work.owner, work.conversation) || bus.relatedPending(work.owner, work as never) > 0) return undefined;
+  const one = unread.length === 1, which = one ? `A fork's report (${unread[0]})` : `${unread.length} forks' reports (${unread.join(", ")})`;
+  return `${which} for this request ${one ? "is" : "are"} on record and ${one ? "has" : "have"} not been read. Nothing is running for it and nothing will start by itself. ` +
     "Say something here to have it read and go on, or stop the request.";
 }
 
-export function conversationProgress(registry: AgentRegistry, bus: AgentBus, agent: string, conversation: string, unreadOf?: (work: { id: string; owner: string; conversation: string }) => string[]) {
-  const work = bus.workAttention?.get(agent, conversation);
-  const unread = work && unreadOf ? unreadReportSaid(bus, work, unreadOf(work)) : undefined;
+/** `host`: the registry and the bus, and the pending-work ledger when the host keeps one (its fork records say what is unread). */
+export function conversationProgress(host: { registry: AgentRegistry; bus: AgentBus; pendingWork?: PendingWork | undefined }, agent: string, conversation: string) {
+  const { registry, bus } = host, work = bus.workAttention?.get(agent, conversation);
+  const unread = work ? unreadReportSaid(bus, work, unreadReports(host, work)) : undefined;
   const said = unread ?? (work && interruptionSaid(work));
+  const wait = unread !== undefined ? "interrupted" as const : work?.wait;
   return { ...registry.readDurableState(agent, workStateConversation(work, conversation)),
-    attention: work ? { taskId: work.taskId, status: work.status, wait: unread !== undefined ? "interrupted" as const : work.wait, reason: work.reason, held: bus.heldCount(agent, conversation), ...(said !== undefined ? { said } : {}) } : undefined };
+    attention: work ? { taskId: work.taskId, status: work.status, wait, reason: work.reason, held: bus.heldCount(agent, conversation), ...(said !== undefined ? { said } : {}) } : undefined };
 }

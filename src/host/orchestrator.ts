@@ -1,5 +1,4 @@
 import { agentTargetByName, earliestAgent } from "../identity-target.ts"; import { sameBoxIdentity } from "../box/same-identity.ts";
-import { keepReport } from "./fork-report.ts";
 import { readPause, writePause } from "../agents/pause.ts";
 import { askingPersonIn } from "./ask-every-step.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
@@ -59,7 +58,7 @@ import { Inbox, inboxPath } from "../agents/inbox.ts";
 import { Claims, claimsPath } from "./claims.ts";
 import { PendingWork, isForkChild, pendingWorkPath } from "./pending-work.ts";
 import { ForkEvents, forkEventsPath } from "./fork-events.ts";
-import { continueForks, failFork, forkRefusal } from "./fork-recovery.ts";
+import { continueForks, failFork, forkRefusal, keepDropped } from "./fork-recovery.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
@@ -2525,8 +2524,7 @@ export class Orchestrator {
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
       deliver: (a, text, c, w, forkReceipt) => told(this.bus.deliverSystem(a, text, c, w, undefined, undefined, undefined, { forkReceipt }), a),
-      keep: (fork, text, settle) => keepReport(this, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId,
-        (report, id) => this.bus.deliverSystem(fork.agentId, report, fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id, id }), undefined, settle),
+      keep: keepDropped(this),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).
       settleExited: async (fork, status) => this.noteJobEnded(fork.child, { ...status, running: false }),

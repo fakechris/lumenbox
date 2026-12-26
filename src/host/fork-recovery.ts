@@ -45,7 +45,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { fenceLine } from "./fork-fence.ts";
 import { expireKeptWorktrees, parentWakeMessage, reportWhenDone, saidSoFar } from "./fork-tool.ts";
-import type { OpenFork, PendingWork } from "./pending-work.ts";
+import type { OpenFork, PendingWork, SweepDeps } from "./pending-work.ts";
 import { type InterruptedTurn, resumeSpent, type TurnLedger } from "./resume.ts";
 
 /** How many restarts may pick one fork up between two starts of it (a spawn, or a steer that starts it again). */
@@ -79,6 +79,11 @@ export function forkRefusal(host: Pick<ForkHost, "registry" | "bus" | "turns">, 
   const briefKept = (fork.inboxSeq !== undefined && host.bus.hasQueuedFork(fork.agentId, fork.child, { inboxSeq: fork.inboxSeq })) || host.registry.readTranscript(fork.agentId, fork.child).length > 0;
   return briefKept ? undefined : "its brief was lost before it began";
 }
+
+/** How the restart sweep keeps its note for a fork it dropped: as that fork's report, for its request, reminded of when the request has the focus. */
+export const keepDropped = (host: Pick<ForkHost, "bus" | "pendingWork">): SweepDeps["keep"] => (fork, text, settle) =>
+  keepReport(host, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId,
+    (report, id) => host.bus.deliverSystem(fork.agentId, report, fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id, id }), undefined, settle);
 
 /**
  * Ends a background fork that cannot go on: what it had said goes on record as its report, `partial`, for the request it was

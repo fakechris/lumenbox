@@ -7,7 +7,10 @@ import { join } from "node:path";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { ForkEvents } from "./fork-events.ts";
-import { keepReport, REPORT_CHARS, withReports } from "./fork-report.ts";
+import { keepReport, REPORT_CHARS, unreadReports, withReports } from "./fork-report.ts";
+import { AgentBus } from "../agents/bus.ts";
+import { Inbox } from "../agents/inbox.ts";
+import { WorkAttention } from "../agents/work-attention.ts";
 import { PendingWork } from "./pending-work.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -91,3 +94,86 @@ test("the report outlives the event file being read again", () => {
   w.pendingWork.forks!.handed(fork.id, "r1", "EAST_RESULT", "w1");
   assert.deepEqual(new ForkEvents(join(w.dir, "fork-events.jsonl")).handedIn("ada", "main").map(row => [row.id, row.handed.id, row.handed.text, row.handed.work]), [[fork.id, "r1", "EAST_RESULT", "w1"]]);
 });
+
+// The orders a report can meet after it is made — the person switches, takes the request up again, the queue is cleaned,
+// the request is stopped, the host restarts — on the real bus, focus, inbox and records, with no model. What is asked each
+// time is the outcome: what a turn of the request, as it is then, opens with.
+const say = (id: string, over: Partial<InboundMessage> = {}): InboundMessage =>
+  ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Mia", principalId: "p", text: "Compile the numbers", priority: false, receivedAt: new Date().toISOString(), ...over });
+function real(at = (() => { const dir = tempDir("fork-report-orders-"); return { dir, work: join(dir, "work.json"), inbox: join(dir, "inbox.jsonl") }; })()) {
+  const focus = new WorkAttention(at.work), inbox = new Inbox<InboundMessage>(at.inbox);
+  const bus = new AgentBus({ tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false } as never, async () => undefined as never, () => {}, inbox, false, undefined, focus);
+  bus.holdUntil = new Promise<void>(() => {});
+  const pendingWork = new PendingWork(join(at.dir, "pending-work.jsonl")); pendingWork.forks = new ForkEvents(join(at.dir, "fork-events.jsonl"));
+  const transcript: unknown[] = [], host = { bus, pendingWork, registry: { readTranscript: () => transcript } };
+  const queued = () => ((bus as unknown as { pending: Map<string, InboundMessage[]> }).pending.get("ada") ?? []);
+  /** What a turn of the request the conversation is on opens with, beside the person's word; and the entry it then writes. */
+  const turn = (word = say(`w${++serial}`)) => {
+    const work = focus.get("ada", "main"), opens = withReports(host, "ada", "main", work, [word, ...queued().filter(message => focus.eligible("ada", "main", message))]);
+    transcript.push({ role: "user", forkReceipts: opens.flatMap(message => message.forkReceipt ? [{ id: message.forkReceipt, message: message.id }] : []) });
+    return opens.filter(message => /FORK_RESULT/.test(message.text)).length;
+  };
+  return { at, focus, inbox, bus, pendingWork, host, queued, turn };
+}
+let serial = 0;
+/** Ada's request has a fork out and waits; the fork reports while the request has the focus, and nothing has read it yet. */
+function reportedTo(w = real()) {
+  const first = w.focus.begin("ada", "main", [say("m1")])!;
+  w.focus.hold(first, "fork/1");
+  w.focus.settle(first, "waiting", "waiting for its fork", "dependency");
+  const id = w.pendingWork.prepare({ kind: "fork", agentId: "ada", workId: first.id, parent: "main", child: "fork/1", brief: "east", data: { background: true } });
+  w.pendingWork.forks!.spawned({ id, agentId: "ada", parent: "main", child: "fork/1", brief: "east" });
+  keepReport(w.host, { id, agentId: "ada", parent: "main", child: "fork/1", status: "done" }, "FORK_RESULT", first, (text, report) => w.bus.deliverSystem("ada", text, "main", first, undefined, undefined, undefined, { forkReceipt: id, id: report }));
+  w.focus.release(first, "fork/1");
+  assert.deepEqual(w.queued().map(message => message.forkReceipt), [id], "its starter is reminded: the request has the focus");
+  return { ...w, first, id };
+}
+const away = (focus: WorkAttention) => focus.begin("ada", "main", [say(`n${++serial}`, { workRelation: "new", steerable: false })])!;
+const back = (focus: WorkAttention, first: WorkStamp) => { focus.settle(focus.get("ada", "main")!, "answered", "done"); assert.ok(focus.resumePlan(focus.byId(first.id)!)); };
+
+test("arrive, read: the report is read once, through its reminder, and not put in a second time", () => {
+  const w = reportedTo();
+  assert.deepEqual([w.turn(), w.turn()], [1, 0]);
+});
+
+test("arrive, switch, read: the reminder goes with the cleanup, the other request's turn is handed nothing, and the report is still the first request's", () => {
+  const w = reportedTo();
+  away(w.focus); w.bus.discardRevoked();
+  assert.deepEqual([w.inbox.pending().length, w.queued().length], [0, 0], "nothing of it is kept in the queue, in memory or on disk");
+  assert.equal(w.turn(), 0, "a turn of what the person switched to does not read it");
+  assert.deepEqual(unreadReports(w.host, w.focus.byId(w.first.id)!), [w.id], "it waits for its own request");
+});
+
+for (const order of ["switch, take up again, clean up", "switch, clean up, take up again, clean up"] as const) {
+  test(`arrive, ${order}, read: the report is read under the request as it is now, once`, () => {
+    const w = reportedTo();
+    away(w.focus);
+    if (order.startsWith("switch, clean up")) w.bus.discardRevoked();
+    back(w.focus, w.first); w.bus.discardRevoked();
+    assert.ok(w.focus.byId(w.first.id)!.generation > w.first.generation, "the request moved on a generation meanwhile");
+    assert.deepEqual([w.turn(), w.turn()], [1, 0]);
+  });
+}
+
+test("arrive, stop, read: a stopped request's report is handed to nobody", () => {
+  const w = reportedTo();
+  w.focus.cancel(w.focus.get("ada", "main")!, "user", "the person stopped it"); w.bus.discardRevoked();
+  assert.deepEqual([w.inbox.pending().length, w.queued().length, w.focus.byId(w.first.id)?.status], [0, 0, "cancelled"]);
+  away(w.focus);
+  assert.equal(w.turn(), 0, "what the person asks next is another request");
+});
+
+for (const moved of ["nothing else happened", "the focus moved", "the request was taken up again"] as const) {
+  test(`arrive, restart, recover (${moved}): the report is found again, and read once by a turn of its request`, () => {
+    const before = reportedTo();
+    if (moved !== "nothing else happened") away(before.focus);
+    if (moved === "the request was taken up again") back(before.focus, before.first);
+    const after = real(before.at);
+    after.bus.recover(); after.bus.discardRevoked();
+    assert.deepEqual(after.pendingWork.forks!.handedIn("ada", "main").map(fork => fork.id), [before.id], "on record across the restart");
+    if (moved === "the focus moved") {
+      assert.equal(after.turn(), 0, "not by a turn of what the person switched to");
+      assert.deepEqual(unreadReports(after.host, after.focus.byId(before.first.id)!), [before.id]);
+    } else assert.deepEqual([after.turn(), after.turn()], [1, 0]);
+  });
+}
