@@ -1,6 +1,7 @@
 import type { Lane } from "../agents/bus.ts";
 
 export interface PromptOptions {
+  sendReceipt?: import("./send-trace.ts").SendReceipt;
   solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   childScope?: import("./child-scope.ts").ChildScope;

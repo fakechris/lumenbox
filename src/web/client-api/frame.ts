@@ -11,6 +11,8 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { receiveSend, type SendReceipt } from "../../host/send-trace.ts";
+import type { Tracer } from "../../host/trace.ts";
 import type { Role } from "../../host/principals.ts";
 import type { Task } from "../../host/tasks.ts";
 import type { StageWorld } from "../../host/task-stage.ts";
@@ -89,6 +91,7 @@ export interface ClientWorld {
 }
 
 export interface ClientApiDeps {
+  tracer?: Tracer;
   world: ClientWorld;
   /** Every credential `/api/v1` takes: personal and service tokens, and devices' access tokens (`removed`: a device that was ended). */
   tokens: {
@@ -143,6 +146,7 @@ export interface ClientApiDeps {
 }
 
 export interface Call {
+  sendReceipt?: SendReceipt;
   operation: Operation;
   params: Record<string, ParamValue>;
   /** A `POST`'s or `PUT`'s body, checked against the operation's `requestBody`; empty for any other. */
@@ -186,7 +190,7 @@ const STREAM = Symbol("stream");
 export const stream = (open: Stream["open"]): Stream & { [STREAM]: true } => ({ open, [STREAM]: true });
 const isStream = (value: unknown): value is Stream => typeof value === "object" && value !== null && STREAM in value;
 
-export type Handler = ((call: Call) => unknown) & { authorize?(call: Call): void };
+export type Handler = ((call: Call) => unknown) & { authorize?(call: Call): void; traceAccess?(call: Call): void };
 export type Handlers = { readonly [K in OperationId]: Handler };
 
 /** What a handler throws to refuse: a code from `schema.ts`, and the blanks of its words. */
@@ -368,6 +372,13 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       }
 
       if (operation.method === "POST") {
+        if (handler.traceAccess && deps.tracer && req.headers["x-lumenbox-send-trace"]) {
+          // Check current reach even on a cached response. Diagnostic failure cannot change that response.
+          try {
+            handler.traceAccess(call);
+            call.sendReceipt = receiveSend(deps.tracer, req.headers);
+          } catch { /* No trace for an inaccessible target. */ }
+        }
         // A repeat of a POST within 24 hours answers the first answer; the key is the credential's own.
         // An answer that holds a token is kept in memory for 30 seconds, never in the file (schema.ts `secret`).
         const store = operation.secret === true ? deps.secretIdempotency : deps.idempotency;

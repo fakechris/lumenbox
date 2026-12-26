@@ -47,6 +47,7 @@ import { contextObserver } from "./model-context.ts";
 import { turnCause } from "./turn-cause.ts";
 import { startModelCall, observeAside, type Aside } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
+import { executionSends } from "./send-trace.ts";
 import { GENAI_SEMCONV, traceUsage, traceAttempts, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
@@ -2069,6 +2070,7 @@ ${outcome.text}`;
   });
   // If this fails, leave the begin open: recovery, not a second inbox replay, owns it.
   deps.onReady?.();
+  const sends = executionSends(deps.tracer, executionId, inbound);
 
   try {
     recoveries = recoveryBudget();
@@ -2250,6 +2252,7 @@ ${outcome.text}`;
         silenceOffered = false;
       }
       deps.usage?.sources.join(turnId, steered);
+      sends.join(steered);
       delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
       const steer = turnOpener(steered, "steering");
       observed?.said(steer);
@@ -2376,6 +2379,7 @@ ${outcome.text}`;
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
       { agentId: agent.id, turnId, conversation, workId, context, links, cause }, agent.profile.name, promptFingerprint, promptChanged);
+    sends.model(turnId, span);
     // What the model says and asks for in this call is filed under it (INV-3587): read back by id, never matched by time.
     const called = call ? { callId: call.id } : {}, made = () => ({ turnId, executionId, attempt, textThrough, ...called });
     const recording = call && capture?.(call.id);

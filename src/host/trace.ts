@@ -258,7 +258,7 @@ export interface Tracer {
   start(
     name: string,
     attributes?: Record<string, SpanAttributeValue>,
-    opts?: { traceId?: string; parentSpanId?: string }
+    opts?: { traceId?: string; parentSpanId?: string; expiresAt?: number; link?: { traceId: string; spanId: string } }
   ): SpanHandle;
   /** Sends whatever is queued now. Exists for tests and clean shutdowns. */
   flush(): Promise<void>;
@@ -326,6 +326,7 @@ interface OtlpEvent {
 }
 
 interface FinishedSpan {
+  links?: { traceId: string; spanId: string }[];
   traceId: string;
   spanId: string;
   parentSpanId?: string;
@@ -410,6 +411,7 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     ...(options?.resource ?? {}),
   });
   const queue: FinishedSpan[] = [];
+  const expiry = new WeakMap<FinishedSpan, number>();
   let lastFailureLog = 0;
   const spool = options?.spoolDir !== undefined
     ? new TraceSpool(options.spoolDir, options.spoolMaxFiles ?? SPOOL_MAX_FILES, options.spoolMaxBytes ?? SPOOL_MAX_BYTES)
@@ -539,7 +541,8 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     if (queue.length === 0 && spool === undefined) return;
     try {
       if (queue.length > 0) {
-        const batch = queue.splice(0, queue.length);
+        const batch = queue.splice(0, queue.length).filter(span => (expiry.get(span) ?? Infinity) > Date.now());
+        if (!batch.length) return;
         const body = bodyOf(batch);
         try {
           await post(body);
@@ -552,7 +555,9 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           if (spool !== undefined && isPermanent(error)) {
             spool.drops.rejected += 1;
           } else if (spool !== undefined) {
-            stored = await spool.put(JSON.stringify({ target: destination, body }));
+            // Never persist short-lived send IDs or sacrifice normal model spans in a mixed batch.
+            const durable = batch.filter(span => !expiry.has(span));
+            if (durable.length) stored = await spool.put(JSON.stringify({ target: destination, body: bodyOf(durable) }));
             backoff();
           }
           noteFailure(batch.length, error, stored);
@@ -590,12 +595,13 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           const merged = { ...(attributes ?? {}), ...(extra ?? {}),
             ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
               ? { "http.response.status_code": status } : {}) };
-          queue.push({
+          const finished: FinishedSpan = {
             traceId,
+            ...(opts?.link ? { links: [opts.link] } : {}),
             spanId,
             ...(parentSpanId ? { parentSpanId } : {}),
             name,
-            kind: 3, // CLIENT: every span here is an outbound LLM call.
+            kind: opts?.expiresAt ? 1 : 3, // INTERNAL send milestone or CLIENT model call
             startTimeUnixNano: startNanos,
             endTimeUnixNano: String(Date.now() * 1_000_000),
             attributes: otlpAttributes(merged),
@@ -608,7 +614,9 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
                     // A provider error can echo the full input, including secrets.
                     message: "Operation failed",
                   },
-          });
+          };
+          if (opts?.expiresAt !== undefined) expiry.set(finished, opts.expiresAt);
+          queue.push(finished);
           if (queue.length >= flushAt) void flush();
         },
       };

@@ -7,7 +7,7 @@
 import { getAgent, listAgents, pauseAgent, resumeAgent } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
-import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
+import { messageTarget, sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages, markConversationRead } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
@@ -19,7 +19,7 @@ import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
 import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, requireRunLink, updateRoutine } from "./ledgers.ts";
-import { listSkills, listTemplates, startConversation } from "./start.ts";
+import { listSkills, listTemplates, startConversation, startTarget } from "./start.ts";
 import { meOf } from "./me.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
 import { getChanges, streamEvents } from "./sync.ts";
@@ -31,8 +31,9 @@ export const HANDLERS: Handlers = {
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),
-  listConversations, listMessages: call => listMessages(call, requireRunLink), markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
-  startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
+  listConversations, listMessages: call => listMessages(call, requireRunLink), markConversationRead,
+  sendMessage: Object.assign(sendMessage, { traceAccess: messageTarget }), sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
+  startConversation: Object.assign(startConversation, { traceAccess: startTarget }), listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 
   getMeta: ({ deps }) => {

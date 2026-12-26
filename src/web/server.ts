@@ -320,7 +320,7 @@ import {
 } from "./mcp-server.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
-import { consolePrompt, promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts"; import { commentDeliveryFor, commentRoute, INSTALLATION } from "./comment-routes.ts";
+import { consolePrompt, promptId, promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts"; import { commentDeliveryFor, commentRoute, INSTALLATION } from "./comment-routes.ts";
 import { recordSent } from "./client-api/chat-access.ts";
 import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
 import { reachOf, readerOf } from "./reach.ts";
@@ -2928,6 +2928,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         recordUnowned: (row, action, actor) => recordUnownedReply(act => adminRecord({ ...act, ...actor }), row, action) === undefined,
       },
     },
+    tracer: orchestrator.tracer,
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: (id, conversation) => displayOf(id, conversation, "v1"), // chat
       sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
         conversation, messageId, principalId, personId: principalId,
@@ -6195,14 +6196,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
           if (body.chatModel !== undefined && callerRole !== "admin" && !loadConfig().sharedModels?.includes(body.chatModel as string)) { send(res, 403, apiError("role-needed", { need: "admin", role: callerRole })); return; }
-          const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
+          const messageId = promptId(body);
           const text = promptWithFiles(v1.files.uploads, body, agentId, personOf());
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
           if (body.capture === true && !mayInspect(agentId)) { send(res, 403, apiError("box-not-yours")); return; }
           const sent = await sendMessage(body.capture === true ? { ...sendDeps, admitted(event) {
             orchestrator.usage.calls.captures.arm(agentId, event.conversation, caller.userId, messageId);
             sendDeps.admitted(event);
-          } } : sendDeps, { agentId, text, ...consolePrompt(body), messageId,
+          } } : sendDeps, { agentId, text, ...consolePrompt(body, req.headers, orchestrator.tracer), messageId,
             ...(caller.userId !== undefined ? { userId: caller.userId, orgReader: { member: personOf()!, gateway: gatewayRoster } } : {}) });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars));
           else if ("failed" in sent) send(res, 500, { error: sent.failed });

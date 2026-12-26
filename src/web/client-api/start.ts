@@ -85,9 +85,11 @@ export function forwardedWords(forwarded: Forwarded, said: string): string {
   return said.trim() === "" ? lines.join("\n") : `${lines.join("\n")}\n\n${said}`;
 }
 
+export function startTarget(call: Call) { return writable(call, conversationIdOf(String(call.body.agentId), MAIN_CONVERSATION)); }
+
 export async function startConversation(call: Call) {
   const agentId = String(call.body.agentId);
-  const found = writable(call, conversationIdOf(agentId, MAIN_CONVERSATION));
+  const found = startTarget(call);
   const ids = call.body.attachmentIds;
   const files = attachedUploads(call.deps.chat.uploads, ids, call.caller!.person.id, found.id);
   if (files === "too-many") return refuse("api-param-invalid", { name: "attachmentIds", why: "at most 10 upload ids" });

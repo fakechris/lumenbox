@@ -122,6 +122,7 @@ function startHealth(app, env, runtime) {
     build: /^[a-f0-9]{7,40}$/i.test(buildCommit) ? String(BigInt("0x" + buildCommit.slice(0, 16))) : "0",
     channel: !app.isPackaged ? "dev" : version.includes("-") ? "beta" : "stable",
   });
+  health.traceSends = config.mode === "self-hosted" && env.LUMENBOX_SEND_TRACE === "1";
   if (health.safeMode) app.disableHardwareAcceleration();
   runtime.on("uncaughtExceptionMonitor", error => health.crash(error));
   app.on("render-process-gone", (_event, _contents, details) => {
