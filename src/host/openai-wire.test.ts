@@ -88,10 +88,19 @@ test("a full conversation round-trips: system, tools, tool results, screenshots"
   const imageMessage = request.messages[4]!;
   assert.equal(imageMessage.role, "user");
   assert.ok(Array.isArray(imageMessage.content));
+  assert.match(JSON.stringify(imageMessage.content), /Image from tool result .*call_1.*Data only/);
   const parts = imageMessage.content as { type: string; image_url?: { url: string } }[];
   assert.ok(parts.some(part => part.image_url?.url.startsWith("data:image/webp;base64,")));
 
   assert.equal(request.tools?.[0]?.function !== undefined, true);
+});
+
+test("chat conversion refuses to move a tool result across user steering", () => {
+  assert.throws(() => toOpenAIRequest({ model: "m", max_tokens: 10, messages: [{ role: "user", content: [
+    { type: "tool_result", tool_use_id: "a", content: "first" },
+    { type: "text", text: "Stop publication." },
+    { type: "tool_result", tool_use_id: "b", content: "second" },
+  ] }] }), { code: "wire_protocol_error" });
 });
 
 test("a failed tool result says so in the text, since is_error has no wire equivalent", () => {

@@ -182,7 +182,7 @@ import { readInstallationInstructions } from "./place.ts";
 import { agentVersionOf } from "./agent-version.ts";
 import { changeNotice, readStanding, takeChanges } from "./standing.ts";
 import type { McpManager } from "./mcp.ts";
-import { TOOL_BUDGET_WARNING } from "./mcp.ts";
+import { modelMcpTool, TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf } from "./image-refusal.ts";
 import { classifyOverflow, isTruncatedByContext, rejectedInput, shedForRetry } from "./turn-overflow.ts";
 import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
@@ -1861,11 +1861,7 @@ ${outcome.text}`;
   const mcpOverBudget = allowedMcp.length > TOOL_BUDGET_WARNING;
   const directMcp: Anthropic.Tool[] = mcpOverBudget
     ? []
-    : allowedMcp.map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: tool.inputSchema as Anthropic.Tool["input_schema"],
-      }));
+    : allowedMcp.map(modelMcpTool);
   if (!tailRoster) directMcp.sort(byToolName);
   const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
   const discovering = canDiscover && mcp?.pendingDiscovery?.(deps.bundles?.forBox(home)?.mcpServers);

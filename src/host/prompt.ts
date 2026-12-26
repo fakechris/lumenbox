@@ -8,6 +8,7 @@
  */
 
 import { hasFullAccess } from "./tool-permissions.ts";
+import { admissionText } from "./admission-text.ts";
 import type { InboundMessage, Lane } from "../agents/bus.ts";
 import { AGENT_WAKE_CUE, SYSTEM_SENDER } from "../agents/bus.ts";
 import type { AgentRecord, HeardLine } from "../agents/registry.ts";
@@ -32,7 +33,7 @@ import { boxSection, type ToolOffers } from "./prompt-computer.ts";
 import { definePart, partText } from "./prompt-parts.ts";
 import { renderSkills, type Skill, visibleTo } from "./skills.ts";
 import { renderStanding, type StandingSnapshot } from "./standing.ts";
-import { describeTask, type Task } from "./tasks.ts"; import { asModelSees, FIRST_RUN_CUE, inputGuide } from "./model-text.ts";
+import { describeTask, type Task } from "./tasks.ts"; import { FIRST_RUN_CUE, inputGuide } from "./model-text.ts";
 import { isForkConversation } from "./tools.ts"; import { type BoxPlace, inBox, memoryDir, standingRoot, workDir } from "./box-paths.ts";
 
 /** Teammates listed inline before falling back to "read the agent directory". */
@@ -1166,21 +1167,5 @@ export function buildTurnPrompt(inbound: readonly InboundMessage[]): string {
 }
 
 export function turnOpener(inbound: readonly InboundMessage[]) {
-  const fromUser = inbound.filter(message => message.fromId === "user");
-  const fromPeers = inbound.filter(message => message.fromId !== "user");
-
-  const parts: string[] = [], personRanges: [number, number][] = [];
-  let offset = 0;
-  if (fromUser.length) parts.push(fromUser.map(message => {
-    const text = asModelSees(message);
-    if (message.admissionKind === "person" && message.origin === undefined && !message.synthetic)
-      personRanges.push([offset, offset + text.length]);
-    offset += text.length + 2;
-    return text;
-  }).join("\n\n"));
-  if (fromPeers.length > 0) {
-    parts.push(buildWakePrompt(fromPeers));
-  }
-  const text = parts.join("\n\n---\n\n");
-  return inbound.every(message => message.admissionKind === undefined) ? { text } : { text, personRanges };
+  return admissionText(inbound, buildWakePrompt);
 }
