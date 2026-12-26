@@ -254,7 +254,7 @@ test("what is refused at publish: a credential, a routine, an agent's own scope,
     const box = diskBox(dir);
     const host = {
       registry: { listBoxes: () => [{ id: "b1", name: "box" }], boxById: () => undefined, tryGet: () => undefined, boxOf: () => ({ id: "b1" }), readTranscript: () => [] },
-      boxClientById: () => box, skillsFor: () => ({ refresh: async () => undefined }),
+      boxClientById: () => box, skillsFor: () => ({ refresh: async () => undefined, readFresh: async () => undefined }),
       orgSkillRoot: (_: string): { root: string; required: ReadonlySet<string> } | undefined => ({ root: "unset", required: new Set() }), boxConnected: (_: string): void => {}, busNoted: (): void => {},
       turnOpening: async (): Promise<void> => {},
     };
@@ -349,7 +349,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     let lastSaid: Record<string, unknown> = { role: "user", text: "[first run] …", host: true };
     const host = {
       registry: { listBoxes: () => [{ id: "b1", name: "ann" }], boxById: () => undefined, tryGet: () => ({}), boxOf: () => ({ id: "b1" }), readTranscript: () => [lastSaid, { role: "user", kind: "results", blocks: [] }] },
-      boxClientById: () => box, skillsFor: () => ({ refresh: async () => undefined }),
+      boxClientById: () => box, skillsFor: () => ({ refresh: async () => undefined, readFresh: async () => undefined }),
       orgSkillRoot: (_: string): OrgSkillRoot | undefined => undefined, boxConnected: (_: string): void => {}, busNoted: (_: BusEvent): void => {},
       turnOpening: async (_: string, __: readonly InboundMessage[]): Promise<void> => {},
     };
@@ -1145,13 +1145,14 @@ test("shared org skills stay out of auto-sync, stage atomic swaps, preserve dotf
       readTranscript: () => [{ role: "user", fromPerson: true }],
     },
     boxClientById: () => box,
-    skillsFor: () => ({
-      refresh: async () => {
+    skillsFor: () => {
+      const read = async () => {
         const res = await loadSkills(box, [], `${DOCKER_WORK}/skills`, fakeHost.orgSkillRoot("b1"));
         lastSkills = res.skills;
         return res;
-      },
-    }),
+      };
+      return { refresh: read, readFresh: read };
+    },
     orgSkillRoot: () => undefined,
     boxConnected: () => {},
     busNoted: () => {},

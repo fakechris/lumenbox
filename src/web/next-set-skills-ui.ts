@@ -199,10 +199,16 @@ function renderSkillHealthCard(item, boxId) {
     var d = item.duty, sample = d.reportedBySkill;
     var status = d.process === "listed" ? t("ui.next.skills.running") :
       d.process === "not_listed" ? t("ui.next.skills.notListed") : t("ui.next.skills.noProcess");
-    if (d.restart === "disabled") status += " · " + t("ui.next.skills.noRestart");
+    if (d.stopRequested && d.process === "listed") status += " · " + t("ui.next.skills.stopPending");
+    else if (d.restart === "disabled") status += " · " + t("ui.next.skills.noRestart");
     var progress = sample ? t("ui.next.skills.sample", {
       time: new Date(sample.observedAt).toLocaleString(), processed: sample.processed, source: sample.source
     }) : t("ui.next.skills.noProgress");
+    if (d.progress === "sample_overdue") progress = t("ui.next.skills.overdue") + " · " + progress;
+    if (sample && d.missingAtSample) {
+      var first = d.missingAtSample.first, last = d.missingAtSample.last;
+      progress += " · " + (first === last ? t("ui.next.skills.gapOne", { first }) : t("ui.next.skills.gapRange", { first, last }));
+    }
     card.appendChild(el("p", "why", status + " · " + progress + " · " + t("ui.next.skills.noReceipt")));
   }
   if (item.orgUpdatedAt && (item.source !== "personal" || hasUpdate)) {

@@ -92,3 +92,49 @@ test("duty cannot read through a revoked file grant or a read_file hook", async 
     assert.equal(hooks, phase === "listing" ? 0 : 1);
   }
 });
+
+test("a later offset alone is backlog; only the first buffered event can identify a gap", async () => {
+  const view = async (fields: object) => (await dutyViews([daemon], reader({ ...report, ...fields }), place, true))[0]!;
+  assert.equal((await view({})).progress, "behind");
+  assert.equal((await view({ nextReceived: 2 })).progress, "behind");
+  const gap = await view({ nextReceived: 3 });
+  assert.equal(gap.progress, "gap_at_sample");
+  assert.deepEqual(gap.reportedBySkill, { observedAt, processed: 1, source: 3, nextReceived: 3 });
+  assert.equal(gap.delivery, "unverified");
+  assert.deepEqual(gap.missingAtSample, { first: 2, last: 2 });
+  assert.deepEqual((await view({ source: 9, nextReceived: 5 })).missingAtSample, { first: 2, last: 4 });
+  assert.equal((await view({ nextReceived: 2 })).missingAtSample, undefined);
+  for (const nextReceived of [1, 4, null, "3", 2.5]) {
+    assert.equal((await view({ nextReceived })).progress, "unknown");
+  }
+  assert.equal((await view({ processed: 3, nextReceived: 3 })).progress, "unknown");
+});
+
+test("a desired stop does not prove that the daemon exited", async () => {
+  for (const mode of ["off", "observe"] as const) {
+    const [view] = await dutyViews([{ ...daemon, mode }], reader(), place, true);
+    assert.equal(view?.stopRequested, true);
+    assert.equal(view?.process, "listed");
+    assert.equal(view?.restart, "disabled");
+  }
+  const [paused] = await dutyViews([{ ...daemon, paused: true }], reader(), place, true);
+  assert.equal(paused?.stopRequested, undefined);
+  assert.equal(paused?.restart, "disabled");
+});
+
+test("a missed check supersedes apparent parity without inferring a crash or dropping historical evidence", async () => {
+  const view = async (nextCheckBy: unknown, fields = {}) => (await dutyViews([daemon],
+    reader({ ...report, processed: 3, nextCheckBy, ...fields }), place, true))[0]!;
+  const due = observedAt + 1;
+  const stale = await view(due);
+  assert.equal(stale.progress, "sample_overdue");
+  assert.deepEqual(stale.reportedBySkill, { source: 3, processed: 3, observedAt, nextCheckBy: due });
+  assert.equal(stale.process, "listed");
+  assert.equal(stale.delivery, "unverified");
+  assert.deepEqual((await view(due, { processed: 1, nextReceived: 3 })).missingAtSample, { first: 2, last: 2 });
+  assert.equal((await view(Date.now() + 60_000)).progress, "caught_up_at_sample");
+  assert.equal((await view(undefined)).progress, "caught_up_at_sample");
+  for (const invalid of [observedAt, 0, "soon", 1.5, null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await view(invalid)).progress, "unknown");
+  }
+});

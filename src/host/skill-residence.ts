@@ -95,7 +95,7 @@ export function residenceCommand(line: string, place: { work: string; tools: str
 
 /** The daemon line under the skill's lock, so a second start finds the first still holding it. */
 export function supervisedDaemon(slug: string, line: string): string {
-  return `exec flock "$LUMENBOX_TOOLS/state/${slug}/daemon.lock" sh -c '${line.replace(/'/g, `'\\''`)}'`;
+  return `exec flock -n "$LUMENBOX_TOOLS/state/${slug}/daemon.lock" sh -c '${line.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Exit 0 when the lock is free, 1 when a live process holds it. */
@@ -108,14 +108,16 @@ export function residenceActor(slug: string): string {
   return `host:residence:${slug}`;
 }
 
-/** Just enough of a box to run a line and to keep a job. */
+type ServiceJob = { running: boolean; owner?: string; job_id?: string };
+
 export interface ResidenceBox {
   exec(command: string, options?: { timeoutMs?: number; actor?: string }): Promise<{ exit_code: number }>;
   startJob(command: string, options?: { actor?: string }): Promise<{ job_id: string }>;
-  jobs(): Promise<{ jobs: readonly { running: boolean; owner?: string }[] }>;
+  killJob?(id: string): Promise<unknown>;
+  jobs(): Promise<{ jobs: readonly ServiceJob[] }>;
 }
 
-/** Just enough of a skill. An organisation skill and a paused or switched-off one are not supervised. */
+/** Just enough of a skill. Only local declarations may manage a service. */
 export interface ResidenceSkill {
   slug: string;
   path: string;
@@ -123,6 +125,12 @@ export interface ResidenceSkill {
   paused?: boolean;
   mode?: "off" | "observe" | "auto";
   residence?: Residence;
+}
+
+export function residenceIntent(skill: ResidenceSkill): "run" | "stop" | "hold" {
+  if (!skill.residence || skill.origin === "organisation") return "hold";
+  if (skill.mode === "off" || skill.mode === "observe") return skill.residence.daemon ? "stop" : "hold";
+  return skill.paused ? "hold" : "run";
 }
 
 export interface ResidencePlace {
@@ -149,8 +157,8 @@ export interface SkillResidenceDeps {
  */
 export class SkillResidence {
   private readonly generation = new Map<string, number>();
-  /** `box/slug` → the connect whose `on_boot` has exited 0. */
-  private readonly booted = new Map<string, number>();
+  /** `box/slug` → the connection, directory and boot line that succeeded. */
+  private readonly booted = new Map<string, string>();
   /** `box/slug` → the connect a `restart: no` daemon was started on. */
   private readonly started = new Map<string, number>();
   private readonly attempts = new Map<string, { at: number; count: number }>();
@@ -209,9 +217,10 @@ export class SkillResidence {
       this.deps.log(`residence: ${boxId}: skills could not be read (${text(error)})`);
       return;
     }
-    const residents = skills.filter(skill => skill.residence !== undefined && skill.origin !== "organisation" && skill.paused !== true && skill.mode !== "off" && skill.mode !== "observe");
+    const residents = skills.flatMap(skill => skill.residence && residenceIntent(skill) !== "hold"
+      ? [{ ...skill, residence: { ...skill.residence } }] : []);
     if (residents.length === 0) return;
-    let listed: { jobs: readonly { running: boolean; owner?: string }[] };
+    let listed: { jobs: readonly ServiceJob[] };
     try {
       listed = await client.jobs();
     } catch (error) {
@@ -222,13 +231,27 @@ export class SkillResidence {
     for (const skill of residents) await this.apply(boxId, generation, client, place, skill, listed.jobs);
   }
 
+  // Listing jobs and probing the lock can outlive a connection or a local declaration.
+  private async current(boxId: string, generation: number, client: ResidenceBox, skill: ResidenceSkill): Promise<boolean> {
+    try {
+      const latest = (await this.deps.skills(boxId)).find(candidate => candidate.slug === skill.slug);
+      return this.generation.get(boxId) === generation && this.deps.client(boxId) === client
+        && this.deps.kind(boxId) !== "host" && latest !== undefined && residenceIntent(latest) === residenceIntent(skill)
+        && latest.path === skill.path && latest.residence?.onBoot === skill.residence?.onBoot
+        && latest.residence?.daemon === skill.residence?.daemon && latest.residence?.restart === skill.residence?.restart;
+    } catch (error) {
+      this.deps.log(`residence: ${boxId}: cannot verify ${skill.slug} before acting (${text(error)})`);
+      return false;
+    }
+  }
+
   private async apply(
     boxId: string,
     generation: number,
     client: ResidenceBox,
     place: ResidencePlace,
     skill: ResidenceSkill,
-    jobs: readonly { running: boolean; owner?: string }[],
+    jobs: readonly ServiceJob[],
   ): Promise<void> {
     const residence = skill.residence;
     if (residence === undefined) return;
@@ -238,11 +261,39 @@ export class SkillResidence {
     }
     const where = { ...place, root: parentDir(skill.path) };
     const actor = residenceActor(skill.slug);
+    // An off declaration is durable. Only target jobs observed on this connection,
+    // never a PID or a job discovered by matching command text. A kill is a request,
+    // not evidence of exit. The next listing can retry any survivor.
+    if (residenceIntent(skill) === "stop") {
+      for (const job of jobs) {
+        if (!job.running || job.owner !== actor) continue;
+        if (!client.killJob || !job.job_id) {
+          this.deps.log(`residence: ${boxId} ${skill.slug}: cannot address the running job to stop it`);
+          continue;
+        }
+        if (!await this.current(boxId, generation, client, skill)) return;
+        try {
+          await client.killJob(job.job_id);
+          this.deps.log(`residence: ${boxId} ${skill.slug}: stop requested for ${job.job_id}`);
+        } catch (error) {
+          this.deps.log(`residence: ${boxId} ${skill.slug}: stop failed (${text(error)})`);
+        }
+      }
+      return;
+    }
     const id = `${boxId}/${skill.slug}`;
-    if (residence.onBoot !== undefined) await this.boot(boxId, generation, client, where, skill.slug, residence.onBoot, actor);
+    if (residence.onBoot !== undefined) {
+      const bootId = JSON.stringify([generation, skill.path, residence.onBoot]);
+      if (this.booted.get(id) !== bootId) {
+        const bootKey = `boot:${id}:${generation}`;
+        if (!this.cooled(bootKey) || !await this.current(boxId, generation, client, skill)) return;
+        // A replacement can change the volume even if it fails. The old preparation no longer proves readiness.
+        this.booted.delete(id);
+        await this.boot(boxId, bootKey, client, where, skill.slug, residence.onBoot, actor, bootId);
+        if (this.booted.get(id) !== bootId) return;
+      }
+    }
     if (residence.daemon === undefined) return;
-    // The boot line is what puts the program back. Starting the daemon before it exits 0 runs a listener that is not there yet.
-    if (residence.onBoot !== undefined && this.booted.get(id) !== generation) return;
     // The wait belongs to this connect. A reboot does not keep the previous connect's backoff.
     const key = `daemon:${boxId}/${skill.slug}:${generation}`;
     if (jobs.some(job => job.running === true && job.owner === actor)) {
@@ -264,8 +315,7 @@ export class SkillResidence {
       this.attempts.delete(key);
       return;
     }
-    // This pass captured an earlier connect. Its on_boot is not the one this connect is waiting on.
-    if (this.generation.get(boxId) !== generation) return;
+    if (!await this.current(boxId, generation, client, skill)) return;
     try {
       await client.startJob(residenceCommand(supervisedDaemon(skill.slug, residenceLine(residence.daemon)), where, skill.slug), { actor });
       this.started.set(id, generation);
@@ -277,10 +327,8 @@ export class SkillResidence {
     }
   }
 
-  private async boot(boxId: string, generation: number, client: ResidenceBox, where: { work: string; tools: string; root: string }, slug: string, line: string, actor: string): Promise<void> {
+  private async boot(boxId: string, key: string, client: ResidenceBox, where: { work: string; tools: string; root: string }, slug: string, line: string, actor: string, bootId: string): Promise<void> {
     const id = `${boxId}/${slug}`;
-    const key = `boot:${id}:${generation}`;
-    if (this.booted.get(id) === generation || !this.cooled(key)) return;
     let code: number;
     try {
       code = (await client.exec(residenceCommand(line, where, slug), { timeoutMs: ON_BOOT_TIMEOUT_MS, actor })).exit_code;
@@ -290,7 +338,7 @@ export class SkillResidence {
       return;
     }
     if (code === 0) {
-      this.booted.set(id, generation);
+      this.booted.set(id, bootId);
       this.attempts.delete(key);
       this.deps.log(`residence: ${boxId} ${slug}: on_boot finished`);
       return;

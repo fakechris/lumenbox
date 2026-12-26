@@ -327,7 +327,30 @@ not one agent's job slot.
 An organisation skill may not declare these keys. Published to everybody, it would start a
 process in every box. Publish the program and its install, and let each box's own skill declare
 `on_boot` and `daemon`. A host box is the person's own computer and is not supervised from here.
-A skill that is paused, or whose `mode` is `off` or `observe`, is not started.
+The host rechecks the connection and skill before issuing each launch. If the skill is
+paused, switched to `off` or `observe`, replaced or unreadable, the host skips that launch.
+Changing the boot line or its directory requires a fresh successful boot before launch.
+A competing starter exits immediately if the lock is held. Pausing prevents future starts.
+It does not terminate a process already running. With the local daemon declaration still in
+place, `mode: off` or `mode: observe` also asks the host to stop its matching running jobs
+on reconciliation. The host addresses each job by ID on the same Box. Verify exit before
+removing the declaration. A missing job alone cannot rule out an orphan holding the lock.
+Stopping leaves the work volume and checkpoints intact.
+
+For a source with consecutive numbers, a service using `progress_report: offsets` can
+include `nextReceived` in its one-line progress report. This is the smallest buffered
+sequence after the contiguous processed position, in the same stream and epoch.
+With `processed: 1` and `source: 5`, a first buffered event of 4 identifies a gap at
+2–3. A first buffered event of 2 shows backlog. Omit the field if unknown. Only the
+service knows how to query its source, deduplicate on replay and close the gap.
+Keep the cursor before a missing event even when the source has discarded its history.
+Processing gives no evidence of external delivery.
+
+A service that periodically samples its source even while idle can include `nextCheckBy`
+in Unix milliseconds after `observedAt`, allowing for normal polling delays. Only renew it on
+a fresh observation. Once overdue, the next inspection shows the last positions as historical
+and marks current progress unknown. Check the source and consumer independently before
+restarting. An event-only listener without a polling deadline should omit this field.
 
 ## 3. Where skills come from
 

@@ -355,7 +355,10 @@ export interface OrgSkillsHost {
   };
   boxClientById(boxId: string): (OrgSkillBox & SetupBox) | undefined;
   /** The box's skills as its loader reads them: its own are checked from what it read (INV-2746). */
-  skillsFor(boxId: string): { refresh(force?: boolean): Promise<{ skills: readonly Skill[] } | undefined> };
+  skillsFor(boxId: string): {
+    refresh(force?: boolean): Promise<{ skills: readonly Skill[] } | undefined>;
+    readFresh(): Promise<{ skills: readonly Skill[] } | undefined>;
+  };
   /** Attached organisation skill library, surfaced to member turns via the `OrgSkills` tool (INV-3410). */
   orgSkills?: OrgSkills;
   checkOrgSkillsBox?: (boxId: string) => Promise<void>;
@@ -445,7 +448,8 @@ export function attachOrgSkills(
   // A box's own `on_boot` and `daemon` (docs/93 §2b). The timer is started by the server, not here: a test that attaches must not keep a process alive.
   const residence = new SkillResidence({
     client: boxId => residenceBox(host.boxClientById(boxId)),
-    skills: async boxId => (await host.skillsFor(boxId).refresh(true))?.skills ?? [],
+    // A failed refresh preserves prompt context. That copy cannot authorize a start or stop.
+    skills: async boxId => (await host.skillsFor(boxId).readFresh())?.skills ?? [],
     place,
     kind: boxId => host.registry.boxById(boxId)?.kind,
     boxes: () => host.registry.listBoxes().map(box => box.id),
