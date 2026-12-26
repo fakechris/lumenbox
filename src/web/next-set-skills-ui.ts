@@ -195,6 +195,16 @@ function renderSkillHealthCard(item, boxId) {
   card.appendChild(badges);
 
   card.appendChild(el("p", "why", item.description || t("ui.next.skills.noDesc")));
+  if (item.duty) {
+    var d = item.duty, sample = d.reportedBySkill;
+    var status = d.process === "listed" ? t("ui.next.skills.running") :
+      d.process === "not_listed" ? t("ui.next.skills.notListed") : t("ui.next.skills.noProcess");
+    if (d.restart === "disabled") status += " · " + t("ui.next.skills.noRestart");
+    var progress = sample ? t("ui.next.skills.sample", {
+      time: new Date(sample.observedAt).toLocaleString(), processed: sample.processed, source: sample.source
+    }) : t("ui.next.skills.noProgress");
+    card.appendChild(el("p", "why", status + " · " + progress + " · " + t("ui.next.skills.noReceipt")));
+  }
   if (item.orgUpdatedAt && (item.source !== "personal" || hasUpdate)) {
     var when = typeof agoText === "function" ? agoText(item.orgUpdatedAt) : item.orgUpdatedAt;
     var updatedEl = el("p", "why", t("ui.next.skills.orgUpdated", { when: when || item.orgUpdatedAt }));

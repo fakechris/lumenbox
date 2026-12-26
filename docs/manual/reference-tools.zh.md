@@ -50,7 +50,7 @@
 | `Goal` | The goal the person set for this conversation with /goal (docs/74): an objective you keep working toward until a gate you do not own says it is met. | self | 否 | 总是；分支里没有 | resident | — | `action`, `decisions`, `unchecked`, `evidence`, `items` |
 | `HandBack` | A person's message in your task's thread was handed to you to decide (it says so at the top). | self | 否 | 总是；分支里没有 | deferred | — | `task_id`, `reason` |
 | `HandOverDesktop` | Hand your desktop to the person for something only they can do there — a login, a captcha, a payment — with one instruction they will read on the card. | self | 否 | 需要一台 box；分支里没有 | deferred | desk, web, code, team | `instruction`, `reason` |
-| `Jobs` | The background commands you started with `bash` (background: true, or one that ran on past its window). | self, list: observe | 否; list: 否 | 需要一台 box | deferred | desk, web, code, team | `action`, `job_id`, `until`, `timeout_ms` |
+| `Jobs` | Background commands. | self, list: observe | 否; list: 否 | 需要一台 box | deferred | desk, web, code, team | `action`, `job_id`, `until`, `timeout_ms` |
 | `list_dir` | List a directory in your box, with entry types and sizes. | observe | 否 | 需要一台 box | resident | desk, web, code, team | `path` |
 | `local_copy` | Copy a file or folder between this computer and your sandbox. | self | 否 | 需要a folder connected on this computer；分支里没有 | resident | — | `direction`, `local`, `sandbox` |
 | `local_files` | Read the folders the person connected for you on this computer (本机), their own Mac outside your sandbox: - /srv/folder (can change) list: a folder's entries. | self, list: observe, read: observe | 否; list: 否; read: 否 | 需要a folder connected on this computer；分支里没有 | resident | — | `action`, `path`, `start_line`, `end_line`, `why` |

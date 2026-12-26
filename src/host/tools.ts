@@ -153,6 +153,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext, CommentsContext {
+  dutySkills?: readonly import("./skill-residence.ts").ResidenceSkill[];
   executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
@@ -1014,18 +1015,13 @@ export function buildTools(
       {
         name: "Jobs",
         description:
-          "The background commands you started with `bash` (background: true, or one that ran on past its window). " +
-          "`list` shows them; `wait` blocks until one finishes, until a line you name " +
-          "appears in its output, or until your timeout runs out — whichever comes " +
-          "first, and it tells you which; `kill` stops one. Waiting for a line is how " +
-          "you handle something that never exits: a server that has printed its ready " +
-          "line is ready, and waiting for it to finish would wait forever. Every job's " +
-          "full output is in a file, so read_file it when the tail a wait returns is " +
-          "not enough. When you need to wait for anything, wait here — never with a `sleep` in bash: a wait costs nothing while it waits, a sleep that outlives its window becomes a job whose end has nothing to say.",
+          "Background commands. Use `duty` for this box’s visible daemon skills, live jobs and reported progress. Check delivery separately. " +
+          "Use `list` for jobs, `kill` to stop one. `wait` reports exit, matching output or timeout, whichever comes first. " +
+          "Wait for a readiness line on a server. Use read_file for the full log. Wait here, never sleep in bash.",
         input_schema: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["list", "wait", "kill"] },
+            action: { type: "string", enum: ["list", "duty", "wait", "kill"] },
             job_id: { type: "string", description: "Which job, for wait and kill." },
             until: {
               type: "string",

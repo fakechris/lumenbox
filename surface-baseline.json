@@ -3130,6 +3130,7 @@
   "skill/frontmatter/process": "key",
   "skill/frontmatter/process_owners": "key",
   "skill/frontmatter/process_role": "key",
+  "skill/frontmatter/progress_report": "key",
   "skill/frontmatter/restart": "key",
   "skill/frontmatter/schedule": "key",
   "skill/frontmatter/scope": "key",

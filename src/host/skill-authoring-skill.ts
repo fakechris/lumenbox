@@ -215,6 +215,12 @@ restart: always
 - The line has to name something the next image still has: a script in this skill's folder (\`scripts/listen.sh\`), a program under \`$LUMENBOX_TOOLS\` or \`$LUMENBOX_WORK\`, or state under \`~/.config\`.
 - A bare \`dws event listen\`, or anything under \`/usr/local/bin\`, is refused: it would be gone after the upgrade.
 - Put the program there with \`install:\`, as above. The host holds \`$LUMENBOX_TOOLS/state/<slug>/daemon.lock\` around the daemon, so the line does not take that lock itself.
+- Check Jobs duty and existing triggers before adding a service. Use a built-in trigger when it covers the work. If a check keeps returning the same facts, return to the user's goal.
+- On disposable inputs, check results after **each** batch against an independent expectation. Include duplicates, out-of-order arrivals and a restart. Repair mismatches and replay before relying on the program.
+- For a source with consecutive sequence numbers, keep events beyond a gap and defer decisions about them until it closes. Confirm the first live result, the next trigger and the destination separately.
+- For one continuous ordered stream, opt in with \`progress_report: offsets\`. Atomically replace \`$LUMENBOX_TOOLS/state/<slug>/progress.json\` with one line such as
+   \`{"service":"example","observedAt":1800000000000,"source":12,"processed":9}\`.
+  Use actual observation time in Unix milliseconds, source position and contiguous completed position in the same stream and epoch. Remove the report if the source is unavailable. Never infer success from a running process.
 - These keys belong on the box's own skill. An organisation skill publishes the program and the install; it does not declare \`on_boot\` or \`daemon\`.
 
 ## Writing a routine

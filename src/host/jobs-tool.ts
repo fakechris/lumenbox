@@ -1,3 +1,4 @@
+import { dutyViews } from "./duty-view.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { engineNamed, parseEngineReport, readLogEnd, settleDelegate } from "./engine-report.ts";
@@ -22,6 +23,11 @@ export async function jobsTool(input: Record<string, unknown>, context: ToolCont
       { killed }
     );
   };
+  if (action === "duty") {
+    const read = context.offeredTools?.some(t => t.name === "read_file") === true;
+    const services = await dutyViews(context.dutySkills ?? [], box, { kind: context.boxKind, workDir: context.boxWorkDir }, read);
+    return { text: JSON.stringify({ services, scope: "Visible Box daemon skills only. Missing evidence is unknown. Offsets are self-reported at observedAt (ms), not delivery receipts." }) };
+  }
   if (action === "list") {
     const { jobs } = await box.jobs();
     for (const job of jobs) await observe(job);

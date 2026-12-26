@@ -329,6 +329,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "signed_in",
   "on_boot",
   "daemon",
+  "progress_report",
   "restart",
 ]);
 

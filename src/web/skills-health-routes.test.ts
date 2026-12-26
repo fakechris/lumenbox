@@ -437,3 +437,32 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   await new Promise(r => setImmediate(r));
   assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/org-skills/install", { box: "box-a", slug: "new-shared" }]);
 });
+
+test("the duty view follows the readable Box even when two services have the same name", async () => {
+  const service = fakeSkill({ slug: "build", residence: { daemon: "sh scripts/watch.sh", restart: "always" } });
+  const refresh = async () => ({ skills: [service], problems: [] });
+  const calls: string[] = [];
+  const deps = buildServerSkillsDeps({
+    skills: { refresh }, skillsFor: () => ({ refresh }),
+    registry: { boxById: () => ({ kind: "attached" }) },
+    boxClientById(id) {
+      calls.push(id);
+      return { jobs: async () => ({ jobs: [{ owner: "host:residence:build", running: true }] }) } as unknown as import("../box/client.ts").BoxClient;
+    },
+  }, { connected: () => [] }, { listVisible: () => [] }, { list: () => [] },
+  { setup: { forBox: () => [] }, mayConsent: () => false },
+  { admin: false, visibleBoxIds: ["one"], byId: "viewer" });
+  assert.deepEqual(await deps.duties?.("other", [service]), []);
+  let reply: { skills: { duty: { process: string; progress: string } }[] } = { skills: [] };
+  for (const role of ["viewer", "driver"] as const) {
+    await skillsHealthRoute(deps, {
+      route: "GET /api/skills/health", role, boxId: "one",
+      body: async () => ({}), send: (_, payload) => { reply = payload as typeof reply; },
+      adminActRefused: () => false, log: () => {},
+    });
+    if (role === "viewer") assert.deepEqual(calls, []);
+  }
+  assert.deepEqual(calls, ["one"]);
+  assert.equal(reply.skills[0]!.duty.process, "listed");
+  assert.equal(reply.skills[0]!.duty.progress, "unknown");
+});
