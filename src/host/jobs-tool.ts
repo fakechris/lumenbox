@@ -1,3 +1,4 @@
+import { currentExecution } from "./derived-execution.ts";
 import { dutyViews } from "./duty-view.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
@@ -5,6 +6,37 @@ import { engineNamed, parseEngineReport, readLogEnd, settleDelegate } from "./en
 import { interruptedWait, unlessStopped } from "./stop.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import type { ToolContext } from "./tools.ts";
+
+export interface DutyScope {
+  skills: readonly import("./skill-residence.ts").ResidenceSkill[];
+  hooks: Pick<import("./hooks.ts").HookRunner, "has" | "run"> | undefined;
+}
+
+// A progress sample crosses a second resource boundary. The Jobs client already checks
+// Jobs at the resource call. Also check read_file after any async hook and before use.
+function dutyReader(box: BoxClient, context: ToolContext): Pick<BoxClient, "jobs" | "readFile"> {
+  const allowed = () => currentExecution(context.executionCheck, "read_file");
+  return {
+    jobs: () => box.jobs(),
+    async readFile(path, range) {
+      if (!allowed()) throw new Error("File read unavailable");
+      const hooks = context.duty?.hooks;
+      if (hooks?.has("PreToolUse", "read_file")) {
+        const verdict = await hooks.run("PreToolUse", {
+          session_id: context.turnId,
+          agent_name: context.agent.profile.name,
+          tool_name: "read_file",
+          tool_input: { path, start_line: range?.startLine, end_line: range?.endLine },
+        });
+        if (verdict.blocked) throw new Error("File read blocked");
+      }
+      if (!allowed()) throw new Error("File read unavailable");
+      const result = await box.readFile(path, range);
+      if (!allowed()) throw new Error("File read unavailable");
+      return result;
+    },
+  };
+}
 
 export async function jobsTool(input: Record<string, unknown>, context: ToolContext, box: BoxClient, isStopped: () => boolean): Promise<ToolOutcome> {
   const action = String(input.action ?? "list");
@@ -25,7 +57,7 @@ export async function jobsTool(input: Record<string, unknown>, context: ToolCont
   };
   if (action === "duty") {
     const read = context.offeredTools?.some(t => t.name === "read_file") === true;
-    const services = await dutyViews(context.dutySkills ?? [], box, { kind: context.boxKind, workDir: context.boxWorkDir }, read);
+    const services = await dutyViews(context.duty?.skills ?? [], dutyReader(box, context), { kind: context.boxKind, workDir: context.boxWorkDir }, read);
     return { text: JSON.stringify({ services, scope: "Visible Box daemon skills only. Missing evidence is unknown. Offsets are self-reported at observedAt (ms), not delivery receipts." }) };
   }
   if (action === "list") {

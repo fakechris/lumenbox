@@ -25,7 +25,7 @@ function reader(data: unknown = report, owner = residenceActor("build")) {
 
 test("Jobs duty only observes the scoped catalogue, without settling or starting jobs", async () => {
   const box = reader();
-  const ctx = { dutySkills: [daemon], offeredTools: [{ name: "read_file" }], boxKind: "docker" } as unknown as ToolContext;
+  const ctx = { duty: { skills: [daemon] }, offeredTools: [{ name: "read_file" }], boxKind: "docker" } as unknown as ToolContext;
   const result = await jobsTool({ action: "duty" }, ctx, box, () => false);
   const expected = await dutyViews([daemon], box, place, true);
   assert.deepEqual(JSON.parse(result.text).services, expected);
@@ -58,4 +58,37 @@ test("no reads outside the declared scope, no restart on inspection", async () =
   assert.equal(paused?.restart, "disabled");
   assert.equal(paused?.progress, "unknown");
   assert.equal(reads, 0);
+});
+
+test("duty cannot read through a revoked file grant or a read_file hook", async () => {
+  for (const phase of ["listing", "blocked", "hook", "reading"]) {
+    const box = reader();
+    let grant = true, reads = 0, hooks = 0;
+    const list = box.jobs, read = box.readFile;
+    box.jobs = async () => {
+      if (phase === "listing") grant = false;
+      return list();
+    };
+    box.readFile = async path => {
+      reads++;
+      if (phase === "reading") grant = false;
+      return read(path);
+    };
+    const context = {
+      boxKind: "docker", agent: { profile: { name: "Ada" } },
+      executionCheck: { current: () => true, tools: () => grant ? ["Jobs", "read_file"] : ["Jobs"] },
+      offeredTools: [{ name: "Jobs" }, { name: "read_file" }],
+      duty: { skills: [daemon], hooks: {
+        has: (event: string, tool: string) => event === "PreToolUse" && tool === "read_file",
+        run: async () => { hooks++; if (phase === "hook") grant = false; return { blocked: phase === "blocked" }; },
+      } },
+    } as unknown as ToolContext;
+    const result = await jobsTool({ action: "duty" }, context, box, () => false);
+    const [view] = JSON.parse(result.text).services;
+    assert.equal(view.process, "listed");
+    assert.equal(view.progress, "unknown");
+    assert.equal(view.reportedBySkill, undefined);
+    assert.equal(reads, phase === "reading" ? 1 : 0);
+    assert.equal(hooks, phase === "listing" ? 0 : 1);
+  }
 });

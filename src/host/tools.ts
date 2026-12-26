@@ -153,7 +153,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext, CommentsContext {
-  dutySkills?: readonly import("./skill-residence.ts").ResidenceSkill[];
+  duty?: import("./jobs-tool.ts").DutyScope;
   executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
