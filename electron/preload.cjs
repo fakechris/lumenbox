@@ -11,6 +11,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("lumenboxShell", {
+  journey: (key, event, outcome, code) => ipcRenderer.send("journey", key, event, outcome, code),
   organisations: {
     list: () => ipcRenderer.invoke("organisations:list"),
     join: (address, name) => ipcRenderer.invoke("organisations:join", String(address ?? ""), String(name ?? "")),

@@ -1,3 +1,4 @@
+import { NEXT_JOURNEYS_JS } from "./next-journeys-ui.ts";
 import { MENTION_NEXT } from "./mention-ui.ts";
 import { requestControlNames } from "../host/request-controls.ts";
 import { MODEL_CALLS_JS } from "./next-model-calls-ui.ts";
@@ -28,6 +29,7 @@ var chat = { sent: [], agentId: "", conversation: "main", conversations: [], for
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "", session: null }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 // sending: drafts that came back with the id they were being sent under; restored: whose are back (next-draft-ui.ts). lent: the box holds the cursor without having been given it (next-typing-ui.ts).
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map(), sending: new Map(), restored: "", lent: "" };
+${NEXT_JOURNEYS_JS}
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
@@ -797,6 +799,7 @@ function loadThread() {
     // Whether a turn is in flight is asked of this conversation, not of the agent: a turn in one of its topics is not one here (INV-2853).
     var busy = !!storeRunningIn(store, id, chat.conversation);
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = busy && next.agents[id] ? { text: "", doing: doingNow(next.agents[id]), step: true } : null; }
+    journeyRead(chatTarget(), entries);
     var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; draftHeard(entries); // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
@@ -864,12 +867,17 @@ async function sendMessage(now) {
       if (chatComposer.capture && !reply && !to) body.capture = true;
       if (body.capture) chatComposer.capture = false;
       if (now && chat.live && said && !to && !body.capture) body.sendNow = true;
+      if (!reply && !to) journeyQuestion(key, messageId);
+      if (files) journeyShare(key);
       var accepted = await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed, accepted && accepted.at); // shown at once, not when the turn writes it (INV-2367)
-      if (files) attachSent(files.ids);
+      if (files) { journeyShare(key, "success"); attachSent(files.ids); }
     } catch (error) {
       // A lost response is not proof that the server never got the message.
       var refused = error.status >= 400 && error.status < 500 && error.status !== 408;
+      var code = error.status === 401 || error.status === 403 ? "auth" : refused ? "invalid" : "network";
+      if (chat.journeyReplies.get(key)?.id === messageId) journeyEnd(key, "failure", code);
+      if (files) journeyShare(key, "failure", code);
       chatComposer.notices.set(key, t(refused ? "ui.next.chat.sendRefused" : "ui.next.chat.sendUnconfirmed", { error: error.message }));
       if (refused) rereadRole();
       return;

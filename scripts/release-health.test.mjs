@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { journeys, measure, pageJourneys } from "../electron/journeys.cjs";
 import desktop from "../electron/release-health.cjs";
 import { collector, openStore } from "./release-health.mjs";
 
@@ -130,4 +131,94 @@ test("local by default, only submit a prior opted-in terminal record to its own 
   launch({ mode: "off" });
   assert.equal(send.mock.callCount(), 1);
   assert.equal(existsSync(file), false);
+});
+
+test("journeys: one attempt per retry, terminal-first replay, isolated channels and safe outcomes", async t => {
+  const store = openStore(":memory:");
+  const token = randomUUID();
+  const server = collector(store, token).listen(0, "127.0.0.1");
+  t.after(() => { server.close(); store.close(); });
+  await once(server, "listening");
+  const write = async (record, key = token) => (await fetch(`http://127.0.0.1:${server.address().port}/v1/journeys`, {
+    method: "POST", headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: JSON.stringify(record),
+  })).status;
+  const start = { schema: 1, id: randomUUID(), platform: "android", channel: "gms", osMajor: 35, version: "1.0", build: "2",
+    event: "notification", outcome: "started", code: "none", duration: "none" };
+  assert.equal(await write(start, "bad"), 401);
+  for (const bad of [{ event: "other" }, { channel: "standard" }, { channel: "dev" }, { text: "secret" }, { outcome: "failure" },
+    { code: "raw" }, { duration: 2 }, { id: "person" }, { event: ["login"] }, { outcome: "success", duration: "lt1s", code: "auth" }]) {
+    assert.equal(await write({ ...start, ...bad }), 400);
+  }
+  for (const event of ["notification", "login", "share", "first_reply"]) {
+    const attempt = { ...start, event, id: randomUUID() };
+    const failed = { ...attempt, outcome: "failure", code: "network", duration: "1to5s" };
+    const retry = { ...attempt, id: randomUUID() };
+    const success = { ...retry, outcome: "success", duration: "lt1s" };
+    for (const record of [attempt, failed, failed, success, retry, { ...attempt, id: randomUUID(), outcome: "interrupted", code: "abandoned", duration: "ge120s" },
+      { ...attempt, id: randomUUID() }]) assert.equal(await write(record), 204);
+    assert.equal(await write({ ...failed, code: "other" }), 409);
+    assert.equal(await write({ ...attempt, build: "3" }), 409);
+  }
+  for (const group of store.journeys()) {
+    assert.equal(group.attempts, 4);
+    assert.equal(group.successRate, 0.25);
+    assert.equal(group.pending, 1);
+    assert.deepEqual(group.durations, { success: { lt1s: 1 }, failure: { "1to5s": 1 }, interrupted: { ge120s: 1 } });
+    assert.deepEqual(group.codes, { network: 1, abandoned: 1 });
+  }
+  assert.equal(await write({ ...start, event: "login", channel: "standard" }), 204);
+  assert.equal(await write({ ...start, id: randomUUID(), event: "login", platform: "ios", channel: "testflight" }), 204);
+  assert.equal(store.journeys().length, 6);
+  assert.equal(store.summary().length, 0);
+});
+
+test("desktop journals only fixed fields; cancellation, failures, boundaries and off preserve operations", async t => {
+  const { dir } = fixture(t);
+  let now = 0;
+  const file = join(dir, "journeys.json");
+  const start = journeys(dir, { mode: "local" }, release, assert.fail, () => now);
+  assert.equal(await measure(start, "login", () => undefined), undefined);
+  assert.equal(await measure(start, "login", () => { now += 1000; return "secret"; }), "secret");
+  await assert.rejects(measure(start, "notification", () => { now += 5000; throw new Error("private"); }), /private/);
+  const send = pageJourneys(start);
+  send(1, "share", "started");
+  now += 30000;
+  send(1, "share", "success", "none");
+  send(1, "share", "failure", "other");
+  send(2, "first_reply", "started");
+  now += 120000;
+  send(2, "first_reply", "failure", "network");
+  send(3, "private", "started");
+  const raw = readFileSync(file, "utf8");
+  assert.doesNotMatch(raw, /secret|private/);
+  assert.deepEqual(JSON.parse(raw).rows.map(({ record }) => [record.outcome, record.duration, record.code]), [
+    ["interrupted", "lt1s", "cancelled"], ["success", "1to5s", "none"], ["failure", "5to30s", "other"],
+    ["success", "30to120s", "none"], ["failure", "ge120s", "network"],
+  ]);
+  const off = journeys(dir, { mode: "off" }, release, assert.fail);
+  assert.equal(await measure(off, "notification", () => true), true);
+  assert.equal(existsSync(file), false);
+});
+
+test("offline attempts resume only under the same authorization; never backfill local records", async t => {
+  const { dir } = fixture(t);
+  const config = { mode: "self-hosted", endpoint: "https://example.org/v1/release-health", token: randomUUID() };
+  const sent = [];
+  const online = async (endpoint, request) => {
+    assert.equal(endpoint, "https://example.org/v1/journeys");
+    assert.equal(request.redirect, "error");
+    sent.push(JSON.parse(request.body));
+    return { status: 204 };
+  };
+  journeys(dir, { mode: "local" }, release, assert.fail)("share")("success");
+  const start = journeys(dir, config, release, async () => { throw new Error("offline"); });
+  start("login")("success");
+  journeys(dir, config, release, online);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent.map(x => x.event), ["login"]);
+  assert.equal(sent[0].outcome, "success");
+  journeys(dir, config, release, online);
+  journeys(dir, config, release, async () => ({ status: 503 }))("share")("success");
+  journeys(dir, { ...config, token: randomUUID() }, release, online);
+  assert.equal(sent.length, 1);
 });

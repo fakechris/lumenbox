@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { journeyStore } from "./journey-store.mjs";
 import contract from "../electron/health-contract.cjs";
 
 const retention = 30 * 86400;
@@ -17,6 +18,7 @@ export function openStore(path) {
   const insert = db.prepare("INSERT OR IGNORE INTO reports VALUES (?,unixepoch(),?)");
   const lookup = db.prepare("SELECT body FROM reports WHERE id=?");
   return {
+    ...journeyStore(db, retention),
     close: () => db.close(),
     record(event) {
       if (!contract.valid(event)) return 400;
@@ -39,7 +41,7 @@ export function collector(store, token) {
     function end(code) {
       res.writeHead(code, { Connection: "close" }).end();
     }
-    if (req.method !== "POST" || req.url !== "/v1/release-health") return end(404);
+    if (req.method !== "POST" || !["/v1/release-health", "/v1/journeys"].includes(req.url)) return end(404);
     const actual = Buffer.from(req.headers.authorization ?? "");
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return end(401);
     if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") return end(415);
@@ -57,7 +59,7 @@ export function collector(store, token) {
       return end(400);
     }
     try {
-      end(store.record(event));
+      end(req.url === "/v1/journeys" ? store.recordJourney(event) : store.record(event));
     } catch {
       end(503);
     }
@@ -101,10 +103,11 @@ function summarize(rows) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , command, path] = process.argv;
-  if (!path || !["serve", "report", "local"].includes(command)) throw new Error("Expected serve|report <database> or local <release-health.json>");
+  if (!path || !["serve", "report", "local", "journeys", "local-journeys"].includes(command)) throw new Error("Expected serve|report|journeys <database> or local|local-journeys <json>");
   process.umask(0o077);
-  if (command === "report" && !existsSync(path)) throw new Error("Missing collector database");
-  const store = openStore(command === "local" ? ":memory:" : path);
+  const local = command.startsWith("local");
+  if (!local && command !== "serve" && !existsSync(path)) throw new Error("Missing collector database");
+  const store = openStore(local ? ":memory:" : path);
   if (command === "serve") {
     collector(store, process.env.HEALTH_WRITE_TOKEN).listen(8788, "127.0.0.1");
   } else {
@@ -114,9 +117,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (store.record(event) !== 204) throw new Error("Invalid desktop history");
       }
     }
-    const report = store.summary();
+    if (command === "local-journeys") {
+      for (const row of JSON.parse(readFileSync(path, "utf8")).rows) {
+        if (store.recordJourney(row.record) !== 204) throw new Error("Invalid journey history");
+      }
+    }
+    const report = command.endsWith("journeys") ? store.journeys() : store.summary();
     store.close();
     console.log(JSON.stringify(report, null, 2));
-    if (report.some(group => group.alerts.length)) process.exitCode = 2;
+    if (report.some(group => group.alerts?.length)) process.exitCode = 2;
   }
 }

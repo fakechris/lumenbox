@@ -45,6 +45,7 @@ const { bundleIdentity, bundleRoot, loginItemIdentityNotice } = require("./code-
 const { windowOpenAction } = require("./external-links.cjs");
 const { systemKeychain } = require("./keychain.cjs");
 const { connectionStore } = require("./organisations.cjs");
+const { measure, pageJourneys } = require("./journeys.cjs");
 const { organisationWindows, signInWindow } = require("./organisation-windows.cjs");
 const { installationViews } = require("./installation-views.cjs");
 const { MachineUseRefused, machineUseCalls, machineUseStore, runsPersonalInstallation, startupUse } = require("./machine-use.cjs");
@@ -318,20 +319,20 @@ function notify(title, body, options = {}) {
   if (!Notification.isSupported()) return;
   const notification = new Notification({ title, body: body.slice(0, 240), silent: options.silent === true });
   // Clicking opens the window on what the notice was about: the agent, or the organisation.
-  notification.on("click", () => (options.installationId ? showInstallation(options.installationId) : showAgent(options.agentId)));
+  notification.once("click", () => {
+    void measure(health.journey, "notification", async () => {
+      createWindow();
+      if (options.installationId) return installations?.show(options.installationId);
+      const selected = await installations?.select("personal");
+      if (!options.agentId) return selected;
+      return mainWindow?.webContents.executeJavaScript(`select(${JSON.stringify(options.agentId)})`);
+    }).catch(() => {});
+  });
   notification.show();
 }
 
-function showAgent(agentId) {
-  createWindow();
-  installations?.select("personal");
-  if (agentId) mainWindow?.webContents.executeJavaScript(`select(${JSON.stringify(agentId)})`).catch(() => {});
-}
-
-/** Opens the window on an organisation (INV-1709): the column marks it as the one shown. */
-function showInstallation(id) {
-  createWindow();
-  installations?.show(id).catch(error => log(`installations: could not show ${id}: ${error.message}`));
+function measuredSignIn(address, options) {
+  return measure(health.journey, "login", () => signInWindow(address, options));
 }
 
 /**
@@ -603,7 +604,7 @@ function startOrganisations(onConnectionsChanged) {
   const store = connectionStore({ file: path.join(app.getPath("userData"), "organisations.json"), keychain: systemKeychain() });
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
   installations = installationViews({ store, mainWindow: () => mainWindow, openOutside, log, onCounts: organisations => signals.organisationsRead(organisations) });
-  const windows = organisationWindows({ store, views: installations, personalOrigin: new URL(PAGE).origin, parentWindow: () => mainWindow, openOutside, log, onConnectionsChanged });
+  const windows = organisationWindows({ signIn: measuredSignIn, store, views: installations, personalOrigin: new URL(PAGE).origin, parentWindow: () => mainWindow, openOutside, log, onConnectionsChanged });
   windows.handle(() => mainWindow?.webContents);
   installations.start();
   return { store, windows };
@@ -628,7 +629,7 @@ function startMachineUse() {
   node = organisationNode({
     file: path.join(app.getPath("userData"), "node.json"),
     keychain: systemKeychain(process.platform, NODE_KEYCHAIN_SERVICE),
-    signIn: address => signInWindow(address, { parent: mainWindow, openOutside: url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`)) }),
+    signIn: address => measuredSignIn(address, { parent: mainWindow, openOutside: url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`)) }),
     startNode: startNodeProcess,
     log,
   });
@@ -756,6 +757,10 @@ if (!app.requestSingleInstanceLock()) {
 
   app.setName("LumenBox");
   health = require("./release-health.cjs").startHealth(app, process.env, process);
+  const journey = pageJourneys(health.journey);
+  ipcMain.on("journey", (event, ...args) => {
+    if (pageOf(event) === "personal" && event.senderFrame === event.sender.mainFrame) journey(...args);
+  });
 
   app.whenReady().then(() => {
     if (health.safeMode) {

@@ -918,7 +918,7 @@ function nextStart() {
     if (/Macintosh/.test(navigator.userAgent)) document.body.classList.add("electron-mac");
   }
   // What the desktop app calls to show an agent, when a notification about it is pressed.
-  window.select = function (agentId) { if (next.agents[agentId]) openChat(agentId); };
+  window.select = function (agentId) { if (!next.agents[agentId]) return false; openChat(agentId); return true; };
   // A link to one piece of work — from a chat message, a notification — opens it.
   if (linked) openPanel(linked);
   refresh();
@@ -971,7 +971,7 @@ function streamOpen() {
 function pageEvent(event, id) {
   var kind = event && event.type, held = storeApply(store, event || {}, id);
   if (held.duplicate) return;
-  // What the store says changed is what is drawn again, and no more: a whole redraw would close what the person has open.
+  if (kind === "turn_ended" || kind === "turn_failed") journeyTurn(event);
   if (held.flight) {
     renderSide(); // who is working: the dot beside each agent
     // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.

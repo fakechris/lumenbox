@@ -64,14 +64,16 @@ function attachFiles(list) {
     item.refused = attachRefusal(type, file.size);
     attach.items.push(item);
     if (!item.refused) attachUpload(item);
+    else { journeyShare(item.key); journeyShare(item.key, "failure", "invalid"); }
   });
   renderAttach(); renderStopSend();
 }
 
 /** One upload, with progress and a way to cancel it: XMLHttpRequest, because fetch says neither. */
 function attachUpload(item) {
+  journeyShare(item.key);
   item.failed = ""; item.progress = 0; item.upload = null; item.placing = false;
-  if (attachStopped()) { item.failed = t("ui.attach.stoppedChip"); item.stopped = true; return; }
+  if (attachStopped()) { journeyShare(item.key, "failure", "unavailable"); item.failed = t("ui.attach.stoppedChip"); item.stopped = true; return; }
   item.stopped = false;
   var request = new XMLHttpRequest(), query = "agent=" + encodeURIComponent(item.agentId) + "&conversation=" + encodeURIComponent(item.conversation) + "&name=" + encodeURIComponent(item.name);
   item.request = request;
@@ -84,10 +86,10 @@ function attachUpload(item) {
     item.request = null;
     var body = {}; try { body = JSON.parse(request.responseText || "{}"); } catch (error) {}
     if (request.status === 200 && body.id) item.upload = body;
-    else { item.failed = body.error || String(request.status); item.stopped = body.code === "box-not-running"; }
+    else { journeyShare(item.key, "failure", "other"); item.failed = body.error || String(request.status); item.stopped = body.code === "box-not-running"; }
     renderAttach(); renderStopSend();
   };
-  request.onerror = function () { item.request = null; item.failed = t("ui.next.chat.sendOffline"); renderAttach(); };
+  request.onerror = function () { journeyShare(item.key, "failure", "network"); item.request = null; item.failed = t("ui.next.chat.sendOffline"); renderAttach(); };
   request.send(item.file);
 }
 
@@ -95,6 +97,7 @@ function attachDrop(item) {
   if (item.request) item.request.abort();
   if (item.thumb) URL.revokeObjectURL(item.thumb);
   attach.items = attach.items.filter(function (other) { return other !== item; });
+  if (!attach.items.some(function (other) { return other.key === item.key; })) journeyShare(item.key, "interrupted", "cancelled");
   renderAttach(); renderStopSend();
 }
 

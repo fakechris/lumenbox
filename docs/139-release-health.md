@@ -79,3 +79,50 @@ the checksum-verified Electron arm64 Breakpad symbols separately as mac-symbols
 with the source SHA and decimal build number (short git hash interpreted as hex).
 Use these offline with independently obtained matching native evidence; a stack hash
 cannot be reversed into a stack. Retain the artifact before CI retention expires.
+
+## Journey outcomes (v1)
+
+Run the same collector and authorize POST /v1/journeys at the reverse proxy only
+where intended. Same bearer, JSON content type, 2 KiB limit and 30-day retention
+as release health. Inspect the aggregate (no attempt IDs) with:
+
+    node scripts/release-health.mjs journeys /private/health.db
+    node scripts/release-health.mjs local-journeys "/path/to/journeys.json"
+
+One JSON object per request. Required: schema (1), id (random lowercase UUIDv4
+per attempt, never a session or business ID), platform, version, build, osMajor,
+channel and desktop-only os as for release health, plus exactly these fields:
+
+- event: login (scan or sign-in to authentication), first_reply (first question in
+  a new conversation to its first visible reply), notification (actual wake to
+  successful handling), share (import to accepted send).
+- outcome: started, success, failure or interrupted.
+- duration: none for started; otherwise lt1s, 1to5s, 5to30s, 30to120s or ge120s.
+  Lower bounds inclusive. Never send clocks or raw durations.
+- code: none for started and success; network, auth, invalid, timeout, unavailable
+  or other for failure; cancelled or abandoned for interrupted.
+
+Keep release fields and id unchanged from start through completion. A new user
+attempt gets a new id; retransmission does not. Success and exact retries return
+204; invalid samples 400; conflicting outcomes or release/event changes 409.
+A terminal implies its start; a late start cannot undo it. Android uses standard
+or gms; standard notification samples are rejected, not counted as non-clicks.
+Reports group by event and release. Success rate divides successes by all distinct
+observed attempts including interruptions and pending starts. Pending does not
+mean failed. Histograms split durations by outcome. These are attempt counts,
+not people, a delivery rate, or evidence of a user's intent.
+
+Desktop uses the same launch-time policy as release health. It keeps the latest
+100 attempts in journeys.json, clears on off or authorization changes, and never
+backfills local-only history. Under self-hosting it retries transient delivery
+after a minute and on restart with unchanged destination and credential.
+Collection is best effort: a killed process may leave a pending start, and an
+offline terminal can replace its unsent start. No screenshot, filename, address,
+message, user identifier or raw error is included.
+
+Desktop measures the organisation sign-in window until the session cookie,
+a native notification click until the shell handles navigation, and the personal
+composer (import by attaching files, first question in a loaded conversation with
+no prior user message). The reply must match the question or its turn in the
+loaded transcript. Switching away can delay observation until the next read.
+Remote organisation views and standalone browsers do not get the desktop bridge.

@@ -87,6 +87,7 @@ function begin(dir, config, release, send = fetch) {
   save();
   return {
     safeMode,
+    journey: require("./journeys.cjs").journeys(dir, enabled ? config : { mode: "off" }, release, send),
     ready() {
       if (current.startup === "ready") return;
       current.startup = "ready";
