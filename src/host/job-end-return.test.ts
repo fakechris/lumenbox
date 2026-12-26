@@ -85,7 +85,7 @@ for (const then of ["untouched", "taken up again", "set aside", "answered", "sto
   });
 }
 
-test("what the host kept for a request while it had the focus — a command's end, a fork's report — is still there, as a notice, when the focus moves before it is read", async () => {
+test("what the host kept for a request while it had the focus, a command's end, is still there, as a notice, when the focus moves before it is read; a reminder of a fork's report is not, its report being on record", async () => {
   const h = host(), focus = h.attention;
   const first = focus.begin("mia", "main", [person("m1")])!;
   h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-build", command: "make", onEnd: "wake", work: first });
@@ -98,8 +98,8 @@ test("what the host kept for a request while it had the focus — a command's en
   assert.deepEqual(queued(), [[undefined, first.id, undefined, undefined], [undefined, first.id, undefined, "pw-1"]], "both under the request, which has the focus");
   focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })]);
   h.real.discardRevoked();
-  assert.equal(h.inbox.pending().length, 2, "kept through the cleanup");
-  assert.deepEqual(queued(), [[first.id, undefined, [], undefined], [first.id, undefined, [], "pw-1"]], "as notices of the request: nothing to act with, and a report still found by its fork");
+  assert.equal(h.inbox.pending().length, 1, "the command's end is kept through the cleanup; the fork's reminder goes, as anything queued for a request set aside does (INV-3603)");
+  assert.deepEqual(queued(), [[first.id, undefined, [], undefined]], "as a notice of the request: nothing to act with");
   focus.cancel(focus.byId(first.id)! && { ...first, generation: focus.byId(first.id)!.generation }, "user", "the person stopped it");
   h.real.discardRevoked();
   assert.equal(h.inbox.pending().length, 0, "and gone once the request is stopped");

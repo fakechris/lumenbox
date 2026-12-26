@@ -19,11 +19,12 @@
 import { cardDone, requestOutcome } from "./request-settlement.ts";
 import type { CurrentWork, WorkStamp, WorkWait } from "../agents/work-attention.ts";
 import type { OpenFork } from "./pending-work.ts";
+import { unreadReports } from "./fork-report.ts";
 import { closesWithTurn } from "./task-attention.ts";
 import type { Task } from "./tasks.ts";
 
 /** What is still to come for a work: each line is one thing, named so a log says what it waits on. */
-export interface Owed { approvals: number; awaiting: string[]; queued: number; ledger: string[] }
+export interface Owed { approvals: number; awaiting: string[]; queued: number; ledger: string[]; reports: string[] }
 
 export interface OwedWorld {
   /** The consents waiting on a person, each with the work it returns to. */
@@ -32,6 +33,8 @@ export interface OwedWorld {
   queued(agentId: string, work: WorkStamp): number;
   /** The open records of the pending-work ledger. */
   ledger(): readonly Pick<OpenFork, "id" | "kind" | "workId">[];
+  /** The forks whose report is on record for this work and that no turn of it has read (INV-3603): owed whether or not anything is queued. */
+  reports?(work: Pick<CurrentWork, "id" | "owner" | "conversation">): string[];
 }
 
 /** Ledger kinds that are not something a work waits for: a reminder is due by the clock, and a command's record is about its effect. */
@@ -44,10 +47,11 @@ export function owedTo(world: OwedWorld, work: Pick<CurrentWork, "id" | "owner" 
     awaiting: [...work.awaiting],
     queued: world.queued(work.owner, work),
     ledger: world.ledger().filter(item => item.workId === ledgerWorkId && !NOT_AWAITED.has(item.kind)).map(item => `${item.kind}:${item.id}`),
+    reports: world.reports?.(work) ?? [],
   };
 }
 
-export const owedCount = (owed: Owed): number => owed.approvals + owed.awaiting.length + owed.queued + owed.ledger.length;
+export const owedCount = (owed: Owed): number => owed.approvals + owed.awaiting.length + owed.queued + owed.ledger.length + owed.reports.length;
 
 /**
  * Whether related work is still owed to a request: the one answer a done card's request is settled by (INV-3423), asked of
@@ -72,7 +76,8 @@ export interface LiveOwedWorld extends OwedWorld {
 export function owedWorldOf(host: {
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[]; settlements?: { on(listener: () => unknown): () => void } };
   bus?: { relatedPending?(agentId: string, work: WorkStamp): number };
-  pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void };
+  pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void; forks?: import("./pending-work.ts").PendingWork["forks"] };
+  registry?: Parameters<typeof unreadReports>[0]["registry"];
 }): LiveOwedWorld {
   const sources = [
     ...(host.pendingWork?.onSettled !== undefined ? [(listener: () => void) => host.pendingWork!.onSettled!(() => listener())] : []),
@@ -82,6 +87,7 @@ export function owedWorldOf(host: {
     approvals: () => host.policy?.pending() ?? [],
     queued: (agentId, work) => host.bus?.relatedPending?.(agentId, work) ?? 0,
     ledger: () => host.pendingWork?.open() ?? [],
+    reports: work => host.registry ? unreadReports({ registry: host.registry, pendingWork: host.pendingWork as never }, work) : [],
     ...(sources.length > 0 ? {
       onSettled: listener => {
         const offs = sources.map(source => source(listener));

@@ -68,8 +68,9 @@ test("one count of what a work is owed: consents, holds and peers, queued messag
     ],
   };
   const owed = owedTo(world, work);
-  assert.deepEqual(owed, { approvals: 1, awaiting: ["zed", "volatile:job-1"], queued: 2, ledger: ["job-wake:pw-1", "fork:pw-2"] });
+  assert.deepEqual(owed, { approvals: 1, awaiting: ["zed", "volatile:job-1"], queued: 2, ledger: ["job-wake:pw-1", "fork:pw-2"], reports: [] });
   assert.equal(owedCount(owed), 7);
+  assert.equal(owedCount(owedTo({ ...world, reports: of => (of.id === "w1" ? ["pw-9"] : []) }, work)), 8, "a fork's report on record that no turn of the work has read is owed, with nothing queued for it");
   assert.deepEqual(owedTo(world, work, "w2").ledger, ["orchestrate:pw-5"], "a turn resumed under another id reads that id's records");
   assert.equal(owedCount(owedTo({ approvals: () => [], queued: () => 0, ledger: () => [] }, { ...work, awaiting: [] })), 0);
 });

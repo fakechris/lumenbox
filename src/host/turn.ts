@@ -1,4 +1,5 @@
 import { personOf, askedBy } from "./turn-principal.ts";
+import { unreadReports, withReports } from "./fork-report.ts";
 import { connectorsFor } from "./connector-tools.ts";
 import { toolResultBlock, ExecutionNotice, decorateToolOutcome } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
@@ -1239,6 +1240,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const work = !inbound.some(message => message.origin === "host:audit") && bus.workAttention
     ? inbound.map(message => message.work).find(stamp => stamp && bus.workAttention!.valid(stamp, agent.id)) ??
       (inbound[0]?.goal ? bus.workAttention.existing(agent.id, conversation, inbound[0].goal.workId, inbound[0].goal.taskId) : deps.resumeOf?.workId ? bus.workAttention.existing(agent.id, conversation, deps.resumeOf.workId) : undefined) : undefined;
+  inbound = withReports(deps, agent.id, conversation, work, inbound); // what its forks reported and it has not read (INV-3603)
+  if (inbound.length === 0) return;
   const historyConversation = workHistoryConversation(work, agent.id, conversation);
   const notice = new ExecutionNotice();
   let nextStep: ToolOutcome["nextStep"];
@@ -1417,7 +1420,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const carrier = read();
       const unfinished = planHolds(current, goal !== undefined, registry.readDurableState(agent.id, conversation).todos,
         (carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done") || answeredAndRun(carrier) ? undefined : carrier, conversation);
-      const owed = owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [] }, current, workId);
+      const owed = owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [], reports: of => unreadReports(deps, of) }, current, workId);
       const decision = requestOutcome({
         work: current, how: keptForPerson ? "aborted" : waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed), // kept only: interrupted, not over (person-stops.ts)
         confirmation: confirmationPending, lacking: blockedCapability ?? current.unavailable?.[0]?.tool,

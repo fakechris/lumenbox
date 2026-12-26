@@ -34,6 +34,7 @@ export type ForkEventKind =
   | "fork.cancelled"
   | "fork.fenced"
   | "fork.reported"
+  | "fork.handed"
   | "fork.retained"
   | "fork.merged"
   | "fork.dropped";
@@ -46,6 +47,9 @@ export interface ForkEvent {
   by?: import("../agents/admitted-message.ts").SpawnPoint;
   causes?: readonly { id: string; forkReceipt?: string }[];
   report?: string;
+  /** On `fork.handed`: the report as whoever started the fork is to read it, and the request it is for when it has one. */
+  told?: string;
+  workId?: string;
   event: ForkEventKind;
   /** The fork ledger's id (pw-…). */
   id: string;
@@ -110,6 +114,8 @@ export interface ForkChild {
   /** The handoff's status word when it reported anything other than done, or the tool the fence refused. */
   reason?: string;
   lastAt: string;
+  /** Its latest report as its starter is to read it (`fork.handed`): the fact a turn reads from, whatever became of the message that announced it. */
+  handed?: { at: string; text: string; work?: string };
   /** The chain, oldest first. */
   steps: { event: ForkEventKind; at: string; status?: string; detail?: string; fence?: string }[];
 }
@@ -123,6 +129,8 @@ const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.\-/:]{0,127}$/;
 /** What a refusal is recorded under when the name the model gave is not shaped like one. */
 export const UNKNOWN_TOOL = "an unrecognised tool name";
 const KEEP_FORKS = 500;
+/** How much of a report the record keeps: what a message to an agent may carry. */
+const HANDED_CHARS = 8000;
 const COMPACT_AT = 4000;
 
 /** How much of a worktree's status the record keeps, and how much of that is its beginning. */
@@ -367,6 +375,20 @@ export class ForkEvents {
     });
   }
 
+  /**
+   * The report of a fork that reports by message, as its starter is to read it, for the request it was started under. Written
+   * before anybody is told and apart from telling them: a turn of that request reads what it has not read from here.
+   */
+  handed(id: string, text: string, workId?: string, now = new Date()): void {
+    this.record({ event: "fork.handed", id, told: text.slice(0, HANDED_CHARS), ...(workId !== undefined ? { workId } : {}), at: now.toISOString() });
+  }
+
+  /** The forks of one conversation that have a report on record, oldest report first. */
+  handedIn(agentId: string, parent: string): (ForkChild & { handed: NonNullable<ForkChild["handed"]> })[] {
+    return [...this.forks.values()].filter((fork): fork is ForkChild & { handed: NonNullable<ForkChild["handed"]> } => fork.agentId === agentId && fork.parent === parent && fork.handed !== undefined)
+      .sort((a, b) => a.handed.at.localeCompare(b.handed.at));
+  }
+
   /** The ledger committed or dropped this id; ids that are not forks (delegates, effects) are ignored. */
   settled(id: string, how: "merged" | "dropped", status: string, now = new Date()): void {
     if (this.forks.has(id)) this.record({ event: how === "merged" ? "fork.merged" : "fork.dropped", id, status, at: now.toISOString() });
@@ -430,6 +452,7 @@ export class ForkEvents {
     if (fork === undefined) return undefined;
     if (event.model !== undefined && event.model !== "") fork.model = event.model;
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
+    if (event.event === "fork.handed" && event.told !== undefined) fork.handed = { at: event.at, text: event.told, ...(event.workId !== undefined ? { work: event.workId } : {}) };
     fork.steps.push({
       event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}),
       ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
@@ -493,6 +516,7 @@ export class ForkEvents {
         : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
       ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.fence !== undefined ? { fence: step.fence } : {}),
+      ...(step.event === "fork.handed" && fork.handed?.at === step.at ? { told: fork.handed.text, ...(fork.handed.work !== undefined ? { workId: fork.handed.work } : {}) } : {}),
     })));
     const temp = `${this.path!}.${process.pid}.tmp`;
     writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");

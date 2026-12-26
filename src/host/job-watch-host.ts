@@ -1,4 +1,5 @@
 import { resultScope } from "./derived-execution.ts";
+import { unreadReports } from "./fork-report.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
 import { noteJobEnd } from "./exceptions.ts";
@@ -15,7 +16,7 @@ interface WatchHost {
   exceptions: ExceptionLedger;
   pendingWork?: PendingWork;
   generations: { current(id: string): number };
-  registry: Pick<AgentRegistry, "boxOf" | "withContext" | "tryGet">;
+  registry: Pick<AgentRegistry, "boxOf" | "withContext" | "tryGet"> & Partial<Pick<AgentRegistry, "readTranscript">>;
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
   tasks?: WaitingWorld["tasks"];
   modelReady?: JobWatchDeps["ready"];
@@ -30,6 +31,7 @@ export function waitingWorldOf(host: WatchHost): WaitingWorld | undefined {
     approvals: () => host.policy?.pending() ?? [],
     queued: (agentId, work) => host.bus.relatedPending(agentId, work),
     ledger: () => host.pendingWork?.open() ?? [],
+    reports: work => host.registry.readTranscript ? unreadReports({ registry: host.registry as never, pendingWork: host.pendingWork }, work) : [],
     active: (agentId, conversation) => host.bus.isActive(agentId, conversation),
     ...(host.tasks !== undefined ? { tasks: host.tasks } : {}),
     wake: agentId => { void host.bus.wake(agentId); },
