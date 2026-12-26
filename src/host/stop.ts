@@ -15,7 +15,9 @@ export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by
   // queued and not yet read, a colleague's answer on its way. What arrives for such a request after the stop is kept and
   // starts nothing until the person speaks there (INV-3598); one rule, not one per kind of thing that can arrive. A scheduled
   // run also ends now, and its conversation does not wait: nobody speaks there, so the next run would never start.
-  policy.stop(agentId, by, [...bus.personTurnsOf(agentId, true), ...(bus.workAttention?.standingIn(agentId) ?? [])]);
+  // What the person had already sent and the agent had not read is before the stop, however close: told apart by the order
+  // the inbox admitted it in, never by the clock (INV-3601).
+  policy.stop(agentId, by, [...bus.personTurnsOf(agentId, true), ...(bus.workAttention?.standingIn(agentId) ?? [])], bus.admittedThrough);
   bus.interruptAgents([agentId], "stopped", "person");
   return true;
 }

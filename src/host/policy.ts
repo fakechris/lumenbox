@@ -49,7 +49,7 @@ import { isHostCommand, RUN_ON_HOST } from "./local-tool-names.ts";
 import { OnceGrants } from "./once-grants.ts"; import { type AskModeChoice, type ApprovalDefaultMode, AskModes, foldPrefsFile, NOBODY_NAMED } from "./ask-every-step.ts";
 import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
-import { PersonStops } from "./person-stops.ts";
+import { PersonStops, type PersonWord } from "./person-stops.ts";
 
 /** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
 export const STOPPED_REASON = "A person stopped this turn. Do not continue, retry, or start related work; report where you got to and end the turn.";
@@ -735,16 +735,16 @@ export class PolicyGate {
   // ── what a person does ──────────────────────────────────────────────────────────────
 
   /** Stops an agent's current turn. Idempotent, so a second click is not an error. */
-  stop(agentId: string, by = "user", conversations: readonly string[] = []): void {
+  stop(agentId: string, by = "user", conversations: readonly string[] = [], through?: number): void {
     const at = this.now().toISOString(), unused = this.granted.revokeAgent(agentId);
     for (const approval of unused) this.append(endedRow(at, approval.id, { how: "withdrawn", why: "turn-stopped", by }));
-    const waits = this.stops.stop(agentId, [...conversations, ...unused.flatMap(approval => approval.returnTo ? [approval.returnTo.conversation] : [])], Date.parse(at));
+    const waits = this.stops.stop(agentId, [...conversations, ...unused.flatMap(approval => approval.returnTo ? [approval.returnTo.conversation] : [])], Date.parse(at), through);
     if (waits === undefined) return;
-    this.append({ at, kind: "stop", agentId, by, ...(waits.length ? { conversations: waits } : {}) }); this.log(`${by} stopped ${agentId}`);
+    this.append({ at, kind: "stop", agentId, by, ...(waits.length ? { conversations: waits } : {}), ...(through !== undefined ? { through } : {}) }); this.log(`${by} stopped ${agentId}`);
   }
   waitsForPerson(agentId: string, conversation: string): boolean { return this.stops.waits(agentId, conversation); }
-  personSpoke(agentId: string, conversation: string, spokeAt: number | undefined, by = "user"): void {
-    if (spokeAt !== undefined && this.stops.spoke(agentId, conversation, spokeAt)) this.append({ at: this.now().toISOString(), kind: "resume", agentId, by, conversation });
+  personSpoke(agentId: string, conversation: string, word: PersonWord | undefined, by = "user"): void {
+    if (word !== undefined && this.stops.spoke(agentId, conversation, word)) this.append({ at: this.now().toISOString(), kind: "resume", agentId, by, conversation });
   }
 
   /**

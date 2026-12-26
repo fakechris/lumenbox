@@ -49,6 +49,8 @@ import { memoryRef } from "./memory.ts";
 import type { MemoryJudge } from "./memory-judge.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
 import { ForkEvents } from "./fork-events.ts";
+import type { Inbox } from "../agents/inbox.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
 import { PendingWork } from "./pending-work.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { ProviderProfile } from "./provider.ts";
@@ -373,6 +375,8 @@ export interface EpisodeOptions {
   mcp?: McpManager;
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
+  /** The durable inbox an installation always has: with it, what is admitted has an order (INV-3601). Absent, the bus keeps none. */
+  inbox?: Inbox<InboundMessage>;
   /** A task board for the turns (INV-769): the Tasks and Goal tools need one to act on. */
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
@@ -647,7 +651,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     options.onBusEvent?.(event);
     if (event.type === "turn_ended") turnEnded?.(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
-  }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
+  }, options.inbox, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
   if (options.history?.length) bus.workAttention!.existing(front.id, "main", "scenario-existing-work");
   // Engines kept alive as sessions (docs/81): the bus delivers their notes, as the orchestrator's does.

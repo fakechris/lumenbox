@@ -100,6 +100,15 @@ test("sequence numbers continue across a restart, so a new record cannot cancel 
       new Inbox<InboundMessage>(path).pending().map(item => item.message.text),
       ["still waiting"]
     );
+
+    // Nor does it restart once the file was compacted: others hold sequences from before — a stop records the one it was
+    // pressed at — and a word sent after the restart must still be after them (INV-3601).
+    second.start([seq]);
+    let last = next!;
+    while (readFileSync(path, "utf8").split("\n").length > 3) { last = second.admit("a", message("filler"))!; second.start([last]); } // until the file is rewritten
+    assert.ok(last > 2_000, "the file filled and was compacted");
+    assert.equal(new Inbox<InboundMessage>(path).admit("a", message("after the restart")), last + 1, "the next process counts on from where the last one stood");
+    assert.deepEqual(new Inbox<InboundMessage>(path).pending().map(item => item.message.text), ["after the restart"], "and compaction brought nothing back");
   } finally {
     cleanup();
   }
