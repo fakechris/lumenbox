@@ -62,13 +62,17 @@ function guestAnswersBlock() {
   limitsCard.appendChild(labelled(t("ui.next.guests.cap"), cap));
   var window2 = data.window || {}, limit = data.windowLimit || { exchanges: 20, minutes: 1440 }, keep = el("button", "act", t("ui.next.settings.save")), row = el("div", "acts");
   exchanges.value = String(window2.exchanges === undefined ? "" : window2.exchanges); minutes.value = String(window2.minutes === undefined ? "" : window2.minutes);
+  exchanges.placeholder = t("ui.next.guests.turnsUnit"); exchanges.setAttribute("aria-label", t("ui.next.guests.turnsUnit"));
+  minutes.placeholder = t("ui.next.guests.minutesUnit"); minutes.setAttribute("aria-label", t("ui.next.guests.minutesUnit"));
   keep.addEventListener("click", function () {
     var said = Number(exchanges.value), within = Number(minutes.value);
     if (!(Number.isInteger(said) && said >= 0 && said <= limit.exchanges)) { exchanges.focus(); return; }
     if (!(Number.isInteger(within) && within >= 1 && within <= limit.minutes)) { minutes.focus(); return; }
     guestWrite("/api/guests/window", { exchanges: said, minutes: within });
   });
-  row.appendChild(exchanges); row.appendChild(minutes); row.appendChild(keep);
+  row.appendChild(exchanges); row.appendChild(el("span", "why", t("ui.next.guests.turnsUnit")));
+  row.appendChild(minutes); row.appendChild(el("span", "why", t("ui.next.guests.minutesUnit")));
+  row.appendChild(keep);
   limitsCard.appendChild(labelled(t("ui.next.guests.window", { exchanges: limit.exchanges, minutes: limit.minutes }), row));
   box.appendChild(limitsCard);
   return box;

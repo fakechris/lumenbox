@@ -127,7 +127,7 @@ function recapSetting() {
       recapLeft(); // turned on again: the next look asks
     }, function (error) { tick.checked = !tick.checked; failed(error); });
   });
-  label.appendChild(el("span", "", t("ui.next.recap.settingOn"))); label.appendChild(tick); box.appendChild(label);
+  label.appendChild(tick); label.appendChild(document.createTextNode(" ")); label.appendChild(el("span", "", t("ui.next.recap.settingOn"))); box.appendChild(label);
   return box;
 }
 

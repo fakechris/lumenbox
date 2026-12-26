@@ -91,6 +91,14 @@ function renderFiles(view) {
   }
   if (workFiles.loading || workFiles.error) {
     list.appendChild(el("p", "why", workFiles.loading ? t("ui.next.auto.reading") : workFiles.error));
+    if (!workFiles.loading && active.status !== "ready" && typeof startBox === "function" && (typeof canOperateInstallation !== "function" || canOperateInstallation())) {
+      var startRow = el("div", "acts");
+      var startBtn = el("button", "act-primary", t(boxes.starting ? "ui.next.box.starting" : "ui.next.box.start"));
+      startBtn.disabled = !!boxes.starting;
+      startBtn.addEventListener("click", function () { startBox(); });
+      startRow.appendChild(startBtn);
+      list.appendChild(startRow);
+    }
   } else {
     var entries = workFiles.entries.filter(function (entry) {
       var type = workFileType(entry);

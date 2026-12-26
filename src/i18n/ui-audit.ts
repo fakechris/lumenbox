@@ -45,7 +45,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.late": ["{at}才补写进记录", "written to the record only at {at}"],
   "ui.next.audit.sandboxOf": ["{name}的沙盒", "{name}'s sandbox"],
   "ui.next.audit.export.window": ["导出这段时间", "Export this window"],
-  "ui.next.audit.export.whole": ["导出{from}到{to}之间的全部审计记录，不只是上面筛选出来的。", "Exports every audit line from {from} to {to}, not only what the filters show above."],
+  "ui.next.audit.export.whole": ["导出{from}到{to}之间的全部审计记录，不只是下面筛选出来的。", "Exports every audit line from {from} to {to}, not only what the filters show below."],
   "ui.next.audit.area.people": ["人员", "People"],
   "ui.next.audit.area.desktop": ["桌面", "Desktop"],
   "ui.next.audit.area.sign-in": ["登录", "Sign-in"],
