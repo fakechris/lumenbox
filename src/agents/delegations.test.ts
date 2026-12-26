@@ -71,7 +71,7 @@ test("every order of: focus away, taken up again, d1 returned, d2 failed, d1's r
       if (event === "replay") focus.settled({ request: first.id, delegations: ["d1"], why: "failed" }, "replayed");
       if (event === "replay" && d1 === "open") d1 = "failed"; // a receipt met for the first time is a receipt
       assert.deepEqual(state(focus, first.id), { d1, d2 }, said + ", after " + event);
-      assert.equal(focus.valid(first, "bo"), d1 === "open" || d2 === "open" || (focus.get("ada", "main")?.id === first.id && focus.get("ada", "main")?.generation === first.generation), said + ": Bo stands on what it is still asked");
+      assert.deepEqual([focus.valid(first, "bo"), focus.member(first, "bo")], [d1 === "open" || d2 === "open", true], said + ": Bo stands on what it is still asked and on nothing else, and stays one of the request's participants");
       derived(focus);
     }
     assert.deepEqual([focus.byId(first.id)?.awaiting, focus.byId(first.id)?.status], [[], "waiting"], said + ": nothing owed at the end, and the request is still the owner's to finish");
@@ -112,7 +112,7 @@ test("taken up again before the colleague finishes: the generation changes, the 
   assert.deepEqual([found.aside, found.work.generation], [false, now.generation], "its result reaches the request as it is now, as an ordinary result of the work in hand");
   returns(focus, first, "d1"); returns(focus, first, "d2");
   assert.equal(focus.valid(first, "bo"), false, "with nothing left to finish, the old stamp is only an old stamp");
-  assert.equal(focus.valid(now, "bo"), true, "and Bo is a member of the request at its generation, as any member is");
+  assert.deepEqual([focus.valid(now, "bo"), focus.member(now, "bo")], [false, true], "at the request's own generation too: Bo has been at it, which is its history, and may do nothing more under it (INV-3521)");
 });
 
 test("a delegation asked again after the first was settled is not paid by the first one's receipt, before or after a restart", () => {

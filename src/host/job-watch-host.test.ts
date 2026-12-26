@@ -91,6 +91,41 @@ test("a job that ends quietly ends the work that waited on it, at once, and a pe
   h.watch.stop();
 });
 
+test("a job a member left running ends after what the member was asked has ended, the request still before its owner: having taken part once does not start the member again, the owner is told (INV-3521)", async () => {
+  let release: () => void = () => {};
+  const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 0, log_path: "/jobs/job-4.log", tail: "", reason: "exited" }); }), killJob: async () => {} }));
+  const { stamp } = h.request("m1");
+  const asked = h.attention.link(stamp, "mia", "zed", true, "ask-1")!;
+  h.watch.watch({ agentId: "zed", conversation: "peer", jobId: "job-4", command: "build", onEnd: "wake", work: asked });
+  assert.equal(h.attention.valid(asked, "zed"), true, "while what Zed was asked is open, Zed may act under the request");
+  h.attention.settled({ request: stamp.id, delegations: ["ask-1"], why: "ended" }, "note-1");
+  h.waits(stamp);
+  assert.equal(h.attention.get("mia", "main")?.id, stamp.id, "the request is still the one before its owner");
+  assert.deepEqual([h.attention.valid(asked, "zed"), h.attention.member(asked, "zed")], [false, true], "Zed took part and that stays on record; it no longer lets Zed act");
+
+  release();
+  await until(() => h.noted.length > 0 || h.sent.length > 0);
+  assert.deepEqual(h.sent, [], "Zed is not started again");
+  assert.deepEqual(h.noted.map(note => [note.agent, note.conversation, note.request]), [["mia", "main", stamp.id]], "the end has somewhere to go: the owner, under the request");
+  assert.ok(h.woken.includes("mia") && !h.woken.includes("zed"), "and the owner, nobody else, is woken for it");
+  h.watch.stop();
+});
+
+test("a job a member left running ends while what the member was asked is still open: the member is the one started on it (INV-3521)", async () => {
+  let release: () => void = () => {};
+  const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 0, log_path: "/jobs/job-5.log", tail: "", reason: "exited" }); }), killJob: async () => {} }));
+  const { stamp } = h.request("m1");
+  const asked = h.attention.link(stamp, "mia", "zed", true, "ask-1")!;
+  h.watch.watch({ agentId: "zed", conversation: "peer", jobId: "job-5", command: "build", onEnd: "wake", work: asked });
+  h.waits(stamp);
+
+  release();
+  await until(() => h.noted.length > 0 || h.sent.length > 0);
+  assert.equal(h.sent.length, 1, "Zed is started on the end of its own job");
+  assert.deepEqual(h.noted, [], "nothing is handed to the owner in Zed's place");
+  h.watch.stop();
+});
+
 test("a job a member left running ends after what the member was asked has ended and the request was set aside: the owner is told under that request that it ended and how, with nothing of what it ran or printed, and the member is not started on it", async () => {
   let release: () => void = () => {};
   const h = host(() => ({ waitForJob: () => new Promise(resolve => { release = () => resolve({ running: false, exit_code: 3, log_path: "/jobs/MARK-PATH/job-9.log", tail: "token=MARK-OUTPUT", reason: "exited" }); }), killJob: async () => {} }));
