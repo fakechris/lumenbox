@@ -270,6 +270,22 @@ jobs:
         run: |
           echo "::warning::macOS installers are ad-hoc signed and not notarized; see the first-open instructions."
           npm run dist:mac -- --publish never
+      - name: Retain matching Electron symbols separately from installers
+        if: github.job == 'mac-final'
+        run: |
+          runtime=$(node -p 'require("electron/package.json").version')
+          archive="electron-v$runtime-darwin-arm64-symbols.zip"
+          mkdir symbols
+          curl -fsSL --retry 3 "https://github.com/electron/electron/releases/download/v$runtime/$archive" -o "symbols/$archive"
+          digest=$(jq -er --arg archive "$archive" '.[$archive]' node_modules/electron/checksums.json)
+          echo "$digest  symbols/$archive" | shasum -a 256 -c -
+          node -p 'BigInt("0x" + process.argv[1]).toString()' "$(git rev-parse --short HEAD)" > symbols/build.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.job == 'mac-final'
+        with:
+          name: mac-symbols-${{ github.sha }}
+          path: symbols/
+          if-no-files-found: error
       - name: Check the packaged apps
         env:
           RELEASE_CHECK_SKIP_IMAGE: '1'
