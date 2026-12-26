@@ -2748,6 +2748,7 @@
   "cli/events/--open": "flag",
   "cli/events/--source": "flag",
   "cli/mcp": "command",
+  "cli/org-db": "command",
   "cli/template download": "command",
   "cli/template download/--dir": "flag",
   "cli/template download/--zip": "flag",

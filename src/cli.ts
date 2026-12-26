@@ -43,7 +43,6 @@ import { startEgressRelay } from "./egress/relay.ts";
 import { relayOptionsFromFlags } from "./egress/relay-cli.ts";
 import { NetworkEventLog, networkEventsPath, summariseEvents } from "./egress/events.ts";
 import { describeAbsences } from "./host/absences.ts";
-import { backupNow } from "./host/backup.ts";
 import { Orchestrator, seedStarterTeam } from "./host/orchestrator.ts";
 import {
   createClient,
@@ -395,26 +394,6 @@ async function cmdBoxExec(argv: string[]): Promise<number> {
 }
 
 // --- agent commands -------------------------------------------------------
-
-function cmdBackup(args: string[]): number {
-  const to = args[0];
-  try {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const result = backupNow({ stamp, ...(to !== undefined ? { to } : {}) });
-    out(`${result.files} files (${Math.round(result.bytes / 1024)}KB) -> ${result.path}`);
-    // Said, because a backup that silently deleted the copy someone was relying on is worse than
-    // no backup at all.
-    if (result.pruned.length > 0) {
-      out(dim(`pruned ${result.pruned.length} older: ${result.pruned.join(", ")}`));
-    }
-    out(dim("Taken without stopping anything: these files tolerate a torn last line, and so do"));
-    out(dim("their readers — which is what a crash leaves behind too."));
-    return 0;
-  } catch (error) {
-    err(error instanceof Error ? error.message : String(error));
-    return 1;
-  }
-}
 
 function cmdAgents(): number {
   const registry = new AgentRegistry();
@@ -1313,6 +1292,10 @@ Templates (through the running web server; docs/29):
                             Save the latest staged template as a file, directory or zip.
 
 State:
+  org-db status             Verify organisation storage and show counts as JSON.
+  org-db migrate sqlite     Move organisation records offline to a new SQLite database.
+  org-db migrate postgres <uri-file>
+                            Move offline to an empty PostgreSQL database. Supply a file path.
   backup [dir]              Snapshot ~/.agentbox without stopping anything.
                             Transcripts, memory, plans and skills are the only
                             things here that cannot be rebuilt.
@@ -1457,6 +1440,16 @@ Environment:
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const [command, ...rest] = argv;
+  if (command === "org-db") {
+    // Match web's shell-over-config precedence before even a home format upgrade.
+    // Applying the whole environment here would also migrate unrelated provider settings.
+    const saved = loadConfig(() => { throw new Error("Check the installation configuration before inspecting or migrating organisation storage."); });
+    const roster = process.env.AGENTBOX_PRINCIPALS ?? saved.env?.AGENTBOX_PRINCIPALS;
+    if (roster !== undefined && !(await import("./host/org-storage.ts")).standardRoster(agentboxHome(), roster)) {
+      err("Organisation storage requires the standard roster path. Check AGENTBOX_PRINCIPALS.");
+      return 1;
+    }
+  }
   // The one place every command passes: a command that uses the installation's home has it brought to this version's format, or refused, first (docs/05 §2.0).
   if (opensHome(command, rest[0])) openInstallationHome(agentboxHome(), packageVersion(), line => err(dim(line)));
 
@@ -1517,7 +1510,9 @@ async function main(): Promise<number> {
     }
 
     case "backup":
-      return cmdBackup(rest);
+      return (await import("./host/backup-cli.ts")).cmdBackup(rest, out, err, dim);
+    case "org-db":
+      return (await import("./host/org-db-cli.ts")).cmdOrgDatabase(agentboxHome(), rest, out, err);
 
     case "agents":
       return cmdAgents();

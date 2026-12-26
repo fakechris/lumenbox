@@ -105,7 +105,7 @@ export const HOME_REFUSED_EXIT = 78;
  * so a new command is a decision, and a word that is no command at all makes no home.
  */
 export const HOME_COMMANDS: ReadonlySet<string> = new Set([
-  "box", "backup", "agents", "agent", "template", "eval", "skills", "improve", "bundle", "routines", "events", "host", "chat", "control", "egress", "web",
+  "box", "backup", "org-db", "agents", "agent", "template", "eval", "skills", "improve", "bundle", "routines", "events", "host", "chat", "control", "egress", "web",
   "golden", "extensions", "recover-work", "usage", "doctor", "day", "digest", "audit", "scan-records",
 ]);
 /**

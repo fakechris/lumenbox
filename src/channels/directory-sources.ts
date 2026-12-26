@@ -42,6 +42,7 @@ export function directoryHelpers(input: {
       if (input.directories.status(source) !== "ready") return [];
       return input.directories.of(source.channelId)!.snapshot!.departments.map(department => ({
         key: departmentQuotaKey(source, department.vendorId),
+        vendorId: department.vendorId,
         name: department.name,
         channelId: source.channelId,
       }));

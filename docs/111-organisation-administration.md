@@ -318,7 +318,13 @@ type, actions and [Settings layout](138-settings-workspace.md). Role changes, si
 offboarding and transfers require confirmation in the affected row. Cancel or Escape
 leaves the server unchanged. A member cannot open the console. Existing
 administration routes still enforce their own checks. The first Admin starts at `/bootstrap`.
-The overview links to identity, models and quotas, which still use the settings editors.
+Identity and model settings still open the existing editors. In **Sandbox quotas**, edit one
+limit at a time. A personal override takes precedence over the lowest applicable department
+limit, then the organisation default. Blank clears an override or removes the default limit.
+Existing sandboxes survive a reduction. A conflicting edit requires a refresh. Search by
+name or ID in Members and Sandbox quotas. In **Organisation database**, check the selected
+backend and, after migration, its verified schema version and record counts. The counts are
+stored records, not a count of active sessions or running sandboxes.
 Onboarding activates people from the directory or issues invitations. Members changes one role
 at a time and can sign somebody out or remove them while retaining their computers. Handovers
 uses the existing consent and clearing rules. Restore the retained sandbox after handing it
@@ -328,13 +334,18 @@ settings and export remain available in the app.
 
 ### Organisation database on a single server
 
-From a source checkout with dependencies installed, stop all writers and back up the home and
-volumes. Use an empty organisation home for a new installation. With an existing installation,
-use its current home, with the standard roster path. Choose one command before starting the server.
+Use the installed CLI with the service account and the same AGENTBOX_HOME as the server.
+Run `agentbox org-db status` to check the selected backend. The legacy result means no
+migration was selected. The JSON output contains no connection details. A failed database
+check exits nonzero. Check the target home before making changes.
+
+For migration, stop all writers and back up the home and volumes. Use an empty organisation
+home for a new installation. With an existing installation, use its current home and the
+standard roster path. Choose one command before starting the server.
 
 ```sh
-node --experimental-transform-types scripts/org-db.mjs "$AGENTBOX_HOME" sqlite
-node --experimental-transform-types scripts/org-db.mjs "$AGENTBOX_HOME" postgres /run/secrets/organisation-database-uri
+agentbox org-db migrate sqlite
+agentbox org-db migrate postgres /run/secrets/organisation-database-uri
 ```
 
 The second command expects a file readable by the server containing a PostgreSQL URI. Mount

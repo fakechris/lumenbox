@@ -47,7 +47,7 @@ body{display:block;height:auto;padding:var(--set-shell-gap);font-variant-numeric
 .brand{padding:0;min-width:0}.brand .logo{flex:none}
 .mast small{color:var(--muted);font-size:var(--set-fs-meta)}
 .mast>a{margin-left:auto;font-size:var(--set-fs-body);color:var(--soft)}
-a{text-decoration:none}a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .settings-stage-head{align-items:center}
 h1,h2,p{margin:0;font-weight:600}h1{font-size:var(--set-fs-stage)}h2{font-size:var(--set-fs-group);margin-top:var(--set-stage-gap)}
 section{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--set-card-gap)}
@@ -56,7 +56,7 @@ section{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--set-card-gap)
 .row span{flex:1 1 160px;min-width:0}b{font-weight:600}
 p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
 .row a,.mast>a:hover{color:var(--blue)}.row a:hover,.mast>a:hover{text-decoration:underline}
-select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius:var(--set-radius-control);padding:6px 8px;background:var(--surface);color:var(--text)}
+input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius:var(--set-radius-control);padding:6px 8px;background:var(--surface);color:var(--text)}
 #notice:empty{display:none}#notice{background:var(--ok-soft);color:var(--ok);padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);font-size:var(--set-fs-body)}
 #notice[role=alert]{background:var(--bad-soft);color:var(--bad)}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--set-stage-gap)}
@@ -71,7 +71,8 @@ select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
-const pages = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",audit:"{{ui.org.console.audit}}"};
+const pages = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",
+  quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}",audit:"{{ui.org.console.audit}}"};
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
 function add(parent,tag,text,style){
   const node=document.createElement(tag); if(text!=null)node.textContent=text;if(style)node.className=style;parent.append(node);return node;
@@ -98,7 +99,7 @@ const roles=[["driver","{{ui.org.console.member}}"],["viewer","{{ui.org.console.
 let door="", dept="", generation=0;
 function confirmAction(button,question){
   const r=button.parentElement;
-  const controls=[...r.querySelectorAll("button,select")].filter(c=>!c.disabled);
+  const controls=[...r.querySelectorAll("button,select,input")].filter(c=>!c.disabled);
   for(const c of controls)c.disabled=true;
   const bar=add(r,"div",null,"confirm");
   bar.setAttribute("role","group");bar.setAttribute("aria-label",question);
@@ -122,9 +123,11 @@ async function change(button,path,body,question){
 }
 function configure(r,pane){link(r,"{{ui.org.console.open-settings}}","/?ui=next&once=1&view=settings&pane="+pane).target="_blank"}
 function peopleView(people,inventory){
+  const apply=filterRows();
   for(const p of people){
     const owned=inventory.boxes.filter(b=>b.owner===p.id&&!b.orphaned);
     const r=row(p.name,p.id+" · "+owned.length+(owned.length===1?"{{ui.org.console.one-box}}":"{{ui.org.console.boxes}}"));
+    r.dataset.search=p.name+" "+p.id;
     const role=pick(r,roles,p.name);role.value=p.role;
     const save=action(r,"{{ui.org.console.save-role}}",button=>change(button,"admin/role",{id:p.id,previous:p.role,role:role.value},p.name+" → "+role.selectedOptions[0].text+"?"));
     save.disabled=true;role.onchange=()=>{save.disabled=role.value===p.role};
@@ -133,6 +136,7 @@ function peopleView(people,inventory){
     if(!p.lastAdmin)action(r,"{{ui.org.console.offboard}}",button=>change(button,"principals/remove",{principalId:p.id,disposition:{action:"keep",boxIds:owned.map(b=>b.id)}},
       p.name+" · "+"{{ui.org.console.revoke-access-and-retain-boxes-for-handover}}"),"act-danger");
   }
+  apply();
 }
 function boxesView({boxes,people}){
   if(!boxes.length)add(panel,"p","{{ui.org.console.no-personal-boxes}}");
@@ -175,12 +179,79 @@ function onboard(d,list){
     action(item,"{{ui.org.console.activate}}",button=>change(button,"activations/person",{channelId:d.channelId,subject:p.subject,role:level.value},(p.name||p.subject)+" → "+level.selectedOptions[0].text+"?"));
   }
 }
+function storageView(data){
+  const name={legacy:"{{ui.org.console.files}}",sqlite:"SQLite",postgres:"PostgreSQL"}[data.backend];
+  row("{{ui.org.console.backend}}",name);
+  if(data.counts){
+    row("{{ui.org.console.schema}}",data.schema);
+    for(const [key,label] of [["members","{{ui.org.console.member-count}}"],["boxes","{{ui.org.console.sandbox-count}}"],["epochs","{{ui.org.console.epochs}}"],["provisions","{{ui.org.console.provisions}}"]]){
+      add(row(label),"b",String(data.counts[key]),"gateway-kpi");
+    }
+  }else add(panel,"p","{{ui.org.console.legacy-note}}");
+  add(panel,"h2","{{ui.org.console.maintenance}}");
+  add(panel,"p","{{ui.org.console.storage-note}}");
+  add(panel,"code","agentbox org-db status");
+}
+let filter="";
+function filterRows(){
+  const input=add(panel,"input",null,"settings-nav-search");
+  input.type="search";input.placeholder="{{ui.org.console.search}}";input.value=filter;
+  input.setAttribute("aria-label",input.placeholder);
+  const empty=add(panel,"p","{{ui.org.console.no-results}}");
+  input.oninput=()=>{
+    filter=input.value;
+    const key=filter.trim().toLowerCase();
+    let visible=0;
+    for(const r of panel.querySelectorAll("[data-search]")){
+      r.hidden=!r.dataset.search.toLowerCase().includes(key);
+      if(!r.hidden)visible++;
+    }
+    empty.hidden=visible>0;
+  };
+  return input.oninput;
+}
+function quotasView(data){
+  const unlimited="{{ui.org.console.unlimited}}",inherit="{{ui.org.console.inherit}}";
+  function editor(label,detail,old,field,id){
+    const r=row(label,detail),input=add(r,"input",null,"quota");
+    input.inputMode="numeric";input.value=old===null?"":String(old);
+    input.placeholder=id===undefined?unlimited:inherit;
+    input.setAttribute("aria-label",label);
+    const value=()=>input.value.trim()===""?null:Number(input.value.trim());
+    const save=action(r,"{{ui.next.settings.save}}",button=>{
+      if(!/^[0-9]{0,2}$/.test(input.value.trim())){input.focus();say("{{ui.next.boxset.quotaRange}}",true);return}
+      const next=value(),body={previousQuota:old,[field]:id===undefined?next:{[id]:next}};
+      return change(button,"quotas",body,label+" · "+(old??input.placeholder)+" → "+(next??input.placeholder)+"?");
+    });
+    save.disabled=true;input.oninput=()=>{save.disabled=value()===old};
+    return r;
+  }
+  add(panel,"p","{{ui.org.console.quota-note}}");
+  editor("{{ui.next.boxset.quotaAll}}","{{ui.org.console.default-note}}",data.personalBoxQuota,"personalBoxQuota");
+  const apply=filterRows();
+  for(const d of data.departments){
+    const detail=["{{ui.next.boxset.quota.department}}",d.channelId,d.vendorId].filter(Boolean).join(" · ");
+    const r=editor(d.name,detail,d.override,"departmentBoxQuotas",d.key);
+    r.dataset.search=d.name+" "+detail;
+  }
+  for(const p of data.people){
+    const detail=p.id+" · {{ui.org.console.held}} "+p.held+" · {{ui.org.console.effective}} "+(p.quota??unlimited);
+    const r=editor(p.name,detail,p.override,"personBoxQuotas",p.id);
+    r.dataset.search=p.name+" "+p.id;
+  }
+  apply();
+}
 async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):"home";
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
+    if(key==="quotas"||key==="storage"){
+      const data=await api(key==="storage"?"admin/storage":"quotas");
+      if(id===generation)(key==="storage"?storageView:quotasView)(data);
+      return;
+    }
     if(key==="audit"){
       const {rows}=await api("audit?limit=100");if(id!==generation)return;
       if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
@@ -211,12 +282,12 @@ async function draw(message=""){
     add(panel,"h2","{{ui.org.console.getting-started}}");
     configure(row("{{ui.org.console.identity-and-sign-in}}"),"organisation");
     configure(row("{{ui.org.console.models-and-providers}}"),"model");
-    configure(row("{{ui.org.console.boxes-and-quotas}}"),"boxes");
+    link(row("{{ui.org.console.boxes-and-quotas}}"),pages.quotas,"#quotas");
     link(row("{{ui.org.console.enrol-your-team}}"),pages.join,"#join");
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
   }catch(e){if(id===generation)say(e.message,true)}
 }
-document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>draw();draw();
+document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";draw()};draw();
 </script></html>`, locale);
 }
 

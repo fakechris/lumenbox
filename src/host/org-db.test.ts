@@ -33,7 +33,14 @@ test("offline migration preserves membership, session revocation and audit order
   db.saveBox("box1", "one", "activation", "{}");
   assert.throws(() => db.saveBox("box2", "one", "activation", "{}"));
   const original = readFileSync(roster, "utf8");
+  const before = db.accessRevision();
+  assert.throws(() => db.transaction(() => {
+    db.put("principals.json", original);
+    throw new Error("cancel edit");
+  }), /cancel edit/);
+  assert.equal(db.accessRevision(), before, "an aborted edit cannot invalidate the roster");
   people.save([...people.list(), { id: "two", name: "Second", role: "driver", identities: ["staff:two"] }]);
+  assert.notEqual(db.accessRevision(), before, "open event streams must recheck access after a roster edit");
   assert.equal(readFileSync(roster, "utf8"), original, "legacy file is no longer a writer");
   assert.equal(new SessionEpochs(epochs).bump("one"), 2);
   const restored = backupNow({ from: home, to: tempDir("org-restore-"), stamp: "copy" }).path;
