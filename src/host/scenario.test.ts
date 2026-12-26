@@ -6610,6 +6610,7 @@ test("delegated, colleague reported, coordinator converges (INV-2037)", async ()
   // had to fetch Rex's answer by hand. The report must reach the turn that is waiting on it.
   const { WorkAttention } = await import("../agents/work-attention.ts");
   const focus = new WorkAttention();
+  let reportRequest = "";
   let adaCalls = 0, sawReport = -1, rexDone = -1;
   const episode = await runEpisode({
     workAttention: focus, team: [{ name: "Ada" }, { name: "Rex" }], says: [],
@@ -6621,7 +6622,7 @@ test("delegated, colleague reported, coordinator converges (INV-2037)", async ()
         return { say: "REX_REPORT: the title of example.com is \"Example Domain\"." };
       }
       adaCalls++;
-      if (text.includes("REX_REPORT")) { if (sawReport < 0) sawReport = adaCalls; return { say: "Combined brief: example.com is titled \"Example Domain\" — Rex and I agree." }; }
+      if (text.includes("REX_REPORT")) { if (sawReport < 0) { sawReport = adaCalls; reportRequest = text; } return { say: "Combined brief: example.com is titled \"Example Domain\" — Rex and I agree." }; }
       if (adaCalls === 1) return { call: "SendToAgent", input: { target_id: "Rex", message: "Independently check the title of example.com and tell me." } };
       return { call: "bash", input: { command: `sleep 5 # waiting for Rex, check ${adaCalls}` } };
     },
@@ -6632,6 +6633,11 @@ test("delegated, colleague reported, coordinator converges (INV-2037)", async ()
       assert.ok(sawReport > 0, "Ada read Rex's report");
       assert.ok(sawReport - rexDone <= 3, `Ada read Rex's report within a round or two of it landing, not after ${sawReport - rexDone} more calls`);
       const said = JSON.stringify(registry.readTranscript(frontId));
+      for (const view of [reportRequest, said]) {
+        assert.doesNotMatch(view, /opened by a teammate|delivered to the sender as your reply|You cannot ask the person from this turn/,
+          "Rex reported into the person's open turn. Neither the live request nor replay should redirect its answer.");
+        assert.match(view, /cannot approve anything on the user's behalf/);
+      }
       assert.match(said, /Combined brief/);
       assert.doesNotMatch(said, /turn budget|model calls/i, "Ada's wait ended by itself, not at the budget");
       assert.equal(focus.get(frontId, "main")!.status, "answered");
