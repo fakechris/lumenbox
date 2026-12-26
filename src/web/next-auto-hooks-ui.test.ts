@@ -42,11 +42,12 @@ const ROUTINES = [
     ended: { code: "missed", value: "2026-12-08T09:00:00.000Z", reason: "it was to run once at 2026-12-08 09:00Z and could not run then or in the day after" } },
 ];
 
-function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}, routines: readonly unknown[] = ROUTINES) {
+function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}, routines: readonly unknown[] = ROUTINES, waiting: unknown[] = [], accept = true) {
   const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
   let poll: () => void = () => assert.fail("no poll");
   let view = new Node("main");
   const context = vm.createContext({
+    window: { confirm: () => accept }, readAgain: () => {},
     settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto", agents: { "a-7f3e": { name: "Ada" } } }, chat: {},
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, MSG: {}, initial: () => "D",
     canOperateInstallation: () => role === "admin", canDriveAgents: () => role !== "viewer",
@@ -57,7 +58,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
       reads.push(path);
       if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(routines), runnerAgents: [] });
       if (path === "/api/hooks") return Promise.resolve({ hooks: [{ slug: "deploy-hook", url: URL_, secret: SECRET, previousUntil: null, fired: 2, ...hook }], reachable: true });
-      return Promise.resolve({ runs: [] });
+      return Promise.resolve({ runs: [], waiting });
     },
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ ok: true }); },
     render: () => { view = new Node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
@@ -218,5 +219,19 @@ test("a private status is distinct from a delivered report", async () => {
     assert.match(text, /No full report/);
     assert.match(text, ownerStatus === "saved" ? /Only a status notice/ : /status notice unconfirmed/);
     assert.doesNotMatch(text, /Delivered/);
+  }
+});
+
+test("one confirmation for a batch, no delivery or new action included (INV-3600)", async () => {
+  const effects = Array.from({ length: 38 }, (_, i) => ({ ids: [], run: "run" + i, receipt: { kind: "effect", id: "effect" + i } }));
+  const waiting = [...effects, { ids: [], run: "send", receipt: { kind: "send", id: "delivery" } }];
+  for (const accept of [false, true]) {
+    const at = page("driver", {}, ROUTINES, waiting, accept);
+    at.draw(); await at.settle();
+    const view = await at.open("Daily report");
+    assert.equal(view.all().filter(node => node.cls === "effect-checks").length, 1);
+    view.press("Leave 38 actions unverified");
+    await at.settle();
+    assert.deepEqual(at.posts, accept ? [{ path: "/api/schedules/receipt", body: { slug: "daily", leaveUnknown: effects.map(item => item.receipt.id) } }] : []);
   }
 });

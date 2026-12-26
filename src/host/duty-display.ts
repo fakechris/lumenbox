@@ -19,8 +19,9 @@ export function dutyDisplayFilter(state: DutyState) {
   return (entry: ExceptionEntry) => {
     const key = entry.subject, run = entry.help?.origin?.runId;
     if (!blocked.has(key)) {
-      const pending = state.incidents.waiting(key);
-      const all = !!state.holds.holdOf(key) || pending.some(item => item.receipt.kind === "effect");
+      // An opaque command has its own review in Automations. It cannot undo a person’s archive.
+      const pending = state.incidents.waiting(key).filter(item => item.receipt.kind !== "effect");
+      const all = !!state.holds.holdOf(key);
       blocked.set(key, all ? "all" : new Set(pending.flatMap(item => item.ids)));
     }
     const held = blocked.get(key)!;

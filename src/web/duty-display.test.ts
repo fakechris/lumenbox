@@ -121,10 +121,25 @@ test("live blockers override old preferences, unrelated help can still move to h
   assert.equal((await select(true)).length, 1);
   assert.equal(scheduler.incidents.waiting("watch").length, 1);
   scheduler.incidents.note({ ...base, event: "finished", effect: "unknown" });
-  assert.equal((await select(true)).length, 0);
-  assert.equal((await read()).mine.filter(row => row.duty).length, 2);
+  assert.equal((await select(true)).length, 1);
+  assert.equal((await read()).mine.filter(row => row.duty).length, 1);
   const linked = { kind: "routine" as const, notice: true as const, agent: "ada", subject: "linked", reason: "help", help: { kind: "input" as const, owner: "alice" } };
   ledger().failed({ ...linked, task: "live" });
   ledger().failed({ ...linked, urgent: true });
   assert.equal((await select()).length, 0);
+});
+
+test("an unknown command never revives an archived batch or counts as a decision (INV-3600)", async () => {
+  const { ledger, scheduler, select, send, read } = setup();
+  noteRoutineHelp(ledger(), "watch", "ada", "input", "alice", Array.from({length: 40}, (_, i) => "item-" + i));
+  assert.equal(await send(await select()), 200);
+  scheduler.incidents.note({ slug: "watch", run: "later", agent: "ada", at: new Date().toISOString(), event: "finished", effect: "unknown" });
+  const view = await read();
+  assert.equal(view.mine.length, 0);
+  assert.equal(view.unread.filter(item => item.receiptCheck).length, 1);
+  assert.equal((await select(true)).length, 40);
+  noteRoutineHelp(ledger(), "watch", "ada", "input", "alice", ["fresh"]);
+  assert.equal((await select()).length, 1);
+  assert.equal(await send(await select()), 200);
+  assert.equal(scheduler.incidents.waiting("watch").length, 1);
 });

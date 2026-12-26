@@ -43,7 +43,7 @@ export const SERVER_ERRORS = {
   "err.routine-grants-unverified": ["外发授权记录无法验证，暂时不能授权。请让管理员检查机器日志中的 routine-grants，修复后重启。", "The outbound permission records cannot be verified, so nothing can be granted now. Ask an administrator to check routine-grants in the host log, repair the file and restart."],
   "err.routine-review-stale": ["任务正在运行，或样本、定义和版本已变化。请稍后重新复盘。", "The routine is busy or its samples, definition or version changed. Review it again."],
   "err.routine-review-incomplete": ["无法核对原始输入或模型没有给出完整对照结果。未更改任务。", "The original inputs could not be verified or the model comparison was incomplete. Nothing changed."],
-  "err.routine-receipt-unavailable": ["只有负责人能核对仍待确认的投递。请刷新记录。", "Only the owner can confirm a pending delivery. Refresh the history."],
+  "err.routine-receipt-unavailable": ["仅负责人可处理仍待核实的操作。请刷新记录。", "Only the owner can review pending actions. Refresh the history."],
   "err.routine-check-forbidden": ["这个定时任务以你无权查看的智能体运行。", "This routine runs as an agent you cannot read."],
   "err.fork-cancel-failed": ["未能停止该后台运行：{reason}", "Could not stop that background run: {reason}"],
   "err.browser-session-domain-invalid": ["站点域名无效，请填写单个主机名（例如 app.example.com）。", "Invalid site domain. Provide a single hostname such as app.example.com."],

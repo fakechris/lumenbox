@@ -31,7 +31,7 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
-  if (item.receiptCheck) return t("ui.next.inbox.verifyDetail");
+  if (item.receiptCheck) return t(item.decision === false && !next.readOnly ? "ui.next.inbox.effectsDetail" : "ui.next.inbox.verifyDetail");
   if (item.duty) return item.duty.question || t("ui.next.duty.hint." + item.duty.kind);
   if (item.requestWait === "handoff") return t("ui.wr.blocker.handoff");
   if (item.expired) return t("ui.next.resolve.expired." + item.resolution.help, { at: new Date(item.expired.at).toLocaleString() });
@@ -551,7 +551,15 @@ function renderInbox(view) {
     var told = el("h2", "group", t("ui.next.inbox.toRead"));
     told.dataset.toRead = "1";
     list.appendChild(told);
-    appendInboxRows(list, next.unread, true);
+    appendInboxRows(list, next.unread.filter(function (item) { return !item.receiptCheck; }), true);
+    var checks = next.unread.filter(function (item) { return item.receiptCheck; });
+    if (checks.length) {
+      var fold = el("details", "inbox-history");
+      fold.dataset.foldKey = "routine-checks";
+      fold.appendChild(el("summary", "group", t("ui.next.inbox.checks", { n: checks.length })));
+      appendInboxRows(fold, checks, true);
+      list.appendChild(fold);
+    }
   }
   if (next.noticeHistory && next.noticeHistory.length) {
     var history = el("details", "inbox-history");
