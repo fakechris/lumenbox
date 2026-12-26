@@ -9,18 +9,44 @@ function delegationView({people}){
     r.dataset.search=p.name+" "+p.id;
     const checks=dutyKeys.map(key=>{
       const label=add(r,"label"),c=add(label,"input");c.type="checkbox";c.value=key;c.checked=p.scopes.includes(key);
-      label.append(pages[key]);
+      label.append(labels[key]);
       return c;
     });
     const selected=()=>checks.filter(c=>c.checked).map(c=>c.value);
     const save=action(r,"{{ui.next.settings.save}}",button=>{
       const scopes=selected();
-      return change(button,"admin/delegations",{id:p.id,binding:p.binding,previous:p.scopes,scopes},p.name+" → "+(scopes.map(k=>pages[k]).join(", ")||"{{ui.org.console.revoke}}")+"?");
+      return change(button,"admin/delegations",{id:p.id,binding:p.binding,previous:p.scopes,scopes},p.name+" → "+(scopes.map(k=>labels[k]).join(", ")||"{{ui.org.console.revoke}}")+"?");
     });
     save.disabled=true;
     for(const c of checks)c.onchange=()=>{save.disabled=selected().join()===p.scopes.join()};
   }
   filter();
+}
+function sessionsView({people}){
+  if(!people.length)return add(panel,"p","{{ui.org.console.no-results}}");
+  const filter=filterRows();
+  for(const p of people){
+    const r=row(p.name,p.id);
+    r.dataset.search=p.name+" "+p.id;
+    action(r,"{{ui.org.console.sign-out}}",b=>change(b,"principals/logout",{principalId:p.id},p.name+" · {{ui.org.console.end-all-sessions}}"));
+  }
+  filter();
+}
+function directoryView({directories}){
+  if(!directories.length)return add(panel,"p","{{ui.org.console.no-results}}");
+  for(const d of directories){
+    const when=d.syncedAt?new Date(d.syncedAt).toLocaleString():"";
+    const r=row(d.channelId,[when,"{{ui.org.console.member-count}} "+d.people,"{{ui.org.console.department-label}} "+d.departments].filter(Boolean).join(" · "));
+    if(d.status==="credentials-missing")add(r,"p","{{ui.org.console.missing}}");
+    else action(r,"{{ui.org.console.sync}}",b=>change(b,"directories/sync",{channelId:d.channelId},"{{ui.org.console.apply-directory-changes}}"));
+  }
+}
+function selectionView({provider,current,models}){
+  if(!models.length)return add(panel,"p","{{ui.org.console.no-models}}");
+  const r=row(provider,"{{ui.org.console.running}} · "+current);
+  const menu=pick(r,[...new Set([current,...models])].map(id=>[id,id]),"{{ui.org.console.model}}");
+  const save=action(r,"{{ui.next.settings.save}}",b=>change(b,"admin/selection",{provider,previous:current,model:menu.value},current+" → "+menu.value+"?"));
+  save.disabled=true;menu.onchange=()=>{save.disabled=menu.value===current};
 }
 function field(r,title,value="",secret=false){
   const label=add(r,"label",title,"field"),input=add(label,"input");

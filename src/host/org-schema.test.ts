@@ -6,7 +6,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { databaseAt, marker, OrgDatabase } from "./org-db.ts";
 import { holdHome } from "./home-lock.ts";
 import { migrations } from "./org-changes.ts";
-import { schemaPlan } from "./org-schema.ts";
+import { schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { upgradeOrganisation } from "./org-migrate.ts";
 
 useTempDirCleanup();
@@ -15,6 +15,7 @@ test("released migrations remain immutable across both dialects", () => {
   assert.deepEqual(migrations.map(m => m.checksum), [
     "a0ce2891dee26e51bbec8b2523ca8d72e128dbfc4e671abf36d5eb86ee0143f8",
     "a0d7ba189ac6fdd1a224f0a71b8c32a58757be6f9188741d1dfd219a5a2130db",
+    "42c7fabe4877d61c4b8655cb3d165804634bbd12c06965f6b1ed6c8d11ceea35",
   ]);
 });
 
@@ -51,4 +52,35 @@ test("offline adoption rolls back DDL and data together, retries once, rejects d
   db.query("ALTER TABLE org_sessions RENAME COLUMN epoch TO unexpected");
   db.close();
   assert.throws(() => databaseAt(home), /columns changed/);
+});
+
+test("v2 backfill preserves tenant boundaries, ordered identities and duty revocation, including across failed writes", () => {
+  const home = tempDir("org-relations-");
+  const db = new OrgDatabase(home, { backend:"sqlite", installation:"fixture" }, true);
+  try {
+    db.initialize(2);
+    const owner = {id:"owner",name:"Owner",role:"admin",identities:["door:owner"]};
+    const member = {id:"one",name:"One",role:"driver",identities:["door:one",{ identity:"staff:one",incarnation:2,browserExpiresAt:120 }],adminScopes:["storage","audit"],aliases:["former"]};
+    const roster = { principals:[owner,member] };
+    const directory = (channelId: string, departmentVendorIds: string[]) => ({
+      source:{channelId,incarnation:2,tenantKey:"tenant-"+channelId},
+      snapshot:{departments:departmentVendorIds.map(vendorId=>({name:"Unit",vendorId,parentVendorId:null})),
+        people:[{vendorSubject:"one",name:"One",departmentVendorIds}]},
+    });
+    db.put("principals.json",JSON.stringify(roster));
+    db.put("directory.json",JSON.stringify({door:directory("door",["a","b"]),staff:directory("staff",["a"])}));
+    assert.equal(schemaPlan(db).current,2);
+    upgradeSchema(db);
+    assert.deepEqual(JSON.parse(db.document("principals.json")!),roster);
+    assert.equal(db.query("SELECT * FROM org_memberships WHERE subject='one'").length,3);
+    assert.equal(db.query("SELECT DISTINCT source_id FROM org_departments WHERE department_id='a'").length,2);
+    assert.equal(db.query("SELECT * FROM org_member_history WHERE event_kind='baseline'").length,2);
+    assert.throws(()=>db.put("principals.json",JSON.stringify({principals:[owner,{...member,identities:["door:owner"]}]})));
+    assert.deepEqual(JSON.parse(db.document("principals.json")!),roster);
+    db.put("principals.json",JSON.stringify({principals:[owner,{...member,role:"viewer",adminScopes:[]}]}));
+    assert.equal(db.query("SELECT * FROM org_admin_grants").length,0);
+    db.put("principals.json",JSON.stringify({principals:[owner]}));
+    assert.equal(db.query("SELECT * FROM org_identities WHERE member_id='one'").length,0);
+    assert.deepEqual(db.query("SELECT event_kind FROM org_member_history WHERE member_id='one'").map(row=>row.event_kind).sort(),["baseline","duties","removed","role"]);
+  } finally { db.close(); }
 });

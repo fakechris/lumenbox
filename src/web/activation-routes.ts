@@ -232,13 +232,13 @@ export function admission(deps: AdmissionDeps) {
   }
 
   /** The directory sync, and what follows from it. Throws what `Directories.sync` throws: a failed fetch keeps the previous snapshot and nothing follows. */
-  async function sync(channelId: string): Promise<{ left: number; held: number } | undefined> {
+  async function sync(channelId: string, authorized: () => boolean = () => true): Promise<{ left: number; held: number } | undefined> {
     const credentials = deps.credentials(channelId);
     if (credentials === undefined) return undefined;
     const before = snapshotOf(credentials.source)?.people.length;
     await directories.sync(credentials.source, () => credentials.provider.fetchDirectory({
       clientId: credentials.clientId, clientSecret: credentials.clientSecret, fetchFn: deps.fetch,
-    }), () => deps.credentials(channelId)?.source);
+    }), () => authorized() ? deps.credentials(channelId)?.source : undefined);
     return applySync(credentials.source, before);
   }
 

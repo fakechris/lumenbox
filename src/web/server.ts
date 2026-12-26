@@ -1,7 +1,8 @@
 import { databaseAt } from "../host/org-db.ts";
 import { quotaPatch } from "./org-quotas.ts";
-import { organisationStorage, standardRoster } from "../host/org-storage.ts";
-import { orgAdminPage, changeDelegation, readyStatus, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
+import { standardRoster } from "../host/org-storage.ts";
+import { consoleRoute, selectionPatch } from "./org-console-routes.ts";
+import { readyStatus, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
@@ -3323,33 +3324,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if ((requestedAgent && registry.has(requestedAgent) && !mayReadAgent(requestedAgent)) ||
             (requestedBox && !mayReadBox(requestedBox))) { send(res, 403, apiError("box-not-yours")); return; }
         }
-        if (route === "GET /admin" || route === "GET /api/admin/storage" || route === "POST /api/admin/role") {
-          if (!organisation()) { send(res, 404, {}); return; }
-          const scopes = duties();
-          if (!(route === "GET /admin" ? scopes.length : route === "GET /api/admin/storage" && scopes.includes("storage")) && refusedRole("admin")) return;
-          if (route === "GET /api/admin/storage") { send(res, 200, organisationStorage(agentboxHome())); return; }
-          if (req.method === "GET") { send(res, 200, orgAdminPage(localeOf(req, url), scopes.length ? scopes : undefined), "text/html"); return; }
-          const body = await readJson(req);
-          principals.reload();
-          if (refusedRole("admin", currentCallerRole())) return;
-          const result = changeOrgRole(principals, body, caller.userId ?? "operator", adminAct);
-          send(res, result.status, result.body);
-          return;
-        }
-        if (route === "GET /api/admin/delegations" || route === "POST /api/admin/delegations") {
-          if (!organisation()) { send(res, 404, {}); return; }
-          if (refusedRole("admin")) return;
-          if (req.method === "GET") {
-            send(res, 200, { people: principals.delegationTargets() });
-            return;
-          }
-          const body = await readJson(req);
-          principals.reload();
-          if (refusedRole("admin", currentCallerRole())) return;
-          const result = changeDelegation(principals, body, adminAct);
-          send(res, result.status, result.body);
-          return;
-        }
+        const consoleReply = await consoleRoute(route, {
+          principals, provider: orchestrator.provider, by: caller.userId ?? "operator", record: adminAct, scopes: duties,
+          refusedAdmin: () => refusedRole("admin", currentCallerRole()), locale: () => localeOf(req, url), read: () => readJson(req),
+        });
+        if (consoleReply) { if (consoleReply.status) send(res, consoleReply.status, consoleReply.body, consoleReply.mime); return; }
         if (route === "GET /") {
           const chosen = pageChoice(req, url); if (chosen.remember) res.appendHeader("set-cookie", chosen.remember); // appended: a first visit also sets the sign-in cookie // whichever page was switched to stays (INV-1825)
           send(res, 200, chosen.page(localeOf(req, url)), "text/html");
@@ -3606,7 +3585,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // Who the browser is, for the page's own header. Deliberately readable by any
         // authorised request: it says nothing the caller does not already know.
         if (route === "GET /api/directories") {
-          if (refusedRole("admin")) return;
+          if (!duties().includes("directory") && refusedRole("admin")) return;
           send(res, 200, { directories: channelRecords.filter(record => record.type !== "telegram").map(record => {
             const credentials = directoryCredentials(record.id);
             const stored = directories.of(record.id);
@@ -3617,10 +3596,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         if (route === "POST /api/directories/sync") {
-          if (refusedRole("admin")) return; principals.requireOrganisation(); const body = await readJson(req); // a directory is an organisation's people (INV-1689)
-          if (refusedRole("admin")) return;
+          if (!duties().includes("directory") && refusedRole("admin")) return;
+          principals.requireOrganisation();
+          const body = await readJson(req);
+          principals.reload();
+          if (!duties().includes("directory") && refusedRole("admin", currentCallerRole())) return;
           try { // the sync, then who it no longer lists among the people it let in (INV-2202)
-            const synced = await orgAdmission.sync(String(body.channelId ?? ""));
+            const synced = await orgAdmission.sync(String(body.channelId ?? ""), () => {
+              principals.reload();
+              return currentCallerRole() === "admin" || duties().includes("directory");
+            });
             if (synced === undefined) send(res, 400, apiError("directory-channel-needed")); else send(res, 200, { ok: true, ...synced });
           } catch { send(res, 503, apiError("directory-sync-failed")); }
           return;
@@ -4586,6 +4571,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         const peopleReply = await peopleRoute(route, { principals, invites, newCode: newInviteCode, refusedAdmin: () => refusedRole("admin", currentCallerRole()), readJson: () => readJson(req),
+          sessionDelegate: () => duties().includes("sessions"),
           signOut: id => { v1.endAccess([id], false, caller.userId ?? "operator"); return epochs.bump(id); }, // removed, or signed out everywhere: their devices too (INV-2214)
           currentSessionIdentity: "sessionIdentity" in decision && gatewayCaller.userId === undefined ? decision.sessionIdentity : undefined,
           usableSignIns, retiredSignIn, planRemoval: (person, kept, disposition) => planBoxDispositions(personalBoxes, person, kept, disposition, personalQuota, mayProvision, residentRules, { identity: caller.userId, record: adminAct }),
@@ -5108,11 +5094,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        if (route === "POST /api/config") {
-          if (refusedRole("admin")) return;
-          const body = await readJson(req);
+        if (route === "POST /api/config" || route === "POST /api/admin/selection") {
+          const limited = route === "POST /api/admin/selection";
+          if (!(limited && duties().includes("selection")) && refusedRole("admin")) return;
+          const incoming = await readJson(req);
           principals.reload();
-          if (refusedRole("admin", currentCallerRole())) return;
+          if (!(limited && duties().includes("selection")) && refusedRole("admin", currentCallerRole())) return;
+          const body: Record<string, unknown> | undefined = limited ? selectionPatch(incoming, orchestrator.provider) : incoming;
+          if (!body) { send(res, 409, apiError("model-defaults-invalid")); return; }
 
           const input = settingsInput(body);
           if ("refused" in input) { send(res, 400, input.refused); return; }
@@ -5158,6 +5147,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             (hostExecChange !== undefined && JSON.stringify(hostExecChange ?? null) !== JSON.stringify(before.hostExec ?? null)) ||
             (startupItemChange !== undefined && (startupItemChange ?? false) !== (before.startupItem ?? false)) ||
             (boxImageChange !== undefined && (boxImageChange ?? null) !== (before.boxImage ?? null));
+          if (limited) { send(res, 200, { saved:true, applied:!sameRuntime }); return; }
           send(res, 200, {
             saved: true,
             applied: !sameRuntime,

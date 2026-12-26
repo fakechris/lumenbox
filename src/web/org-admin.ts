@@ -87,11 +87,12 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
-const pages = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",
+const labels = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",
   delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
+  sessions:"{{ui.org.console.sessions}}",directory:"{{ui.org.console.directory-duty}}",selection:"{{ui.org.console.selection}}",
   quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}",audit:"{{ui.org.console.audit}}"};
 const dutyKeys=${JSON.stringify(ADMIN_SCOPES)},allowed=${JSON.stringify(scopes ?? null)};
-if(allowed)for(const k of Object.keys(pages))if(!allowed.includes(k))delete pages[k];
+const pages=Object.fromEntries(Object.entries(labels).filter(([key])=>allowed?allowed.includes(key):!["sessions","directory","selection"].includes(key)));
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
 function add(parent,tag,text,style){
   const node=document.createElement(tag); if(text!=null)node.textContent=text;if(style)node.className=style;parent.append(node);return node;
@@ -139,6 +140,7 @@ function confirmAction(button,question){
 async function change(button,path,body,question){
   if(!await confirmAction(button,question)){button.disabled=false;button.focus();return}
   const result=await api(path,body);
+  if(result.held)return draw("{{ui.org.console.sync-needs-review}}");
   if(result.locked?.length)return draw("{{ui.org.console.locked}} "+result.locked.join(", "));
   if(result.restartNeeded)return draw("{{ui.org.console.restart}}");
   await draw(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
@@ -270,7 +272,8 @@ async function draw(message=""){
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
-    const settings={delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
+    const settings={sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
+      delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
     if(settings[key]){
       const [path,show]=settings[key],data=await api(path);
       if(id===generation)show(data);

@@ -40,6 +40,8 @@ test("offline migration preserves membership, session revocation and audit order
   }), /cancel edit/);
   assert.equal(db.accessRevision(), before, "an aborted edit cannot invalidate the roster");
   people.save([...people.list(), { id: "two", name: "Second", role: "driver", identities: ["staff:two"] }]);
+  const history = db.query("SELECT member_id,event_kind FROM org_member_history ORDER BY member_id");
+  assert.deepEqual(history.map(row => [row.member_id, row.event_kind]), [["one", "baseline"], ["two", "joined"]]);
   assert.notEqual(db.accessRevision(), before, "open event streams must recheck access after a roster edit");
   assert.equal(readFileSync(roster, "utf8"), original, "legacy file is no longer a writer");
   assert.equal(new SessionEpochs(epochs).bump("one"), 2);

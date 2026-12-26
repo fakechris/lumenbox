@@ -68,6 +68,7 @@ export interface PeopleDeps {
   invites: InviteStore;
   newCode: () => string;
   refusedAdmin: () => boolean;
+  sessionDelegate?: () => boolean;
   readJson: () => Promise<Record<string, unknown>>;
   /** Every browser the person holds stops being served; returns their new generation. */
   signOut: (principalId: string) => number;
@@ -105,7 +106,8 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
   const removing = route === "POST /api/principals/remove";
   const revoking = route === "POST /api/principals/revoke-sign-in";
   if (!removing && !revoking && !["GET /api/people", "POST /api/principals/logout", "POST /api/channels/invite"].includes(route)) return undefined;
-  if (deps.refusedAdmin()) return { status: 0, body: undefined };
+  const delegated = () => route === "POST /api/principals/logout" && deps.sessionDelegate?.();
+  if (!delegated() && deps.refusedAdmin()) return { status: 0, body: undefined };
   const now = (deps.now ?? Date.now)();
   const { principals, invites } = deps;
   principals.reload();
@@ -141,7 +143,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
 
   const body = await deps.readJson();
   principals.reload();
-  if (deps.refusedAdmin()) return { status: 0, body: undefined };
+  if (!delegated() && deps.refusedAdmin()) return { status: 0, body: undefined };
 
   if (removing || revoking) {
     const roster = principals.list(), person = principals.byId(String(body.principalId ?? ""));
@@ -184,6 +186,9 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
   // use it instead of rotating the token. Never the last admin: nobody would be left to let them back in.
   if (route === "POST /api/principals/logout") {
     const principalId = String(body.principalId ?? "").trim(), roster = principals.list(), person = roster.find(entry => entry.id === principalId);
+    if (delegated() && (!person || person.role === "admin" || person.id === principals.signedIn(deps.callerId() ?? "")?.id)) {
+      return { status:403, body:apiError("role-needed", {need:"admin", role:"driver"}) };
+    }
     if (person === undefined) return { status: 404, body: apiError("person-unknown", { person: principalId }) };
     if (leavesNoAdmin(roster, roster.filter(entry => entry.id !== person.id))) return { status: 409, body: apiError("last-admin") };
     const refused = unrecorded(deps.record, { act: "people.sign-out", person: person.id }); if (refused) return refused;

@@ -318,13 +318,23 @@ type, actions and [Settings layout](138-settings-workspace.md). Role changes, si
 offboarding and transfers require confirmation in the affected row. Cancel or Escape
 leaves the server unchanged. The first Admin starts at `/bootstrap`.
 
-In **Delegation**, an Admin can give a member any combination of quota editing, audit
-timeline access and database status. Each route checks the current signed-in member.
+In **Delegation**, an Admin can give a member any combination of these duties.
+
+| Duty | What the member can do | Limit |
+|---|---|---|
+| Quotas | Edit personal sandbox limits | No sandbox access |
+| Audit | Read the timeline | No export |
+| Database | Read storage status and counts | No credentials or migrations |
+| Member sign-out | End another ordinary member's sessions | Excludes self and Admins, no change to membership |
+| Directory sync | Refresh an already configured directory and apply the existing departure checks | No credentials, activation or approval of a held batch |
+| Model selection | Choose a suggested model on the active saved preset | No provider, key, custom endpoint or host settings |
+
+Each route checks the current signed-in member.
 A delegate can open the assigned pages from the account menu or directly at `/admin`.
 The member retains their driver role and box access. There are no default assignments.
 A role change, sign-in replacement or removal clears the assignment. Grants and explicit
 revocations record the previous and new duties as `people.delegate` and `people.undelegate`.
-Only Admins can delegate, administer members, export audits or edit sign-in and model settings.
+Only Admins can delegate, change membership, export audits or configure sign-in and model providers.
 
 In the console, set the public address, register a Feishu or DingTalk app, and copy its
 callback URL. Both credential fields blank keep existing credentials. An app without credentials
@@ -369,6 +379,21 @@ A SQLite installation can use the second command to move to an empty PostgreSQL 
 Keep the original home and its selection files together for rollback before accepting new
 writes. After new writes, reconcile them first. Never remove the database selection files to
 switch modes.
+
+### Member relations
+
+Schema 3 stores ordered sign-in bindings and delegated duties in separate tables keyed by
+member ID. Each sign-in is unique. Directory departments and membership indexes are scoped
+by channel, incarnation and tenant. A directory listing alone grants no access. The complete
+vendor snapshot remains available for sync and eligibility checks. Roster writes record
+joins, changes of role, identity and duty, and removals in the same transaction. Backfilled
+members receive a baseline event. Existing audit ledgers retain actor and action details.
+
+Installing a release, signing in, editing members and restarting the server leave existing
+storage and schema versions unchanged. Versions 1 and 2 retain their document representation.
+The operator explicitly selects a new database with `org-db migrate` or upgrades an existing
+one with `org-db upgrade`. Either action can create version 3. A duplicate sign-in blocks
+the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
 
 ### Schema changes on an existing database
 

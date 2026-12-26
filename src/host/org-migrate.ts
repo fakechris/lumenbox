@@ -1,3 +1,4 @@
+import { copyRelations } from "./org-relations.ts";
 import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
 import { reserveWriter } from "../process-lock.ts";
@@ -60,9 +61,10 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
             if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) throw new Error("Invalid principal IDs");
           } else if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Invalid organisation record");
           else if (name === "session-epochs.json" && Object.values(parsed).some(v => !Number.isSafeInteger(v) || Number(v) < 0)) throw new Error("Invalid session epochs");
-          dest.put(name, raw);
+          dest.put(name, raw, "baseline");
           deepStrictEqual(JSON.parse(dest.document(name)!), parsed);
         }
+        if (source) copyRelations(source, dest, false);
         for (const stream of streams) {
           const lines = source ? source.lines(stream) : ledgerSources(join(home, stream)).flatMap(path => readFileSync(path, "utf8").split("\n").filter(line => line.trim()));
           for (const line of lines) { JSON.parse(line); dest.append(stream, line); }
@@ -107,6 +109,7 @@ export function snapshotOrganisation(from: string, output: string): void {
       for (const row of source.query("SELECT * FROM org_members")) {
         dest.query("INSERT INTO org_members VALUES(?,?,?,?,?)", row.id!, String(row.position_no), row.name!, row.role!, row.data!);
       }
+      copyRelations(source, dest, true);
       for (const row of source.query("SELECT * FROM org_sessions")) dest.query("INSERT INTO org_sessions VALUES(?,?)", row.principal!, String(row.epoch));
       for (const row of source.query("SELECT * FROM org_boxes")) dest.query("INSERT INTO org_boxes VALUES(?,?,?,?)", row.id!, row.owner!, row.request!, row.data!);
       for (const row of source.query("SELECT * FROM org_provision")) dest.query("INSERT INTO org_provision VALUES(?,?,?)", row.owner!, row.outcome!, row.at!);
