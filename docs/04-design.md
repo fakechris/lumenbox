@@ -780,8 +780,9 @@ request changed a message the provider had already cached, so every turn read ab
 again. The host keeps what it sent beside the transcript and replays it byte for byte; a later turn
 carries only the sections that differ, names the headings that are gone, and repeats the plan, the
 goal and the recap, which belong next to the request. The whole tier is sent again when a summary has
-replaced it, when the changes add up to 30% of the compaction trigger, and when it showed a memory
-that is no longer kept. Each audience (the person, the lane, the context mode, an audit) has its own
+replaced it, when the changes add up to 30% of the compaction trigger or all of it to half, and when it
+showed a memory or an organisation item this turn may not be shown. A section the agent itself wrote to
+is said again even when somebody has since put it back. Each audience (the person, the lane, the context mode, an audit) has its own
 chain and is never sent another's, and Forget removes them all. What is replayed counts towards the
 compaction trigger.
 

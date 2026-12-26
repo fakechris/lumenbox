@@ -20,8 +20,9 @@
  * What a later turn may not be shown is not sent again:
  *   - each audience has a chain of its own: the person the turn is for, the lane, the context mode
  *     and whether it is an audit. Another person's turn never carries this one's;
- *   - a chain that showed a memory which is no longer kept ends, and the next turn starts over;
- *   - Forget removes every kept file.
+ *   - a chain that showed a memory or an organisation item this turn may not be shown ends, and the
+ *     next turn starts over;
+ *   - Forget removes every kept file, and a turn that had read memory before it keeps nothing.
  */
 
 import { createHash } from "node:crypto";
@@ -31,6 +32,7 @@ import { redactEntry } from "./admitted-text.ts";
 import { activeWindow, CHARS_PER_TOKEN, type HistoryEntry } from "./compaction.ts";
 import { appendLine } from "./jsonl.ts";
 import { memoryProjectionManifest, type MemoryRecall } from "./memory.ts";
+import { forgotten } from "./recap.ts";
 
 /** One named piece of the volatile tier. */
 export interface ContextSection {
@@ -56,24 +58,33 @@ export interface HostContextInput {
   /** The transcript this turn's history is read from. */
   transcript: string;
   audience: readonly unknown[];
-  /** Every memory this turn may be shown, and the ones it is shown. */
+  /** Every memory and organisation item this turn may be shown, the recalls it is shown, and the text of the sections that quote others. */
   kept: MemoryRecall["records"];
   shown: readonly MemoryRecall[];
+  quoting?: string;
+  /** `forgotten.times` before any of it was read (recap.ts). */
+  forgets?: number;
   /** How many entries of the window the request can carry. */
   limit: number;
   /** Where this model's history is compacted: what the changes may add up to is a share of it. */
   triggerTokens: number;
 }
 
-type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string };
+type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string; blocks?: { type?: string; name?: string }[] };
 
 const SUFFIX = ".host-context";
 /** Audiences whose chains are kept in one conversation; the oldest go first. */
 const KEPT_AUDIENCES = 6;
 /** Changes add up; past this share of the compaction trigger the whole tier is sent afresh and they go. */
 const CHANGES_SHARE = 0.3;
+/** Past this share the whole tier goes too, as it did before any of it was kept: a summary cannot make room by itself, since what is beside recent messages is not summarised. */
+const CHAIN_SHARE = 0.5;
 /** Repeated beside every request even when unchanged: what the agent is doing, and the recap that is always last (prompt.ts). */
 const ALWAYS: ReadonlySet<string> = new Set(["plan", "goal", "critical"]);
+/** Said again after the agent itself wrote there: its own call is newer in the conversation than the section, also when somebody has since put it back. */
+const WRITTEN_BY: Readonly<Record<string, readonly string[]>> = {
+  Tasks: ["tasks"], TaskProgress: ["tasks"], RememberFact: ["memory", "shared-memory"], Forget: ["memory", "shared-memory"],
+};
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 22);
 /** What a section is called in the text: its headings, or its first words where it has none. */
@@ -81,6 +92,7 @@ const headingsOf = ({ text }: ContextSection): string[] => {
   const found = [...text.matchAll(/^#+ (.+)$/gm)].map(match => match[1]!.trim());
   return found.length > 0 ? found : [text.trim().split("\n")[0]!.slice(0, 60)];
 };
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const keyOf = (entry: { at?: string; turnId?: string }) => `${entry.turnId}|${entry.at}`;
 
 /** By entry, never on it: nothing that copies, stores or exports an entry takes this along. */
@@ -109,12 +121,15 @@ function changedContext(changed: readonly ContextSection[], gone: readonly strin
   );
 }
 
+/** Never a reason to lose a turn: what cannot be read, or is not in this shape, is not there. */
 function read(path: string): Sent[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8").split("\n").flatMap(line => {
+  let text: string;
+  try { text = readFileSync(path, "utf8"); } catch { return []; }
+  return text.split("\n").flatMap(line => {
     try {
       const one = JSON.parse(line) as Sent;
-      return typeof one.after === "string" && Array.isArray(one.state) && Array.isArray(one.memory) ? [one] : [];
+      const shaped = typeof one.after === "string" && Array.isArray(one.memory) && one.state.every(section => section.length === 3 && Array.isArray(section[2]));
+      return shaped ? [one] : [];
     } catch {
       return []; // a torn or empty line: the chain is shorter, or starts over
     }
@@ -129,6 +144,8 @@ export class HostContext {
   private readonly input: HostContextInput;
   private state: Sent["state"] | undefined;
   private pending: Pick<Sent, "base" | "state"> | undefined;
+  /** Sections the agent wrote to after the last of them was sent. */
+  private written: ReadonlySet<string> = new Set();
 
   constructor(input: HostContextInput) {
     this.input = input;
@@ -144,9 +161,12 @@ export class HostContext {
    */
   place<T>(history: readonly T[]): T[] {
     const chain = new Map(this.chain().map(one => [keyOf(one), one]));
-    const seen = (activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[])
-      .filter(entry => entry.role === "user" && entry.kind === undefined && (entry.text ?? "").trim() !== "")
-      .flatMap(entry => chain.get(keyOf(entry)) ?? []);
+    const window = activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[];
+    const carries = (entry: Entry) => entry.role === "user" && entry.kind === undefined && (entry.text ?? "").trim() !== "" && chain.has(keyOf(entry));
+    const seen = window.filter(carries).map(entry => chain.get(keyOf(entry))!);
+    this.written = new Set(window.slice(window.findLastIndex(carries) + 1)
+      .flatMap(entry => entry.kind === "blocks" ? entry.blocks ?? [] : [])
+      .flatMap(block => block.type === "tool_use" ? WRITTEN_BY[block.name ?? ""] ?? [] : []));
     const whole = seen.length > 0 && seen.length === chain.size;
     this.state = whole ? seen.at(-1)!.state : undefined;
     return history.map(entry => {
@@ -163,7 +183,8 @@ export class HostContext {
     const mine = read(this.path).filter(one => one.audience === this.audience);
     const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
     if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
-    return chain.slice(1).reduce((sum, one) => sum + one.after.length, 0) > this.input.triggerTokens * CHARS_PER_TOKEN * CHANGES_SHARE ? [] : chain;
+    const room = this.input.triggerTokens * CHARS_PER_TOKEN, size = (some: Sent[]) => some.reduce((sum, one) => sum + one.after.length, 0);
+    return size(chain) > room * CHAIN_SHARE || size(chain.slice(1)) > room * CHANGES_SHARE ? [] : chain;
   }
 
   /** What the newest message carries: the whole tier, or what differs from what the history already holds. */
@@ -174,16 +195,22 @@ export class HostContext {
     if (this.state === undefined) return wholeContext(volatile);
     const now = new Map(state.map(([name, is, headings]) => [name, { is, headings }]));
     const before = new Map(this.state.map(([name, was]) => [name, was]));
-    const changed = sections.filter(({ name }) => ALWAYS.has(name) || before.get(name) !== now.get(name)!.is);
     // A heading that went is named, also where the rest of its section stands: silence would leave it in force.
-    const gone = this.state.flatMap(([name, , headings]) => headings.filter(one => !now.get(name)?.headings.includes(one)));
+    const dropped = this.state.flatMap(([name, , headings]) => headings.filter(one => !now.get(name)?.headings.includes(one)));
+    // Where another section has the same heading, naming it would put that one out of force too: that one is said again, which replaces both.
+    const shares = (name: string) => now.get(name)!.headings.some(one => dropped.includes(one));
+    const changed = sections.filter(({ name }) => ALWAYS.has(name) || this.written.has(name) || before.get(name) !== now.get(name)!.is || shares(name));
+    const gone = dropped.filter(one => !state.some(([, , headings]) => headings.includes(one)));
     return changedContext(changed, gone);
   }
 
   /** Records what the message that opened this turn was sent with, before it is sent. */
   keep(opened: { turnId: string; at: string }, after: string): void {
-    if (this.pending === undefined) return;
-    const one: Sent = { audience: this.audience, ...opened, ...this.pending, memory: this.input.shown.map(memoryProjectionManifest).flatMap(one => [...one.body, ...one.index]), after };
+    if (this.pending === undefined || forgotten.times !== (this.input.forgets ?? forgotten.times)) return;
+    const quoting = oneLine(this.input.quoting ?? "");
+    const quoted = { records: this.input.kept.filter(record => quoting.includes(oneLine(record.text))), omitted: 0 };
+    const memory = [...this.input.shown, quoted].map(memoryProjectionManifest).flatMap(one => [...one.body, ...one.index]);
+    const one: Sent = { audience: this.audience, ...opened, ...this.pending, memory: [...new Set(memory)], after };
     const line = JSON.stringify(redactEntry(one));
     try {
       mkdirSync(dirname(this.path), { recursive: true });
@@ -199,7 +226,7 @@ export class HostContext {
       renameSync(temp, this.path);
     } catch (error) {
       // Not worth a turn: the next one finds no chain, or a shorter one, and sends the whole tier.
-      rmSync(this.path, { force: true });
+      try { rmSync(this.path, { force: true }); } catch { /* the same fault; what is there is read as nothing */ }
       console.error(`[context] could not keep what was sent: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

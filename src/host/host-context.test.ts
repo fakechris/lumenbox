@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
@@ -15,6 +15,7 @@ import { estimateTokens, type HistoryEntry } from "./compaction.ts";
 import { dropHostContexts, HostContext } from "./host-context.ts";
 import { toOpenAIRequest } from "./openai-wire.ts";
 import type { ProviderProfile } from "./provider.ts";
+import { forgotten } from "./recap.ts";
 import { fakeModelReplying } from "./testing/fake-model.ts";
 import { type Capture, fixture, message, textBlock } from "./testing/turn-fixture.ts";
 import { historyToMessages, runTurn, type TranscriptEntry, type TurnDeps } from "./turn.ts";
@@ -233,5 +234,90 @@ test("changes that add up past their share of the trigger are let go for one who
     }
     assert.ok(Math.max(...sizes) < 5_000, `bounded: ${Math.max(...sizes)}`);
     assert.ok(sizes.some((size, i) => i > 0 && size < sizes[i - 1]!), "it started over at least once");
+  } finally { cleanup(); }
+});
+
+test("what the agent wrote during a turn and somebody put back since is said again", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    remember(registry, ada.id, "The office is on the third floor.");
+    await chat.say("go on");
+    await chat.say("go on", [call("RememberFact", { fact: "The door code is kingfisher." }, "r1"), answer("noted")]);
+    assert.equal(registry.readMemoryRecords(ada.id).length, 2);
+    registry.forgetMemoryMentioning("kingfisher");
+    assert.match(newest((await chat.say("go on"))[0]!), /# Your memory/, "the same as before the call, and not left to it");
+    assert.doesNotMatch(newest((await chat.say("go on"))[0]!), /# Your memory/);
+  } finally { cleanup(); }
+});
+
+test("an organisation item that was withdrawn is not sent again, nor one this person may no longer read", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    const item = (text: string) => ({ item: { at: "2026-12-01T00:00:00.000Z", kind: "fact" as const, text } });
+    const knows = (...items: ReturnType<typeof item>[]) => ({ orgKnowledge: { section: () => items.length === 0 ? undefined : `## How we work\n\n${items.map(one => `- ${one.item.text}`).join("\n")}`, surfacedFor: () => items, recalledFor: () => items.map(one => one.item) } }) as unknown as Partial<TurnDeps>;
+    const rate = item("The day rate is seven."), hours = item("The office opens at nine.");
+    assert.match(everything((await chat.say("one", undefined, knows(rate, hours)))[0]!), /rate is seven/);
+    assert.match(everything((await chat.say("two", undefined, knows(rate, hours)))[0]!), /rate is seven/);
+    const [after] = await chat.say("three", undefined, knows(hours));
+    assert.doesNotMatch(everything(after!), /rate is seven/);
+    assert.match(newest(after!), /opens at nine/);
+  } finally { cleanup(); }
+});
+
+test("a file this version cannot read costs no turn, and a turn that read memory before Forget keeps none of it", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const chat = conversation(registry, ada);
+    const path = `${registry.transcriptPathFor(ada.id)}.host-context`;
+    await chat.say("one");
+    const line = JSON.parse(readFileSync(path, "utf8")) as { state: unknown[][] };
+    writeFileSync(path, `${JSON.stringify({ ...line, state: line.state.map(section => section.slice(0, 2)) })}\n`);
+    assert.match(newest((await chat.say("two"))[0]!), /# Your memory/, "a record in another shape is not a chain");
+
+    rmSync(path);
+    mkdirSync(path);
+    assert.match(newest((await chat.say("three"))[0]!), /# Your memory/, "nor is what cannot be read");
+    rmSync(path, { recursive: true });
+
+    remember(registry, ada.id, "The door code is kingfisher.");
+    await chat.say("the door code", undefined, { selectMemory: async () => undefined, person: () => { forgotten.times++; return undefined; } });
+    assert.ok(existsSync(path), "read after it, kept");
+    dropHostContexts(registry.dirFor(ada.id));
+    await chat.say("the door code", undefined, { hooks: { has: (name: string) => name === "PreCompact", run: async () => { forgotten.times++; } } } as unknown as Partial<TurnDeps>);
+    assert.ok(!existsSync(path));
+  } finally { cleanup(); }
+});
+
+test("a heading two sections share is not put out of force by the one that dropped it", () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({ name: "Ada" }).id);
+    const open = () => new HostContext({ transcript, audience: ["ann"], kept: [], shown: [], limit: 400, triggerTokens: 60_000 });
+    const team = { name: "team", text: "# Budget\n\nthe team's is nine" }, entry = { role: "user" as const, text: "one", at: "2026-12-01T00:00:01.000Z", turnId: "t1" };
+    const first = open();
+    first.place([]);
+    first.keep(entry, first.tail([{ name: "heard", text: "# Budget\n\nfive\n\n# Dates\n\nFriday" }, team], "whole"));
+    const next = open();
+    next.place([entry]);
+    const tail = next.tail([team], "whole");
+    assert.match(tail, /No longer in force: "Dates"\./);
+    assert.match(tail, /the team's is nine/);
+  } finally { cleanup(); }
+});
+
+test("a whole tier too large for the trigger is not kept in the history, where no summary could make room for it", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const large = `## About the person\n\n${"abcd ".repeat(9_000)}`;
+    const chat = conversation(registry, ada, { provider: { ...PROVIDER, compactAtTokens: 20_000 }, person: () => large });
+    for (let i = 0; i < 12; i++) await chat.say(`turn ${i}`);
+    for (const request of chat.requests) assert.equal(everything(request).split("## About the person").length, 2, "once, beside the newest message");
+    assert.ok(!(registry.readTranscript(ada.id) as HistoryEntry[]).some(entry => "kind" in entry && entry.kind === "summary"));
   } finally { cleanup(); }
 });
