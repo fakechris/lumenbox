@@ -1,53 +1,99 @@
 #!/usr/bin/env node
 /**
- * How much of each turn's first request the provider served from cache (INV-767).
- *
- * Reads the local ledgers only — no network, no credentials — and prints one line per
- * first round plus a summary, so the question "did the change help" is one command a week
- * later rather than an argument. The number that matters is the first round of a turn: later
- * rounds share their request prefix with the round before and hit regardless; the first
- * round is where a system prompt that changed since the previous turn, or a first message
- * replayed differently, costs the whole prefix.
- *
- *   node scripts/cache-hits.mjs            # ~/.agentbox
- *   node scripts/cache-hits.mjs --since 2026-09-27 --home /path/to/.agentbox
+ * Compare opening requests across builds without sending any data.
+ * node scripts/cache-hits.mjs [--home DIR] [--since ISO] [--until ISO] [--summary]
+ * Only retained usage details can identify round zero. Archived turn headers supply
+ * build and prompt changes. A changed segment is an observation, not proof of eviction.
  */
-import { readFileSync } from "node:fs";
+import { createReadStream, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
+import { comparisons, describe } from "./cache-comparison.mjs";
+import { parseArgs } from "node:util";
+import { cacheFigures, cacheKnown, isCall } from "../src/host/cache-figures.ts";
 
-const args = process.argv.slice(2);
-const flag = name => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1]; };
-const home = flag("--home") ?? process.env.AGENTBOX_HOME ?? join(homedir(), ".agentbox");
-const since = flag("--since") ?? "";
-
-const lines = file => {
-  try { return readFileSync(join(home, file), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)); }
-  catch { return []; }
-};
-const begins = new Map(lines("turns.jsonl").filter(r => r.event === "begin").map(r => [r.id, r]));
-const first = lines("usage.jsonl")
-  .filter(r => r.kind === "turn" && r.round === 0 && r.at >= since)
-  .sort((a, b) => a.at.localeCompare(b.at));
-
-let hits = 0, reads = 0, fresh = 0, only128 = 0, unknown = 0;
-for (const row of first) {
-  // A row the provider never gave cache fields for says nothing about hits either way (INV-1260).
-  if (row.metering !== undefined && row.metering !== "complete") { unknown += 1; continue; }
-  const begin = begins.get(row.turnId);
-  const input = (row.inputTokens ?? 0) + (row.cacheReadTokens ?? 0) + (row.cacheWriteTokens ?? 0);
-  const read = row.cacheReadTokens ?? 0;
-  reads += read; fresh += row.inputTokens ?? 0;
-  if (read > 128) hits += 1;
-  if (read === 128) only128 += 1;
-  const share = input > 0 ? Math.round((read / input) * 100) : 0;
-  const fp = begin?.promptFingerprint;
-  const hashes = fp
-    ? `s:${fp.stable.slice(0, 6)} v:${fp.volatile.slice(0, 6)} t:${fp.tools.slice(0, 6)}${begin.promptChanged?.length ? ` changed:${begin.promptChanged.join("+")}` : ""}${begin.volatileInTail ? " tail" : ""}`
-    : (begin?.promptHash ?? "").slice(0, 8);
-  console.log(`${row.at.slice(0, 19)} ${(row.agentName ?? "").padEnd(8)} ${(row.conversation ?? "main").slice(0, 24).padEnd(24)} read ${String(read).padStart(6)} of ${String(input).padStart(6)} (${String(share).padStart(3)}%) ${hashes}`);
+const string = { type: "string" };
+const { values } = parseArgs({ options: { home: string, since: string, until: string, summary: { type: "boolean" } } });
+const home = values.home ?? process.env.AGENTBOX_HOME ?? join(homedir(), ".agentbox");
+const since = values.since === undefined ? -Infinity : Date.parse(values.since);
+const until = values.until === undefined ? Infinity : Date.parse(values.until);
+if (!(since < until)) throw new Error("Expected --since earlier than --until (ISO dates)");
+async function* lines(file) {
+  const stream = createReadStream(join(home, file), { encoding: "utf8" });
+  let skipped = 0;
+  for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+    if (!line.trim()) continue;
+    try { yield JSON.parse(line); } catch { skipped++; }
+  }
+  if (skipped) console.error(file + ": skipped " + skipped + " malformed rows");
 }
-const total = reads + fresh;
-console.log(`\n${first.length} first rounds since ${since || "the start of the log"}: ${hits} read more than 128 tokens, ${only128} read exactly 128; ` +
-  `${reads} of ${total} first-round input tokens from cache (${total > 0 ? Math.round((reads / total) * 100) : 0}%)` +
-  `${unknown > 0 ? `; ${unknown} rows had no cache fields from the provider and are left out` : ""}.`);
+
+const first = [], later = [], seen = new Set();
+for await (const row of lines("usage.jsonl")) {
+  if (row?.kind !== "turn" || !isCall(row) || !Number.isInteger(row.round) || row.round < 0) continue;
+  // A continuation restarts round numbering inside the same turn. A time filter
+  // must not turn the first retained continuation in the interval into an opener.
+  const opening = row.round === 0 && !seen.has(row.turnId);
+  if (row.turnId) seen.add(row.turnId);
+  const at = Date.parse(row.at);
+  if (!(at >= since && at < until)) continue;
+  for (const field of ["inputTokens", "cacheReadTokens", "cacheWriteTokens"]) row[field] ??= 0;
+  (opening ? first : later).push(row);
+}
+const wanted = new Set(first.map(r => r.turnId).filter(Boolean));
+const begins = new Map();
+const files = readdirSync(home);
+const details = await comparisons(files, lines, first);
+const logs = files.filter(name => /^turns(?:\.\d{4}-\d{2})?\.jsonl$/.test(name));
+for (const file of logs.sort().reverse()) {
+  if (!wanted.size) break;
+  for await (const r of lines(file)) {
+    if (r?.event === "begin" && wanted.delete(r.id)) begins.set(r.id, r);
+  }
+}
+
+const input = row => row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+const pct = n => n === undefined ? "unknown" : (100 * n).toFixed(2) + "%";
+function report(label, rows) {
+  const { share, covered, of, calls } = cacheFigures(rows);
+  let read = 0, known = 0, writes = 0;
+  for (const row of rows) if (cacheKnown(row, "cacheRead")) {
+    known += input(row);
+    read += row.cacheReadTokens;
+    writes += row.cacheWriteTokens;
+  }
+  console.log(label + " | " + of + "/" + calls + " reads known | input coverage " + pct(covered) +
+    " | hit " + pct(share) + " (" + read + "/" + known + ") | non-hit " + (known - read) + " incl. writes " + writes);
+}
+
+const groups = new Map(), changes = new Map(), prefixes = new Map();
+for (const row of first.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+  const begin = begins.get(row.turnId);
+  const conversation = row.conversation ?? begin?.conversation ?? "main";
+  const scope = conversation === "main" ? "main" : conversation.startsWith("routine/") ? "routine"
+    : conversation.startsWith("fork/") ? "fork" : "other";
+  const build = begin?.build;
+  const label = [build?.version ?? "unknown-build", build?.commit, row.model ?? "unknown-model", scope].filter(Boolean).join(" ");
+  if (!groups.has(label)) groups.set(label, []);
+  groups.get(label).push(row);
+  const change = begin?.promptChanged?.join("+") ?? "no comparison";
+  if (!changes.has(change)) changes.set(change, []);
+  changes.get(change).push(row);
+  const wire = describe(details.get(row.call));
+  if (!prefixes.has(wire.label)) prefixes.set(wire.label, []);
+  prefixes.get(wire.label).push(row);
+  if (values.summary) continue;
+  const fp = begin?.promptFingerprint;
+  const hashes = fp ? ["stable", "volatile", "tools"].map(k => k + "=" + (fp[k]?.slice(0, 6) ?? "?")).join(" ")
+    : begin?.promptHash?.slice(0, 8) ?? "";
+  const known = cacheKnown(row, "cacheRead");
+  console.log(row.at, label, known ? "read " + row.cacheReadTokens + " of " + input(row) : "read unknown",
+    hashes, "changed=" + (change || "none"), begin?.volatileInTail ? "tail" : "", "prefix=" + wire.label, wire.detail);
+}
+report("First rounds", first);
+report("Later rounds", later);
+for (const [label, rows] of groups) report("First " + label, rows);
+for (const [change, rows] of changes) report("First changed=" + (change || "none"), rows);
+console.log("Opening request comparisons are observations, not provider miss reasons. Each breakdown counts the same calls.");
+for (const [label, rows] of prefixes) report("First prefix=" + label, rows);

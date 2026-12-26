@@ -162,6 +162,9 @@ export function lookupPair(externalCount: number, deferred: readonly Anthropic.T
   ];
 }
 
+/** Discovery order is not part of the tool contract, in any conversation. */
+export const byToolName = (a: Anthropic.Tool, b: Anthropic.Tool) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
 /**
  * Only reorder the tools left after all scope checks. Keep host order within each group.
  * External discovery order can vary even for the same servers. Compare names by code unit
@@ -175,7 +178,7 @@ export function orderChatTools(tools: readonly Anthropic.Tool[], external: reado
   return [...tools].sort((a, b) => {
     const diff = group(a) - group(b);
     if (diff || group(a) !== 2) return diff;
-    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    return byToolName(a, b);
   });
 }
 

@@ -306,4 +306,8 @@ test("prefix changes appear without recordings or known cache counts, old calls 
   const prefix = { state: "compared", changes: ["toolSet", "history"], added: 1, removed: 2, common: 3, before: 4, after: 6, gapMs: 1000, sameTurn: false };
   const shown = JSON.stringify(draw({ ...row, result: { ...row.result, prefix } }));
   for (const key of ["prefix.across", "prefix.toolSet", "prefix.history", "prefix.notice", "unreported"]) assert.ok(shown.includes(key), key);
+  const line = vm.runInNewContext(`${MODEL_CALLS_JS};prefixLine`, { t: fakeT });
+  const detail = line({ ...prefix, annotationAt: 1, message: { index: 4, block: 2, from: "toolResult", to: "toolResult", shorterResult: true } });
+  assert.match(detail, /prefix.annotation.*prefix.block.*prefix.kind.toolResult.*prefix.shorter/);
+  assert.doesNotMatch(line({ ...prefix, annotationAt: 1, changes: [] }), /prefix.same|prefix.history/);
 });
