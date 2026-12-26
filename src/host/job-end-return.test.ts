@@ -143,3 +143,26 @@ test("an instruction the host queued for a fork is not a result: when the focus 
   assert.deepEqual(onDisk.map(message => message.text).filter(text => /fork|Guidance/.test(text)), [], "the instructions went with the standing they were sent under, as before");
   h.watch.stop();
 });
+
+// The same end by the other road: the person turned away and came back while the command ran, so its end is handed to the
+// request by id rather than sent to whoever started it. Then they turn away again before it is read.
+for (const starter of ["mia", "bo"] as const) {
+  test(`a command of ${starter === "mia" ? "the owner's" : "a colleague's"}, handed to the request after it was set aside and taken up again, is still there when the focus moves once more before it is read`, async () => {
+    const h = host(), focus = h.attention;
+    const first = focus.begin("mia", "main", [person("m1")])!;
+    h.watch.watch({ agentId: starter, conversation: "main", jobId: "job-build", command: "make SECRET=1", onEnd: "wake", work: first });
+    focus.settle(first, "waiting", "waiting for related work", "dependency");
+    const away = (id: string) => focus.begin("mia", "main", [person(id, { workRelation: "new", steerable: false })])!;
+    focus.settle(away("m2"), "answered", "done");
+    assert.ok(focus.resumePlan(focus.byId(first.id)!), "taken up again");
+    h.end();
+    await until(() => h.owed().length === 0, "the owed notice is settled");
+    assert.equal(h.inbox.pending().length, 1, "handed to the request, which has the focus");
+    away("m3"); h.real.discardRevoked();
+    const kept = new Inbox<InboundMessage>(h.inboxPath).pending().map(row => row.message).filter(message => message.id !== "m3");
+    assert.deepEqual(kept.map(message => [message.noticeOf, message.conversation ?? "main", message.work, message.toolScope]), [[first.id, "main", undefined, []]], "kept as a notice of the request, on disk too");
+    assert.equal(h.closed().at(-1), "done", "told, and it still is");
+    if (starter !== "mia") assert.doesNotMatch(JSON.stringify(kept), /SECRET|built|make/, "and of a colleague's command, nothing it ran or printed came along");
+    h.watch.stop();
+  });
+}

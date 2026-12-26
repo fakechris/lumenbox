@@ -133,7 +133,10 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
           const told = agent === work.owner ? text : `[Background work ${name} started under this request has ended after ${name} had left it. Nobody is acting on it.]\n${ends}\n\n` +
             `What it ran and what it printed are not passed on. If the outcome matters, check what it was meant to produce or ask ${name}; nothing has been retried.`;
           // By id: the request as it is now, set aside or taken up again. One that is over keeps nothing, and then nobody was told.
-          if (host.bus.deliverSystem(work.owner, told, work.conversation, work.id).how !== "queued") return "gone" as const;
+          // It goes marked as what it is, a command's end, so it is kept as one if the focus moves again before it is read. The
+          // mark names the jobs and how they ended, never what they ran or printed: that stays with whoever started them.
+          const ended = { receipts: (receipts ?? []).map(receipt => ({ jobId: receipt.jobId, note: "", ...(receipt.brief !== undefined ? { brief: receipt.brief } : {}) })) };
+          if (host.bus.deliverSystem(work.owner, told, work.conversation, work.id, undefined, undefined, undefined, { jobBatch: ended }).how !== "queued") return "gone" as const;
           void host.bus.wake(work.owner);
           return;
         }
