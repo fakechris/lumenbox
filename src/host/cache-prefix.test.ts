@@ -121,3 +121,65 @@ test("a compatible stream exposes its final tools but does not invent usage for 
   assert.deepEqual(next.changes, ["toolSet"]);
   assert.equal(next.removed, 1);
 });
+
+test("across turns a moved cache annotation does not hide the first changed block", () => {
+  const h = new PrefixHistory();
+  const compare = (before: unknown[], after: unknown[]) => {
+    const send = (turnId: string, messages: unknown[]) => {
+      const p = h.start({ ...scope, turnId });
+      p.observe("url", JSON.stringify({ messages }));
+      return p.complete();
+    };
+    send("prior", before);
+    const r = send("next", after);
+    assert.ok(r?.state === "compared" && !r.sameTurn);
+    assert.doesNotMatch(JSON.stringify(r), /private-|[a-zA-Z0-9+/]{43}=/);
+    return r;
+  };
+  const block = { type: "text", text: "private-body", cache_control: { type: "ephemeral" } };
+  const marked = { role: "user", content: [block] };
+  const result = (content: string) => ({ type: "tool_result", tool_use_id: "private-id", content });
+  const earlier = result("private-first");
+  const batch = (text: string) => ({ role: "user", content: [earlier, { ...result(text), tool_use_id: "private-second" }] });
+  const diff = compare([marked, batch("private-long-result")], [...messages, batch("short")]);
+  assert.equal(diff.annotationAt, 1);
+  assert.equal(diff.common, 1);
+  assert.deepEqual(diff.message, { index: 2, block: 2, from: "toolResult", to: "toolResult", shorterResult: true });
+  assert.deepEqual(compare([marked], [...messages, batch("new")]).changes, ["append"]);
+  const moved = compare([marked], messages);
+  assert.deepEqual(moved.changes, []);
+  assert.equal(moved.annotationAt, 1);
+  const host = { ...marked, content: [{ ...block, text: block.text + "\n\n<host_context>\nprivate-info</host_context>" }] };
+  assert.deepEqual(compare([host], messages).changes, ["history", "tailRemoved"]);
+  const amended = { role: "user", content: host.content[0]!.text.replace("private-info", "updated") };
+  assert.deepEqual(compare([host], [amended]).changes, ["history", "contextChanged"]);
+  assert.deepEqual(compare([host], [{ ...amended, content: amended.content + "more" }]).changes, ["history"]);
+  const tool = (n: number) => ({ type: "tool_use", input: { cache_control: n } });
+  const reply = (...content: unknown[]) => ({ role: "assistant", content });
+  assert.equal(compare([reply(tool(1))], [reply(tool(2))]).message?.from, "toolCall");
+  const thinking = { type: "thinking", thinking: "private-thinking" };
+  assert.deepEqual(compare([reply(thinking, block)], [reply(block)]).message,
+    { index: 1, block: 1, from: "thinking", to: "assistant" });
+  const output = (id: string, content: string) => ({ role: "tool", tool_call_id: id, content });
+  assert.equal(compare([output("a", "long")], [output("a", "x")]).message?.shorterResult, true);
+  assert.equal(compare([output("a", "long")], [output("b", "x")]).message?.shorterResult, undefined);
+  assert.equal(compare(messages, []).message?.to, "end");
+});
+
+test("system comparison identifies the first changed instruction on both wire formats", () => {
+  for (const native of [true, false]) {
+    const history = new PrefixHistory();
+    const send = (text: string) => {
+      const probe = history.start({ ...scope, turnId: text });
+      const system = ["one", text].map(text => ({ type: "text", text }));
+      const leading = system.map(b => ({ role: "developer", content: b.text }));
+      probe.observe("url", JSON.stringify(native ? { system, messages } : { messages: [...leading, ...messages] }));
+      return probe.complete();
+    };
+    send("old");
+    const report = send("new");
+    assert.ok(report?.state === "compared");
+    assert.deepEqual(report.changes, ["system"]);
+    assert.equal(report.systemBlock, 2);
+  }
+});

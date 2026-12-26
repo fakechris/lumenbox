@@ -204,11 +204,20 @@ function prefixLine(p) {
   var data = { seconds: Math.round(p.gapMs / 1000), added: p.added, removed: p.removed,
     commonTools: p.commonTools, before: p.before, after: p.after, index: p.common + 1 };
   var parts = [t("ui.next.calls.prefix." + (p.sameTurn ? "within" : "across"), data)];
-  (p.changes.length ? p.changes : ["same"]).forEach(function (change) {
-    parts.push(t("ui.next.calls.prefix." + change, data));
+  if (p.annotationAt) parts.push(t("ui.next.calls.prefix.annotation", { index:p.annotationAt }));
+  (p.changes.length ? p.changes : p.annotationAt ? [] : ["same"]).forEach(function (change) {
+    if (change === "system" && p.systemBlock) parts.push(t("ui.next.calls.prefix.systemBlock", {block:p.systemBlock}));
+    else parts.push(t("ui.next.calls.prefix." + change, data));
   });
   if (p.changes.some(function (c) { return ["toolSet", "toolOrder", "toolDefinition", "keyOrder"].includes(c); }))
     parts.push(t("ui.next.calls.prefix.toolPrefix", data));
+  if (p.message) {
+    var m = p.message;
+    var category = function (kind) { return t("ui.next.calls.prefix.kind." + kind); };
+    var detail = m.from === m.to ? category(m.from) : category(m.from) + " → " + category(m.to);
+    parts.push(m.block ? t("ui.next.calls.prefix.block", {block:m.block, detail:detail}) : detail);
+    if (m.shorterResult) parts.push(t("ui.next.calls.prefix.shorter"));
+  }
   parts.push(t("ui.next.calls.prefix.notice"));
   return parts.join(" · ");
 }

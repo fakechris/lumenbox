@@ -803,6 +803,21 @@ count even on unpriced routes. Unknown reads reduce coverage and never become mi
 rounds have a separate total. A change to a prompt segment alone cannot establish the cause
 of a miss. Direct external tools keep name order outside the main chat as well. `AGENTBOX_VOLATILE_TAIL=0` keeps the two-block shape everywhere, for comparison.
 
+The model calls panel compares the last successful observed request for this agent and
+conversation with the outgoing request. It identifies the first changed system block,
+tool position and message independently. It reports a moved cache annotation or single
+text wrapper separately so a later content change stays visible. A shorter result requires
+the same tool call ID. A host_context marker describes text, never who supplied it.
+Comparison uses bounded, process-local digests. The report stores positions and categories
+without the digests, tool names, arguments or message text. Restart, eviction or a different
+route can leave no baseline. A match covers the observed fields only.
+
+The CLI joins usage to the current and previous model-call files by call ID. Older usage can
+lack detail. Each prefix group counts a call once, including any summary, trim or image
+reduction recorded on that request. These observations cannot identify provider routing
+or eviction. Without `--summary` the report includes positions and time since the prior call.
+The build, prompt and request breakdowns cover the same opening calls.
+
 The order is the part worth writing down, because it is the part that gets changed by accident —
 sections are appended by whoever adds one, and "wherever it landed" is not a reason:
 

@@ -1,15 +1,19 @@
 import { createHash } from "node:crypto";
+import { difference, messageSketch, type MessageDifference, type WireMessage } from "./cache-message.ts";
 import { toolsFingerprintOf } from "./tool-fingerprint.ts";
 
 // Compare client-side fields, never infer token counts, rendering order or a provider cache miss.
-type Change = "system" | "toolSet" | "toolOrder" | "toolDefinition" | "keyOrder" | "choice" | "history" | "append" | "tailRemoved";
+type Change = "system" | "toolSet" | "toolOrder" | "toolDefinition" | "keyOrder" | "choice" | "history" | "append" | "tailRemoved" | "contextChanged";
 export type PrefixReport = { state: "unavailable" | "first" | "route" } | {
   state: "compared"; sameTurn: boolean; gapMs: number; changes: Change[];
+  message?: MessageDifference;
+  annotationAt?: number;
+  systemBlock?: number;
   commonTools: number; common: number; before: number; after: number; added: number; removed: number;
 };
 type Scope = { agentId: string; conversation: string; turnId: string; provider: string; model: string };
 type Body = {
-  model?: string; system?: unknown; messages?: { role: string; content?: unknown }[]; tool_choice?: unknown;
+  model?: string; system?: unknown; messages?: WireMessage[]; tool_choice?: unknown;
   tools?: { name?: string; function?: { name?: string } }[];
 };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("base64");
@@ -23,17 +27,14 @@ function sketch(scope: Scope, endpoint: string, raw: string) {
   const names = tools.map(t => t.function?.name ?? t.name);
   if (names.some(n => typeof n !== "string") || new Set(names).size !== names.length) return;
   const chat = messages.slice(head);
-  // A textual marker is evidence of a changed suffix only. It never establishes authorship.
-  const withoutTail = chat.map(message => {
-    if (message.role !== "user" || typeof message.content !== "string") return undefined;
-    const cut = message.content.lastIndexOf("\n\n<host_context>\n");
-    if (cut >= 0 && message.content.includes("</host_context>", cut)) return hash({ ...message, content: message.content.slice(0, cut) });
-    return undefined;
-  });
+  const budget = { left: 1024 };
+  const system = Array.isArray(body.system) ? body.system : body.system === undefined ? [] : [body.system];
+  const blocks = [...system, ...messages.slice(0, head)];
   return {
     route: hash([scope.provider, scope.model, endpoint, body.model]), turn: scope.turnId,
+    systemBlocks: blocks.slice(0, 128).map(hash),
     system: hash([body.system, messages.slice(0, head)]), choice: hash([body.tool_choice]),
-    withoutTail, messages: chat.map(hash), names: names.map(hash),
+    messages: chat.map(m => messageSketch(m, hash, budget)), names: names.map(hash),
     definitions: tools.map((tool, i) => hash(toolsFingerprintOf([{ name: names[i]!, tool }]))),
     ordered: tools.map(hash),
   };
@@ -42,7 +43,13 @@ type Sketch = NonNullable<ReturnType<typeof sketch>>;
 function compare(a: Sketch, b: Sketch, gapMs: number): PrefixReport {
   if (a.route !== b.route) return { state: "route" };
   const changes: Change[] = [];
-  if (a.system !== b.system) changes.push("system");
+  let systemBlock: number | undefined;
+  if (a.system !== b.system) {
+    changes.push("system");
+    for (let i = 0; i < Math.max(a.systemBlocks.length, b.systemBlocks.length); i++) {
+      if (a.systemBlocks[i] !== b.systemBlocks[i]) { systemBlock = i + 1; break; }
+    }
+  }
   const old = new Map(a.names.map((name, i) => [name, i]));
   const shared = b.names.flatMap((name, j) => {
     const i = old.get(name);
@@ -56,14 +63,23 @@ function compare(a: Sketch, b: Sketch, gapMs: number): PrefixReport {
   if (a.choice !== b.choice) changes.push("choice");
   const before = a.messages.length, after = b.messages.length;
   let common = 0;
-  while (common < before && a.messages[common] === b.messages[common]) common++;
+  let annotationAt: number | undefined;
+  while (common < before && a.messages[common]!.normalized === b.messages[common]?.normalized) {
+    if (a.messages[common]!.raw !== b.messages[common]!.raw) annotationAt ??= common + 1;
+    common++;
+  }
   let commonTools = 0;
   while (commonTools < a.ordered.length && a.ordered[commonTools] === b.ordered[commonTools]) commonTools++;
   if (common < before) {
     changes.push("history");
-    if (common < after && a.withoutTail[common] === b.messages[common]) changes.push("tailRemoved");
+    const prior = a.messages[common]!, current = b.messages[common];
+    if (current && prior.withoutTail === current.normalized) changes.push("tailRemoved");
+    if (prior.outside && prior.outside === current?.outside) changes.push("contextChanged");
   } else if (after > before) changes.push("append");
-  return { state: "compared", sameTurn: a.turn === b.turn, gapMs, changes, commonTools, common, before, after, added, removed };
+  return { state: "compared", sameTurn: a.turn === b.turn, gapMs, changes, commonTools, common, before, after, added, removed,
+    ...(systemBlock !== undefined ? { systemBlock } : {}),
+    ...(annotationAt !== undefined ? { annotationAt } : {}),
+    ...(common < before ? { message: difference(common + 1, a.messages[common]!, b.messages[common]) } : {}) };
 }
 
 // One bounded, process-local baseline per conversation. A slow completion cannot roll it back.

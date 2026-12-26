@@ -9,6 +9,7 @@ import { createReadStream, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
+import { comparisons, describe } from "./cache-comparison.mjs";
 import { parseArgs } from "node:util";
 import { cacheFigures, cacheKnown, isCall } from "../src/host/cache-figures.ts";
 
@@ -42,7 +43,9 @@ for await (const row of lines("usage.jsonl")) {
 }
 const wanted = new Set(first.map(r => r.turnId).filter(Boolean));
 const begins = new Map();
-const logs = readdirSync(home).filter(name => /^turns(?:\.\d{4}-\d{2})?\.jsonl$/.test(name));
+const files = readdirSync(home);
+const details = await comparisons(files, lines, first);
+const logs = files.filter(name => /^turns(?:\.\d{4}-\d{2})?\.jsonl$/.test(name));
 for (const file of logs.sort().reverse()) {
   if (!wanted.size) break;
   for await (const r of lines(file)) {
@@ -64,7 +67,7 @@ function report(label, rows) {
     " | hit " + pct(share) + " (" + read + "/" + known + ") | non-hit " + (known - read) + " incl. writes " + writes);
 }
 
-const groups = new Map(), changes = new Map();
+const groups = new Map(), changes = new Map(), prefixes = new Map();
 for (const row of first.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
   const begin = begins.get(row.turnId);
   const conversation = row.conversation ?? begin?.conversation ?? "main";
@@ -77,15 +80,20 @@ for (const row of first.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
   const change = begin?.promptChanged?.join("+") ?? "no comparison";
   if (!changes.has(change)) changes.set(change, []);
   changes.get(change).push(row);
+  const wire = describe(details.get(row.call));
+  if (!prefixes.has(wire.label)) prefixes.set(wire.label, []);
+  prefixes.get(wire.label).push(row);
   if (values.summary) continue;
   const fp = begin?.promptFingerprint;
   const hashes = fp ? ["stable", "volatile", "tools"].map(k => k + "=" + (fp[k]?.slice(0, 6) ?? "?")).join(" ")
     : begin?.promptHash?.slice(0, 8) ?? "";
   const known = cacheKnown(row, "cacheRead");
   console.log(row.at, label, known ? "read " + row.cacheReadTokens + " of " + input(row) : "read unknown",
-    hashes, "changed=" + (change || "none"), begin?.volatileInTail ? "tail" : "");
+    hashes, "changed=" + (change || "none"), begin?.volatileInTail ? "tail" : "", "prefix=" + wire.label, wire.detail);
 }
 report("First rounds", first);
 report("Later rounds", later);
 for (const [label, rows] of groups) report("First " + label, rows);
 for (const [change, rows] of changes) report("First changed=" + (change || "none"), rows);
+console.log("Opening request comparisons are observations, not provider miss reasons. Each breakdown counts the same calls.");
+for (const [label, rows] of prefixes) report("First prefix=" + label, rows);
