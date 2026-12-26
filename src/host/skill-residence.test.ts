@@ -282,3 +282,40 @@ test("a replacement boot line must run before the new daemon on the same connect
   assert.equal(world.started.length, 1);
   assert.match(world.started[0]!, /scripts\/new.sh/);
 });
+
+test("off stops only the local service's live jobs by ID; pause leaves them running", async () => {
+  const { world, residence, skills } = fake({ at: 0 });
+  const stopped: string[] = [];
+  world.client.killJob = async id => { stopped.push(id); };
+  world.client.jobs = async () => ({ jobs: [
+    { owner: "host:residence:chat-listener", job_id: "live", running: true },
+    { owner: "host:residence:chat-listener", job_id: "ended", running: false },
+    { owner: "host:residence:chat-listener-extra", job_id: "other", running: true },
+    { owner: "agent:chat-listener", job_id: "agent", running: true },
+  ] });
+  const base = skills[0]!;
+  skills[0] = { ...base, paused: true };
+  residence.connected("box");
+  await residence.reconcile("box");
+  skills[0] = { ...base, origin: "organisation", mode: "off" };
+  await residence.reconcile("box");
+  assert.equal(stopped.length, 0);
+  skills[0] = { ...base, mode: "off" };
+  await residence.reconcile("box");
+  assert.deepEqual(stopped, ["live"]);
+  assert.deepEqual(world.started, []);
+});
+
+test("a stale off decision cannot stop a re-enabled service", async () => {
+  const { world, residence, skills } = fake({ at: 0 });
+  const stopped: string[] = [];
+  skills[0] = { ...skills[0]!, mode: "off" };
+  world.client.killJob = async id => { stopped.push(id); };
+  world.client.jobs = async () => {
+    skills[0] = { ...skills[0]!, mode: "auto" };
+    return { jobs: [{ owner: "host:residence:chat-listener", job_id: "live", running: true }] };
+  };
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.deepEqual(stopped, []);
+});

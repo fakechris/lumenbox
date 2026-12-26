@@ -1,15 +1,17 @@
 import type { BoxClient } from "../box/client.ts";
 import { type BoxPlace, toolsDir } from "./box-paths.ts";
-import { residenceActor, type ResidenceSkill } from "./skill-residence.ts";
+import { residenceActor, residenceIntent, type ResidenceSkill } from "./skill-residence.ts";
 
 type Reader = Pick<BoxClient, "jobs" | "readFile">;
-type Sample = { source: number; processed: number; observedAt: number };
+type Sample = { source: number; processed: number; nextReceived?: number; observedAt: number };
 export interface DutyView {
   slug: string;
   restart: "always" | "no" | "disabled";
+  stopRequested?: true;
   process: "listed" | "not_listed" | "unknown";
-  progress: "caught_up_at_sample" | "behind" | "unknown";
+  progress: "caught_up_at_sample" | "behind" | "gap_at_sample" | "unknown";
   reportedBySkill?: Sample;
+  missingAtSample?: { first: number; last: number };
   delivery: "unverified";
 }
 
@@ -18,12 +20,22 @@ async function sample(box: Reader, path: string, slug: string, start: number): P
   try {
     const { content } = await box.readFile(path, { startLine: 1, endLine: 1 });
     if (content.length > 1024) return;
-    const { service, source, processed, observedAt } = JSON.parse(content);
+    const { service, source, processed, nextReceived, observedAt } = JSON.parse(content);
     if (service !== slug || !Number.isFinite(start) || !Number.isSafeInteger(observedAt)
       || observedAt < start || observedAt > Date.now()) return;
     if (!Number.isSafeInteger(source) || !Number.isSafeInteger(processed) || processed < 0 || processed > source) return;
-    return { source, processed, observedAt };
+    if (nextReceived === undefined) return { source, processed, observedAt };
+    if (!Number.isSafeInteger(nextReceived) || nextReceived <= processed || nextReceived > source) return;
+    return { source, processed, observedAt, nextReceived };
   } catch { return; }
+}
+
+function progressAt(report?: Sample): Pick<DutyView, "progress" | "missingAtSample"> {
+  if (!report) return { progress: "unknown" };
+  if (report.nextReceived !== undefined && report.nextReceived > report.processed + 1) {
+    return { progress: "gap_at_sample", missingAtSample: { first: report.processed + 1, last: report.nextReceived - 1 } };
+  }
+  return { progress: report.processed < report.source ? "behind" : "caught_up_at_sample" };
 }
 
 // Both callers supply an already scoped client and catalogue. Never launch, wait or settle here.
@@ -47,9 +59,10 @@ export async function dutyViews(skills: readonly ResidenceSkill[], box: Reader |
       : undefined;
     return {
       slug: s.slug,
-      restart: s.paused || s.mode === "off" || s.mode === "observe" ? "disabled" : s.residence?.restart ?? "disabled",
+      restart: residenceIntent(s) === "run" ? s.residence?.restart ?? "disabled" : "disabled",
+      ...(residenceIntent(s) === "stop" ? { stopRequested: true } : {}),
       process: jobs === undefined ? "unknown" : running.length ? "listed" : "not_listed",
-      progress: !report ? "unknown" : report.processed < report.source ? "behind" : "caught_up_at_sample",
+      ...progressAt(report),
       ...(report ? { reportedBySkill: report } : {}),
       delivery: "unverified",
     };

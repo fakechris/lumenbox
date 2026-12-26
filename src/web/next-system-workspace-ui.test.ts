@@ -258,6 +258,19 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
   }, "default")`, ctx) as FakeNode;
   assert.match(dutyCard.text(), /常驻进程运行中.*自动启动已停用.*程序自报.*已处理至 1，来源至 3.*未核实外部送达/);
 
+  const gapCard = vm.runInContext(`renderSkillHealthCard({
+    slug: "stream", name: "Stream", health: "ready", enabled: true,
+    duty: { process: "listed", progress: "gap_at_sample", missingAtSample: { first: 2, last: 3 }, reportedBySkill: { observedAt: 1000, processed: 1, source: 5, nextReceived: 4 } }
+  }, "default")`, ctx) as FakeNode;
+  assert.match(gapCard.text(), /缺少序号 2 至 3.*未核实外部送达/);
+
+  const stopping = vm.runInContext(`renderSkillHealthCard({
+    slug: "stream", name: "Stream", health: "ready", enabled: true,
+    duty: { process: "listed", restart: "disabled", stopRequested: true,
+      progress: "gap_at_sample", missingAtSample: { first: 2, last: 2 }, reportedBySkill: { observedAt: 1000, processed: 1, source: 3, nextReceived: 3 } }
+  }, "default")`, ctx) as FakeNode;
+  assert.match(stopping.text(), /等待进程退出.*缺少序号 2.*未核实外部送达/);
+
   // Global Search view renders standalone search workspace
   const searchView = new FakeNode("div");
   vm.runInContext("renderSearch(searchView)", Object.assign(ctx, { searchView }));

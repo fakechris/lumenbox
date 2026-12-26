@@ -92,3 +92,32 @@ test("duty cannot read through a revoked file grant or a read_file hook", async 
     assert.equal(hooks, phase === "listing" ? 0 : 1);
   }
 });
+
+test("a later offset alone is backlog; only the first buffered event can identify a gap", async () => {
+  const view = async (fields: object) => (await dutyViews([daemon], reader({ ...report, ...fields }), place, true))[0]!;
+  assert.equal((await view({})).progress, "behind");
+  assert.equal((await view({ nextReceived: 2 })).progress, "behind");
+  const gap = await view({ nextReceived: 3 });
+  assert.equal(gap.progress, "gap_at_sample");
+  assert.deepEqual(gap.reportedBySkill, { observedAt, processed: 1, source: 3, nextReceived: 3 });
+  assert.equal(gap.delivery, "unverified");
+  assert.deepEqual(gap.missingAtSample, { first: 2, last: 2 });
+  assert.deepEqual((await view({ source: 9, nextReceived: 5 })).missingAtSample, { first: 2, last: 4 });
+  assert.equal((await view({ nextReceived: 2 })).missingAtSample, undefined);
+  for (const nextReceived of [1, 4, null, "3", 2.5]) {
+    assert.equal((await view({ nextReceived })).progress, "unknown");
+  }
+  assert.equal((await view({ processed: 3, nextReceived: 3 })).progress, "unknown");
+});
+
+test("a desired stop does not prove that the daemon exited", async () => {
+  for (const mode of ["off", "observe"] as const) {
+    const [view] = await dutyViews([{ ...daemon, mode }], reader(), place, true);
+    assert.equal(view?.stopRequested, true);
+    assert.equal(view?.process, "listed");
+    assert.equal(view?.restart, "disabled");
+  }
+  const [paused] = await dutyViews([{ ...daemon, paused: true }], reader(), place, true);
+  assert.equal(paused?.stopRequested, undefined);
+  assert.equal(paused?.restart, "disabled");
+});

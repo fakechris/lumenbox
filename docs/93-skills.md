@@ -331,7 +331,20 @@ The host rechecks the connection and skill before issuing each launch. If the sk
 paused, switched to `off` or `observe`, replaced or unreadable, the host skips that launch.
 Changing the boot line or its directory requires a fresh successful boot before launch.
 A competing starter exits immediately if the lock is held. Pausing prevents future starts.
-It does not terminate a process already running.
+It does not terminate a process already running. With the local daemon declaration still in
+place, `mode: off` or `mode: observe` also asks the host to stop its matching running jobs
+on reconciliation. The host addresses each job by ID on the same Box. Verify exit before
+removing the declaration. A missing job alone cannot rule out an orphan holding the lock.
+Stopping leaves the work volume and checkpoints intact.
+
+For a source with consecutive numbers, a service using `progress_report: offsets` can
+include `nextReceived` in its one-line progress report. This is the smallest buffered
+sequence after the contiguous processed position, in the same stream and epoch.
+With `processed: 1` and `source: 5`, a first buffered event of 4 identifies a gap at
+2–3. A first buffered event of 2 shows backlog. Omit the field if unknown. Only the
+service knows how to query its source, deduplicate on replay and close the gap.
+Keep the cursor before a missing event even when the source has discarded its history.
+Processing gives no evidence of external delivery.
 
 ## 3. Where skills come from
 

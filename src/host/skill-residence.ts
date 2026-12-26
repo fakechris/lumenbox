@@ -108,14 +108,16 @@ export function residenceActor(slug: string): string {
   return `host:residence:${slug}`;
 }
 
-/** Just enough of a box to run a line and to keep a job. */
+type ServiceJob = { running: boolean; owner?: string; job_id?: string };
+
 export interface ResidenceBox {
   exec(command: string, options?: { timeoutMs?: number; actor?: string }): Promise<{ exit_code: number }>;
   startJob(command: string, options?: { actor?: string }): Promise<{ job_id: string }>;
-  jobs(): Promise<{ jobs: readonly { running: boolean; owner?: string }[] }>;
+  killJob?(id: string): Promise<unknown>;
+  jobs(): Promise<{ jobs: readonly ServiceJob[] }>;
 }
 
-/** Just enough of a skill. An organisation skill and a paused or switched-off one are not supervised. */
+/** Just enough of a skill. Only local declarations may manage a service. */
 export interface ResidenceSkill {
   slug: string;
   path: string;
@@ -125,8 +127,10 @@ export interface ResidenceSkill {
   residence?: Residence;
 }
 
-function eligible(skill: ResidenceSkill): skill is ResidenceSkill & { residence: Residence } {
-  return skill.residence !== undefined && skill.origin !== "organisation" && skill.paused !== true && skill.mode !== "off" && skill.mode !== "observe";
+export function residenceIntent(skill: ResidenceSkill): "run" | "stop" | "hold" {
+  if (!skill.residence || skill.origin === "organisation") return "hold";
+  if (skill.mode === "off" || skill.mode === "observe") return skill.residence.daemon ? "stop" : "hold";
+  return skill.paused ? "hold" : "run";
 }
 
 export interface ResidencePlace {
@@ -213,9 +217,10 @@ export class SkillResidence {
       this.deps.log(`residence: ${boxId}: skills could not be read (${text(error)})`);
       return;
     }
-    const residents = skills.filter(eligible).map(skill => ({ ...skill, residence: { ...skill.residence } }));
+    const residents = skills.flatMap(skill => skill.residence && residenceIntent(skill) !== "hold"
+      ? [{ ...skill, residence: { ...skill.residence } }] : []);
     if (residents.length === 0) return;
-    let listed: { jobs: readonly { running: boolean; owner?: string }[] };
+    let listed: { jobs: readonly ServiceJob[] };
     try {
       listed = await client.jobs();
     } catch (error) {
@@ -231,11 +236,11 @@ export class SkillResidence {
     try {
       const latest = (await this.deps.skills(boxId)).find(candidate => candidate.slug === skill.slug);
       return this.generation.get(boxId) === generation && this.deps.client(boxId) === client
-        && this.deps.kind(boxId) !== "host" && latest !== undefined && eligible(latest)
+        && this.deps.kind(boxId) !== "host" && latest !== undefined && residenceIntent(latest) === residenceIntent(skill)
         && latest.path === skill.path && latest.residence?.onBoot === skill.residence?.onBoot
         && latest.residence?.daemon === skill.residence?.daemon && latest.residence?.restart === skill.residence?.restart;
     } catch (error) {
-      this.deps.log(`residence: ${boxId}: cannot verify ${skill.slug} before launch (${text(error)})`);
+      this.deps.log(`residence: ${boxId}: cannot verify ${skill.slug} before acting (${text(error)})`);
       return false;
     }
   }
@@ -246,7 +251,7 @@ export class SkillResidence {
     client: ResidenceBox,
     place: ResidencePlace,
     skill: ResidenceSkill,
-    jobs: readonly { running: boolean; owner?: string }[],
+    jobs: readonly ServiceJob[],
   ): Promise<void> {
     const residence = skill.residence;
     if (residence === undefined) return;
@@ -256,6 +261,26 @@ export class SkillResidence {
     }
     const where = { ...place, root: parentDir(skill.path) };
     const actor = residenceActor(skill.slug);
+    // An off declaration is durable. Only target jobs observed on this connection,
+    // never a PID or a job discovered by matching command text. A kill is a request,
+    // not evidence of exit. The next listing can retry any survivor.
+    if (residenceIntent(skill) === "stop") {
+      for (const job of jobs) {
+        if (!job.running || job.owner !== actor) continue;
+        if (!client.killJob || !job.job_id) {
+          this.deps.log(`residence: ${boxId} ${skill.slug}: cannot address the running job to stop it`);
+          continue;
+        }
+        if (!await this.current(boxId, generation, client, skill)) return;
+        try {
+          await client.killJob(job.job_id);
+          this.deps.log(`residence: ${boxId} ${skill.slug}: stop requested for ${job.job_id}`);
+        } catch (error) {
+          this.deps.log(`residence: ${boxId} ${skill.slug}: stop failed (${text(error)})`);
+        }
+      }
+      return;
+    }
     const id = `${boxId}/${skill.slug}`;
     if (residence.onBoot !== undefined) {
       const bootId = JSON.stringify([generation, skill.path, residence.onBoot]);
