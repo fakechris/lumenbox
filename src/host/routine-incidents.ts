@@ -82,9 +82,10 @@ export class RoutineIncidents {
     if (record.receipt?.kind === "effect") {
       const receipt = record.receipt, pending = this.reports.get(receipt.id);
       if (pending?.origin.run !== record.run || pending.origin.key !== key || receipt.attempt !== record.run ||
-          (receipt.status !== "delivered" && receipt.status !== "not-delivered")) return;
+          (receipt.status !== "delivered" && receipt.status !== "not-delivered" && receipt.status !== "left-unknown")) return;
       this.reports.delete(receipt.id);
-      // A person verified this operation. They did not complete a business assignment.
+      // Closing a review without evidence says nothing about an alert or its delivery.
+      if (receipt.status === "left-unknown") return;
       for (const id of origin.ids) this.alerts.get(identity(key, id))?.receipts.set("effect/" + receipt.id, { ...receipt, agent: origin.agent });
       return;
     }
@@ -253,11 +254,12 @@ export class RoutineIncidents {
 
   /** One pass for the inbox across all routines. Do not ask someone to confirm a send still in flight. */
   reviewCounts() {
-    const groups = new Map<string, { key: string; agent: string; count: number }>();
+    const groups = new Map<string, { key: string; agent: string; count: number; effectsOnly: boolean }>();
     for (const { key, agent, receipt } of this.pendingReceipts()) {
       if (this.pending.has(receipt.id)) continue;
       const group = JSON.stringify([key, agent]);
-      const row = groups.get(group) ?? { key, agent, count: 0 };
+      const row = groups.get(group) ?? { key, agent, count: 0, effectsOnly: true };
+      if (receipt.kind !== "effect") row.effectsOnly = false;
       row.count++;
       groups.set(group, row);
     }
@@ -288,6 +290,21 @@ export class RoutineIncidents {
       const entry = this.alerts.get(identity(key, id));
       return entry && [...entry.receipts.values()].some(r => r.kind === "send" && r.status === "pending");
     });
+  }
+
+  /** Close just the selected opaque attempts. Validate the entire snapshot before writing any receipts.
+   * No transport, isolation, retry, or business outcome is decided here. */
+  leaveUnknown(key: string, ids: unknown, by: string, allowed: (agent: string) => boolean): boolean {
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return false;
+    const batch: { origin: Origin; receipt: Receipt }[] = [];
+    for (const id of ids) {
+      const row = typeof id === "string" ? this.reports.get(id) : undefined;
+      if (!row || row.origin.key !== key || row.receipt.kind !== "effect" || row.receipt.status !== "pending" ||
+          !allowed(row.origin.agent)) return false;
+      batch.push(row);
+    }
+    for (const { origin, receipt } of batch) this.write(origin, { ...receipt, by, status: "left-unknown" });
+    return true;
   }
 
   confirm(key: string, run: string, id: string, delivered: boolean, by: string, allowed: (agent: string) => boolean): boolean {

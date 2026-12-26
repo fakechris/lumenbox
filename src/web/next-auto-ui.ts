@@ -373,7 +373,8 @@ function runLine(run, routine) {
   var receipts = new Map();
   (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
   receipts.forEach(function (item) {
-    line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+    line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id,
+      item.status === "left-unknown" ? t("ui.next.auto.leftUnknown") : item.status, item.detail, item.by].filter(Boolean).join(" · ")));
   });
   runSends(line, run, routine, receipts);
   // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
@@ -447,10 +448,30 @@ function autoRuns(routine) {
     });
     box.appendChild(verify);
   }
-  (auto.runs.waiting || []).forEach(function (run) {
+  var pending = auto.runs.waiting || [], effects = pending.filter(function (run) { return run.receipt.kind === "effect"; });
+  var details = el("details", "effect-checks");
+  if (details.dataset) details.dataset.foldKey = "effect-checks:" + autoKey(routine);
+  if (effects.length) {
+    var count = { n: effects.length, name: routine.name || routine.slug };
+    details.appendChild(el("summary", "group", t("ui.next.auto.effects", count)));
+    box.appendChild(details);
+    if (canDriveAgents()) {
+      var leave = el("button", "act", t("ui.next.auto.leave", count));
+      leave.addEventListener("click", async function () {
+        if (leave.disabled || !window.confirm(t("ui.next.auto.leaveConfirm", count))) return;
+        leave.disabled = true;
+        try {
+          await postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, leaveUnknown: effects.map(function (row) { return row.receipt.id; }) });
+        } catch (error) { failed(error); }
+        finally { auto.runs = null; reloadAuto(); readAgain(["attention", "state"]); }
+      });
+      box.appendChild(leave);
+    }
+  }
+  pending.forEach(function (run) {
     var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";
     line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? [item.action, item.detail, run.run].filter(Boolean).join(" · ") : item.action].filter(Boolean).join(" · ")));
-    box.appendChild(line);
+    (effect ? details : box).appendChild(line);
     if (!canDriveAgents()) return;
     line.appendChild(el("span", "why", t(effect ? "ui.next.auto.verifyEffect" : run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
     [true, false].forEach(function (delivered) {
@@ -547,7 +568,7 @@ function renderAuto(view) {
   }
   // A removed definition can still have a pending receipt. Show its records,
   // without fabricating a runnable routine or exposing its launch controls.
-  var pending = (next.mine || []).find(function (row) {
+  var pending = (next.mine || []).concat(next.unread || []).find(function (row) {
     return row.receiptCheck && row.place && autoKey({ slug: row.place.routine, boxId: row.place.boxId }) === auto.open;
   });
   if (pending && !settings.routines.some(function (entry) { return autoKey(entry) === auto.open; })) {
