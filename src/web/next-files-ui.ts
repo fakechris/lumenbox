@@ -5,7 +5,7 @@ function readWorkFiles(box, dir) {
   var request = ++workFiles.request;
   if (workFiles.box !== box) workFiles.root = "";
   var target = typeof boxById === "function" ? boxById(box) : null;
-  if (target && target.status && target.status !== "ready") {
+  if (target && (target.connected === false || (target.status && target.status !== "ready"))) {
     workFiles.box = box; workFiles.dir = dir; workFiles.entries = []; workFiles.loading = false;
     workFiles.error = t("ui.attach.stoppedChip");
     return;
