@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { needsFreshObservation } from "./tool-freshness.ts";
 
 test("mixed-action tools and MCP gateways refresh observations without lifting action limits", () => {
+  assert.equal(needsFreshObservation("Jobs", { action: "duty" }), true);
   assert.equal(needsFreshObservation("Jobs", { action: "wait" }), true);
   assert.equal(needsFreshObservation("Jobs", { action: "kill" }), false);
   assert.equal(needsFreshObservation("Tasks", { action: "list" }), true);
