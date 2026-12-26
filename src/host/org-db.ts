@@ -113,13 +113,13 @@ export class OrgDatabase {
     if (name === "session-epochs.json") return JSON.stringify(Object.fromEntries(this.query("SELECT principal,epoch FROM org_sessions").map(row => [row.principal, Number(row.epoch)])));
     return raw;
   }
-  put(name: string, data: string): void {
+  put(name: string, data: string, mode: "write" | "baseline" = "write"): void {
     this.transaction(() => {
       let document = data;
       if (name === "principals.json") {
         const { principals, ...installation } = JSON.parse(data);
         if (!Array.isArray(principals) || installation.installation?.mode === "single-machine") throw new Error("Expected organisation members");
-        if (this.usesRelations()) storeMembers(this, principals);
+        if (this.usesRelations()) storeMembers(this, principals, mode === "baseline");
         else {
           const held = new Map(this.query("SELECT * FROM org_members").map(row => [row.id, row]));
           const seen = new Set<string>();

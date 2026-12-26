@@ -125,7 +125,7 @@ export function backfillRelations(db: OrgDatabase) {
 export function copyRelations(source: OrgDatabase, dest: OrgDatabase, snapshot: boolean) {
   if (!source.usesRelations()) return;
   // Cross-backend import already rebuilt current relationships through put(). Keep the
-  // source history instead of the synthetic joins created while reading the import.
+  // source history instead of the temporary baseline events created while reading the import.
   dest.query("DELETE FROM org_member_history");
   const tables = ["org_member_history"];
   if (snapshot) tables.push("org_identities","org_admin_grants","org_departments","org_directory_people","org_memberships");

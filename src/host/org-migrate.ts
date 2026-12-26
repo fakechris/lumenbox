@@ -61,7 +61,7 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
             if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) throw new Error("Invalid principal IDs");
           } else if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Invalid organisation record");
           else if (name === "session-epochs.json" && Object.values(parsed).some(v => !Number.isSafeInteger(v) || Number(v) < 0)) throw new Error("Invalid session epochs");
-          dest.put(name, raw);
+          dest.put(name, raw, "baseline");
           deepStrictEqual(JSON.parse(dest.document(name)!), parsed);
         }
         if (source) copyRelations(source, dest, false);
