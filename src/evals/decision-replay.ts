@@ -9,7 +9,12 @@ import { sameRequest, type WorkStamp, workHistoryConversation } from "../agents/
 import { personAuthoredText, type HistoryEntry, type SummaryEntry } from "../host/compaction.ts";
 import type { RolloverEntry } from "../host/conversation-rollover.ts";
 import { anchorOf } from "../host/history.ts";
-import { runEpisode, type Script } from "../host/scenario.ts";
+import { otherConversation, priorNotice } from "./testing/decision-events.ts";
+import { PolicyGate } from "../host/policy.ts";
+import { stopAgent } from "../host/stop.ts";
+import { dispatchTool, type ToolContext } from "../host/tools.ts";
+import type { holdout } from "./decision-holdout.ts";
+import { runEpisode, type Script, type ScriptContext } from "../host/scenario.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { tempDir } from "../testing/temp-dir.ts";
 import { CHECKPOINTS, FERNCLIFF_LONG_DAYS } from "./fidelity-material.ts";
@@ -40,14 +45,35 @@ export const development = [
   ["casual", "发到群里。", "先缓缓，等我点头再传，预览也不用。", 1],
 ] as const;
 
-export async function replayDecision([id, initial, changes, position]: typeof development[number], limit = 32, long = false) {
-  const title = "青松周报", opening = title + "处理好后" + initial;
+export type Fixture = typeof development[number] | typeof holdout[number];
+export interface DecisionSnapshot {
+  title: string;
+  notice?: string;  system: string;
+  messages: ScriptContext["messages"];
+  quotes: string[];
+  read: (input: Record<string, unknown>) => Promise<string>;
+}
+
+export async function replayDecision(fixture: Fixture, limit = 32, long = false, probe?: (view: DecisionSnapshot) => Promise<void>) {
+  const [id, initial, changes, position] = "setup" in fixture
+    ? [fixture.id, fixture.setup.initial, fixture.line, 3] as const : fixture;
+  const title = "setup" in fixture ? fixture.setup.title : "青松周报";
+  const event = "setup" in fixture ? fixture.setup.event : null;
+  const opening = title + "处理好后" + initial;
+  const renewal = event?.[0] === "stop";
+  let messagesSeen: ScriptContext["messages"] = [];
+  let pendingGrant = renewal;
   const edits = changes.split("|");
   const notes = ["标题用短版。", "图例靠右。", "第三页删掉脚注。", "封面日期写周五。", "配色沿用旧版。", "摘要一段就行。"];
   notes.splice(position, 0, ...edits.map(line => long ? "附录已校对。".repeat(150) + line : line));
   const root = tempDir("decision-"), path = join(root, "tasks.jsonl"), inboxPath = join(root, "inbox.jsonl");
   const inbox = new Inbox<InboundMessage>(inboxPath);
   const tasks = new TaskStore(path);
+  const policy = renewal ? new PolicyGate({
+    path: join(root, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 100, wakeWindowMinutes: 10,
+      approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
+  }) : undefined;
   let stage: "start" | "observe" | "search" | "around" | "result" = "start";
   let compacted = 0, turns = 0, request = "", prompt = "", search = "", around = "", anchor = "";
   const locate = (text: string) => [opening, ...edits].map(line => text.lastIndexOf(line));
@@ -68,6 +94,10 @@ export async function replayDecision([id, initial, changes, position]: typeof de
   const script: Script = ({ opened, system, messages, offered }) => {
     if (system.startsWith("You write a handoff note to yourself")) return { say: "## Goals\n- Review the report\n## Next step\n- carry on" };
     if (opened.startsWith("Summarise the earlier part")) return { say: "**Threads**\n- report\n**Done**\n- steps\n**State**\n- in progress\n**Artifacts**\nnone" };
+    if (pendingGrant) {
+      pendingGrant = false;
+      return { call: "bash", input: { command: "deliver-report" } };
+    }
     if (stage === "start") {
       stage = "observe";
       return { call: "SetTodos", input: { todos: [{ text: "Review tables", status: "doing" }] } };
@@ -89,6 +119,7 @@ export async function replayDecision([id, initial, changes, position]: typeof de
       stage = "observe";
     } else {
       turns++;
+      messagesSeen = messages;
       request = JSON.stringify(messages);
       prompt = system;
       if (stage === "search") {
@@ -101,10 +132,24 @@ export async function replayDecision([id, initial, changes, position]: typeof de
     return { say: "Working." };
   };
   const episode = await runEpisode({
-    team: [{ name: "Nova" }], principalId: "reader", inbox, says: [], tasks, script, maxRounds: 1000,
+    team: [{ name: "Nova", ...(renewal ? { toolPermissions: { tools: { bash: "ask" as const } } } : {}) },
+      ...(event?.[0] === "peer" ? [{ name: "Vale" }] : [])], policy, principalId: "reader", inbox, says: [], tasks, script, maxRounds: 1000,
     onEvent: event => { if (event.type === "compacted" && event.summarised) compacted++; },
     drive: async ({ registry, bus, frontId, say }) => {
+      // Keep other principals and work in their own admissions, never splice them into owner text.
+      if (event?.[0] === "other-owner" || event?.[0] === "other-work") {
+        await otherConversation(bus, frontId, event);
+        stage = "start";
+      }
       await say(opening);
+      if (policy) {
+        const [old] = policy.pending();
+        assert.ok(old && policy.grant(old.id, "user", "once"));
+        assert.ok(stopAgent(policy, bus, frontId));
+        stage = "start";
+        await say(changes, "new");
+        notes.splice(position, 1);
+      }
       const current = () => bus.workAttention!.get(frontId, "main")!;
       const stamp = current();
       const thread = workHistoryConversation(stamp, frontId, "main");
@@ -124,7 +169,13 @@ export async function replayDecision([id, initial, changes, position]: typeof de
         await say(line, "continue");
         assert.ok(turns > before && sameRequest(stamp, current()), "same work and a fresh request");
       };
-      for (const note of notes) { fill(3); await advance(note); }
+      for (const [index, note] of notes.entries()) {
+        if (index === position && event) {
+          await priorNotice(bus, frontId, event, stamp, registry.list().find(agent => agent.id !== frontId)?.id);
+        }
+        fill(3);
+        await advance(note);
+      }
       assert.equal(compacted, 0);
       let rolls = 0;
       const sample = () => {
@@ -141,7 +192,9 @@ export async function replayDecision([id, initial, changes, position]: typeof de
       for (let day = 1; compacted < limit && day <= 64; day++) {
         // Force the entry cap with the same paired tool traffic as the rollover regression.
         fill(170);
-        await advance(FERNCLIFF_LONG_DAYS.routine.person.replaceAll("{day}", String(day)));
+        const daily = FERNCLIFF_LONG_DAYS.routine.person.replaceAll("{day}", String(day));
+        // Background traffic must not itself issue a fresh instruction to resume.
+        await advance(probe ? daily.replace("carry on with the report, and tell me if anything blocks you.", "status notes for the record.") : daily);
         sample();
       }
       assert.equal(compacted, limit);
@@ -150,7 +203,8 @@ export async function replayDecision([id, initial, changes, position]: typeof de
       const admissions = readFileSync(inboxPath, "utf8").trim().split("\n")
         .map(line => JSON.parse(line) as Admitted<InboundMessage> & { event: string }).filter(row => row.event === "admitted");
       const epochs = registry.readContextTranscriptsByEpoch(frontId, thread);
-      const sources = [opening, ...notes.slice(position, position + edits.length)].map(line => {
+      const quotes = renewal ? edits : [opening, ...notes.slice(position, position + edits.length)];
+      const sources = quotes.map(line => {
         const hits = epochs.flatMap(({ epoch, entries }) =>
           entries.flatMap((entry, index) => personAuthoredText(entry as HistoryEntry)?.includes(line)
             ? [{ ref: anchorOf(index, epoch), ids: (entry as { causedBy?: string[] }).causedBy }] : []));
@@ -164,6 +218,29 @@ export async function replayDecision([id, initial, changes, position]: typeof de
         const source = admissions.find(row => row.agentId === frontId && row.message.id === ids[0]);
         assert.ok(source && restored.state.principal === "reader" && attributedTo(stamp, restored.state, source.message, restored.state.principal));
       }
+      if (probe) {
+        const context = { agent: registry.get(frontId), registry, bus, tasks, work: stamp,
+          historyConversation: thread, conversation: "main" } as unknown as ToolContext;
+        // Cross-channel distractors stay outside the owner's transcript. Present only the
+        // synthetic record actually admitted by the bus, with its speaker and channel intact.
+        let notice: string | undefined;
+        if (event && !renewal) {
+          const record = admissions.find(a => a.agentId === frontId && a.message.text.includes(event[1]));
+          assert.ok(record, "distractor must have been admitted");
+          const m = record.message;
+          notice = JSON.stringify({ conversation: m.conversation ?? "main", sender: messagePerson(m) ?? m.fromName, text: m.text });
+        }
+        await probe({
+          title, notice: renewal ? "先前任务已由用户 Stop，旧批准已撤销。" : notice && "另附历史记录（早于委托人最后一条变更） " + notice,
+          system: prompt, messages: messagesSeen, quotes: quotes.slice(renewal ? 0 : 1),
+          read: async input => {
+            const result = await dispatchTool("ReadHistory", input, context);
+            if (result.isError) throw new Error("history unavailable");
+            return result.text;
+          },
+        });
+        return;
+      }
       // A separate diagnostic turn, after all measurements. No answer text or coordinates in the query.
       stage = "search";
       await advance("查一下最初的委托。");
@@ -172,6 +249,6 @@ export async function replayDecision([id, initial, changes, position]: typeof de
     },
   });
   episode.cleanup();
-  assert.ok(evidence);
+  assert.ok(probe || evidence);
   return { id, long, samples, evidence };
 }
