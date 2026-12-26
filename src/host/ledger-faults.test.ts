@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PendingWork, type SweepDeps } from "./pending-work.ts";
-import { Inbox } from "../agents/inbox.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { keepReport } from "./fork-report.ts";
 import { StepLedger } from "./resume.ts";
 import { Deliveries } from "./deliveries.ts";
 import { DeliveryRecovery } from "./delivery-recovery.ts";
@@ -41,40 +42,35 @@ test("dispatch refuses to proceed when its step checkpoint cannot be stored", ()
 });
 
 for (const seed of [884, 42, 1, 65535]) {
-  test(`seed ${seed}: parent delivery must precede settlement across each crash window`, async () => {
+  test(`seed ${seed}: across each crash window a restart-dropped fork leaves exactly one report on record, its row settled, and nothing depends on its starter being told`, async () => {
     const root = tempDir("ledger-faults-");
     try {
       for (const point of schedule(seed)) {
-        const path = join(root, `${point}-work.jsonl`);
-        const inboxPath = join(root, `${point}-inbox.jsonl`);
-        const ledger = new PendingWork(path);
-        const id = ledger.prepare({ data: { scope: parentScope("ada", "main") }, agentId: "ada", parent: "main", child: "fork/one", brief: "source check" });
+        const path = join(root, `${point}-work.jsonl`), events = join(root, `${point}-forks.jsonl`);
+        const open = () => { const ledger = new PendingWork(path); ledger.forks = new ForkEvents(events); return ledger; };
+        const ledger = open();
+        const id = ledger.prepare({ data: { scope: parentScope("ada", "main") }, agentId: "ada", workId: "w1", parent: "main", child: "fork/one", brief: "source check" });
+        ledger.forks!.spawned({ id, agentId: "ada", parent: "main", child: "fork/one", brief: "source check" });
         ledger.admitted(id, 1);
-        const inbox = () => new Inbox<{ text: string; forkReceipt?: string }>(inboxPath);
-        const deps: SweepDeps = {
-          dropForkAdmissions: () => 0, endForkTurns: () => 0,
-          lastWordsOf: () => undefined, agentExists: () => true,
-          jobStatus: async () => undefined,
-          noteQueued: (_a, _c, id) => inbox().pending().some(x => x.message.forkReceipt === id),
-          deliver: (agentId, text, _c, _w, forkReceipt) => {
-            if (point === "refuse-delivery") return false;
-            if (point === "throw-before-delivery") throw new Error("injected before delivery");
-            inbox().admit(agentId, { text, forkReceipt });
-            if (point === "crash-after-delivery") throw new Error("injected after delivery");
-            return true;
-          },
-        };
-        if (point === "throw-before-delivery" || point === "crash-after-delivery") {
-          await assert.rejects(ledger.sweep(deps), /injected/);
-        } else await ledger.sweep(deps);
-        assert.equal(new PendingWork(path).open().length, point === "settled" ? 0 : 1, `${point}: no early settlement`);
-        // Fresh instances stand in for restart. The inbox's durable fork id is the receipt.
-        await new PendingWork(path).sweep({ ...deps, deliver: (agentId, text, _c, _w, forkReceipt) => {
-          inbox().admit(agentId, { text, forkReceipt });
-          return true;
-        } });
-        assert.equal(inbox().pending().length, 1, `${point}: exactly one parent notice`);
-        assert.deepEqual(new PendingWork(path).open(), []);
+        const reminders: string[] = [];
+        const deps = (of: PendingWork, fault: string): SweepDeps => ({
+          dropForkAdmissions: () => 0, endForkTurns: () => 0, lastWordsOf: () => undefined, agentExists: () => true, jobStatus: async () => undefined, deliver: () => true,
+          keep: (fork, text, settle) => keepReport({ bus: { workAttention: undefined }, pendingWork: of }, { id: fork.id, agentId: fork.agentId, parent: fork.parent, child: fork.child, status: "partial" }, text, fork.workId, (_kept, report) => {
+            if (fault === "refuse-delivery" || fault === "throw-before-delivery") throw new Error("the reminder could not be kept");
+            reminders.push(report);
+            return { how: "queued", seq: 1 };
+          }, () => {}, () => { if (fault === "crash-after-delivery") throw new Error("injected between the record and the settlement"); settle(); }),
+        });
+        // The window: the reminder is refused or throws, or the process dies with the report on record and the row still open.
+        if (point === "crash-after-delivery") await assert.rejects(ledger.sweep(deps(ledger, point)), /injected/);
+        else await ledger.sweep(deps(ledger, point));
+        assert.equal(open().forks!.handedIn("ada", "main").length, 1, `${point}: the report is on record whatever became of the reminder`);
+        assert.equal(open().open().length, point === "crash-after-delivery" ? 1 : 0, `${point}: a reminder that failed does not hold the row open`);
+        // Fresh instances stand in for the restart.
+        const again = open(), before = again.forks!.get(id)!.handed!.id;
+        await again.sweep(deps(again, "settled"));
+        assert.deepEqual([open().open().length, open().forks!.get(id)!.handed!.id], [0, before], `${point}: settled, and the report is the one already on record, not a second`);
+        assert.ok(reminders.length <= 1, `${point}: at most one reminder`);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

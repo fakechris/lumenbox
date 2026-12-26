@@ -169,7 +169,6 @@ test("a fork's report for a request set aside keeps the identity a restart finds
   const next = busOver(new WorkAttention(at.work), at.inbox);
   assert.deepEqual(next.inbox.pending().map(row => [row.message.noticeOf, row.message.forkReceipt, row.message.toolScope, row.message.work, row.message.execution]),
     [[first.id, "f1", [], undefined, { kind: "host", source: "notice" }]]);
-  assert.equal(next.bus.hasQueuedFork("ada", "main", { forkReceipt: "f1" }), true, "found as queued: it is not reported a second time");
 });
 
 test("the same colleague is asked by the newer request too: its result for the earlier one is a return, not a new wait", () => {

@@ -28,7 +28,8 @@ export function bounded(text: string, child: string | undefined): string {
 type Host = { bus: Pick<AgentBus, "workAttention">; pendingWork?: PendingWork | undefined };
 
 /**
- * Records a fork's report and settles its ledger row, then reminds its starter when the request it is for has the focus.
+ * Records a fork's report and settles its ledger row (`settle`, when it ends some other way than by reporting: a restart
+ * that dropped it), then reminds its starter when the request it is for has the focus.
  * A request set aside, or one that is over, is not sent anything: the report is on record, and is read when a turn opens for it.
  */
 export function keepReport(
@@ -38,11 +39,12 @@ export function keepReport(
   work: WorkStamp | string | undefined,
   remind: (text: string, id: string) => Delivery,
   log: (line: string) => void = line => console.error(`[deliver] ${line}`),
+  settle?: () => void,
 ): void {
   const workId = typeof work === "string" ? work : work?.id, text = bounded(whole, fork.child ?? host.pendingWork?.forks?.get(fork.id ?? "")?.child), report = randomUUID();
   if (fork.id !== undefined) {
     host.pendingWork?.forks?.handed(fork.id, report, text, workId);
-    host.pendingWork?.commit([{ id: fork.id, how: (fork.status === "failed" ? "failed" : "late") satisfies CommitHow }]);
+    if (settle) settle(); else host.pendingWork?.commit([{ id: fork.id, how: (fork.status === "failed" ? "failed" : "late") satisfies CommitHow }]);
   }
   const focus = host.bus.workAttention;
   if (fork.id !== undefined && host.pendingWork?.forks && work !== undefined && focus) {

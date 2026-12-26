@@ -382,6 +382,12 @@ export class ForkEvents {
     this.record({ event: "fork.handed", id, reportId, told: text, ...(workId !== undefined ? { workId } : {}), at: now.toISOString() });
   }
 
+  /** Whether the fork's report is on record and it has not been started again since: all that is left to do for it is settle its row. */
+  reportStands(id: string): boolean {
+    const events = (this.forks.get(id)?.steps ?? []).map(step => step.event);
+    return events.lastIndexOf("fork.handed") > Math.max(events.lastIndexOf("fork.resumed"), events.lastIndexOf("fork.steered"), events.lastIndexOf("fork.started"));
+  }
+
   /** The forks of one conversation that have a report on record, oldest report first. A fork has one: reporting again after a steer replaces it. */
   handedIn(agentId: string, parent: string): (ForkChild & { handed: NonNullable<ForkChild["handed"]> })[] {
     return [...this.forks.values()].filter((fork): fork is ForkChild & { handed: NonNullable<ForkChild["handed"]> } => fork.agentId === agentId && fork.parent === parent && fork.handed !== undefined)

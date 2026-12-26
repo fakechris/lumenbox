@@ -443,10 +443,8 @@ export class AgentBus {
   /** Where the inbox stands now: what is admitted after this moment has a higher sequence (INV-3601). */
   get admittedThrough(): number | undefined { return this.inbox?.through; }
 
-  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number } | { forkReceipt: string }): boolean {
-    return !!this.inbox?.pending().some(row => row.agentId === agentId &&
-      (row.message.conversation ?? MAIN_CONVERSATION) === conversation &&
-      ("inboxSeq" in ref ? row.seq === ref.inboxSeq : row.message.forkReceipt === ref.forkReceipt));
+  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number }): boolean {
+    return !!this.inbox?.pending().some(row => row.agentId === agentId && (row.message.conversation ?? MAIN_CONVERSATION) === conversation && row.seq === ref.inboxSeq);
   }
 
   /**

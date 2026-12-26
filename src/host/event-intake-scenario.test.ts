@@ -242,7 +242,7 @@ test("work taken to the background that a restart dropped is said to the group t
       const second = world.process(reborn);
       const dropped = await reborn.sweep({
         dropForkAdmissions: () => bus.dropAdmissionsWhere(isForkChild), endForkTurns: () => 0, agentExists: () => true, jobStatus: async () => undefined,
-        lastWordsOf: () => undefined, noteQueued: (agentId, conversation, id) => bus.hasQueuedFork(agentId, conversation, { forkReceipt: id }),
+        lastWordsOf: () => undefined, keep(fork, text, settle) { this.deliver(fork.agentId, text, fork.parent, fork.workId, fork.id); settle(); },
         deliver: (agentId, text, conversation, workId, forkReceipt) => bus.deliverSystem(agentId, text, conversation, workId, undefined, undefined, undefined, { forkReceipt }) !== undefined || bus.inboxless,
       });
       assert.equal(dropped.length, 1, "the restart dropped the fork");

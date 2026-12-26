@@ -1,4 +1,5 @@
 import { parentScope } from "./testing/recovery-owner.ts";
+import { ForkEvents } from "./fork-events.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -87,7 +88,7 @@ test("the sweep cancels every fork admission, ends the children's turns, tells t
         delivered.push({ agentId, text, conversation });
         return true;
       },
-      noteQueued: () => false,
+      keep(fork, text, settle) { this.deliver(fork.agentId, text, fork.parent, fork.workId, fork.id); settle(); },
       agentExists: () => true,
       jobStatus: async () => undefined,
     });
@@ -114,47 +115,36 @@ test("the sweep cancels every fork admission, ends the children's turns, tells t
   }
 });
 
-test("the sweep is told first and settles second; a late result already queued is delivered, not dropped", async () => {
+test("the sweep keeps its note and settles, whatever became of telling anybody; a fork whose report was on record before the process died is settled as reported, not dropped", async () => {
   const { root, cleanup } = home();
   try {
     const path = join(root, "pending-work.jsonl");
-    const ledger = new PendingWork(path);
+    const ledger = new PendingWork(path); ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     const stuck = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "one" });
     ledger.admitted(stuck, 1);
     const late = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-2", brief: "two" });
     ledger.admitted(late, 2);
+    // The second fork's report went on record and the process died before its row was closed.
+    for (const [id, child] of [[stuck, "fork/main-x-1"], [late, "fork/main-x-2"]] as const) ledger.forks.spawned({ id, agentId: "a1", parent: "main", child, brief: "b" });
+    ledger.forks.handed(late, "r1", "TWO_RESULT");
 
-    // A note that cannot be admitted leaves the record open for the next start.
-    const refused = await new PendingWork(path).sweep({
+    const reborn = new PendingWork(path); reborn.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const notes: string[] = [];
+    const dropped = await reborn.sweep({
       dropForkAdmissions: () => 0,
       endForkTurns: () => 0,
       lastWordsOf: () => undefined,
       deliver: () => false,
-      noteQueued: () => false,
-      agentExists: () => true,
-      jobStatus: async () => undefined,
-    });
-    assert.deepEqual(refused, []);
-    assert.equal(new PendingWork(path).open().length, 2, "nothing settled while the parent could not be told");
-
-    // The late fork's result reached the parent's inbox before the crash: committed late.
-    const notes: string[] = [];
-    const dropped = await new PendingWork(path).sweep({
-      dropForkAdmissions: () => 0,
-      endForkTurns: () => 0,
-      lastWordsOf: () => undefined,
-      deliver: (_a, text) => {
-        notes.push(text);
-        return true;
-      },
-      noteQueued: (_a, _c, id) => id === late,
+      // Nobody can be told, and that holds nothing open: the note is kept and the row is settled.
+      keep: (_fork, text, settle) => { notes.push(text); settle(); },
       agentExists: () => true,
       jobStatus: async () => undefined,
     });
     assert.deepEqual(dropped.map(fork => fork.id), [stuck]);
-    assert.equal(notes.length, 1, "no dropped note for work that was delivered");
+    assert.equal(notes.length, 1, "no dropped note for a fork that had reported");
     const events = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; id: string; how?: string });
     assert.ok(events.some(entry => entry.event === "committed" && entry.id === late && entry.how === "late"));
+    assert.equal(reborn.forks.get(late)!.handed!.text, "TWO_RESULT", "and its report is the one it made");
     assert.deepEqual(new PendingWork(path).open(), []);
   } finally {
     cleanup();
@@ -201,30 +191,30 @@ test("after a restart a background fork is kept with its brief and its turn, cou
     const keptFrom: string[] = [];
     const failed: string[] = [];
     const notes: string[] = [];
-    const deps = (told: boolean) => ({
+    const deps = (of: PendingWork) => ({
       dropForkAdmissions: (keep: (conversation: string) => boolean) => { keptFrom.push(...["fork/main-x-1", "fork/main-x-2", "fork/main-x-3", "fork/main-x-4"].filter(keep)); return 0; },
       endForkTurns: () => 0,
       lastWordsOf: () => undefined,
       deliver: (_a: string, text: string) => { notes.push(text); return true; },
-      noteQueued: () => false,
+      keep: (_fork: unknown, text: string, settle: () => void) => { notes.push(text); settle(); },
       agentExists: () => true,
       jobStatus: async () => undefined,
       refusal: (fork: { id: string }) => (fork.id === cannot ? "its brief was lost before it began" : undefined),
-      fail: (fork: { id: string }, why: string) => { failed.push(`${fork.id}: ${why}`); return told; },
+      fail: (fork: { id: string }, why: string) => { failed.push(`${fork.id}: ${why}`); of.commit([{ id: fork.id, how: "partial", why }]); },
     });
 
-    // The parent could not be told the one that cannot go on has ended: it stays open, the rest are settled or kept.
+    // The one that cannot go on ends as partial there and then, whoever could or could not be told; the rest are settled or kept.
     const first = new PendingWork(path);
-    assert.deepEqual((await first.sweep(deps(false))).map(fork => fork.id), [joined], "only the joined fork is dropped");
+    assert.deepEqual((await first.sweep(deps(first))).map(fork => fork.id), [joined], "only the joined fork is dropped");
     assert.deepEqual(keptFrom, ["fork/main-x-1", "fork/main-x-4"], "what goes on keeps its queued brief and its turn; nothing else in fork/* does");
     assert.deepEqual(first.resumable.map(fork => [fork.id, fork.resumes]), [[goesOn, 1], [cutShort, 1]]);
     assert.equal(notes.length, 1, "one dropped note, for the joined fork");
-    assert.deepEqual(new PendingWork(path).open().map(fork => fork.id), [goesOn, cannot, cutShort]);
+    assert.deepEqual(new PendingWork(path).open().map(fork => fork.id), [goesOn, cutShort]);
 
-    // The next start tells it, and settles it as partial; the forks that go on are counted again.
+    // The next start has nothing more to say of it; the forks that go on are counted again.
     const second = new PendingWork(path);
-    assert.deepEqual(await second.sweep(deps(true)), []);
-    assert.deepEqual(failed, [`${cannot}: its brief was lost before it began`, `${cannot}: its brief was lost before it began`]);
+    assert.deepEqual(await second.sweep(deps(second)), []);
+    assert.deepEqual(failed, [`${cannot}: its brief was lost before it began`], "ended once, not once per start");
     assert.deepEqual(second.resumable.map(fork => [fork.id, fork.resumes]), [[goesOn, 2], [cutShort, 2]]);
     const events = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; id: string; how?: string });
     assert.deepEqual(events.filter(entry => entry.id === cannot && entry.event === "committed").map(entry => entry.how), ["partial"]);
@@ -270,7 +260,7 @@ test("a delegated job in the ledger: running stays open, exited commits, gone or
       endForkTurns: () => 0,
       lastWordsOf: () => undefined,
       deliver: (_a, text) => { notes.push(text); return true; },
-      noteQueued: () => false,
+      keep(fork, text, settle) { this.deliver(fork.agentId, text, fork.parent, fork.workId, fork.id); settle(); },
       agentExists: () => true,
       jobStatus: async (_agent, jobId) =>
         jobId === "job-aaaaaaaa" ? { running: true }
@@ -308,7 +298,7 @@ test("after a restart an exited delegation is judged by its engine's report; wit
       endForkTurns: () => 0,
       lastWordsOf: () => undefined,
       deliver: () => true,
-      noteQueued: () => false,
+      keep: (_fork: unknown, _text: string, settle: () => void) => settle(),
       agentExists: () => true,
       jobStatus: async () => ({ running: false, exit_code: 0, log_path: "/log" }),
     };
@@ -343,7 +333,7 @@ test("neither legacy nor bound routine forks resume or tell a later window (INV-
   }
   const after = new PendingWork(path);
   await after.sweep({
-    agentExists: () => true, noteQueued: () => false, refusal: () => undefined,
+    agentExists: () => true, keep(fork, text, settle) { this.deliver(fork.agentId, text, fork.parent, fork.workId, fork.id); settle(); }, refusal: () => undefined,
     dropForkAdmissions: () => 0, endForkTurns: () => 0, lastWordsOf: () => undefined,
     deliver: () => assert.fail("no orphan wake"), jobStatus: async () => undefined,
   });

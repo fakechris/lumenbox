@@ -127,13 +127,16 @@ export interface SweepDeps {
    * (fork-recovery.ts). Absent, none goes on: every fork is dropped, as before INV-2644.
    */
   refusal?: (fork: OpenFork) => string | undefined;
-  /** Ends a background fork that cannot go on, handing its parent what it had; returns whether the parent was told. */
-  fail?: (fork: OpenFork, why: string) => boolean;
+  /** Ends a background fork that cannot go on: what it had goes on record as its report, and its row is settled. */
+  fail?: (fork: OpenFork, why: string) => void;
   lastWordsOf: (agentId: string, conversation: string) => string | undefined;
   /** Queues a system note durably; returns whether it was admitted. */
   deliver: (agentId: string, text: string, conversation: string, workId?: string, forkReceipt?: string) => boolean;
-  /** Whether the host receipt for this fork already waits in the parent's inbox. */
-  noteQueued: (agentId: string, conversation: string, forkId: string) => boolean;
+  /**
+   * Keeps what the host says of a fork a restart ended as that fork's report, for the request it was started under, and settles
+   * its row (`settle`): on record first, its starter reminded when the request has the focus (fork-report.ts).
+   */
+  keep: (fork: OpenFork, text: string, settle: () => void) => void;
   agentExists: (agentId: string) => boolean;
   /**
    * What the box says about a delegated job (docs/32 slice two): running, exited with a
@@ -379,7 +382,7 @@ export class PendingWork {
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
       if (fork.kind !== "fork" || inheritedRoutine(fork) || !recordedParent(fork.data?.scope, fork.agentId, fork.parent) || !fork.background || deps.refusal === undefined) continue;
-      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, fork.id)) continue;
+      if (!deps.agentExists(fork.agentId) || this.forks?.reportStands(fork.id)) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
       else refused.set(fork.id, why);
@@ -444,9 +447,8 @@ export class PendingWork {
         dropped.push(fork);
         continue;
       }
-      // A late result that reached the parent's inbox before the process died is delivered
-      // work, not dropped work: the note is already queued, and it says so.
-      if (exists && deps.noteQueued(fork.agentId, fork.parent, fork.id)) {
+      // Its report went on record before the process died: it reported, and only its row was left to close.
+      if (fork.kind === "fork" && this.forks?.reportStands(fork.id)) {
         this.commit([{ id: fork.id, how: "late" }], now);
         continue;
       }
@@ -457,29 +459,21 @@ export class PendingWork {
       }
       const why = refused.get(fork.id);
       if (why !== undefined) {
-        // Told first, settled after, like every other end: a note that was not admitted leaves it open.
-        if (deps.fail?.(fork, why) === true) this.commit([{ id: fork.id, how: "partial", why }], now);
+        deps.fail?.(fork, why);
         continue;
       }
-      if (exists) {
-        const last = fork.admitted ? deps.lastWordsOf(fork.agentId, fork.child) : undefined;
-        const admitted = deps.deliver(
-          fork.agentId,
-          `${tag} A fork you started was dropped by a restart before its findings reached you` +
-            (fork.admitted ? "" : " (it may never have been admitted)") +
-            `. Its brief began: "${fork.brief}". ` +
-            (last !== undefined && last.trim() !== ""
-              ? `Its last words: "${last.replace(/\s+/g, " ").trim().slice(0, 300)}". `
-              : "It had said nothing yet. ") +
-            `Anything it did is an attempt, not a result; nothing was re-run. Decide whether the piece still needs doing.`,
-          fork.parent, fork.workId, fork.id
-        );
-        // A note that could not be admitted leaves the record open, so the next start tries
-        // again — the one case where staying open is right.
-        if (!admitted) continue;
-      }
-      this.dropped(fork.id, fork.admitted ? "restart" : "unrecorded", now);
-      dropped.push(fork);
+      const settle = (): void => { this.dropped(fork.id, fork.admitted ? "restart" : "unrecorded", now); dropped.push(fork); };
+      if (!exists) { settle(); continue; }
+      const last = fork.admitted ? deps.lastWordsOf(fork.agentId, fork.child) : undefined;
+      deps.keep(fork,
+        `${tag} A fork you started was dropped by a restart before its findings reached you` +
+          (fork.admitted ? "" : " (it may never have been admitted)") +
+          `. Its brief began: "${fork.brief}". ` +
+          (last !== undefined && last.trim() !== ""
+            ? `Its last words: "${last.replace(/\s+/g, " ").trim().slice(0, 300)}". `
+            : "It had said nothing yet. ") +
+          `Anything it did is an attempt, not a result; nothing was re-run. Decide whether the piece still needs doing.`,
+        settle);
     }
     return dropped;
   }
