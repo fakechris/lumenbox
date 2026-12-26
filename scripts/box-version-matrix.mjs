@@ -12,9 +12,9 @@ import { applyUpdate, dockerUpdateDeps, updateAdvice } from "../src/box/box-upda
 import { verifyBox } from "../src/box/preflight.ts";
 import { BoxClient, assertCompatible } from "../src/box/client.ts";
 
-// The release a user upgrades from: v0.5.20's commit, and its Box image as its release notes list it.
-const stableCommit = "8d0f40085c720088d3c2406c9b31086d62c3e68d";
-const published = "fakechris/lumenbox@sha256:d7c449cb179266f1dd64cfad3b8e996fba550cd05516baf4a5dccb01421fcdba";
+// The release a user upgrades from: v0.5.21's commit, and its Box image as its release notes list it.
+const stableCommit = "df5f3a97ea5965a75580633aba4d295ea4872583";
+const published = "fakechris/lumenbox@sha256:2db6adcd71bcf54241208348e67826f63a3b65685ebe1d0241f59f3c351e97a0";
 const [checkout, candidate, report, local] = process.argv.slice(2);
 assert.ok(checkout && candidate && report);
 if (local) assert.ok(!process.env.CI && /^p1-local-[a-z0-9.-]+:old$/.test(local));
