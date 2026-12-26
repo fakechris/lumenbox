@@ -472,9 +472,10 @@ export interface RowRecord { agentId: string; conversation: string; turns: strin
 
 /**
  * Every execution of one piece of work, from the top down, each under whoever asked for it: the same chain, parents and
- * reader as the tree (INV-3592). `records`: for each row this reader may read, where its calls are on record.
+ * reader as the tree (INV-3592). `records`: for each row this reader may read, where its calls are on record. `whole`: the
+ * work's figures on the usage record, whether or not the list was cut short; the rows add up to them only when it was not.
  */
-export function executionsOf(facts: readonly Fact[], root: string): { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> } {
+export function executionsOf(facts: readonly Fact[], root: string): { rows: Below[]; truncated: boolean; records: Map<string, RowRecord>; whole: { calls: number; tokens: number } } {
   const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root);
   const { rows, truncated, of } = listChain(every, undefined, ({ place, tops }) => { for (const id of tops) place(id, undefined, null, 0); });
   const records = new Map([...of].flatMap(([id, mine]): [string, RowRecord][] => {
@@ -482,7 +483,7 @@ export function executionsOf(facts: readonly Fact[], root: string): { rows: Belo
     return first === undefined ? [] : [[id, { agentId: first.row.agentId, conversation: first.row.conversation ?? "", turns: [...new Set(mine.flatMap(fact => fact.row.turnId ?? []))],
       ...(first.role === "delegate" && first.row.source?.job !== undefined ? { job: first.row.source.job } : {}) }]];
   }));
-  return { rows, truncated, records };
+  return { rows, truncated, records, whole: { calls: every.reduce((n, fact) => n + fact.calls, 0), tokens: every.reduce((n, fact) => n + tokensOf(fact.row), 0) } };
 }
 
 /** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */

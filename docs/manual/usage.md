@@ -40,6 +40,15 @@ There is no command for it in a chat.
 
 `agentbox usage --day 2026-12-24` or `agentbox usage --task t12`. It reads the detailed records only, which cover the last days.
 
+`agentbox usage export <work> [--out <file>]` writes one piece of work as an ATIF 2.0 trajectories file (`<work>.atif.jsonl`
+in the current folder unless you name another), for a tool that reads that format. The usage page shows the whole
+command, with the id, under a piece of work you have opened. LumenBox has to be running: it decides whether the work is yours to read, and
+writes nothing when it is not. The file holds who ran under whom, every model call and tool call with its times and token
+counts, and no text, arguments or results. The command then lists what was not on record, such as a run with no starting
+point or a call with no end. A run that has not ended on record has no end time and no length in the file. Past a hundred
+runs the file holds the first hundred, and the list gives both their tokens and the whole work's. The file is readable only
+by you, and a file already there is never written over: name another with `--out`, or move the old one away.
+
 To compare two versions of something you are developing, start each process with `AGENTBOX_USAGE_ENV`,
 `AGENTBOX_USAGE_EXPERIMENT` and `AGENTBOX_USAGE_ARM` set, then filter by them under *More filters*.
 

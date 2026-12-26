@@ -111,6 +111,12 @@ export function startsOf(started: Below["started"], parent: readonly Call[] | un
   return [...found.values()].sort((a, b) => when(a) - when(b));
 }
 
+/**
+ * Whether calls of an execution are missing from the call record: the usage record counts more of them than it holds.
+ * What the host makes for itself beside a turn (a call with a purpose) is not one of the usage record's.
+ */
+export const callsMissing = (row: Pick<Below, "calls">, own: readonly Call[]): boolean => row.calls > own.filter(call => call.purpose === undefined).length;
+
 export function workTimeline(executions: { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> }, calls: Pick<ModelCalls, "read">): WorkTimeline {
   const { mine, every, partial } = callsOfWork(executions.records, calls);
   const rows = executions.rows.map((row): TimelineRow => {
@@ -119,7 +125,7 @@ export function workTimeline(executions: { rows: Below[]; truncated: boolean; re
     const record = executions.records.get(row.id);
     const where = record && { agentId: record.agentId, conversation: record.conversation, ...(record.job !== undefined ? { job: record.job } : {}) };
     return { ...row, spans, ...(where ? { where } : {}), ...(from !== undefined ? { from } : row.parent !== undefined && own !== undefined ? { noStart: true as const } : {}),
-      ...(own !== undefined && row.calls > own.filter(call => call.purpose === undefined).length ? { partial: true as const } : {}) };
+      ...(own !== undefined && callsMissing(row, own) ? { partial: true as const } : {}) };
   });
   const starts = rows.flatMap(row => [...row.spans.map(span => span.at), ...(known(row.at) ? [row.at] : []), ...(known(row.from) ? [row.from] : [])]);
   const ends = rows.flatMap(row => [...row.spans.map(span => span.at + (span.ms ?? 0)), ...(known(row.until) ? [row.until] : [])]);

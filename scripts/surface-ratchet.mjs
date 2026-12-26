@@ -68,7 +68,7 @@ export const STABLE_COMMANDS = [
   "box up", "box down", "box status", "box upgrade", "box rollback", "box rebuild", "box logs", "box attach", "box detach", "box list",
   "backup", "web", "chat", "agents", "agent new",
   "template import", "template share", "template download",
-  "mcp", "usage", "audit export", "control up", "control status", "events",
+  "mcp", "usage", "usage export", "audit export", "control up", "control status", "events",
 ];
 
 // --- reading the code ------------------------------------------------------
@@ -105,13 +105,16 @@ function srcModule(path) {
  * Where a routed piece of code goes: the function it returns at once — in `src/cli.ts`, or in the module it imports the
  * command from (`return (await import("./host/x-cli.ts")).cmdX(`) — or itself when it does the work inline.
  */
-function routed(source, block, readModule = srcModule) {
+function routedIn(source, block, readModule = srcModule) {
   const handler = /^\s*(?:case "[^"]+":|if \(sub === "[^"]+"\))\s*return (cmd\w+)\(/.exec(block);
-  if (handler !== null) return functionBody(source, handler[1]) ?? block;
+  if (handler !== null) return { text: functionBody(source, handler[1]) ?? block, source };
   const imported = /^\s*case "[^"]+":\s*return \(await import\("\.\/([^"]+)"\)\)\.(cmd\w+)\(/.exec(block);
   const module = imported === null ? undefined : readModule(imported[1]);
-  return (module === undefined ? undefined : functionBody(module, imported[2])) ?? block;
+  const body = module === undefined ? undefined : functionBody(module, imported[2]);
+  // A command in a module of its own hands its subcommands to functions of that module, so they are looked for there.
+  return body === undefined ? { text: block, source } : { text: body, source: module };
 }
+const routed = (source, block, readModule = srcModule) => routedIn(source, block, readModule).text;
 
 /** A subcommand inside a region: a nested `case "sub":`, or an `if (sub === "sub")` up to the next one. */
 function subcommand(source, region, sub, readModule = srcModule) {
@@ -150,8 +153,8 @@ export function cliSurface(cliSource, commands = STABLE_COMMANDS, readModule = s
     const [top, sub] = command.split(" ");
     const block = caseBlock(main, top, 4);
     if (block === undefined) continue;
-    const region = routed(source, block, readModule);
-    const found = sub === undefined ? region : subcommand(source, region, sub, readModule);
+    const { text: region, source: home } = routedIn(source, block, readModule);
+    const found = sub === undefined ? region : subcommand(home, region, sub, readModule);
     if (found !== undefined) surface[command] = flagsIn(found);
   }
   return surface;

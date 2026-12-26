@@ -102,6 +102,26 @@ turn and the tool call's id, as the usage record names them, looked for in the p
 the same call id in two turns, so the id alone names nothing. When that does not single out one tool call, the execution
 has no start on the axis. It is never hung under the nearest or the latest.
 
+### One piece of work as a file
+
+`agentbox usage export <work>` writes the same chain as an ATIF 2.0 trajectories file (`src/host/work-export.ts`): the work
+is the session, each execution a trajectory under whoever asked for it and started by that tool call, each model call a
+step, each tool call an action. The executions and the reader are again `executionsOf`'s, and the calls are read the way the
+time axis reads them, so the file, the axis and the tree cannot disagree about who ran under whom. A format we did not
+define says what a complete chain is; the test validates a file against its published schemas, kept in
+`src/host/fixtures/atif-v2.0/`, with nothing fetched.
+
+The file holds structure, times and counts, and no text: each step and action says its content was left out. What is not on
+record is absent, never a default, and the file ends with a list of what that was (and the command prints it): executions
+with no starting tool call, calls with no end, tools an engine ran itself and nobody measured, executions whose calls are
+not all on the call record, and what the reader may not read, which is counted and in no trajectory. An execution has an
+end and a length only when every call of it is on the call record and everything of it, a tool the file cannot name
+included, has an end there or is known to have ended by then; the work has one only
+when every execution does and the file holds them all. A file lists at most a hundred executions. Past that it says so, and
+gives the usage record's total for the whole work beside the total of what it lists, so the part is never read as the whole. Our own fields sit
+under `io.lumenbox` in the format's `extensions`. How an approval ended is there too, and not in the format's own approval
+field: that field must say who decided, and the call record does not hold it.
+
 ## The record outlives compaction
 
 Compaction adds the old rows up before it drops them (`src/host/usage-history.ts`; the file is in

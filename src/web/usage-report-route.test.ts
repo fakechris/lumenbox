@@ -1,11 +1,12 @@
 /** `GET /api/usage-report` on the real server: whose it is to read, and that what opens from a row adds up to the row (INV-3563). */
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
 import { scheduleLogPath } from "../host/schedule.ts";
+import { cmdUsageExport } from "../host/usage-cli.ts";
 import type { UsageRecord } from "../host/usage.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import type { Reader } from "./reach.ts";
@@ -56,6 +57,20 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   assert.deepEqual(axis.rows.map((one: any) => [one.id, one.depth, one.parent, one.tokens]), [[node.id, 0, undefined, 40], [fork.id, 1, node.id, 2]]);
   assert.deepEqual(byWork, axis);
   assert.deepEqual((await get("root=ask-gone&timeline=1")).body.rows, [], "and an id somebody has opens no axis");
+  // And as a trajectories file (INV-3593): the same executions under the same parent; nothing is written for work that is not this reader's, and the door is an Admin's.
+  const file = (await get("root=ask-1&export=atif")).body, written = file.file.trim().split("\n").map((line: string) => JSON.parse(line));
+  assert.deepEqual(written.filter((line: any) => line.type === "trajectory").map((line: any) => [line.trajectory_id, line.trajectory.parent_trajectory_id]), [[node.id, undefined], [fork.id, node.id]]);
+  assert.deepEqual([file.left.executions, file.left.tokens.record, file.left.noStart], [2, 42, [fork.id]]);
+  assert.deepEqual([(await get("root=ask-gone&export=atif")).body, (await get("root=ask-1&export=atif", "web:bo")).status], [{ gone: true }, 403]);
+  // The command asks this door with the installation's own token: it writes the file and says what was not on record, and writes nothing when the door gives none.
+  const said: string[] = [], deps = { base, token: () => TOKEN, out: (line: string) => said.push(line), err: (line: string) => said.push(line) }, to = join(home, "out", "one.atif.jsonl"), none = join(home, "out", "none.atif.jsonl");
+  mkdirSync(dirname(to));
+  assert.deepEqual([await cmdUsageExport(["ask-1", "--out", to], deps), await cmdUsageExport(["ask-none", "--out", none], deps), await cmdUsageExport([], deps)], [0, 1, 1]);
+  assert.deepEqual([readFileSync(to, "utf8").trim().split("\n").length, existsSync(none), statSync(to).mode & 0o777], [written.length, false, 0o600], "for its writer to read, and nobody else");
+  // A file already there is not written over, by the same work or another.
+  writeFileSync(to, "kept\n");
+  assert.deepEqual([await cmdUsageExport(["ask-1", "--out", to], deps), readFileSync(to, "utf8")], [1, "kept\n"]);
+  assert.match(said.join("\n"), /2 execution\(s\), 0 model call\(s\)[^\n]*0 of 42 tokens[\s\S]*no starting tool call on record[\s\S]*No piece of work ask-none that is yours to read\. Nothing was written\.[\s\S]*Usage: agentbox usage export[\s\S]*is already there\. Nothing was written\./);
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
   assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });
