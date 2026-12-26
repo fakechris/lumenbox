@@ -38,7 +38,7 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -124,6 +124,7 @@ interface PrincipalsFile {
   /** Owner or Admin (INV-1685): written by installation.ts, carried unchanged by every save here. */
   installation?: unknown;
   principals: Array<{
+    adminScopes?: AdminScope[];
     id: string;
     name: string;
     role: Role;
@@ -206,7 +207,38 @@ export class Principals {
     this.reload();
   }
 
+  private readonly duties = new Map<string, AdminScope[]>();
+
+  adminScopes(id: string): AdminScope[] {
+    return [...this.duties.get(id) ?? []];
+  }
+
+  delegationTargets() {
+    return this.stored.filter(p => p.role === "driver" && !this.twice.has(p.id)).map(p => ({
+      id: p.id, name: p.name, binding: bindingOf(p.links), scopes: this.adminScopes(p.id),
+    }));
+  }
+
+  /** Ordinary roster edits cannot grant duties. Compare and audit under the roster write lock. */
+  delegate(id: string, binding: unknown, previous: AdminScope[], next: AdminScope[], record: () => boolean): boolean {
+    return withRosterLock(this.path, () => {
+      const raw = readOrg(this.path);
+      if (!raw) return false;
+      const file = JSON.parse(raw) as PrincipalsFile;
+      const matches = file.principals.filter(p => p.id === id);
+      const person = matches[0];
+      if (matches.length !== 1 || !person || person.role !== "driver" || bindingOf(person.identities) !== binding ||
+          (parseAdminScopes(person.adminScopes) ?? []).join() !== previous.join()) return false;
+      if (!record()) return false;
+      if (next.length) person.adminScopes = next;
+      else delete person.adminScopes;
+      this.persist(file);
+      return true;
+    });
+  }
+
   reload(): void {
+    this.duties.clear();
     this.stored = [];
     this.contacts.clear();
     this.byIdentity.clear();
@@ -258,6 +290,8 @@ export class Principals {
         this.stored.push(principal);
         // Kept and listed, so a save loses nobody; its sign-ins, aliases and anchors resolve to nobody.
         if (this.twice.has(principal.id)) continue;
+        const duties = parseAdminScopes(raw.adminScopes);
+        if (role === "driver" && duties?.length) this.duties.set(raw.id, duties);
         for (const alias of aliases) if (!this.byAlias.has(alias)) this.byAlias.set(alias, principal);
         for (const anchor of anchors) {
           (this.byAnchor.get(anchor) ?? this.byAnchor.set(anchor, []).get(anchor)!).push(principal);
@@ -471,6 +505,12 @@ export class Principals {
       }));
     // One id, one person. A file that already holds an id twice keeps its records through an unrelated save, so nobody is
     // lost; no save may put one more record under any id than the file had.
+    const retained = new Map((previousFile?.principals ?? []).map(p => [p.id, p]));
+    const preserve = (id: string, role: Role, links: IdentityLink[]) => {
+      const old = retained.get(id);
+      if (role !== "driver" || old?.role !== "driver" || !old.adminScopes || this.twice.has(id)) return undefined;
+      return bindingOf(old.identities) === bindingOf(links) ? parseAdminScopes(old.adminScopes) : undefined;
+    };
     const held = idCounts(previousFile?.principals ?? []);
     for (const [id, count] of idCounts(cleaned)) if (count > 1 && count > (held.get(id) ?? 0)) throw new RosterIdTwice(id);
     // Read under the lock, so the mode this save is checked against is the file's, not this process's cache.
@@ -486,6 +526,7 @@ export class Principals {
         name: principal.name,
         role: principal.role,
         identities: principal.links,
+        adminScopes: preserve(principal.id, principal.role, principal.links),
         anchors: principal.anchors,
         ...(principal.aliases.length > 0 ? { aliases: principal.aliases } : {}),
         ...(principal.homeAgentId !== undefined ? { homeAgentId: principal.homeAgentId } : {}),
@@ -591,4 +632,22 @@ function asLink(entry: string | IdentityLink | unknown): IdentityLink | undefine
     }
   }
   return undefined;
+}
+
+// Reject a stale grant if a sign-in moved between rendering the form and saving it.
+function bindingOf(items: Array<string | IdentityLink>): string {
+  const links = items.map(item => {
+    const link = asLink(item);
+    return JSON.stringify([link?.identity, link?.incarnation]);
+  }).sort();
+  return createHash("sha256").update(JSON.stringify(links)).digest("hex");
+}
+
+export const ADMIN_SCOPES = ["quotas", "audit", "storage"] as const;
+export type AdminScope = typeof ADMIN_SCOPES[number];
+
+export function parseAdminScopes(value: unknown): AdminScope[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const scopes = ADMIN_SCOPES.filter(key => value.includes(key));
+  return scopes.length === value.length ? scopes : undefined;
 }

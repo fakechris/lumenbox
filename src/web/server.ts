@@ -1,7 +1,7 @@
 import { databaseAt } from "../host/org-db.ts";
 import { quotaPatch } from "./org-quotas.ts";
 import { organisationStorage, standardRoster } from "../host/org-storage.ts";
-import { orgAdminPage, readyStatus, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
+import { orgAdminPage, changeDelegation, readyStatus, changeOrgRole, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
@@ -173,7 +173,7 @@ import {
   agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken,
   trustsGatewayIdentity, loadConfig, reapplyConfigEnv, saveConfig, type AgentboxConfig,
 } from "../config.ts";
-type AgentboxConfigHostExec = NonNullable<AgentboxConfig["hostExec"]>;
+import { settingsInput } from "./settings-input.ts";
 import { ChannelManager } from "../channels/manager.ts";
 import { needsEnv, STARTING } from "../channels/status-line.ts";
 import { DingTalkChannel } from "../channels/dingtalk.ts";
@@ -3206,6 +3206,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         gatewayCaller.userId !== undefined && gatewayCaller.role !== undefined;
       const currentCallerRole = (): Role => caller.userId === undefined ? "admin" : assertedByGateway ? gatewayCaller.role! : principals.roleOf(caller.userId);
       const callerRole = currentCallerRole();
+      const duties = () => {
+        const user = organisation() && gatewayCaller.userId === undefined && webIdentity ? principals.signedIn(webIdentity) : undefined;
+        return user?.role === "driver" ? principals.adminScopes(user.id) : [];
+      };
       // The administration ledger as this request writes it: who, at which role, from where (docs/111 §3, INV-2313).
       const adminAct = adminActor(adminRecord, () => ({ by: caller.userId === undefined ? "operator" : principals.resolve(caller.userId).id, role: currentCallerRole(), ...whereFrom(req),
         ...(gatewayCaller.userId !== undefined ? { door: "gateway" } : webIdentity !== undefined ? { door: doorOfIdentity(webIdentity) } : {}) }));
@@ -3321,13 +3325,28 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         if (route === "GET /admin" || route === "GET /api/admin/storage" || route === "POST /api/admin/role") {
           if (!organisation()) { send(res, 404, {}); return; }
-          if (refusedRole("admin")) return;
+          const scopes = duties();
+          if (!(route === "GET /admin" ? scopes.length : route === "GET /api/admin/storage" && scopes.includes("storage")) && refusedRole("admin")) return;
           if (route === "GET /api/admin/storage") { send(res, 200, organisationStorage(agentboxHome())); return; }
-          if (req.method === "GET") { send(res, 200, orgAdminPage(localeOf(req, url)), "text/html"); return; }
+          if (req.method === "GET") { send(res, 200, orgAdminPage(localeOf(req, url), scopes.length ? scopes : undefined), "text/html"); return; }
           const body = await readJson(req);
           principals.reload();
           if (refusedRole("admin", currentCallerRole())) return;
           const result = changeOrgRole(principals, body, caller.userId ?? "operator", adminAct);
+          send(res, result.status, result.body);
+          return;
+        }
+        if (route === "GET /api/admin/delegations" || route === "POST /api/admin/delegations") {
+          if (!organisation()) { send(res, 404, {}); return; }
+          if (refusedRole("admin")) return;
+          if (req.method === "GET") {
+            send(res, 200, { people: principals.delegationTargets() });
+            return;
+          }
+          const body = await readJson(req);
+          principals.reload();
+          if (refusedRole("admin", currentCallerRole())) return;
+          const result = changeDelegation(principals, body, adminAct);
           send(res, result.status, result.body);
           return;
         }
@@ -3606,7 +3625,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           } catch { send(res, 503, apiError("directory-sync-failed")); }
           return;
         }
-        if (await auditExportRoute(route, url, res, { refusedAdmin: () => refusedRole("admin", currentCallerRole()), caller: caller.userId ?? "operator", record: adminAct,
+        if (await auditExportRoute(route, url, res, { refusedAdmin: () => !(route === "GET /api/audit" && duties().includes("audit")) && refusedRole("admin", currentCallerRole()), caller: caller.userId ?? "operator", record: adminAct,
           readJson: () => readJson(req), send: (status, body) => send(res, status, body), stream: auditStream, timeline: auditTimeline, log })) return; // Settings → Audit (INV-2314, INV-2315)
         if (url.pathname === "/api/personal-boxes" || url.pathname.startsWith("/api/personal-boxes/")) {
           await personalBoxRoute(route, { boxes: personalBoxes, principals, identity: caller.userId, quota: personalQuota, authorize: mayProvision,
@@ -3623,11 +3642,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         if (route === "GET /api/quotas" || route === "POST /api/quotas") {
-          if (refusedRole("admin")) return;
+          if (!duties().includes("quotas") && refusedRole("admin")) return;
           if (req.method === "POST") {
             const body = await readJson(req);
             principals.reload();
-            if (refusedRole("admin", currentCallerRole())) return;
+            if (!duties().includes("quotas") && refusedRole("admin", currentCallerRole())) return;
             const edits = quotaPatch(body, principals.list(), directoryDepartments(), loadConfig());
             if ("error" in edits) { send(res, edits.error === "quota-conflict" ? 409 : 400, apiError(edits.error)); return; }
             const { patch, departmentPatch } = edits;
@@ -3653,6 +3672,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // No identity at all is the direct operator: the token holder, unrestricted,
             // exactly as this UI has always behaved.
             role: callerRole,
+            ...(duties().length ? { delegatedAdmin: true } : {}),
             // How this person arranges the list, wherever they open it from (INV-121).
             preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
@@ -4317,17 +4337,24 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        if (route === "GET /api/channels") {
+        if (route === "GET /api/channels" || route === "GET /api/admin/identity") {
           if (refusedRole("admin")) return;
-          invites.dropWhere(invite => invite.expiresAt < Date.now());
           const publicUrl = configuredPublicUrl();
-          const discoveryQr = principals.installation().mode === "organisation" ? organisationDiscoveryQr(publicUrl) : undefined;
-          send(res, 200, {
-            bootstrapPending: caller.userId === undefined && bootstrapPending(),
+          const address = {
             publicUrl: publicUrl ?? "",
             publicUrlLocked: configCredentialSource("AGENTBOX_PUBLIC_URL") === "environment",
-            ...(discoveryQr !== undefined ? { organisationDiscoveryQr: discoveryQr } : {}),
             feishuCallbackTemplate: signInCallbackUrl(publicUrl, "CHANNEL_ID"),
+          };
+          if (route === "GET /api/admin/identity") {
+            if (!organisation()) { send(res, 404, {}); return; }
+            send(res, 200, { ...address, records: channelRecords.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: channelCredentialsSet(r) })) });
+            return;
+          }
+          invites.dropWhere(invite => invite.expiresAt < Date.now());
+          const discoveryQr = principals.installation().mode === "organisation" ? organisationDiscoveryQr(publicUrl) : undefined;
+          send(res, 200, {
+            bootstrapPending: caller.userId === undefined && bootstrapPending(), ...address,
+            ...(discoveryQr !== undefined ? { organisationDiscoveryQr: discoveryQr } : {}),
             channels: channels.list(localeOf(req, url)), // each status in the reader's language (INV-1702)
             // The doors as records (docs/22 §2): what the settings dialog edits.
             // Credentials are reported as present/absent, never as values.
@@ -4361,6 +4388,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const body = await readJson(req);
+          principals.reload();
+          if (refusedRole("admin", currentCallerRole())) return;
           const nonLocal = (exposure?.level ?? "local") !== "local";
           const parsed = parsePublicUrlInput(body.publicUrl, nonLocal);
           if ("error" in parsed) {
@@ -4386,6 +4415,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/channels/records") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
+          principals.reload();
+          if (refusedRole("admin", currentCallerRole())) return;
           const id = String(body.id ?? "").trim();
           const type = String(body.type ?? "feishu");
           if (type !== "feishu" && type !== "dingtalk" && type !== "telegram" && type !== "tailmsg") {
@@ -4427,7 +4458,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 400, apiError("channel-app-unset", { id: idKey, secret: secretKey }));
             return;
           }
-          const wasKnown = channelRecords.some(record => record.id === id);
+          const existing = channelRecords.find(record => record.id === id);
+          const wasKnown = !!existing;
+          if (body.expectedType !== undefined && body.expectedType !== (existing?.type ?? null)) {
+            send(res, 409, apiError("sign-in-channel-changed")); return;
+          }
           if (adminActRefused({ act: "channel.save", subject: id, after: type }, ...(appId !== "" ? [{ act: "channel.credentials", subject: id }] : []))) return;
           let updated: ReturnType<typeof upsertChannelRecord> | undefined;
           try {
@@ -5076,46 +5111,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/config") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
+          principals.reload();
+          if (refusedRole("admin", currentCallerRole())) return;
 
-          const providerValue = body.provider;
-          if (
-            typeof providerValue === "string" &&
-            !providerNames().includes(providerValue.toLowerCase())
-          ) {
-            send(res, 400, {
-              ...apiError("provider-unknown-known", { provider: providerValue, known: providerNames().join(", ") }),
-            });
-            return;
-          }
-
-          // Host execution: a whole object or nothing. Enabling without a working
-          // directory is refused here rather than saved and failed later.
-          let hostExecChange: AgentboxConfigHostExec | null | undefined;
-          if (body.hostExec !== undefined) {
-            const incoming = (body.hostExec ?? {}) as { enabled?: unknown; cwd?: unknown };
-            const enabled = incoming.enabled === true;
-            const cwd = typeof incoming.cwd === "string" ? incoming.cwd.trim() : "";
-            if (enabled && cwd === "") {
-              send(res, 400, {
-                ...apiError("host-exec-needs-dir"),
-              });
-              return;
-            }
-            hostExecChange =
-              enabled || cwd !== "" ? { enabled, ...(cwd !== "" ? { cwd } : {}) } : null;
-          }
-          let startupItemChange: boolean | null | undefined;
-          if (body.startupItem !== undefined) {
-            startupItemChange = typeof body.startupItem === "boolean" ? body.startupItem : null;
-          }
-          // The box image override (INV-856). A value names what docker pulls when the
-          // machine has no image — usually a mirror; an empty value clears back to the
-          // release default. Applied on the next box start, like the rest of the file.
-          let boxImageChange: string | null | undefined;
-          if (body.boxImage !== undefined) {
-            const value = typeof body.boxImage === "string" ? body.boxImage.trim() : "";
-            boxImageChange = value !== "" ? value : null;
-          }
+          const input = settingsInput(body);
+          if ("refused" in input) { send(res, 400, input.refused); return; }
+          const { hostExecChange, startupItemChange, boxImageChange } = input;
           const before = loadConfig(), prepared = prepareModelConfigSave(body, before, orchestrator.provider, registry.list());
           if ("refused" in prepared) { send(res, 400, prepared.refused); return; }
           const box = boxSettingsChange(body, before);

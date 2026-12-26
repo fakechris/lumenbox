@@ -316,9 +316,22 @@ An organisation Admin opens `/admin` directly or from Settings → Organisation.
 navigation and uses the current server sign-in. It shares the workspace brand, saved theme,
 type, actions and [Settings layout](138-settings-workspace.md). Role changes, sign-out,
 offboarding and transfers require confirmation in the affected row. Cancel or Escape
-leaves the server unchanged. A member cannot open the console. Existing
-administration routes still enforce their own checks. The first Admin starts at `/bootstrap`.
-Identity and model settings still open the existing editors. In **Sandbox quotas**, edit one
+leaves the server unchanged. The first Admin starts at `/bootstrap`.
+
+In **Delegation**, an Admin can give a member any combination of quota editing, audit
+timeline access and database status. Each route checks the current signed-in member.
+A delegate can open the assigned pages from the account menu or directly at `/admin`.
+The member retains their driver role and box access. There are no default assignments.
+A role change, sign-in replacement or removal clears the assignment. Grants and explicit
+revocations record the previous and new duties as `people.delegate` and `people.undelegate`.
+Only Admins can delegate, administer members, export audits or edit sign-in and model settings.
+
+In the console, set the public address, register a Feishu or DingTalk app, and copy its
+callback URL. Both credential fields blank keep existing credentials. An app without credentials
+is a draft. Select the default model provider and model, then check the running model after saving.
+Environment overrides can take precedence. The original Settings editors remain available.
+
+In **Sandbox quotas**, edit one
 limit at a time. A personal override takes precedence over the lowest applicable department
 limit, then the organisation default. Blank clears an override or removes the default limit.
 Existing sandboxes survive a reduction. A conflicting edit requires a refresh. Search by
@@ -356,6 +369,26 @@ A SQLite installation can use the second command to move to an empty PostgreSQL 
 Keep the original home and its selection files together for rollback before accepting new
 writes. After new writes, reconcile them first. Never remove the database selection files to
 switch modes.
+
+### Schema changes on an existing database
+
+`agentbox org-db plan` reports the current version, latest supported version and pending
+changes. `agentbox org-db validate` checks the selected installation, expected table and
+index names, column order and migration history. Both fail on an unknown version. A valid
+database may still have pending upgrades. These commands do not apply database migrations.
+The CLI still opens the installation home using the normal home format rules.
+
+For an upgrade, stop writers and take a coordinated backup of the home and volumes. Run
+`agentbox org-db upgrade` with permission to create schema objects, then validate again
+and check that pending is empty. Restart the service using its runtime credentials.
+Version 1 remains supported. Its first upgrade registers the baseline in
+`org_schema_migrations`. Released SQL is append-only. Each entry records a checksum
+covering both dialects, its application time, duration and application version.
+The upgrade holds the home and roster locks and applies all pending changes in one
+transaction. After interruption, run plan again before deciding whether to retry.
+A second upgrade does nothing when current. Restore the complete pre-upgrade backup
+to return to an older application that cannot read the new version. Account for writes
+since the backup first. Never edit schema markers by hand.
 
 Use `/readyz` for readiness only. It checks the selected database's schema and installation
 identity and returns HTTP 503 on failure. The server never switches backends on an outage.

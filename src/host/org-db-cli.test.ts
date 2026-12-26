@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { cli } from "../testing/home-format-kit.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { marker } from "./org-db.ts";
+import { migrations } from "./org-changes.ts";
+import { cmdOrgDatabase } from "./org-db-cli.ts";
+import { databaseAt, marker } from "./org-db.ts";
 import { Principals } from "./principals.ts";
 
 useTempDirCleanup();
@@ -28,10 +30,18 @@ async function migrate(t: Parameters<typeof cli>[0]) {
   assert.equal(existsSync(join(home, marker)), false);
   const migrated = await run("migrate", "sqlite");
   assert.equal(migrated.status, 0, migrated.stderr);
+  for (const command of ["plan", "validate", "upgrade"]) {
+    // Exercise the command parser between real process restarts without three more cold starts.
+    let output = "";
+    const status = cmdOrgDatabase(home, [command], line => { output = line; }, error => assert.fail(error));
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(output).pending, []);
+  }
+  databaseAt(home)?.close();
   const current = await run("status");
   assert.equal(current.status, 0, current.stderr);
   assert.deepEqual(JSON.parse(current.stdout), {
-    backend: "sqlite", schema: "1", counts: { members: 1, boxes: 0, epochs: 0, provisions: 0 },
+    backend: "sqlite", schema: String(migrations.length), counts: { members: 1, boxes: 0, epochs: 0, provisions: 0 },
   });
 }
 

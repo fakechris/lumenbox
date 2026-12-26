@@ -123,6 +123,62 @@ try {
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);
   assert.equal((await member.request.post(base+"/api/quotas",{data:{personalBoxQuota:0}})).status(),403);
+  for(const key of ["identity","models","delegations"]){
+    await checkLayout("zh","dark",360,key);
+    await checkLayout("en","light",1280,key);
+  }
+  const grant=row("Ada");
+  await grant.getByLabel("Sandbox quotas").check();
+  await click(grant,"Save","admin/delegations");
+  const delegated=await member.newPage();
+  delegated.setDefaultTimeout(6000);
+  await delegated.goto(base+"/admin?lang=en#identity");
+  await delegated.locator(".quota").first().waitFor();
+  assert.deepEqual(await delegated.locator("nav a").allTextContents(),["Sandbox quotas"]);
+  const postAsMember=(path,data={})=>member.request.post(base+"/api/"+path,{data});
+  for(const path of ["admin/delegations","admin/role","config","channels/records","channels/public-url","audit/export"]){
+    assert.equal((await postAsMember(path)).status(),403,path);
+  }
+  for(const path of ["admin/storage","audit","admin/delegations","admin/identity","channels"]){
+    assert.equal((await member.request.get(base+"/api/"+path)).status(),403,path);
+  }
+  assert.equal((await (await member.request.get(base+"/api/me")).json()).delegatedAdmin,true);
+  const binding=new Principals().delegationTargets().find(p=>p.name==="Ada").binding;
+  const update=(scopes,previous=[])=>admin.request.post(base+"/api/admin/delegations",{data:{id:"fixture:Ada",binding,previous,scopes}});
+  assert.equal((await update(["audit"])).status(),409);
+  assert.equal((await update(["admin"],["quotas"])).status(),400);
+  assert.equal((await postAsMember("quotas",{personalBoxQuota:5,previousQuota:4})).status(),200);
+  assert.equal((await postAsMember("quotas",{personalBoxQuota:4,previousQuota:5})).status(),200);
+  await grant.getByLabel("Sandbox quotas").uncheck();
+  await grant.getByLabel("Audit").check();
+  await grant.getByLabel("Organisation database").check();
+  await click(grant,"Save","admin/delegations");
+  assert.equal((await postAsMember("quotas",{personalBoxQuota:0})).status(),403);
+  assert.equal((await member.request.get(base+"/api/audit")).status(),200);
+  assert.equal((await postAsMember("audit/export")).status(),403);
+  assert.equal((await member.request.get(base+"/api/admin/storage")).status(),200);
+  assert.equal((await update([],["audit","storage"])).status(),200);
+  assert.equal((await member.request.get(base+"/admin")).status(),403);
+  assert.equal((await update(["storage"])).status(),200);
+  await open("identity");
+  const identity=await (await admin.request.get(base+"/api/admin/identity")).json();
+  assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocked","records"]);
+  assert.equal((await admin.request.post(base+"/api/channels/records",{data:{id:"fixture",type:"feishu",expectedType:null}})).status(),409);
+  const door=row("Add sign-in");
+  await door.getByLabel("ID",{exact:true}).fill("staff");
+  await door.getByLabel("Display name").fill("Staff");
+  await click(door,"Save","channels/records");
+  await row("Staff").getByLabel("Display name").fill("Directory draft");
+  await click(row("Staff"),"Save","channels/records");
+  await row("Directory draft").waitFor();
+  await open("models");
+  await page.getByLabel("Provider",{exact:true}).selectOption("openai");
+  await page.getByLabel("Model",{exact:true}).fill("fixture-model");
+  await page.getByLabel("API Key").fill(randomUUID());
+  await click(row("Organisation default"),"Save","config");
+  await row("In use").getByText(/fixture-model/).waitFor();
+  assert.equal(await page.getByLabel("API Key").inputValue(),"");
+  console.log("Delegation, live revocation, identity draft and default model verified");
   const report=await (await admin.request.get(base+"/api/admin/storage")).json();
   assert.deepEqual(Object.keys(report).sort(),["backend","counts","schema"]);
   assert.equal(report.backend,legacy?"legacy":uri&&!migration?"postgres":"sqlite");
@@ -167,6 +223,7 @@ try {
     if(!legacy)assert.notEqual(databaseAt(home).accessRevision(),revision);
     assert.equal(new Principals().byId("fixture:Ada").role,role);
   }
+  assert.equal((await member.request.get(base+"/admin")).status(),403);
   const {DatabaseSync}=await import("node:sqlite");
   const records = (dir=home) => {
     if(!legacy)return databaseAt(dir).query("SELECT data FROM org_boxes").map(x=>JSON.parse(x.data));
@@ -205,7 +262,7 @@ try {
     console.log("Docker handover verified: old profile marker cleared and work retained");
   }
   await open("audit");
-  for(const act of ["people.role","quota.default","quota.department","quota.person"]){
+  for(const act of ["people.delegate","people.undelegate","channel.save","model.settings","people.role","quota.default","quota.department","quota.person"]){
     await page.getByText(act,{exact:true}).first().waitFor();
   }
   if(databaseAt(home)?.config.backend==="postgres"){
@@ -226,6 +283,12 @@ try {
     assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
     console.log("PostgreSQL connection loss rolled back ownership and readiness recovered");
   }
+  const sam=await login("Sam");
+  const target=new Principals().delegationTargets().find(p=>p.name==="Sam");
+  assert.equal((await admin.request.post(base+"/api/admin/delegations",{data:{
+    id:target.id,binding:target.binding,previous:[],scopes:["storage"],
+  }})).status(),200);
+  assert.equal((await sam.request.get(base+"/api/admin/storage")).status(),200);
   stop(); stop=undefined;
   const { backupNow } = await import("../src/host/backup.ts");
   const copy = mkdtempSync(join(tmpdir(),"org-walk-restore-"));
@@ -238,6 +301,7 @@ try {
       assert.equal(db.config.backend,"sqlite");
       assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
       assert.equal(db.query("SELECT id FROM org_members WHERE id=?","fixture:Ada").length,0);
+      assert.deepEqual(new Principals(join(restored,"principals.json")).adminScopes(target.id),["storage"]);
       assert.ok(db.lines("administration.jsonl").length>0);
       db.close();
     }
@@ -252,6 +316,8 @@ try {
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
   assert.equal(new Principals().byId("fixture:Ada"),undefined);
   assert.ok(new Principals().byId("fixture:Sam"));
+  assert.equal((await sam.request.get(base+"/api/admin/storage")).status(),legacy?403:200);
+  assert.equal((await sam.request.get(base+"/api/quotas")).status(),403);
   assert.equal((await admin.request.get(base+"/api/me")).status(),200);
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
   console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");

@@ -229,16 +229,29 @@ jobs:
       - name: every step of the walk ran once in each language
         run: node scripts/walk-parts.mjs walk-parts
 
+  organisation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/org-db-ci.sh "$(command -v google-chrome)"
+
   # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
   # combined result, a success only when all three shards succeeded; `needs.browser.result` likewise.
   check:
-    needs: [static, test, test-shards, browser, walk-parts]
+    needs: [static, test, test-shards, browser, walk-parts, organisation]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: require all checks to pass
         env:
+          ORG_RESULT: ${{ needs.organisation.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           TEST_RESULT: ${{ needs.test.result }}
           SHARDS_RESULT: ${{ needs.test-shards.result }}
@@ -246,6 +259,7 @@ jobs:
           WALK_RESULT: ${{ needs.walk-parts.result }}
         run: |
           echo "Static: $STATIC_RESULT; test shards: $TEST_RESULT; all shards together: $SHARDS_RESULT; browser: $BROWSER_RESULT; the walk together: $WALK_RESULT"
-          test "$STATIC_RESULT" = success && test "$TEST_RESULT" = success &&
+          test "$ORG_RESULT" = success &&
+            test "$STATIC_RESULT" = success && test "$TEST_RESULT" = success &&
             test "$SHARDS_RESULT" = success && test "$BROWSER_RESULT" = success &&
             test "$WALK_RESULT" = success

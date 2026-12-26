@@ -7,7 +7,8 @@ import { localizePage } from "./page-locale.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { agentboxHome } from "../config.ts";
 import { databaseAt } from "../host/org-db.ts";
-import type { Principals } from "../host/principals.ts";
+import { ORG_SETTINGS_JS } from "./org-settings-ui.ts";
+import { ADMIN_SCOPES, parseAdminScopes, type AdminScope, type Principals } from "../host/principals.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { leavesNoAdmin, rosterActs } from "./people-routes.ts";
 import { unrecorded } from "./admin-act.ts";
@@ -30,7 +31,19 @@ export function changeOrgRole(people: Principals, body: Record<string, unknown>,
   return { status: 200, body: { ok: true } };
 }
 
-export function orgAdminPage(locale: Locale): string {
+export function changeDelegation(people: Principals, body: Record<string, unknown>, record: WriteAdminAct) {
+  const previous = parseAdminScopes(body.previous), scopes = parseAdminScopes(body.scopes), person = body.id;
+  if (typeof person !== "string" || !previous || !scopes) return { status: 400, body: apiError("activation-role-invalid") };
+  let refusal: ReturnType<typeof unrecorded>;
+  const saved = people.delegate(person, body.binding, previous, scopes, () => {
+    const act = scopes.some(scope => !previous.includes(scope)) ? "people.delegate" : "people.undelegate";
+    refusal = unrecorded(record, { act, person, before: previous.join(","), after: scopes.join(",") });
+    return !refusal;
+  });
+  return refusal ?? (saved ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("org-role-conflict") });
+}
+
+export function orgAdminPage(locale: Locale, scopes?: AdminScope[]): string {
   const mode = databaseAt(agentboxHome())?.config.backend;
   const zh = locale === "zh";
   const title = "{{ui.org.console.title}}";
@@ -56,6 +69,9 @@ section{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--set-card-gap)
 .row span{flex:1 1 160px;min-width:0}b{font-weight:600}
 p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
 .row a,.mast>a:hover{color:var(--blue)}.row a:hover,.mast>a:hover{text-decoration:underline}
+label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px;min-width:0;color:var(--soft);font-size:var(--set-fs-meta)}
+.field input{width:100%;min-width:0;font-size:var(--set-fs-body)}.row code{flex-basis:100%;color:var(--muted)}
+.row [hidden]{display:none}
 input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius:var(--set-radius-control);padding:6px 8px;background:var(--surface);color:var(--text)}
 #notice:empty{display:none}#notice{background:var(--ok-soft);color:var(--ok);padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);font-size:var(--set-fs-body)}
 #notice[role=alert]{background:var(--bad-soft);color:var(--bad)}
@@ -64,7 +80,7 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 @media(max-width:680px){body{padding:var(--set-stage-gap)}.grid{grid-template-columns:1fr}.grid a{flex-direction:row;align-items:center;justify-content:space-between}.row span{flex-basis:100%}}
 </style>
 <div class="mast"><div class="brand">{{@brand.home}}</div><b>${title}</b>
-<small>${mode === "postgres" ? "PostgreSQL" : mode === "sqlite" ? "SQLite" : "{{ui.org.console.files}}"}</small>
+<small>${scopes && !scopes.includes("storage") ? "" : mode === "postgres" ? "PostgreSQL" : mode === "sqlite" ? "SQLite" : "{{ui.org.console.files}}"}</small>
 <a href="/">← {{ui.org.console.back}}</a></div>
 <div class="settings-shell"><aside class="settings-nav"><nav class="settings-group" aria-label="${title}"></nav></aside>
 <main class="settings-stage"><header class="settings-stage-head"><h1></h1><button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
@@ -72,7 +88,10 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <script>
 const zh = ${zh};
 const pages = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",
+  delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
   quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}",audit:"{{ui.org.console.audit}}"};
+const dutyKeys=${JSON.stringify(ADMIN_SCOPES)},allowed=${JSON.stringify(scopes ?? null)};
+if(allowed)for(const k of Object.keys(pages))if(!allowed.includes(k))delete pages[k];
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
 function add(parent,tag,text,style){
   const node=document.createElement(tag); if(text!=null)node.textContent=text;if(style)node.className=style;parent.append(node);return node;
@@ -92,6 +111,7 @@ function action(r,label,run,style){
 async function api(path,body){
   const res=await fetch("/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
   const data=await res.json().catch(()=>null);
+  if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
   if(!res.ok||!data){if([401,403].includes(res.status))panel.replaceChildren();throw Error(data?.error||String(res.status))}
   return data
 }
@@ -119,6 +139,8 @@ function confirmAction(button,question){
 async function change(button,path,body,question){
   if(!await confirmAction(button,question)){button.disabled=false;button.focus();return}
   const result=await api(path,body);
+  if(result.locked?.length)return draw("{{ui.org.console.locked}} "+result.locked.join(", "));
+  if(result.restartNeeded)return draw("{{ui.org.console.restart}}");
   await draw(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
 }
 function configure(r,pane){link(r,"{{ui.org.console.open-settings}}","/?ui=next&once=1&view=settings&pane="+pane).target="_blank"}
@@ -164,7 +186,7 @@ function onboard(d,list){
     const out=add(r,"code",data.code);setTimeout(()=>out.remove(),60000);
   },"act-primary");
   add(panel,"h2","{{ui.org.console.company-directory}}");
-  const dir=row("{{ui.org.console.identity-provider}}");configure(dir,"organisation");
+  const dir=row("{{ui.org.console.identity-provider}}");link(dir,pages.identity,"#identity");
   if(!d.channelId)return;
   const source=pick(dir,d.doors.map(x=>[x.channelId,x.name]),"{{ui.org.console.directory}}");source.value=d.channelId;
   source.onchange=()=>{door=source.value;dept="";draw()};
@@ -241,12 +263,19 @@ function quotasView(data){
   }
   apply();
 }
+${ORG_SETTINGS_JS}
 async function draw(message=""){
-  const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):"home";
+  const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
+    const settings={delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
+    if(settings[key]){
+      const [path,show]=settings[key],data=await api(path);
+      if(id===generation)show(data);
+      return;
+    }
     if(key==="quotas"||key==="storage"){
       const data=await api(key==="storage"?"admin/storage":"quotas");
       if(id===generation)(key==="storage"?storageView:quotasView)(data);
@@ -280,8 +309,8 @@ async function draw(message=""){
       add(card,"b",count,"gateway-kpi");
     }
     add(panel,"h2","{{ui.org.console.getting-started}}");
-    configure(row("{{ui.org.console.identity-and-sign-in}}"),"organisation");
-    configure(row("{{ui.org.console.models-and-providers}}"),"model");
+    link(row("{{ui.org.console.identity-and-sign-in}}"),"{{ui.org.console.open-settings}}","#identity");
+    link(row("{{ui.org.console.models-and-providers}}"),"{{ui.org.console.open-settings}}","#models");
     link(row("{{ui.org.console.boxes-and-quotas}}"),pages.quotas,"#quotas");
     link(row("{{ui.org.console.enrol-your-team}}"),pages.join,"#join");
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
