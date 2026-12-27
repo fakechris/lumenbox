@@ -70,7 +70,7 @@ function renderThisComputerCard() {
 
   var acts = el("div", "acts");
   if (settingsPanes().indexOf("machine") >= 0) {
-    var manageBtn = el("button", "act", t("ui.next.devices.manageFolders"));
+    var manageBtn = el("button", "act", t(typeof tcShell === "function" && tcShell() ? "ui.next.devices.manageFolders" : "ui.next.devices.viewFolders"));
     manageBtn.addEventListener("click", function () { openSettingsPane("machine"); });
     acts.appendChild(manageBtn);
   }

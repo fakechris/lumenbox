@@ -408,6 +408,8 @@ function openPanel(taskId) {
   panel.snapshot = ""; panel.coverage = "";
   panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
+  $("member").inert = true;
+  $("panel").inert = false;
   $("panel").hidden = false; $("scrim").hidden = false;
   loadPanel();
 }
@@ -415,14 +417,20 @@ function openPanel(taskId) {
 function closePanel() {
   var id = panel.taskId;
   Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
-  panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true;
+  panel.taskId = ""; $("panel").hidden = true;
+  $("member").inert = false;
+  $("scrim").hidden = $("member").hidden;
 }
 
 var panelTimer = 0;
 function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(panelTimer); panelTimer = setTimeout(loadPanel, 500); } }
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
-  $("scrim").addEventListener("click", closePanel);
+  $("scrim").addEventListener("click", function (event) {
+    if ($("panel").hidden || $("panel").inert) return;
+    event.stopImmediatePropagation();
+    closePanel();
+  });
   document.addEventListener("keydown", function (event) { if (event.key === "Escape" && panel.taskId) closePanel(); });
 }
 `;

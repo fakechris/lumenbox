@@ -608,6 +608,8 @@ body.electron-mac .side { padding-top: 40px; }
   .scrim { display: none; }
   body:has(> .panel:not([hidden])) > .screen { display: none; }
 }
+/* Both drawers share one slot. Keep the other drawer's form mounted for the way back. */
+.panel[inert] { display: none; }
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
 ${NEXT_RUN_CSS}${NEXT_SESSION_CSS}

@@ -1,21 +1,34 @@
 /** Each agent's spend lines and today's spend, read and set from the page (INV-1615): admin only, like the roster. */
 
+import type { AgentRegistry } from "../agents/registry.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import type { BudgetMode, OperatingMode, SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
 import { apiError } from "./api-error.ts";
 
+/** Keep policy targets independent of visibility. Only attach labels from the readable roster. */
+export function spendRoster(registry: Pick<AgentRegistry, "list" | "tryGet">, readable: (id: string) => boolean) {
+  return {
+    agentIds: () => registry.list().map(agent => agent.id),
+    agentName(id: string) {
+      const profile = readable(id) ? registry.tryGet(id)?.profile : undefined;
+      return profile && !profile.hidden ? profile.name : undefined;
+    },
+  };
+}
+
 export async function spendLimitRoute(
   route: string,
   limits: SpendLimits,
-  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; record: WriteAdminAct },
+  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; agentName?: (id: string) => string | undefined; record: WriteAdminAct },
   notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view">
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
-    const row = (id: string): SpendToday & { budgetMode: BudgetMode; operating?: OperatingMode } => {
+    const row = (id: string): SpendToday & { name?: string; budgetMode: BudgetMode; operating?: OperatingMode } => {
       const operating = limits.operatingOf(id);
-      return { ...limits.today(id), budgetMode: limits.budgetMode(id), ...(operating !== undefined ? { operating } : {}) };
+      const name = deps.agentName?.(id);
+      return { ...limits.today(id), ...(name ? { name } : {}), budgetMode: limits.budgetMode(id), ...(operating !== undefined ? { operating } : {}) };
     };
     const agents = Object.fromEntries(deps.agentIds().map(id => [id, row(id)]));
     return { status: 200, body: { agents, notices: notices?.view(), ...(limits.alertsOnly() ? { alertsOnly: true } : {}), ceiling: limits.ceiling(), pausedForSpend: limits.pausedForSpend() } };

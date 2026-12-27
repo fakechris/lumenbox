@@ -162,6 +162,13 @@ try {
   await budget.getByLabel("Daily token limit").fill("");
   await click(budget,"Save","admin/budgets");
   assert.equal((await readBudget()).rule,null);
+  const findBudget = page.locator("section input[type=search]");
+  await findBudget.fill("no-agent-or-budget-matches-this");
+  assert.equal(await page.locator("[data-search]:visible").count(),0);
+  await findBudget.fill("");
+  assert.ok(await budget.isVisible());
+  await open("audit");
+  await row("spend.organisation").getByText(/123456/).first().waitFor({timeout:5000});
   await open("delegations");
   const grant=row("Ada");
   await grant.getByLabel("Sandbox quotas").check();

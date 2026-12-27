@@ -4428,9 +4428,15 @@ export const STEPS = [
       await form.locator('button[type="submit"]').click();
       await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
       c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
+      await c.page.locator("#agent-new").click({ timeout: 5000 });
+      await c.page.locator("#member").waitFor({ state: "visible", timeout: 5000 });
+      c.oneDrawer = !await panel.isVisible();
+      await c.page.keyboard.press("Escape");
+      c.restoredWork = await panel.getByText(second, { exact: true }).first().isVisible();
       await c.open();
     },
     expect: async c => [
+      ...want(c.oneDrawer && c.restoredWork, "the agent drawer competes with the work panel or loses it on Escape"),
       ...want(c.newRecordSelected, "the previous task is still actionable after creating another"),
       ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),

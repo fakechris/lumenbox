@@ -589,6 +589,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.devices.online": ["文件夹可用", "Folders available"],
   "ui.next.devices.offline": ["本机文件夹暂不可用", "Local folders temporarily unavailable"],
   "ui.next.devices.noFolders": ["未授权文件夹，不影响沙盒运行。", "No folders shared. Sandboxes work without folder access."],
+  "ui.next.devices.viewFolders": ["查看本机文件夹权限", "View folder access"],
   "ui.next.devices.manageFolders": ["管理本机文件夹", "Manage folders"],
   "ui.next.devices.browserBridge": ["沙盒浏览器", "Sandbox browser"],
   "ui.next.devices.sandboxBrowserReady": ["沙盒内置浏览器可用", "Sandbox browser ready"],

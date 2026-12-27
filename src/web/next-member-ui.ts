@@ -172,12 +172,15 @@ function openMember(agentId) {
   if (typeof agentDrawer !== "undefined" && agentId) agentDrawer.tab = "identity";
   member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
   member.boxId = ""; // the person's own sandbox, not the open agent's (memberTarget, INV-2420)
+  $("panel").inert = true;
+  $("member").inert = false;
   $("member").hidden = false; $("scrim").hidden = false;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   renderMember();
 }
 function closeMember() {
   $("member").hidden = true;
+  $("panel").inert = false;
   if ($("panel").hidden) $("scrim").hidden = true;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
 }
@@ -192,7 +195,7 @@ function memberStart() {
   // Captured: the drawer is the top layer, so its Esc runs before the panel's, the dock's and the composer's, which
   // listen on the way back up, and stopping it here keeps one press from closing two layers (INV-2822).
   document.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape" || $("member").hidden) return;
+    if (event.key !== "Escape" || $("member").hidden || $("member").inert) return;
     if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
     var active = document.activeElement;
     if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT")) {

@@ -21,7 +21,7 @@ test("a handover remains open through partial transfer, mismatched owner and mis
 
 test("operations only expose run metadata, and never offer a control outside the caller's reach", async () => {
   const host = {
-    registry:{list:()=>[{id:"a"}],boxOf:()=>({id:"x"}),get:()=>({profile:{}}),tryGet:()=>({})},
+    registry:{list:()=>[{id:"a"}],boxOf:()=>({id:"x"}),get:()=>({profile:{name:"private agent"}}),tryGet:()=>({})},
     scheduler:{status:async()=>[{slug:"private",boxId:"x",runnerId:"a",described:"private",running:true}]},
     routineResults:{list:()=>[{agentId:"a",slug:"private",text:"private",verdict:"pending"}]},
     bus:{flight:{all:()=>[{agentId:"a",turnId:"t",executionId:"e",conversation:"private",workId:"w"},{agentId:"a",turnId:"u",workId:"w"}]}},
@@ -32,5 +32,6 @@ test("operations only expose run metadata, and never offer a control outside the
   assert.equal(view.agents[0]?.turns[0]?.tokens,10);
   assert.equal(view.agents[0]?.turns[0]?.overlap,true);
   const allowed=await operations(host,()=>true,()=>true);
+  assert.equal(allowed.agents[0]?.name, "private agent");
   assert.deepEqual(allowed.agents[0]?.turns[0]?.stop,{agent:"a",turnId:"t",executionId:"e"});
 });

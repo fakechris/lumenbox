@@ -5,7 +5,7 @@ import type { ChannelAdapter } from "../channels/manager.ts";
 import { SpendLimits, type SpendNotice } from "../host/spend-limits.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { AdminAlerts, alertLink, privateNotice } from "./admin-alerts.ts";
-import { spendLimitRoute } from "./spend-limit-routes.ts";
+import { spendLimitRoute, spendRoster } from "./spend-limit-routes.ts";
 
 useTempDirCleanup();
 const calls: SpendNotice = { kind: "calls", turnId: "turn-1", calls: 61 };
@@ -73,9 +73,17 @@ test("admin-only routing choices persist without changing budget policy", async 
     isPaused: () => false, nameOf: id => id, notify() {}, log() {}, async pause() {}, async resume() {} });
   const route = (body: Record<string, unknown>, refused = false, method = "POST") =>
     spendLimitRoute(method + " /api/agents/spend-limits", limits, {
-      readJson: async () => body, refusedAdmin: () => refused, agentIds: () => ["agent"], record() {},
+      readJson: async () => body, refusedAdmin: () => refused, record() {},
+      ...spendRoster({
+        list: () => [{ id: "agent" }, { id: "private" }, { id: "hidden" }],
+        tryGet: (id: string) => ({ profile: { name: "Ada", hidden: id === "hidden" } }),
+      } as unknown as Parameters<typeof spendRoster>[0], id => id !== "private"),
     }, alerts);
   assert.equal((await route({}, true, "GET"))?.status, 0);
+  const { agents } = (await route({}, false, "GET"))!.body as { agents: Record<string, { name?: string }> };
+  assert.equal(agents.agent?.name, "Ada");
+  assert.equal(agents.private?.name, undefined);
+  assert.equal(agents.hidden?.name, undefined);
   assert.equal((await route({ notice: { key, level: "off" } }, true))?.status, 0);
   assert.equal((await route({ notice: { key: "invalid", level: "all" } }))?.status, 400);
   assert.equal((await route({ notice: { key, level: "limits" } }))?.status, 200);
