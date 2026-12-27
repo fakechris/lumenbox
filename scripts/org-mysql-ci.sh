@@ -25,10 +25,11 @@ for _ in {1..100}; do
   sleep .2
 done
 sql "CREATE USER 'fixture'@'localhost'"
-for db in fresh directdb transfer recovered interrupted; do
+for db in fresh directdb transfer recovered interrupted upgrade; do
   sql "CREATE DATABASE $db; GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, REFERENCES ON $db.* TO 'fixture'@'localhost'"
   printf 'mysql://fixture@localhost/%s?socketPath=%s\n' "$db" "$socket" > "$root/$db.uri"
 done
+node --experimental-transform-types scripts/org-control-upgrade.mjs "$root"
 npm run build
 node scripts/pack-npm.mjs --out "$root/staged"
 ln -s "$PWD/node_modules" "$root/staged/node_modules"

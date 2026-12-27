@@ -26,6 +26,33 @@ export const changes = [
     "CREATE TABLE org_member_history (event_id TEXT PRIMARY KEY, member_id TEXT NOT NULL, event_kind TEXT NOT NULL, occurred_at TEXT NOT NULL, prior_role TEXT, next_role TEXT)",
     "CREATE INDEX org_member_events ON org_member_history(member_id,occurred_at)",
   ] },
+  { name: "usage-and-budgets", sql: [
+    "CREATE TABLE org_usage (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, usage_seq BIGINT NOT NULL, input_tokens BIGINT NOT NULL, output_tokens BIGINT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_usage_stream ON org_usage(stream,archived,seq)",
+    "CREATE INDEX org_usage_cursor ON org_usage(usage_seq)",
+    "CREATE TABLE org_budget_events (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_budget_events_stream ON org_budget_events(stream,archived,seq)",
+    "CREATE TABLE org_usage_history (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_usage_history_stream ON org_usage_history(stream,archived,seq)",
+  ] },
+  { name: "security-audit", sql: [
+    "CREATE TABLE org_security_events (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_security_events_stream ON org_security_events(stream,archived,seq)",
+  ] },
+  { name: "organisation-assets", sql: [
+    "CREATE TABLE org_asset_events (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_asset_events_stream ON org_asset_events(stream,archived,seq)",
+  ] },
+  { name: "configuration-history", sql: [
+    "CREATE TABLE org_config_events (seq {sequence} PRIMARY KEY, stream TEXT NOT NULL, archived INTEGER NOT NULL, occurred_at TEXT NOT NULL, " +
+      "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX org_config_events_stream ON org_config_events(stream,archived,seq)",
+  ] },
 ];
 
 export function statements(change: typeof changes[number], backend: Backend) {

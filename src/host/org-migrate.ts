@@ -1,3 +1,5 @@
+import { importControls } from "./org-control-import.ts";
+import { migrations } from "./org-changes.ts";
 import { copyRelations } from "./org-relations.ts";
 import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
@@ -52,7 +54,9 @@ export function upgradeOrganisation(directory: string) {
   return offline(home, () => {
     const db = databaseAt(home);
     if (!db) throw new Error("Select an organisation database first");
-    return upgradeSchema(db);
+    const plan = upgradeSchema(db, migrations.length, previous => importControls(home,db,db,previous,migrations.length));
+    db.activeVersion = plan.current;
+    return plan;
   });
 }
 
@@ -76,6 +80,7 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
     try {
       dest.initialize(undefined, () => {
         if (source) copyHistory(source, dest);
+        importControls(home,source,dest,source?.activeVersion ?? 0,migrations.length);
         for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
           const path = join(home, name);
           const raw = source ? source.document(name) : existsSync(path) ? readFileSync(path, "utf8") : undefined;
@@ -129,7 +134,9 @@ export function snapshotOrganisation(from: string, output: string): void {
       const { current } = schemaPlan(source);
       dest.initialize(current);
       copyHistory(source, dest);
+      importControls(from,source,dest,current,current);
       for (const row of source.query("SELECT name,data FROM org_documents")) {
+        if (row.name === "controlPreparation") continue;
         dest.query(dest.sql.document, row.name!, row.data!);
       }
       for (const row of source.query("SELECT * FROM org_members")) {

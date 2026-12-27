@@ -1,3 +1,4 @@
+import { orgStream, appendOrg } from "./org-db.ts";
 /**
  * What compaction takes off the usage ledger, added up instead of dropped (INV-3563).
  *
@@ -61,19 +62,20 @@ export class UsageHistory {
     const covered = this.covered(), fresh = records.filter(record => record.seq > covered);
     if (fresh.length === 0) return;
     const batch: Batch = { from: fresh[0]!.seq, to: fresh.at(-1)!.seq, at: new Date().toISOString(), rows: sumUsage(fresh) };
-    appendLineDurably(this.path, JSON.stringify(batch));
-    if (statSync(this.path).size > this.limit) this.trim();
+    if (!appendOrg(this.path, JSON.stringify(batch))) appendLineDurably(this.path, JSON.stringify(batch));
+    if (!orgStream(this.path) && statSync(this.path).size > this.limit) this.trim();
   }
 
   /** `batches`: each batch with the rows it stands for, by their numbers, so a reader holding those rows can use them instead. */
   read(): { rows: UsageSum[]; batches: { from: number; to: number; rows: UsageSum[] }[]; from?: number; covered: number; damaged: boolean } {
     let damaged = false;
-    const batches = readRecords<Batch>(this.path, () => { damaged = true; }).filter(batch => Array.isArray(batch?.rows));
+    const db = orgStream(this.path);
+    const batches = (db ? db.lines("usage.jsonl.history.jsonl").map(line => JSON.parse(line) as Batch) : readRecords<Batch>(this.path, () => { damaged = true; })).filter(batch => Array.isArray(batch?.rows));
     return { rows: batches.flatMap(batch => batch.rows), batches, ...(batches[0] ? { from: batches[0].from } : {}), covered: batches.at(-1)?.to ?? 0, damaged };
   }
 
   /** The number of the last row added up. */
-  covered(): number { return existsSync(this.path) ? this.read().covered : 0; }
+  covered(): number { return orgStream(this.path) || existsSync(this.path) ? this.read().covered : 0; }
 
   /** Past its own limit the oldest half goes; `from` then says where the record starts. */
   private trim(): void {

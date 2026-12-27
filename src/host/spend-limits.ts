@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "./org-db.ts";
 import { OrganisationBudgets, type BudgetChange } from "./org-budgets.ts";
 /**
  * What one agent may spend on the model (INV-1615): a line for the day and a line for one wake.
@@ -523,13 +524,15 @@ export class SpendLimits {
 
   private write(line: LedgerLine): void {
     if (!this.path) return;
+    if (appendOrg(this.path, JSON.stringify(line))) return;
     if (line.kind === "usage-gap" || line.kind === "reservation" || line.kind === "org-budget") appendLineDurably(this.path, JSON.stringify(line));
     else appendLine(this.path, JSON.stringify(line));
   }
 
   private restore(path: string): void {
-    if (!existsSync(path)) return;
-    for (const text of readFileSync(path, "utf8").split("\n")) {
+    const stored = controlText(path);
+    if (stored === undefined && !existsSync(path)) return;
+    for (const text of (stored ?? readFileSync(path, "utf8")).split("\n")) {
       if (text.trim() === "") continue;
       try {
         const line = JSON.parse(text) as LedgerLine;

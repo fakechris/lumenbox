@@ -1,3 +1,4 @@
+import { controlText, orgStream, appendOrg } from "./org-db.ts";
 import type { WorkReturn } from "../agents/work-attention.ts";
 /**
  * One place that answers "may this happen?".
@@ -893,14 +894,11 @@ export class PolicyGate {
   private append(event: PolicyEvent): boolean {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      // Through jsonl.ts, which starts a fresh line after a torn one; consent rows are
-      // synced before the action they permit, since a lost approval-used row lets the same
-      // grant run twice after a restart (the reason `check` refuses when this returns false).
-      if (event.kind === "approval-used" || event.kind === "approval-requested") {
-        appendLineDurably(this.path, JSON.stringify(event));
-      } else {
-        appendLine(this.path, JSON.stringify(event));
-      }
+      // Commit consent before the permitted effect so a restart cannot reuse it.
+      const line = JSON.stringify(event);
+      if (appendOrg(this.path,line)) return true;
+      if (event.kind === "approval-used" || event.kind === "approval-requested") appendLineDurably(this.path,line);
+      else appendLine(this.path,line);
       return true;
     } catch (error) {
       // A policy decision must not fail because its log could not be written — the alternative is a
@@ -913,10 +911,11 @@ export class PolicyGate {
   }
 
   private replay(): void {
-    if (!existsSync(this.path)) return;
+    const stored = controlText(this.path);
+    if (stored === undefined && !existsSync(this.path)) return;
     let lines: string[];
     try {
-      lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "");
+      lines = (stored ?? readFileSync(this.path, "utf8")).split("\n").filter(line => line.trim() !== "");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`policy: cannot read ${this.path} (${detail}); starting with no remembered state`);
@@ -992,7 +991,7 @@ export class PolicyGate {
           `${this.stops.size} agent(s) stopped`
       );
     }
-    if (lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated());
+    if (!orgStream(this.path) && lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated());
   }
 }
 

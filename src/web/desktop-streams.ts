@@ -1,3 +1,4 @@
+import { appendOrg } from "../host/org-db.ts";
 /**
  * Who is looking at a desktop, by what right, and for how long (docs/106 §5 R6, R8; INV-2204).
  *
@@ -360,6 +361,9 @@ export class DesktopStreams {
 /** Appends to `<home>/desktop-sessions.jsonl`; a failed write is said, not thrown. */
 export function desktopSessionLedger(path: string, log: (line: string) => void): (record: DesktopSessionRecord) => void {
   return record => {
-    try { appendLine(path, JSON.stringify(record)); } catch (error) { log(`desktop sessions: could not record a stream ${record.event}: ${error instanceof Error ? error.message : String(error)}`); }
+    try {
+      const line = JSON.stringify(record);
+      if (!appendOrg(path, line)) appendLine(path, line);
+    } catch (error) { log(`desktop sessions: could not record a stream ${record.event}: ${error instanceof Error ? error.message : String(error)}`); }
   };
 }

@@ -1,3 +1,4 @@
+import { appendOrg } from "../host/org-db.ts";
 /**
  * How often a credential may be tried, off local (docs/106 §5 R4, INV-2204).
  *
@@ -196,7 +197,10 @@ export const SIGN_INS_LEDGER = "sign-ins.jsonl";
 /** Appends to the installation's sign-in record (`<home>/sign-ins.jsonl`, in `audit export`). A failed write is said, not thrown: a full disk must not turn a refusal into a 500. */
 export function signInLedger(path: string, log: (line: string) => void): (record: SignInRecord) => void {
   return record => {
-    try { appendLine(path, JSON.stringify(record)); } catch (error) { log(`sign-ins: could not record a ${record.outcome} attempt: ${error instanceof Error ? error.message : String(error)}`); }
+    try {
+      const line = JSON.stringify(record);
+      if (!appendOrg(path, line)) appendLine(path, line);
+    } catch (error) { log(`sign-ins: could not record a ${record.outcome} attempt: ${error instanceof Error ? error.message : String(error)}`); }
   };
 }
 

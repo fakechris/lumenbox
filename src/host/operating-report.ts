@@ -1,3 +1,4 @@
+import { controlText } from "./org-db.ts";
 /**
  * The `agentbox doctor` lines on how this installation treats its lines (INV-3001): which only
  * alert and which stop work. Read only, from the roster's mode, the policy's emergency ceiling and
@@ -11,9 +12,10 @@ import type { PolicyLimits } from "./policy-limits.ts";
 type Line = { kind?: string; agentId?: string; mode?: string | null; ceiling?: { budgetTokens?: number; perAgentBudgetTokens?: number } };
 
 function ledgerLines(ledgerPath: string): Line[] {
-  if (!existsSync(ledgerPath)) return [];
+  const stored = controlText(ledgerPath);
+  if (stored === undefined && !existsSync(ledgerPath)) return [];
   const lines: Line[] = [];
-  for (const text of readFileSync(ledgerPath, "utf8").split("\n")) {
+  for (const text of (stored ?? readFileSync(ledgerPath, "utf8")).split("\n")) {
     try { lines.push(JSON.parse(text) as Line); } catch { /* a torn or empty line says nothing */ }
   }
   return lines;

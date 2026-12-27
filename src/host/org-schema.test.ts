@@ -19,6 +19,10 @@ test("released migration checksums and the MySQL v3 baseline remain immutable", 
     "a0ce2891dee26e51bbec8b2523ca8d72e128dbfc4e671abf36d5eb86ee0143f8",
     "a0d7ba189ac6fdd1a224f0a71b8c32a58757be6f9188741d1dfd219a5a2130db",
     "42c7fabe4877d61c4b8655cb3d165804634bbd12c06965f6b1ed6c8d11ceea35",
+    "48123de30f84e69902aa9fd4309d779538c08c49e20c4ce21251408e2e651b52",
+    "a7cd001f6385123bb964dc54bce4d23ff5d4f46101940df00bc5cae6ad8ed330",
+    "f1d0c9424c9851f0fd1b8d09324c22a3f3d6cf68490bd2fa8a45beb247bc32cb",
+    "936cf1ac3a5928dc5947a3d31db55dbf0a5309186637628efd354bea47cf37cf",
   ]);
 });
 

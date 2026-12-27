@@ -7,6 +7,7 @@
  * Vault grants stay empty: commands, sandboxes and browser fills never receive the secret.
  */
 
+import { catalogStore, readOrg, writeOrg } from "./org-db.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -108,9 +109,11 @@ export class OrgConnectorStore {
   reload(): void {
     this.failures.clear();
     this.items = [];
-    if (!existsSync(this.filePath)) return;
+    const db = catalogStore(this.filePath);
+    const content = db ? readOrg(this.filePath) : undefined;
+    if (content === undefined && (db || !existsSync(this.filePath))) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<OrgConnectorsFile>;
+      const parsed = JSON.parse(content ?? readFileSync(this.filePath, "utf8")) as Partial<OrgConnectorsFile>;
       if (Array.isArray(parsed?.items)) this.items = parsed.items;
     } catch {
       this.failures.clear();
@@ -119,6 +122,7 @@ export class OrgConnectorStore {
   }
 
   private save(): void {
+    if (catalogStore(this.filePath) && writeOrg(this.filePath, { items: this.items })) return;
     mkdirSync(dirname(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, `${JSON.stringify({ items: this.items }, null, 2)}\n`, { mode: 0o600 });

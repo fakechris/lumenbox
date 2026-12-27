@@ -1,3 +1,4 @@
+import { migrations } from "../src/host/org-changes.ts";
 /** Run in the test environment against an empty disposable database. No network identity or real box required. */
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -71,7 +72,18 @@ try {
   save("directory.json",{fixture:{source:directorySource("fixture",1,"app","feishu"),syncedAt:new Date().toISOString(),
     snapshot:{departments:[{vendorId:"10",name:"Team",parentVendorId:null}],people:["Ada","Sam"].map(name=>({vendorSubject:name,name,departmentVendorIds:["10"]}))}}});
   const backend=uri && !migration ? {backend:engine,uriPath:resolve(uri)} : {backend:"sqlite"};
-  if(!legacy) migrateOrganisation(home, backend);
+  if(!legacy) {
+    const at = new Date(0).toISOString();
+    save("usage.jsonl",{seq:1,at,agentId:"fixture",agentName:"Test",provider:"fixture",model:"test",inputTokens:3,outputTokens:1,cacheReadTokens:0,cacheWriteTokens:0,round:0});
+    save("spend-limits.jsonl",{kind:"resumed",at,agentId:"fixture",day:"1970-01-01"});
+    save("network-events.jsonl",{at,host:"example.invalid",allowed:false});
+    const events = Array.from({length:301},(_,i)=>JSON.stringify({at,host:"example.invalid",port:i+1,allowed:false}));
+    writeFileSync(join(home,"network-events.jsonl.1"),events.join("\n"));
+    save("org-connectors.json",{items:[]});
+    migrateOrganisation(home, backend);
+    const { UsageLog } = await import("../src/host/usage.ts");
+    assert.equal(new UsageLog(join(home,"usage.jsonl")).since(0,1)[0].inputTokens,3);
+  }
   const initial=databaseAt(home)?.document("schema");
   await boot(previous?.startWebServer);
   browser = await chromium.launch({executablePath:chrome,headless:true});
@@ -235,7 +247,12 @@ try {
   assert.deepEqual(Object.keys(report).sort(),["backend","counts","schema"]);
   assert.equal(report.schema,initial??null);
   assert.equal(report.backend,legacy?"legacy":uri&&!migration?engine:"sqlite");
-  if(!legacy)assert.equal(report.counts.members,3);
+  if(!legacy){
+    assert.equal(report.counts.members,3);
+    assert.equal(report.counts.org_usage,databaseAt(home).lines("usage.jsonl").length);
+    assert.ok(report.counts.org_budget_events>=1);
+    assert.ok(report.counts.org_config_events>=302);
+  }
   await checkLayout("zh","dark",360,"storage");
   await checkLayout("en","light",1280,"storage");
   await checkLayout("zh","dark",360,"quotas");
@@ -367,7 +384,13 @@ try {
       const db = databaseAt(restored);
       assert.equal(db.config.backend,"sqlite");
       assert.equal(db.document("schema"),initial);
-      if(initial==="3") {
+      if(Number(initial)>=7) {
+        assert.equal(Number(db.query("SELECT input_tokens AS n FROM org_usage WHERE usage_seq=1")[0].n),3);
+        assert.ok(db.lines("spend-limits.jsonl").length);
+        assert.equal(Number(db.query("SELECT COUNT(*) AS n FROM org_config_events WHERE archived=1 AND stream=?", "network-events.jsonl")[0].n),301);
+        assert.deepEqual(JSON.parse(db.document("org-connectors.json")),{items:[]});
+      }
+      if(Number(initial)>=3) {
         assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id=?",target.id)[0].duty,"storage");
         assert.equal(db.query("SELECT * FROM org_identities WHERE member_id=?","fixture:Ada").length,0);
         assert.equal(db.query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
@@ -397,12 +420,12 @@ try {
   assert.equal((await admin.request.get(base+"/api/me")).status(),200);
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
   assert.equal(databaseAt(home)?.document("schema"),initial);
-  if(initial==="3")assert.equal(databaseAt(home).query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
+  if(Number(initial)>=3)assert.equal(databaseAt(home).query("SELECT * FROM org_member_history WHERE member_id=? AND event_kind='removed'","fixture:Ada").length,1);
   if(legacy){
     stop(); stop=undefined;
     migrateOrganisation(home,{backend:"sqlite"});
     const db=databaseAt(home);
-    assert.equal(db.document("schema"),"3");
+    assert.equal(db.document("schema"),String(migrations.length));
     assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
     assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id=?",target.id)[0].duty,"storage");
     assert.equal(db.query("SELECT * FROM org_members WHERE id=?","fixture:Ada").length,0);

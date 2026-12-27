@@ -9,7 +9,8 @@ export function mysqlStatement(sql: string) {
   if (!sql.startsWith("CREATE TABLE")) return sql;
   const ddl = sql
     .replace(/(\w+) TEXT\b/g, (_,field:string) => {
-      const size = field === "name" && sql.startsWith("CREATE TABLE org_documents ") ? 128 : widths[field];
+      const size = field === "stream" && sql.includes("archived INTEGER") ? 512 :
+        field === "name" && sql.startsWith("CREATE TABLE org_documents ") ? 128 : widths[field];
       return field + (size ? " VARCHAR("+size+")" : " LONGTEXT");
     })
     .replace(" REFERENCES org_members(id)", "");

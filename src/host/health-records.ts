@@ -1,3 +1,4 @@
+import { auditLines } from "./org-db.ts";
 /**
  * What the health page counts, read off the records that already say it (docs/136): turns from `turns.jsonl`, waits for a
  * person from the policy record and the ledgers of questions, secrets and desktops, routine runs from `schedules.jsonl`.
@@ -49,10 +50,11 @@ export interface Read<T> { facts: T[]; damaged: boolean }
 function linesOf<T>(path: string, from: number, wanted: (line: string) => boolean): { rows: T[]; damaged: boolean } {
   const month = Number.isFinite(from) ? new Date(from).toISOString().slice(0, 7) : "", rows: T[] = [];
   let damaged = false;
-  for (const file of [...archivePaths(path).filter(archive => archive.slice(-13, -6) >= month), path]) {
-    if (!existsSync(file)) continue;
+  const stored = auditLines(path);
+  for (const file of stored ? [path] : [...archivePaths(path).filter(archive => archive.slice(-13, -6) >= month), path]) {
+    if (!stored && !existsSync(file)) continue;
     let text: string;
-    try { text = readFileSync(file, "utf8"); } catch { damaged = true; continue; }
+    try { text = stored?.join("\n") ?? readFileSync(file, "utf8"); } catch { damaged = true; continue; }
     for (const line of text.split("\n")) {
       if (line === "") continue;
       if (!line.endsWith("}")) { damaged = true; continue; } // cut short, maybe before the word that says what it is

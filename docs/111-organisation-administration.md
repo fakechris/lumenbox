@@ -441,8 +441,32 @@ members receive a baseline event. Existing audit ledgers retain actor and action
 Installing a release, signing in, editing members and restarting the server leave existing
 storage and schema versions unchanged. Versions 1 and 2 retain their document representation.
 The operator explicitly selects a new database with `org-db migrate` or upgrades an existing
-one with `org-db upgrade`. Either action can create version 3. A duplicate sign-in blocks
+one with `org-db upgrade`. Both actions target version 7. A duplicate sign-in blocks
 the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
+
+### Organisation control data
+
+The standard home paths below are logical ledger names once adopted. The active database
+is authoritative even for an empty ledger. Custom paths outside the home remain files.
+
+| Schema | Added data |
+| --- | --- |
+| 4 | Usage, historical aggregates, budget changes and reservations. The usage cursor follows the original call sequence. |
+| 5 | Sign-in failures, desktop sessions, policy decisions, routine grants and vault audit metadata. |
+| 6 | Skill releases and setup, knowledge events, connector records and shared catalog settings. |
+| 7 | Agent configuration versions, memory audit records and network events. |
+
+A database upgrade imports only the newly adopted streams. The importer compares the
+ordered payloads and archive flags before commit. Archived decisions remain available
+for export and are excluded from live permission replay. Malformed records block import.
+Repair the source on a copy and verify the repair before retrying. Keep the original backup.
+The Admin storage view reports row counts including archives. Database ledgers retain
+history without file rotation or automatic expiry. Plan disk capacity accordingly.
+
+Back up the complete home and volumes even with an external database. Skill files, vault
+contents, local settings, historical usage detail files, conversations and task execution
+logs remain outside these tables. Deploy one active server per home. The database operator
+manages replication and failover. A database replica cannot replace the home backup.
 
 ### Schema changes on an existing database
 
@@ -462,9 +486,14 @@ The SQLite and PostgreSQL checksums for versions 1–3 remain unchanged. MySQL s
 version 3 with a separately pinned schema. MySQL commits DDL implicitly, so installation
 creates the tables before starting the transaction for imported data and migration history.
 If that transaction fails, the selected home remains on its original backend. Inspect the
-partial target and use a fresh empty database to retry. Never reuse a partially built schema.
+partial target and use a fresh empty database to retry. Never reuse a partially built migration target.
 Long IDs that exceed index bounds fail the import without truncation. MySQL uses case-sensitive
 keys. There is no in-place MySQL upgrade from v1 or v2.
+
+On an existing MySQL v3 installation, an offline upgrade records preparation before
+creating new tables. A failed import rolls back the data and version together. After
+repairing the cause, retry the upgrade on that installation. Only empty staged tables
+with the expected columns are accepted. Keep writers stopped until validation passes.
 
 For SQLite and PostgreSQL, the upgrade holds the home and roster locks and applies all pending changes in one
 transaction. After interruption, run plan again before deciding whether to retry.
@@ -482,7 +511,8 @@ before trying the action again. For a worker timeout or persistent outage, verif
 database and connectivity before restarting the host.
 
 The database owns the roster, directory, session epochs, activations, administration and token
-ledgers, personal box records and automatic provisioning outcomes. The host still needs its
+ledgers, personal box records and automatic provisioning outcomes. Versions 4–7 also own
+the control records listed above. The host still needs its
 persistent home, including identities for the installation, credentials, settings, agent files,
 other ledgers and local operation locks. Run one server. A home backup carries a SQLite copy of
 the managed tables so that an isolated restore cannot write to the original external database.
