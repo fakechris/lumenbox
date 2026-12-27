@@ -361,7 +361,7 @@ function modelForm() {
     if (isCustom) { preset = slotOf(activeSlot); wireWhy.textContent = wireNote(preset); }
     name.placeholder = preset.defaultModel || preset.model || "";
     userAgent.placeholder = defaults.userAgent || (config.settings || {}).userAgentDefault || "";
-    keyNote.textContent = preset.keyPresent ? modelKeySource(preset, config.desktop) : t("ui.next.model.keyMissing");
+    keyNote.textContent = preset.keyPresent ? modelKeySource(preset, config.desktop) : t(isCustom ? "ui.next.model.customKey" : "ui.next.model.keyMissing");
     showNames();
   };
 
@@ -431,9 +431,10 @@ function modelForm() {
     save.disabled = true;
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
     postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) {
-      model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: savedRev }); refresh(); }, function (error) {
+      model.note = got.applied && !got.restartNeeded && !got.recreateNeeded && !got.locked?.length ? t("ui.next.model.applied") : got.note || t("ui.next.settings.saved2");
+      model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: savedRev }); refresh(); }, function (error) {
       save.disabled = false;
-      if (error.data && error.data.saved === true) { failed(error); loadModel({ force: true, resetMainAt: savedRev }); refresh(); return; }
+      if (error.data && error.data.saved === true) { model.note = error.message; toast(error.message); loadModel({ force: true, resetMainAt: savedRev }); refresh(); return; }
       note.textContent = t("ui.next.failed", { error: error.message });
     });
   });

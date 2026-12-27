@@ -218,7 +218,7 @@ function showConversation(agentId, conversation, beside) {
   // A timed task's, a run's or a teammate's work is read on the right, over the agent's main conversation in the middle.
   if (besideOwn(conversation)) { openSession(agentId, conversation); return; }
   screen2.turns++; // gone to a topic of the same conversation is gone, too (sideSpot)
-  sideAway(); if (agentId !== chat.agentId || !sessionIsMain()) openChat(agentId); // topics open in the main conversation
+  sideAway(); if (agentId !== chat.agentId || !sessionIsMain()) openChat(agentId, undefined, beside && panelDocked()); // topics open in the main conversation
   enterChat(); if (!(beside && panelDocked())) closePanel();
   if (conversation && conversation !== chat.conversation) chat.focus = conversation; else chat.jump = true;
   render();

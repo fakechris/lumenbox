@@ -451,6 +451,14 @@ test("Memory pane separates agents, org review and org knowledge with explicit e
 
   view.all().find(n => n.dataset.memoryTab === "org")!.click();
   assert.match(view.text(), /组织知识库暂无条目/);
+  let late!: (value: unknown) => void;
+  const read = ctx.getJson;
+  ctx.getJson = (path: string) => path === "/api/memory" ? new Promise(done => { late = done; }) : read(path);
+  vm.runInContext("loadMemory(); resetMemory()", ctx);
+  ctx.getJson = (path: string) => path === "/api/memory" ? Promise.resolve({ agents: [{ agentId: "new", agentName: "New member" }] }) : read(path);
+  ctx.render(); await settle();
+  late({ agents: [] }); await settle();
+  assert.match(view.text(), /New member/);
 });
 
 test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds legacy hostExec; Secrets & Topology show honest error states; CSS exposes --set-* tokens", async () => {

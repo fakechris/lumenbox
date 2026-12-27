@@ -640,6 +640,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.customSlot": ["Custom 配置", "Custom configuration"],
   "ui.next.model.customSlotName": ["配置名称", "Configuration name"],
   "ui.next.model.addCustomSlot": ["添加配置…", "Add a configuration…"],
+  "ui.next.model.customKey": ["请填写当前服务的密钥。仅在本机免密服务上可用占位文字。请勿使用其他服务的密钥。", "Enter this service’s key. Use a dummy value only for a local service without authentication. Never reuse another service’s key."],
+  "ui.next.model.applied": ["已保存并生效。正在运行的对话会继续使用原模型。", "Saved and in force. Turns already running finish on the previous model."],
   "ui.next.model.customSlotHint": ["保存后切换配置。每组配置有自己的模型、接口地址、接口协议和 API 密钥。", "Save to switch. Each configuration has its own model, base URL, wire protocol and API key."],
   "ui.next.model.customSlotNameRequired": ["请输入配置名称。", "Enter a configuration name."],
   "ui.next.model.wire.anthropic": ["Anthropic Messages API", "Anthropic Messages API"],

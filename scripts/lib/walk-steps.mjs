@@ -4322,11 +4322,18 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await row.waitFor({ state: "visible", timeout: 5000 });
       c.manualRows = await row.count();
+      await row.getByText(title, { exact: true }).first().click({ timeout: 5000 });
+      await c.page.locator("#panel").waitFor({ state: "visible", timeout: 5000 });
+      await c.page.locator('[data-nav="auto"]').click({ timeout: 5000 });
+      c.panelClosed = !await c.page.locator("#panel").isVisible();
+      await c.page.locator('[data-nav="work"]').click();
+      await row.waitFor({ state: "visible", timeout: 5000 });
       c.unassigned = await row.getByText(c.t("ui.next.state.unassigned"), { exact: true }).isVisible();
       await c.open();
     },
     expect: async c => [
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),
+      ...want(c.panelClosed, "work actions remain over an unrelated view"),
       ...want(c.manualHint, "access hint clipped or empty error visible"),
       ...want(c.unassigned, "unassigned work looks scheduled"),
     ],

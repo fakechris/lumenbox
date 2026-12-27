@@ -15,7 +15,8 @@ import { fixtureAdmission } from "../testing/admission.ts";
 import { runForOutcome } from "./turn-run.ts";
 import { runGoalTurn } from "./goal-loop.ts";
 import type { TurnDeps } from "./turn.ts";
-import { TurnInterrupt, type InterruptRequest } from "../agents/step-interrupt.ts";
+import { turnError } from "./turn-end.ts";
+import { PERSON_STOP, TurnInterrupt, type InterruptRequest } from "../agents/step-interrupt.ts";
 import type { GoalMarker } from "./goal-mode.ts";
 import type { GoalTurnReport } from "./goal-loop.ts";
 import { test } from "node:test";
@@ -4421,6 +4422,14 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
     assert.deepEqual(await ends(asked({ by: "user_work", reason: "user_work" }), {}), { how: "preempted", for: "user_work" });
     stopping.gate.stop(ada.id, "user");
     assert.deepEqual(await ends(asked({ by: "person", reason: "stopped" }), { policy: stopping.gate }), { how: "interrupted", by: "person", reason: "stopped" }, "a person's Stop");
+    const stopped = new TurnInterrupt();
+    stopped.abort(undefined, PERSON_STOP);
+    assert.throws(() => {
+      try { stopped.signal.throwIfAborted(); } catch (reason) { throw turnError(reason, stopped.signal); }
+    }, TurnAborted);
+    assert.equal(turnError(PERSON_STOP, open()), PERSON_STOP);
+    const unrelated = new Error(PERSON_STOP);
+    assert.equal(turnError(unrelated, stopped.signal), unrelated);
     const plain = new AbortController(); plain.abort();
     assert.deepEqual(await ends(plain.signal, {}), { how: "interrupted", by: "host" }, "ended with nobody on record asking");
     assert.deepEqual(noted.slice(before).map(outcome => outcome.how), ["interrupted", "interrupted", "preempted", "interrupted", "interrupted"], "an interruption is told as one, never as a failure or a success");

@@ -1,3 +1,4 @@
+import { MysqlLoginRequired } from "./org-adapters.ts";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline/promises";
 import { existsSync, realpathSync } from "node:fs";
@@ -45,7 +46,10 @@ export function chooseStorage(out: Output, confirm: (mode:Mode)=>Promise<ReturnT
         const {backend,current} = await confirm(mode);
         res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({backend,current}));
         done();
-      } catch (error) { res.writeHead(400).end(); fail(error); }
+      } catch (error) {
+        res.writeHead(400).end(error instanceof MysqlLoginRequired ? "mysql-secure-login" : "");
+        fail(error);
+      }
       finally { server.close(); }
     });
     const timer = setTimeout(()=>{server.close();fail(new Error("Setup expired"));},600_000);
@@ -80,7 +84,8 @@ export async function setupCommand(home:string,args:string[],out:Output,err:Outp
       } finally { input.close(); }
     }
     return 0;
-  } catch {
+  } catch (error) {
+    if (error instanceof MysqlLoginRequired) err(error.message);
     err("Setup not confirmed. Run org-db status. Check the empty home, dedicated empty database, connection file and schema creation rights.");
     if (existsSync(resolve(home)+".postgres")) err("Managed deployment retained beside the home (.postgres). Inspect Compose, port and volume before retrying.");
     err(usage);

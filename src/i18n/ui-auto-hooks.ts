@@ -75,7 +75,7 @@ export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
   "ui.next.auto.mode.observe": ["改为只记录，不运行", "Record only, do not run"],
   "ui.next.auto.mode.observeHint": ["到点时不真的运行，只记下本来会运行；随时可以恢复", "When due it does not run; it only notes that it would have. You can switch back at any time"],
   "ui.next.auto.mode.letRun": ["恢复正常运行", "Run normally again"],
-  "ui.next.auto.mode.letRunHint": ["之后到点或被触发时会真的运行；现在不会立刻运行", "From now on it runs for real when due or called; nothing runs right now"],
-  "ui.next.auto.mode.nowObserving": ["已改为只记录、不运行。到点时这里会记一笔，不会真的运行。", "It now records only. When due, a note appears here and nothing runs."],
-  "ui.next.auto.mode.nowRunning": ["已恢复正常运行，下次到点就会运行。", "It runs normally again, starting the next time it is due."],
+  "ui.next.auto.mode.letRunHint": ["开启后到点或被触发时会执行。切换模式不会解除暂停。", "When enabled it runs when due or triggered. Switching mode does not lift a pause."],
+  "ui.next.auto.mode.nowObserving": ["已改为只记录、不运行。开启后到点时会记录。", "Recording only. When enabled it records each due time without running."],
+  "ui.next.auto.mode.nowRunning": ["已恢复正常模式。暂停状态不变。", "Normal mode restored. The pause setting is unchanged."],
 };

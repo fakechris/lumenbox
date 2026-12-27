@@ -8,24 +8,35 @@
 import { NEXT_SET_MEMORY_SOURCE_JS } from "./next-set-memory-source-ui.ts";
 
 export const NEXT_SET_MEMORY_JS = `
-var memory = { agents: null, boxes: {}, error: "", open: "", lines: null, review: null, reviewError: "", items: null, itemsError: "", editing: "", tab: "agents" };
+function freshMemory() { return { agents: null, boxes: {}, error: "", open: "", lines: null, review: null, reviewError: "", items: null, itemsError: "", editing: "", tab: "agents" }; }
+var memory = freshMemory();
+function resetMemory() {
+  memory = freshMemory();
+  memorySource.asking = null;
+}
 
 function loadMemory() {
+  var request = memory.request = {};
+  memory.loading = true;
   getJson("/api/memory").then(function (got) {
+    if (memory.request !== request) return;
     memory.agents = got.agents || []; memory.error = ""; memory.boxes = {};
     (got.boxes || []).forEach(function (box) { memory.boxes[box.id] = box; });
-  }, function (error) { memory.agents = []; memory.error = (error && error.message) || String(error); })
-    .then(function () { if (next.view === "settings") render(); });
+  }, function (error) { if (memory.request !== request) return; memory.agents = []; memory.error = (error && error.message) || String(error); })
+    .then(function () { if (memory.request !== request) return; memory.loading = false; if (next.view === "settings") render(); });
   if (canOperateInstallation()) getJson("/api/org-knowledge/review").then(function (got) {
+    if (memory.request !== request) return;
     memory.review = got.pending || []; memory.reviewError = ""; if (next.view === "settings") render();
-  }, function (error) { memory.review = null; memory.reviewError = (error && error.message) || String(error); if (next.view === "settings") render(); });
+  }, function (error) { if (memory.request !== request) return; memory.review = null; memory.reviewError = (error && error.message) || String(error); if (next.view === "settings") render(); });
   getJson("/api/memory/org/items").then(function (got) {
+    if (memory.request !== request) return;
     memory.items = got.items || []; memory.itemsError = ""; if (next.view === "settings") render();
-  }, function (error) { memory.items = null; memory.itemsError = (error && error.message) || String(error); if (next.view === "settings") render(); });
+  }, function (error) { if (memory.request !== request) return; memory.items = null; memory.itemsError = (error && error.message) || String(error); if (next.view === "settings") render(); });
 }
 function loadMemoryOf(agentId) {
-  getJson("/api/memory/agent?agent=" + encodeURIComponent(agentId)).then(function (got) { if (memory.open === agentId) { memory.lines = got; render(); } }, function (error) {
-    if (memory.open === agentId) { memory.lines = { error: error.message }; render(); }
+  var asked = memory.detail = {};
+  getJson("/api/memory/agent?agent=" + encodeURIComponent(agentId)).then(function (got) { if (memory.detail === asked && memory.open === agentId) { memory.lines = got; render(); } }, function (error) {
+    if (memory.detail === asked && memory.open === agentId) { memory.lines = { error: error.message }; render(); }
   });
 }
 
@@ -172,7 +183,7 @@ function orgItemsBlock() {
 }
 
 function renderMemoryPane(view) {
-  if (memory.agents === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMemory(); return; }
+  if (memory.agents === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!memory.loading) loadMemory(); return; }
   var admin = canOperateInstallation(), active = memory.tab || "agents";
   if (!admin && active === "review") active = "agents";
   var pending = Array.isArray(memory.review) ? memory.review.length : 0;

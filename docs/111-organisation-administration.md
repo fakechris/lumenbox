@@ -399,7 +399,11 @@ Put the MySQL URI in a restricted file outside the home. For example, use
 by your secret manager. Percent-encode special characters in the username and password.
 Remote connections use TLS with server identity verification. To use a private CA, append
 `?ssl-ca=/run/secrets/mysql-ca.pem`. Loopback TCP defaults to a local connection without
-TLS. For a local Unix socket use `mysql://operator@localhost/organisation?socketPath=/run/mysqld/mysqld.sock`.
+TLS. For password authentication on MySQL 8, configure a verified TLS connection even on
+loopback (the certificate must cover the host), or use a local socket. A cached login on plain
+TCP can succeed and then fail after a database restart. The client refuses untrusted key retrieval.
+If full authentication fails, correct the URI file and check `org-db status` before retrying.
+For a local Unix socket use `mysql://operator@localhost/organisation?socketPath=/run/mysqld/mysqld.sock`.
 Other URI options are rejected. Keep the URI file available at the same path on restart.
 
 The wizard refuses an existing home, including a legacy roster or an incomplete database
