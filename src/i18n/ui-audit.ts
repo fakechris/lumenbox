@@ -85,7 +85,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.act.sign-in.signed-in": ["登录了", "signed in"],
   "ui.next.audit.act.sign-in.failed": ["登录失败", "failed to sign in"],
   "ui.next.audit.act.sign-in.limited": ["登录被限制", "was held back from signing in"],
-  "ui.next.audit.useHost": ["宿主机", "Host"],
+  "ui.next.audit.useHost": ["机器端", "Host"],
   "ui.next.audit.useSandbox": ["沙盒命令", "Sandbox command"],
   "ui.next.audit.useScope": ["通过范围授权", "Via scope grant"],
   "ui.next.audit.useUnknown": ["未记录使用位置", "Location not recorded"],

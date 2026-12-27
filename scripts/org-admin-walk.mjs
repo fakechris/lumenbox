@@ -190,6 +190,7 @@ try {
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   assert.equal((await update(["storage"])).status(),200);
   await open("identity");
+  await page.getByText(/This address works only on this device/).waitFor();
   const identity=await (await admin.request.get(base+"/api/admin/identity")).json();
   assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocked","records"]);
   assert.equal((await admin.request.post(base+"/api/channels/records",{data:{id:"fixture",type:"feishu",expectedType:null}})).status(),409);

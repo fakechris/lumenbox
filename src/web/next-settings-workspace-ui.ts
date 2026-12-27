@@ -170,8 +170,13 @@ a.settings-item::after { content: "↗"; }
 .standing-grant > button { flex: none; }
 .memory-source-under { flex-basis: 100%; min-width: 0; }
 .memory-source-under summary { cursor: pointer; color: var(--soft); }
-.memory-source-under .acts { flex-direction: column; align-items: stretch; gap: 6px; }
-.memory-source-under .acts button { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.memory-source-under { overflow-wrap: anywhere; }
+.memory-source-list { max-height: 12rem; overflow: auto; margin-block: 8px; }
+.setting .memory-source-list label { flex-direction: row; align-items: baseline; gap: 8px; padding: 4px; }
+.setting .memory-source-list label[hidden] { display: none; }
+.setting .memory-source-list input[type="radio"] { width: auto; flex: none; }
+.memory-source-list label:has(:checked) { background: var(--set-surface-inset); }
+.memory-source-under .acts { flex-wrap: wrap; gap: 6px; }
 .memory-list > .fact > .acts { flex-wrap: wrap; max-width: 100%; }
 .memory-list > .fact > span:first-child { overflow-wrap: anywhere; }
 .memory-item-card {

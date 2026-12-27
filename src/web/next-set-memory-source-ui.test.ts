@@ -12,6 +12,9 @@ import { tr } from "../i18n/messages.ts";
 class Node {
   children: Node[] = [];
   handlers = new Map<string, () => void>();
+  checked = false;
+  hidden = false;
+  type = "";
   disabled = false;
   rows = 0;
   style: Record<string, string> = {};
@@ -65,6 +68,15 @@ function page(answer: (path: string, body: Record<string, unknown>) => unknown) 
   return { posts, reads, toasts, settle, open, get view() { return view; } };
 }
 
+function preview(view: Node, source: string) {
+  const under = view.all().find(n => n.tag === "details" && n.all().some(row => row.value === source))!;
+  const pick = under.all().find(row => row.value === source)!;
+  pick.checked = true;
+  pick.handlers.get("change")!();
+  assert.ok(under.text().includes("Selected source: " + source));
+  under.press(t("ui.next.memory.source.preview"));
+}
+
 const PREVIEW = { source: "message:region", version: "impact-1", own: [DETAIL.own[0]], shared: [DETAIL.shared[0]] };
 
 test("Withdraw source says what stops, that the conversation stays and that it cannot be undone, and only then sends it", async () => {
@@ -74,14 +86,14 @@ test("Withdraw source says what stops, that the conversation stays and that it c
   });
   await at.open();
   assert.ok(at.view.all().some(n => n.tag === "summary" && n.text().includes("Review or withdraw sources (2)")));
-  assert.equal(at.view.buttons(t("ui.next.memory.source.withdraw", { source: "message:region" })).length, 2, "one per live line it taught: its own, and the shared one");
-  assert.equal(at.view.buttons(t("ui.next.memory.source.withdraw", { source: "main@2026-09-01T10:00" })).length, 1);
+  assert.equal(at.view.buttons(t("ui.next.memory.source.preview")).length, 2, "one preview per live line");
+  assert.ok(at.view.buttons(t("ui.next.memory.source.preview")).every(button => button.disabled));
   const older = at.view.all().find(node => node.cls === "fact" && node.text().includes("an older line"))!;
   assert.match(older.text(), /withdrawn \(web:dana withdrew source message:region\)[\s\S]*Learned from: message:region/, "a withdrawn line says who withdrew it and where it came from");
   assert.doesNotMatch(older.text(), /Withdraw source/, "and offers nothing more to withdraw");
 
   const own = at.view.all().find(node => node.cls === "fact" && node.text().includes("eu-west-1") && !node.text().includes("team"))!;
-  own.press(t("ui.next.memory.source.withdraw", { source: "message:region" })); await at.settle();
+  preview(own, "message:region"); await at.settle();
   assert.deepEqual(at.posts, [{ path: "/api/memory/source", body: { agent: "ada", action: "preview", source: "message:region" } }], "asked, not withdrawn");
   const ask = at.view.all().find(node => node.cls === "needbox")!;
   assert.match(ask.text(), /Withdraw source message:region\? 1 line\(s\) of its own memory and 1 line\(s\) it shares with its team/);
@@ -95,18 +107,18 @@ test("Withdraw source says what stops, that the conversation stays and that it c
 
   assert.doesNotMatch(at.view.all().find(node => node.cls === "fact" && node.text().includes("taught by hand"))!.text(), /Learned from|Withdraw source/, "a line with no source offers none");
 
-  own.press(t("ui.next.memory.source.withdraw", { source: "message:region" })); await at.settle();
+  preview(own, "message:region"); await at.settle();
   at.view.all().find(node => node.cls === "needbox")!.press(t("ui.next.memory.source.sure", { n: 2 })); await at.settle();
   assert.deepEqual(at.posts[2], { path: "/api/memory/source", body: { agent: "ada", action: "withdraw", source: "message:region", version: "impact-1" } });
   assert.ok(at.toasts.includes("Withdrew 2 line(s) learned from message:region."));
-  assert.equal(at.view.buttons(t("ui.next.memory.source.withdraw", { source: "message:region" })).length, 0, "what the server now holds is drawn: nothing live is left to withdraw");
+  assert.equal(at.view.buttons(t("ui.next.memory.source.preview")).length, 0, "what the server now holds is drawn: nothing live is left to withdraw");
   assert.ok(at.reads.filter(path => path === "/api/memory").length >= 2, "the counts are read again");
 });
 
 test("a source with nothing live left says so and asks nothing; a refusal is shown and the lines are read again", async () => {
   const empty = page(() => ({ ...PREVIEW, own: [], shared: [] }));
   await empty.open();
-  empty.view.buttons(t("ui.next.memory.source.withdraw", { source: "main@2026-09-01T10:00" }))[0]!.handlers.get("click")!(); await empty.settle();
+  preview(empty.view, "main@2026-09-01T10:00"); await empty.settle();
   assert.deepEqual(empty.toasts, [t("ui.next.memory.source.nothing")]);
   assert.equal(empty.view.all().filter(node => node.cls === "needbox").length, 0);
   assert.equal(empty.posts.length, 1, "nothing is withdrawn");
@@ -116,10 +128,32 @@ test("a source with nothing live left says so and asks nothing; a refusal is sho
     throw new Error("the source impact changed since you previewed it; preview again");
   });
   await stale.open();
-  stale.view.buttons(t("ui.next.memory.source.withdraw", { source: "main@2026-09-01T10:00" }))[0]!.handlers.get("click")!(); await stale.settle();
+  preview(stale.view, "main@2026-09-01T10:00"); await stale.settle();
   const reads = stale.reads.length;
   stale.view.all().find(node => node.cls === "needbox")!.press(t("ui.next.memory.source.sure", { n: 2 })); await stale.settle();
   assert.match(stale.toasts.join(" "), /failed: the source impact changed since you previewed it/);
   assert.ok(stale.reads.slice(reads).some(path => path.startsWith("/api/memory/agent")), "the person sees what is true now, and decides again");
   assert.equal(stale.view.all().filter(node => node.cls === "needbox").length, 0);
+});
+
+test("filtering a long source list clears selection and previews only the newly selected source", () => {
+  const root = new Node("div"), from = Array.from({ length: 24 }, (_, i) => "example-" + i);
+  const requested: string[] = [];
+  const ctx = vm.createContext({ root, from, t, failed: assert.fail, el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text),
+    postJson: (_path: string, body: { source: string }) => { requested.push(body.source); return new Promise(() => {}); } });
+  vm.runInContext(NEXT_SET_MEMORY_JS + '\nmemorySourceInto("a", "own", { status: "live", from }, root, root);', ctx);
+  const search = root.all().find(n => n.type === "search")!;
+  const first = root.all().find(n => n.type === "radio")!;
+  first.checked = true;
+  first.handlers.get("change")!();
+  search.value = "absent";
+  search.handlers.get("input")!();
+  assert.equal(first.checked, false);
+  assert.match(root.text(), /No matching sources/);
+  assert.ok(root.buttons(t("ui.next.memory.source.preview"))[0]!.disabled);
+  search.value = "EXAMPLE-23";
+  search.handlers.get("input")!();
+  assert.equal(root.all().filter(n => n.tag === "label" && !n.hidden).length, 1);
+  preview(root, "example-23");
+  assert.deepEqual(requested, ["example-23"]);
 });
