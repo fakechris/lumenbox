@@ -2263,7 +2263,9 @@ export const STEPS = [
       const cards = c.page.locator('.thread .routine-card[title*="walk-paused-routine"]')
         .filter({ hasText: c.t("ui.next.auto.mode.chip.observe") }).filter({ hasText: c.t("ui.next.auto.time.hourly") });
       const rows = (await c.get("/api/schedules")).schedules.filter(r => r.slug === "walk-paused-routine");
+      const edited = await c.api("/api/schedules/editor", { slug: "walk-paused-routine", boxId: rows[0]?.boxId });
       return [
+        ...want(edited.instruction === "Check the hourly notes.", "the second edit in the follow-up did not land"),
         ...want(await until(c.page, async () => await cards.count() === 2, 6000), "both receipts must show the current recording-only schedule"),
         ...want(rows.length === 1 && rows[0].mode === "observe" && !rows[0].running && !rows[0].paused, "follow-up lost the recording-only routine"),
       ];

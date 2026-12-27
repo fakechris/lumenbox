@@ -171,6 +171,9 @@ export function reply(lang, said, turn) {
     return [text(lang === "zh" ? "草稿已准备好。" : "The draft is ready.")];
   }
   if (has("只记录每小时的触发") || has("record hourly triggers only")) {
+    if (rounds === 1) return [call("edit_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: "Check the weekly notes.", new: "Check the hourly notes.",
+    })];
     return rounds ? [text(lang === "zh" ? "已更新任务。" : "Updated the routine.")] : [call("edit_file", {
       path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: 'schedule: "0 9 * * 1-5"', new: 'schedule: "@hourly"',
     })];
