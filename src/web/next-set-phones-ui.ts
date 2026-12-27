@@ -12,7 +12,7 @@ var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
 function loadPhones() {
   // A list that could not be read says so, with a way to ask again: never "no phone" when it does not know.
-  getJson("/api/devices").then(function (got) { phones.devices = got.devices || []; phones.failed = ""; }, function (error) { phones.devices = []; phones.failed = error.message || String(error); })
+  getJson("/api/devices").then(function (got) { phones.lan = got.lan; phones.devices = got.devices || []; phones.failed = ""; }, function (error) { phones.devices = []; phones.failed = error.message || String(error); })
     .then(function () { if (next.view === "settings") render(); });
   // The name phones show for this installation (INV-2751); unread, the line is simply not there.
   getJson("/api/installation").then(function (got) { phones.identity = got.identity || null; phones.organisation = !!got.installation && got.installation.mode === "organisation"; }, function () { phones.identity = null; })
@@ -65,7 +65,7 @@ function phonesBlock() {
   left.appendChild(el("h2", "group", t("ui.next.mine.phones")));
   if (!phones.failed) left.appendChild(el("span", "chip", t("ui.next.mine.phoneCount", { n: phones.devices.length })));
   head.appendChild(left); box.appendChild(head);
-  box.appendChild(el("p", "why", t("ui.next.mine.phonesNote")));
+  box.appendChild(el("p", "why", t(phones.lan === "off" ? "ui.next.mine.lanOff" : phones.lan === "offline" ? "ui.next.mine.lanOffline" : phones.lan === "on" ? "ui.next.mine.lanOn" : "ui.next.mine.phonesNote")));
   installationNameLine(box);
   if (phones.again) box.appendChild(signInAgainNotice(phones.again));
   if (phones.pairing) {
@@ -90,18 +90,66 @@ function phonesBlock() {
     remove.addEventListener("click", function () { postJson("/api/devices/remove", { id: device.id }).then(loadPhones, failed); });
     line.appendChild(remove); box.appendChild(line);
   });
-  connect.addEventListener("click", function () {
-    postJson("/api/devices/pairing", {}).then(function (got) {
-      phones.pairing = got; phones.again = "";
+  function problem(error) {
+    phones.busy = false; phones.pairing = null;
+    if (error.data && error.data.code === "sign-in-again") phones.again = error.message;
+    else phones.problem = error.message || String(error);
+    loadPhones(); render();
+  }
+  function checkPaired(code) {
+    if (phones.pairing !== code || next.view !== "settings") return;
+    getJson("/api/devices").then(function (got) {
+      if (phones.pairing !== code) return;
+      if (got.devices.some(function (device) { return !phones.devices.some(function (known) { return known.id === device.id; }); })) {
+        clearTimeout(phones.timer);
+        phones.pairing = null; phones.devices = got.devices; render();
+      } else setTimeout(function () { checkPaired(code); }, 2500);
+    }, function () { /* The expiry timer reloads the list. */ });
+  }
+  function requestCode() {
+    return postJson("/api/devices/pairing", {}).then(function (got) {
+      phones.busy = false; phones.pairing = got;
+      setTimeout(function () { checkPaired(got); }, 2500);
       clearTimeout(phones.timer);
       phones.timer = setTimeout(function () { phones.pairing = null; loadPhones(); }, Math.max(0, Date.parse(got.expiresAt) - Date.now()));
       render();
-    }, function (error) {
-      if (!error.data || error.data.code !== "sign-in-again") { failed(error); return; }
-      phones.again = error.message; phones.pairing = null; render();
     });
-  });
-  row.appendChild(connect); box.appendChild(row);
+  }
+  function change(enabled) {
+    phones.busy = true; phones.confirm = false; phones.problem = ""; phones.again = ""; phones.pairing = null; render();
+    postJson("/api/devices/lan", { enabled: enabled }).then(function () {
+      phones.lan = enabled ? "on" : "off";
+      if (enabled) return requestCode();
+      phones.busy = false; render();
+    }).catch(problem);
+  }
+  if (phones.problem) {
+    var notice = el("p", "why", phones.problem);
+    notice.setAttribute("role", "alert"); box.appendChild(notice);
+  }
+  if (phones.confirm) {
+    box.appendChild(el("p", "why", t("ui.next.mine.lanAsk")));
+    var enable = el("button", "act-primary", t("ui.next.mine.lanEnable")), cancel = el("button", "act", t("ui.next.mine.cancelName"));
+    enable.addEventListener("click", function () { change(true); });
+    cancel.addEventListener("click", function () { phones.confirm = false; phones.problem = ""; render(); });
+    row.appendChild(enable); row.appendChild(cancel);
+  } else {
+    connect.disabled = !!phones.busy;
+    if (phones.problem || phones.lan === "offline") connect.textContent = t("ui.next.mine.phonesRetry");
+    connect.addEventListener("click", function () {
+      if (phones.lan === "off" || phones.lan === "offline") { phones.confirm = true; render(); return; }
+      phones.problem = ""; phones.again = ""; phones.busy = true; render();
+      requestCode().catch(problem);
+    });
+    row.appendChild(connect);
+    if (phones.lan === "on" || phones.lan === "offline") {
+      var disable = el("button", "act", t("ui.next.mine.lanDisable"));
+      disable.disabled = !!phones.busy;
+      disable.addEventListener("click", function () { change(false); });
+      row.appendChild(disable);
+    }
+  }
+  box.appendChild(row);
   return box;
 }
 `;

@@ -184,6 +184,7 @@ export const otherWriters = new Map<string, string>([
   ["web/invite-store.ts", "renameSync writeFileSync"],
   ["web/mcp-tokens.ts", "renameSync writeFileSync"],
   ["web/personal-box-routes.ts", "rename"],
+  ["web/phone-access.ts", "renameSync writeFileSync"],
   ["web/preferences.ts", "renameSync writeFileSync"],
   ["web/reactions.ts", "renameSync writeFileSync"],
   ["web/routine-switch.ts", "writeFile"],

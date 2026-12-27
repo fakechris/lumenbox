@@ -359,7 +359,8 @@ import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts"
 import { replyClaimsOf } from "./reply-claims.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
-import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts";
+import { phoneAccess } from "./phone-access.ts";
+import { phoneRelayRoute } from "./phone-relay.ts";
 import { appRedirects, mobileRelayAddress, pushGatewayUrl } from "../config.ts"; // a personal installation's phones (INV-2327)
 import { claimedTwice, leavesNoAdmin, peopleRoute, rosterActs } from "./people-routes.ts";
 import { InviteStore } from "./invite-store.ts";
@@ -1147,7 +1148,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
   const agentGone = (id: string, by = "host") => agentRemoved({ policy: orchestrator.policy, questions, secrets: pendingSecrets, handovers: pendingHandovers }, id, by); // what waits on a person ends with its agent (INV-2849)
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
-  const organisationOps = () => principals.installation().mode === "organisation";
   const organisation = () => principals.installation().mode === "organisation";
   const waitWorld = { organisation, person: (id: string) => recordPerson(principals, id),
     workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); } };
@@ -2002,7 +2002,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const adminAlerts = new AdminAlerts(agentboxHome(), { people: () => principals.list(), current: (id, identity) => principals.hasCurrentIdentity(id, identity), type: door => channelRecords.find(r => r.id === door)?.type, incarnation: incarnationOf, adapter: key => channels.adapterFor(key), locale: doorLocale, publicUrl: configuredPublicUrl, turn: (agent, turn) => orchestrator.turns?.interrupted({ includeForks: true }).find(r => r.id === turn && r.agentId === agent), name: id => registry.tryGet(id)?.profile.name ?? id, log });
   const reportToAdmins = (text: string) => { broadcast({ type: "error", boxId: registry.box.id, message: text }); adminAlerts.notify(text); }; const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
-    enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
+    enabled: organisation, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
   chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { publicUrl: () => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL, eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), ...draftTransport({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
@@ -2312,7 +2312,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: reportToAdmins }); // INV-1553
   providerRests.on(event => { const text = restNotice(event); log(text); reportToAdmins(text); }); // once when a plan runs out, once when it is back (INV-1577)
   const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, {
-              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string, agentId?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => { adminAlerts.publish(text, agentId, detail); broadcast({ type: "error", adminOnly: true, boxId: registry.box.id, message: text }); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisationOps, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => principals.byId(id)?.name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
+              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string, agentId?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => { adminAlerts.publish(text, agentId, detail); broadcast({ type: "error", adminOnly: true, boxId: registry.box.id, message: text }); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisation, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => principals.byId(id)?.name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
   spendLimits.trackUsage(orchestrator.usage, { enabled:organisation, people:() => principals.list(), departments:directoryDepartments, membership:directoryQuotaContext });
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.byId(id)?.role === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
@@ -2917,7 +2917,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.anyTurnOf(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
-    desktops: { recheck: () => { openDesktops.recheck(); phoneRelay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
+    desktops: { recheck: () => { openDesktops.recheck(); phones?.relay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
     arrived: (id, locale) => { const person = principals.byId(id); if (person) autoBoxes.arrive(person, tr("ui.personal.defaultName", locale, { name: person.name })); },
     decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, actsAs: (task, id, ending) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, registry, ending), // what waits on a person, answered from /api/v1 (INV-2214)
       running: taskActive, message: personMessage(orchestrator),
@@ -2944,7 +2944,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // A sign-in taken from its holder by any roster save ends what was made from it: its devices and its side-door tokens (INV-3398).
   endWhatSignInsMade(principals, { tokens: mcpTokens, devices: (ids, by) => v1.endAccess(ids, true, by) });
 
-  let phoneRelay: ReturnType<typeof phoneRelayFor>;
+  let phones: Awaited<ReturnType<typeof phoneAccess>>;
   void commentDelivery.sweep(); // comments that waited for somebody to be assigned while the host was down (INV-3346)
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
   const admissionDeps = { activations: new Activations(), directories, principals, credentials: directoryCredentials, fetch: options.directoryFetch ?? fetch,
@@ -4224,16 +4224,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        // The chat channels: which exist, which are running, and the people who may
-        // use them. The roster is the access-control list now, not a flat allow list.
         // The bridges to other people's tools: what is running, and how much of every
         // agent's prompt each one is spending.
         const clientTokens = await clientTokenRoute(route, { readJson: readBody, userId: caller.userId, role: callerRole, principals, tokens: mcpTokens, freshSignIn });
         if (clientTokens !== undefined) { if (route === "POST /api/client-tokens/revoke") v1.ended(); send(res, clientTokens.status, clientTokens.body); return; } // tokens for /api/v1; a revoked one's streams and desktops close
         const devicesReply = await deviceRoute(route, { readJson: readBody, userId: caller.userId, role: callerRole, principals, devices: v1.devices, freshSignIn, publicUrl: configuredPublicUrl,
-          relay: pairingRelay(phoneRelay, principals.installation().mode) }); // personal: through the relay (INV-2327)
+          ...phones.pairing() });
         if (devicesReply !== undefined) { send(res, devicesReply.status, devicesReply.body); return; } // a person's phones (INV-2214)
-        const relayReply = await phoneRelayRoute(route, { relay: phoneRelay, role: callerRole, readJson: () => readJson(req) }); // the Mac going to sleep, told to phones (INV-2327)
+        const relayReply = await phoneRelayRoute(route, { relay: phones.relay, role: callerRole, readJson: () => readJson(req) }); // the Mac going to sleep, told to phones (INV-2327)
         if (relayReply !== undefined) { send(res, relayReply.status, relayReply.body); return; }
         if (route === "POST /api/mcp/tokens") {
           if (refusedRole("driver")) return;
@@ -6438,7 +6436,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
     }
     await recover();
-    phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log,
+    phones = await phoneAccess(mobileRelayAddress(), { installation: () => principals.installation(), desktopLocal: options.desktop === true && isLoopbackHost(host), publicUrl: configuredPublicUrl,
+      home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log,
       connection: socket => server.emit("connection", socket) });
   } catch (error) {
     startGate.fail(error);
@@ -6481,7 +6480,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   function closeHost() {
     personalBoxesStopping = true;
     stopExecutionFeed?.();
-    events.close(); v1.close(); void phoneRelay?.close(); // the client API's streams and its agent watch, and the relay
+    events.close(); v1.close(); void phones?.close(); // the client API's streams and its agent watch, and the relay
     // The backup timer, or an embedding that restarts the server in one process leaves the old one
     // firing alongside the new — two backups a tick, sharing a timestamp and a partial directory.
     backups?.stop();

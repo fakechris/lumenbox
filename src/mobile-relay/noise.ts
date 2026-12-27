@@ -1,7 +1,7 @@
 /**
  * Noise Protocol Framework (Revision 34) implementation for personal-mode mobile relay (docs/109 §3.2).
  *
- * Implements two patterns over Node's built-in crypto primitives (zero external dependencies):
+ * Implements two patterns using Node crypto and ChaCha20-Poly1305:
  * - `Noise_NK_25519_ChaChaPoly_SHA256`: used once during physical QR pairing to register a phone's
  *   static X25519 public key over an encrypted channel keyed to the Mac's static public key.
  * - `Noise_IK_25519_ChaChaPoly_SHA256`: used on every subsequent reconnection (prologue
@@ -11,7 +11,9 @@
  * No legacy or unauthenticated fallback exists.
  */
 
+import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import {
+  getCiphers,
   createCipheriv,
   createDecipheriv,
   createHash,
@@ -22,6 +24,9 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+
+// Electron's BoringSSL does not expose this cipher to Node. Keep the same suite and wire format.
+const nativeChaCha = getCiphers().includes("chacha20-poly1305");
 
 export const NOISE_NK_PROTOCOL_NAME = "Noise_NK_25519_ChaChaPoly_SHA256";
 export const NOISE_IK_PROTOCOL_NAME = "Noise_IK_25519_ChaChaPoly_SHA256";
@@ -203,6 +208,7 @@ export class CipherState {
     }
     const n = this.nonce;
     this.nonce = n + 1n;
+    if (!nativeChaCha) return chacha20poly1305(this.key, encodeChaChaNonce(n), ad).encrypt(plaintext);
     const cipher = createCipheriv("chacha20-poly1305", this.key, encodeChaChaNonce(n), {
       authTagLength: CHACHAPOLY_TAG_BYTES,
     });
@@ -223,6 +229,15 @@ export class CipherState {
       throw new NoiseError("decrypt_failed", "Ciphertext shorter than Poly1305 tag");
     }
     const n = this.nonce;
+    if (!nativeChaCha) {
+      try {
+        const result = chacha20poly1305(this.key, encodeChaChaNonce(n), ad).decrypt(ciphertext);
+        this.nonce = n + 1n;
+        return result;
+      } catch {
+        throw new NoiseError("decrypt_failed", "Authenticated decryption failed");
+      }
+    }
     const body = ciphertext.subarray(0, ciphertext.byteLength - CHACHAPOLY_TAG_BYTES);
     const tag = ciphertext.subarray(ciphertext.byteLength - CHACHAPOLY_TAG_BYTES);
     const decipher = createDecipheriv("chacha20-poly1305", this.key, encodeChaChaNonce(n), {

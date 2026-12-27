@@ -32,6 +32,7 @@ export interface HostConnectorOptions {
   readonly relayUrl?: string;
   readonly directListenPort?: number;
   readonly directListenHost?: string;
+  readonly allowDirectPeer?: (address: string) => boolean;
   readonly offerManager: PairingOfferManager;
   readonly deviceStore: PairedDeviceStore;
   readonly handlers: HostMuxHandlers;
@@ -212,6 +213,7 @@ export async function startHostRelayConnector(
 ): Promise<RunningHostConnector> {
   const activeMuxes = new Set<RelayMux>();
   let relayWs: MinimalWebSocket | null = null;
+  const sockets = new Set<net.Socket>();
   let directServer: http.Server | null = null;
   let directUrl: string | undefined;
   let relayClosed: Promise<void> | undefined;
@@ -291,7 +293,17 @@ export async function startHostRelayConnector(
       res.end();
     });
     directServer = srv;
+    srv.maxConnections = 64;
+    srv.on("connection", socket => {
+      if (options.allowDirectPeer && !options.allowDirectPeer(socket.remoteAddress ?? "")) {
+        socket.destroy();
+        return;
+      }
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
     srv.on("upgrade", (req, socket, head) => {
+      if (req.url !== "/direct" || req.headers.origin !== undefined) { socket.destroy(); return; }
       const ws = upgradeServerSocket(req, socket, head, {
         maxFrameBytes: 2 * 1024 * 1024,
         maxOutboundQueueBytes: 8 * 1024 * 1024,
@@ -310,7 +322,10 @@ export async function startHostRelayConnector(
       ws.onBinary((b) => admission.onBinary(b));
       ws.onClose(() => admission.dispose());
     });
-    await new Promise<void>((resolve) => srv.listen(options.directListenPort, bindHost, resolve));
+    await new Promise<void>((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(options.directListenPort, bindHost, resolve);
+    });
     const addr = srv.address() as net.AddressInfo;
     directUrl = `ws://${bindHost}:${addr.port}/direct`;
   }
@@ -327,6 +342,7 @@ export async function startHostRelayConnector(
       activeMuxes.clear();
       relayWs?.close(1000, "Host stopping");
       if (directServer) {
+        for (const socket of sockets) socket.destroy();
         await new Promise<void>((resolve) => directServer!.close(() => resolve()));
       }
     },

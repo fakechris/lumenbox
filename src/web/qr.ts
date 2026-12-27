@@ -1,6 +1,6 @@
 /**
  * A QR code for a short text, as an SVG (ISO/IEC 18004): what the page shows a phone to pair it
- * (INV-2214). Byte mode, error correction level M, versions 1 to 10 — up to 213 bytes, far more than a
+ * (INV-2214). Byte mode, error correction level M, versions 1 to 13 — up to 331 bytes, far more than a
  * pairing link needs — and the mask the standard's penalty rule scores lowest. No dependency: the
  * repository takes none for this, and the algorithm is small and fixed.
  *
@@ -9,9 +9,9 @@
  * the codewords in their zigzag, then the mask.
  */
 
-const ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
-const BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
-const MAX_VERSION = 10;
+const ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22];
+const BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9];
+const MAX_VERSION = 13;
 
 function rawModules(version: number): number {
   let result = (16 * version + 128) * version + 64;
@@ -23,7 +23,9 @@ function rawModules(version: number): number {
   return result;
 }
 
-/** The longest text, in UTF-8 bytes, a QR code here holds (version 10, level M, byte mode). */
+/** The longest text, in UTF-8 bytes, a QR code here holds (version 13, level M, byte mode). */
+export const PHONE_QR_MAX_BYTES = 331;
+/** Keep existing organisation links within the original version 10 limit. */
 export const QR_MAX_BYTES = 213;
 
 const dataCodewords = (version: number) => Math.floor(rawModules(version) / 8) - ECC_PER_BLOCK[version]! * BLOCKS[version]!;
@@ -79,7 +81,7 @@ function withErrorCorrection(data: readonly number[], version: number): number[]
   return result;
 }
 
-/** The modules of a QR code for `text`: `true` is dark. Throws when the text is longer than version 10 holds. */
+/** The modules of a QR code for `text`: `true` is dark. Throws when the text is longer than version 13 holds. */
 export function qrModules(text: string): boolean[][] {
   const bytes = [...Buffer.from(text, "utf8")];
   let version = 1;
