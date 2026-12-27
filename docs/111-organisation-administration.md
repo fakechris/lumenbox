@@ -429,6 +429,14 @@ Keep the original home and its selection files together for rollback before acce
 writes. After new writes, reconcile them first. Never remove the database selection files to
 switch modes.
 
+If initial selection stops after writing `organisation-db.required` but before installing
+`organisation-db.json`, keep writers stopped. Repeat `org-db migrate` with the original
+backend and URI file path. For managed PostgreSQL use `migrate postgres` with the retained
+database-uri file. The command checks the pending configuration, installation identity and
+schema before finishing the rename. It does not import the files again. If the pending
+configuration is missing or ambiguous, keep the directory intact and recover from a verified
+backup. After recovery run `org-db validate` and check the counts with `org-db status`.
+
 ### Member relations
 
 Schema 3 stores ordered sign-in bindings and delegated duties in separate tables keyed by
@@ -441,7 +449,7 @@ members receive a baseline event. Existing audit ledgers retain actor and action
 Installing a release, signing in, editing members and restarting the server leave existing
 storage and schema versions unchanged. Versions 1 and 2 retain their document representation.
 The operator explicitly selects a new database with `org-db migrate` or upgrades an existing
-one with `org-db upgrade`. Both actions target version 7. A duplicate sign-in blocks
+one with `org-db upgrade`. Both actions target version 8. A duplicate sign-in blocks
 the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
 
 ### Organisation control data
@@ -455,6 +463,11 @@ is authoritative even for an empty ledger. Custom paths outside the home remain 
 | 5 | Sign-in failures, desktop sessions, policy decisions, routine grants and vault audit metadata. |
 | 6 | Skill releases and setup, knowledge events, connector records and shared catalog settings. |
 | 7 | Agent configuration versions, memory audit records and network events. |
+| 8 | Time index for usage reports and budget checks. The original usage records stay intact. |
+
+Live usage sequence numbers must be positive and strictly increasing. Gaps are allowed.
+Negative token counters block adoption. For existing databases the v8 upgrade checks the
+live cursor and normalises the time index. Unreadable dates still count towards budgets.
 
 A database upgrade imports only the newly adopted streams. The importer compares the
 ordered payloads and archive flags before commit. Archived decisions remain available
@@ -504,7 +517,8 @@ since the backup first. Never edit schema markers by hand.
 Use `/readyz` for readiness only. It checks the selected database's schema and installation
 identity and returns HTTP 503 on failure. The server never switches backends on an outage.
 After a dropped PostgreSQL or MySQL session, a subsequent request can reconnect using the current
-URI file, with retries spaced from 250 ms up to 5 seconds. Use a direct PostgreSQL connection
+URI file. The installation and schema version must match the running process. If the version
+changed, verify the intended target and restart the server. Retries are spaced from 250 ms up to 5 seconds. Use a direct PostgreSQL connection
 or session pooling. The host does not replay a failed write or resume a transaction on a new
 connection. If a commit response was lost, check ownership, membership and the audit record
 before trying the action again. For a worker timeout or persistent outage, verify the target

@@ -53,6 +53,9 @@ export const changes = [
       "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
     "CREATE INDEX org_config_events_stream ON org_config_events(stream,archived,seq)",
   ] },
+  { name: "usage-time-window", sql: [
+    "CREATE INDEX org_usage_window ON org_usage(archived,occurred_at,seq)",
+  ] },
 ];
 
 export function statements(change: typeof changes[number], backend: Backend) {
