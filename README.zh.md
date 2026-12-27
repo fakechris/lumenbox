@@ -84,7 +84,7 @@ LumenBox 让智能体在你掌控的基础设施上使用 Linux 桌面、浏览�
 ```sh
 git clone https://github.com/fakechris/lumenbox.git
 cd lumenbox
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run build
 node dist/cli.js --help
 ```

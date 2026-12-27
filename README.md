@@ -102,7 +102,7 @@ With Git and Node.js 22.18 or later, build the CLI and inspect its commands.
 ```sh
 git clone https://github.com/fakechris/lumenbox.git
 cd lumenbox
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run build
 node dist/cli.js --help
 ```

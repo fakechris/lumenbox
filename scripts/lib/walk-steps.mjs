@@ -2102,7 +2102,13 @@ export const STEPS = [
       const made = await build({ entryPoints: [new URL("../../src/web/a2ui-entry.ts", import.meta.url).pathname], bundle: true, format: "iife", platform: "browser", target: "es2022", write: false, logLevel: "warning" });
       const serve = route => route.fulfill({ contentType: "text/javascript", body: made.outputFiles[0].text });
       const card = c.page.locator(".thread .card-plain", { has: c.page.locator(".card-ui") }).last(), field = card.locator("input").first();
-      const look = async () => ({ entered: await field.inputValue({ timeout: 8000 }).catch(() => "(no field)"), done: await card.locator(".lb-step-done").count(), text: await card.innerText().catch(() => "") });
+      const confirm = c.page.locator(".thread .card-ui").getByRole("button", { name: words.confirm, exact: true });
+      const look = async () => ({
+        entered: await field.inputValue({ timeout: 8000 }).catch(() => "(no field)"),
+        confirm: await confirm.waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false),
+        done: await card.locator(".lb-step-done").count(),
+        text: await card.innerText().catch(() => ""),
+      });
       await c.page.route(pattern, serve);
       try {
         await c.send(c.w.card); await c.idle();
@@ -2119,6 +2125,7 @@ export const STEPS = [
       } finally { await c.page.unroute(pattern, serve); }
     },
     expect: async c => [["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
+      ...want(seen.confirm, `${when} the shorthand confirmation button is missing`),
       ...want(seen.entered === CARD[c.lang].entered, `${when} the field holds "${seen.entered}", not what was typed`),
       ...want(seen.done === 1, `${when} ${seen.done} steps are done, not the one the agent finished: ${JSON.stringify(seen.text)}`),
     ]),
