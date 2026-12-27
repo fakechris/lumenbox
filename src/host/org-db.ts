@@ -180,7 +180,9 @@ export function writeOrg(path: string, value: unknown, beforeFile?:()=>void): vo
   if (db) { db.put(basename(path), JSON.stringify(value)); return; }
   mkdirSync(dirname(path), { recursive: true });
   beforeFile?.();
-  const temp = path+"."+crypto.randomUUID()+".tmp";
+  // Preserve the legacy roster replacement path under the roster writer lock.
+  const suffix = basename(path) === "principals.json" ? process.pid : crypto.randomUUID();
+  const temp = path+"."+suffix+".tmp";
   writeFileSync(temp, JSON.stringify(value,null,2)+"\n", {mode:0o600,flag:"wx"});
   chmodSync(temp,0o600);
   renameSync(temp,path);
