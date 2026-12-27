@@ -2114,8 +2114,9 @@ export const STEPS = [
       // The cards' script is built, not committed, and a walk runs on a tree nobody built.
       const made = await build({ entryPoints: [new URL("../../src/web/a2ui-entry.ts", import.meta.url).pathname], bundle: true, format: "iife", platform: "browser", target: "es2022", write: false, logLevel: "warning" });
       const serve = route => route.fulfill({ contentType: "text/javascript", body: made.outputFiles[0].text });
-      const card = c.page.locator(".thread .card-plain", { has: c.page.locator(".card-ui") }).last(), field = card.locator("input").first();
-      const confirm = c.page.locator(".thread .card-ui").getByRole("button", { name: words.confirm, exact: true });
+      const card = c.page.locator(".thread .card-plain", { has: c.page.locator(".card-ui input") }).last(), field = card.locator("input").first();
+      const seat = name => c.page.locator(".thread .card-ui").getByRole("button", { name, exact: true });
+      const confirm = seat(words.aisle), size = c.page.viewportSize();
       const look = async () => ({
         entered: await field.inputValue({ timeout: 8000 }).catch(() => "(no field)"),
         confirm: await confirm.waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false),
@@ -2135,13 +2136,42 @@ export const STEPS = [
         c.cardRead = await look();
         await c.page.reload(); await c.idle();
         c.cardReloaded = await look();
-      } finally { await c.page.unroute(pattern, serve); }
+        await c.page.setViewportSize({ width: 375, height: 812 });
+        const choose = async (action, next) => {
+          const name = words[action], button = seat(name);
+          await button.waitFor({ state: "visible", timeout: 8000 });
+          const bounds = await button.boundingBox();
+          if (!bounds || bounds.x < 0 || bounds.x + bounds.width > 375) throw new Error("Clipped choice: " + name + " " + JSON.stringify(bounds));
+          const sent = c.page.waitForResponse(r => new URL(r.url()).pathname === "/api/prompt", { timeout: 8000 });
+          await button.click({ timeout: 8000 });
+          const reply = await sent;
+          if (!reply.ok()) throw new Error("Choice refused: " + reply.status() + " " + (await reply.text()).slice(0, 220));
+          c.said.push(`[Action "${action}" on card walk-confirm]`);
+          await seat(next).waitFor({ state: "visible", timeout: 10000 });
+          await c.idle();
+        };
+        await choose("window", words.back);
+        await choose("back", words.aisle);
+        await choose("aisle", words.back);
+        await c.page.reload(); await c.idle();
+        const seats = c.page.locator(".thread .card-ui").filter({ has: c.page.getByRole("button", { name: words.back, exact: true }) });
+        await seat(words.back).waitFor({ state: "visible", timeout: 8000 });
+        c.seatRestored = await seats.count() === 1 && (await seats.innerText()).includes("✓ " + words.aisle);
+        c.nameRestored = await field.inputValue({ timeout: 8000 });
+      } finally {
+        if (size) await c.page.setViewportSize(size);
+        await c.page.unroute(pattern, serve);
+      }
     },
-    expect: async c => [["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
-      ...want(seen.confirm, `${when} the shorthand confirmation button is missing`),
-      ...want(seen.entered === CARD[c.lang].entered, `${when} the field holds "${seen.entered}", not what was typed`),
-      ...want(seen.done === 1, `${when} ${seen.done} steps are done, not the one the agent finished: ${JSON.stringify(seen.text)}`),
-    ]),
+    expect: async c => [
+      ...want(c.seatRestored, "the revised seat is missing or shown on more than one card"),
+      ...want(c.nameRestored === CARD[c.lang].entered, "revising a seat lost the name on the other card"),
+      ...[["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
+        ...want(seen.confirm, `${when} the shorthand confirmation button is missing`),
+        ...want(seen.entered === CARD[c.lang].entered, `${when} the field holds "${seen.entered}", not what was typed`),
+        ...want(seen.done === 1, `${when} ${seen.done} steps are done, not the one the agent finished: ${JSON.stringify(seen.text)}`),
+      ]),
+    ],
     needs: 0,
   },
   {

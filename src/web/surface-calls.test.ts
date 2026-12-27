@@ -81,6 +81,38 @@ function page(storage = new Map<string, string>(), me: unknown = { principalId: 
   };
 }
 
+test("a refused press can be retried, a late receipt cannot replace the next step, and an uncertain send is not retried automatically", async () => {
+  const ada = agent(), tab = page();
+  await ada.call({ components: FORM, data: DATA });
+  tab.read(ada.read());
+  const item = tab.item(), action = { name: "send" };
+  const sends: { resolve(value: unknown): void; reject(error: unknown): void }[] = [];
+  const { pressSurface } = pageFunctions(["pressSurface"], {
+    AbortSignal, t: (key: string, vars?: { error?: string }) => vars?.error ?? key,
+    postJson() {
+      return new Promise((resolve, reject) => sends.push({ resolve, reject }));
+    },
+  });
+  const first = pressSurface!(item, action);
+  pressSurface!(item, action);
+  assert.equal(sends.length, 1);
+  sends[0]!.reject({ status: 409, data: { error: "Unavailable" } });
+  await first;
+  assert.equal(item.done.textContent, "Unavailable");
+  const retry = pressSurface!(item, action);
+  assert.equal(sends.length, 2);
+  await ada.call({ patch: [{ path: "/steps/0/status", value: "done" }] });
+  tab.read(ada.read());
+  assert.equal(item.done.textContent, "");
+  const next = pressSurface!(item, action);
+  sends[2]!.reject(new Error("offline"));
+  await next;
+  sends[1]!.resolve({ accepted: true });
+  await retry;
+  assert.equal(item.done.textContent, "ui.next.card.unknown");
+  assert.equal(sends.length, 3);
+});
+
 test("after a reload a card shows the data the agent has moved since it drew it, by `patch` and by `data`; a refused move is not shown", async () => {
   const ada = agent();
   await ada.call({ title: "Trip", components: FORM, data: DATA });
@@ -106,6 +138,29 @@ test("a read after the turn changes nothing on a card that took the calls live: 
   assert.deepEqual(tab.data(), { form: { name: "Mia", seat: ["w"] }, steps: [{ label: "search", status: "done" }] });
   assert.equal(tab.item().surface, card, "the same card, so a field being typed in is not taken away");
   assert.equal(tab.built(), 1);
+});
+
+test("changing a form to a review step and back keeps local edits and replays only the latest tree", async () => {
+  const ada = agent(), tab = page(), missed = page();
+  await ada.call({ components: FORM, data: DATA });
+  for (const view of [tab, missed]) {
+    view.read(ada.read());
+    view.enter("/form/name", "Mia");
+  }
+  await ada.call({ components: [{ id: "root", component: "Text", text: "Window" }], data: DATA });
+  tab.live(ada.events[1]!);
+  assert.equal(tab.item().done.textContent, "");
+  assert.equal(tab.data().form.name, "Mia");
+  await ada.call({ components: FORM, data: { ...DATA, form: { name: "", seat: ["w"] } } });
+  tab.live(ada.events[2]!);
+  for (const view of [tab, missed.read(ada.read()), tab.reload().read(ada.read())]) {
+    assert.equal(view.item().done.textContent, "");
+    assert.deepEqual(view.data().form, { name: "Mia", seat: ["w"] });
+  }
+  const cards = messagesOf("c1", 0, toDisplayEntries(ada.transcript, [], undefined, false, undefined, undefined, undefined, "v1"), "en")
+    .flatMap(({ message }) => message.kind === "card" ? [message.card as { a2ui: string }] : []);
+  assert.equal(cards.length, 3);
+  for (const card of cards) assert.equal(proveSurface(JSON.parse(card.a2ui)), undefined, "each mobile snapshot draws independently");
 });
 
 test("a reload keeps what the person typed and picked, with the agent's latest data; where the agent has set the same field since, its value stands", async () => {

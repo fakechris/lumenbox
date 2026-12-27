@@ -936,8 +936,6 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.card.credentials": ["{name}开始「{title}」之前还缺这些", "Before {name} can start \u201c{title}\u201d it is missing"],
   "ui.next.card.drawing": ["正在画这张卡片…", "Drawing the card…"],
   "ui.next.card.noVendor": ["卡片组件没有加载，无法显示这张卡片。", "The card component did not load, so this card cannot be shown."],
-  "ui.next.card.actionLine": ["[Action {name} on card {id}{context}]", "[Action {name} on card {id}{context}]"],
-  "ui.next.card.pressed": ["你点了{name}", "You pressed {name}"],
   "ui.next.chat.retrying": ["连接出了点问题，正在重试（第{n}次）", "A connection problem; retrying (attempt {n})"],
   "ui.next.chat.compacted": ["整理了较早的上下文，继续做", "Tidied earlier context and carried on"],
   "ui.next.chat.budget": ["这一片用完了{n}次调用", "This slice used its {n} calls"],
