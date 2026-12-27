@@ -4,14 +4,16 @@
  * what the host process itself is using. Each is shown only where the installation has it.
  */
 export const NEXT_SET_BOXES_MORE_JS = `
-var boxMore = { quotas: null, directories: null, nodes: null, resources: null, snapshot: "", sites: null };
+var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: null, resources: null, snapshot: "", sites: null };
 
-function loadBoxMore() {
+function loadBoxMore(organisationOnly) {
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
-  if (isOrganisation()) also("/api/quotas", function (got) { boxMore.quotas = got; });
-  if (isOrganisation()) also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
-  if (isOrganisation()) also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
-  if (settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
+  if (!organisationOnly && settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
+  boxMore.waitingForSetup = !settings.setup;
+  if (!isOrganisation()) return;
+  also("/api/quotas", function (got) { boxMore.quotas = got; });
+  also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
+  also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
 }
 
 /**
