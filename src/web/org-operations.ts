@@ -55,7 +55,9 @@ export async function operations(host: Orchestrator, readable: (box: string) => 
       kind:t.routineRunId ? "routine" : t.userDriven ? "user" : "background",
       ...(readable(box) && drive(id) ? { stop:{ agent:id, turnId:t.turnId, executionId:t.executionId } } : {}),
     }));
-    return { id, box, turns, assignable:readable(box) && drive(id) && !registry.get(id).profile.hidden };
+    const profile = readable(box) ? registry.get(id).profile : undefined;
+    const visible = profile && !profile.hidden;
+    return { id, box, turns, ...(visible ? { name: profile.name } : {}), assignable:!!visible && drive(id) };
   });
   const routines = rows.map(r => {
     const box = r.boxId ?? registry.box.id;

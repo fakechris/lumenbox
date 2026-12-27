@@ -552,6 +552,10 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   for (const word of ["Sandbox 1", "可用", "1.2.3", "有可用更新", "管理沙盒"]) assert.ok(summary.includes(word), word);
   const folders = () => view.all().find(n => n.dataset.deviceCard === "this-computer")!.text();
   assert.match(folders(), /未授权文件夹，不影响沙盒运行/);
+  assert.match(folders(), /查看本机文件夹权限/);
+  boxCtx.tcShell = () => ({});
+  boxCtx.render();
+  assert.match(folders(), /管理本机文件夹/);
   assert.doesNotMatch(folders(), /未连接/);
   vm.runInContext('thisComputer.view = { enabled: true, online: false, grants: [{ name: "Docs" }] }; render()', boxCtx);
   assert.match(folders(), /本机文件夹暂不可用/);

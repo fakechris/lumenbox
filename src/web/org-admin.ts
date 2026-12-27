@@ -79,7 +79,7 @@ label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px
 .editor>button{justify-self:end}
 .editor .field{grid-template-columns:minmax(0,1fr)}
 .editor .field :is(select,input){width:100%;min-width:0;min-height:34px;font-size:var(--set-fs-body)}
-.row [hidden]{display:none}
+.row[hidden],.row [hidden]{display:none}
 .handover-preview>span{flex-basis:100%;display:grid;gap:6px;font-weight:600}
 .handover-preview summary{cursor:pointer;font-weight:400;color:var(--blue)}
 .handover-preview label{margin-right:auto;min-width:0;flex-wrap:wrap}

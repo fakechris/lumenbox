@@ -1,11 +1,12 @@
 export const ORG_OPERATIONS_JS = `
-function agentNames(boxes){
+function agentNames(boxes,agents=[]){
   const names=new Map(),counts=new Map();
   for(const b of boxes)for(const [i,id] of (b.agentIds||[]).entries()){
     const label=[b.agents?.[i],b.name,b.ownerName].filter(Boolean).join(" · ");
-    counts.set(label,(counts.get(label)||0)+1);
     names.set(id,label);
   }
+  for(const a of agents)if(a.name&&!names.has(a.id))names.set(a.id,a.name);
+  for(const label of names.values())counts.set(label,(counts.get(label)||0)+1);
   return id=>counts.get(names.get(id))>1?names.get(id)+" · "+id:names.get(id)||id;
 }
 async function offboard(button,p,owned,people){
@@ -70,7 +71,10 @@ function auditView(){
     const {rows}=await api("audit?"+q);
     if(!head.isConnected||n!==seq)return;
     if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
-    for(const x of rows)row(x.act,[new Date(x.at).toLocaleString(),x.by,x.person||x.box||x.subject,x.requestId].filter(Boolean).join(" · "));
+    for(const x of rows){
+      const change=x.before||x.after?[x.before||"—",x.after||"—"].join(" → "):x.requestedMode;
+      row(x.act,[new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.requestId].filter(Boolean).join(" · "));
+    }
     if(rows.length===200)add(panel,"p","{{ui.org.console.narrow}}");
   }
   action(head,"{{ui.next.search.go}}",search);
@@ -86,7 +90,7 @@ async function workView(id){
   const [data,inventory,{paused}]=await Promise.all([api("admin/operations"),api("personal-boxes/admin"),api("agents/pauses")]);
   if(id!==generation)return;
   const boxes=new Map(inventory.boxes.map(b=>[b.id,b]));
-  const name=agentNames(inventory.boxes);
+  const name=agentNames(inventory.boxes,data.agents);
   const place=box=>[boxes.get(box)?.ownerName,boxes.get(box)?.name||box].filter(Boolean).join(" · ");
   const pause="{{ui.org.console.pause}}",resume="{{ui.org.console.resume}}";
   const turns=data.agents.flatMap(a=>a.turns.map(t=>({...t,agent:a.id,box:a.box}))).sort((a,b)=>a.at.localeCompare(b.at));
@@ -98,7 +102,7 @@ async function workView(id){
     const mins=Math.floor((Date.now()-Date.parse(t.at))/60000);
     const r=row(name(t.agent)+" · "+t.kind+" · "+mins+" {{ui.org.console.minutes}} · "+t.tokens.toLocaleString()+" {{ui.org.console.tokens}}",place(t.box));
     if(review(t))add(r.firstChild,"p",t.overlap?"{{ui.org.console.overlap}}":"{{ui.org.console.review}}");
-    r.dataset.search=r.textContent;
+    r.dataset.search=r.textContent+" "+t.agent;
     if(t.stop)action(r,"{{ui.org.console.stop}}",b=>change(b,"admin/stop",t.stop,name(t.agent)+" · "+new Date(t.at).toLocaleString()+" · {{ui.org.console.stop-check}}"),"act-danger");
   }
   add(panel,"h2","{{ui.org.console.routines}} · "+data.routines.length);
@@ -108,7 +112,7 @@ async function workView(id){
       x.verdict,x.delivered===false?"{{ui.org.console.failed-send}}":x.delivered?"{{ui.org.console.sent}}":"",
       x.pending?"{{ui.org.console.queued}} "+x.pending:"",x.failures?"{{ui.org.console.failed}} "+x.failures:"",x.unavailable?"{{ui.org.console.review}}":""];
     const r=row(x.slug||x.kind,detail.filter(Boolean).join(" · "));
-    r.dataset.search=r.textContent;
+    r.dataset.search=r.textContent+" "+(x.runner||"");
     if(!x.slug)continue;
     const body={slug:x.slug,boxId:x.box},label=x.paused?resume:pause;
     action(r,label,b=>change(b,x.paused?"schedules/resume":"schedules/pause",body,x.slug+" · "+label+"?"));
@@ -123,14 +127,14 @@ async function workView(id){
     const held=Object.hasOwn(paused,a.id);
     const label=held?"{{ui.org.console.resume-agent}}":"{{ui.org.console.pause-agent}}";
     if(held)add(r.firstChild,"p","{{ui.org.console.paused}}");
-    r.dataset.search=r.textContent;link(r,pages.budget,"#budget");
+    r.dataset.search=r.textContent+" "+a.id;link(r,pages.budget,"#budget");
     action(r,label,b=>change(b,held?"agents/resume":"agents/pause",{id:a.id},name(a.id)+" · "+(held?label:"{{ui.org.console.pause-check}}")),held?"act":"act-danger");
   }
   filterWork();
 }
 async function budgetView(id){
   const [budgets,limits,inventory]=await Promise.all([api("admin/budgets"),api("agents/spend-limits"),api("personal-boxes/admin")]);
-  const name=agentNames(inventory.boxes);
+  const name=agentNames(inventory.boxes,Object.entries(limits.agents).map(([id,x])=>({id,name:x.name})));
   if(id!==generation)return;
   add(panel,"p","{{ui.org.console.daily-note}}");
   const modes=[["alert","{{ui.org.console.notify}}"],["stop","{{ui.org.console.deny}}"]];
@@ -154,7 +158,6 @@ async function budgetView(id){
     button.disabled=true;
     input.oninput=mode.onchange=()=>{button.disabled=input.value.trim()===String(x.rule?.tokens??"")&&(!x.rule||x.rule.mode===mode.value)};
   }
-  apply();
   const groupRow=row("{{ui.org.console.breakdown}}");
   const group=pick(groupRow,[["model","{{ui.org.console.model}}"],["agent","{{ui.org.console.agents}}"],["work","{{ui.org.console.by-work}}"]],"{{ui.org.console.budget}}");
   const detail=add(panel,"div",null,"usage-lines");
@@ -175,18 +178,21 @@ async function budgetView(id){
   add(panel,"h2","{{ui.org.console.agent-policy}}");
   for(const [agent,x] of Object.entries(limits.agents)){
     const r=row(name(agent),"USD "+x.spent.toFixed(2)+" / "+x.limits.perDay+" · "+x.unpricedTokens+" / "+x.limits.perDayTokens+" {{ui.org.console.unpriced}}");
-    const mode=pick(r,modes,agent);mode.value=x.budgetMode;
+    r.dataset.search=name(agent)+" "+agent;
+    const mode=pick(r,modes,name(agent));mode.value=x.budgetMode;
     const button=action(r,save,b=>change(b,"agents/spend-limits",{id:agent,budgetMode:mode.value},name(agent)+" → "+mode.selectedOptions[0].text+"?"));
     button.disabled=true;mode.onchange=()=>{button.disabled=mode.value===x.budgetMode};
   }
   if(limits.notices?.targets?.length)add(panel,"h2","{{ui.org.console.alerts}}");
   for(const t of limits.notices?.targets||[]){
     const r=row(t.person,t.door);
+    r.dataset.search=r.textContent;
     const level=pick(r,[["all","{{ui.org.console.all-notices}}"],["limits","{{ui.org.console.limits-only}}"],["off","{{ui.org.console.off}}"]],t.person);
     level.value=t.level;
     const button=action(r,save,b=>change(b,"agents/spend-limits",{notice:{key:t.key,level:level.value}},t.person+" → "+level.selectedOptions[0].text+"?"));
     button.disabled=true;level.onchange=()=>{button.disabled=level.value===t.level};
   }
+  apply();
 }
 async function assetView(id){
   const [nodes,links,library,knowledge,clients]=await Promise.all([
