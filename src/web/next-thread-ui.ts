@@ -22,10 +22,23 @@ function threadFinds(entry, wanted) {
 
 function closeFind() { chat.find = ""; $("find").hidden = true; $("find-text").value = ""; render(); }
 
+function closeThreadMenu() {
+  $("thread-menu").hidden = true;
+  $("thread-more").setAttribute("aria-expanded", "false");
+}
+
 function threadStart() {
-  var menu = $("thread-menu");
-  $("thread-more").addEventListener("click", function (event) { event.stopPropagation(); menu.hidden = !menu.hidden; });
-  document.addEventListener("click", function () { menu.hidden = true; });
+  var menu = $("thread-menu"), more = $("thread-more");
+  more.addEventListener("click", function () {
+    menu.hidden = !menu.hidden;
+    more.setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  document.addEventListener("click", function (event) {
+    if (!more.contains(event.target)) closeThreadMenu();
+  }, true);
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !menu.hidden) { closeThreadMenu(); more.focus(); }
+  });
   // Its model, team and files: the same panel the name in the title opens, which nobody could guess (INV-2066).
   $("thread-agent").addEventListener("click", function () { if (chat.agentId) openMember(chat.agentId); });
   $("thread-find").addEventListener("click", function () { $("find").hidden = false; $("find-text").focus(); });
@@ -49,7 +62,7 @@ function threadStart() {
 function renderThreadTools(found) {
   var shown = next.view === "chat" && !!next.agents[chat.agentId];
   $("thread-more").hidden = !shown;
-  if (!shown) { $("find").hidden = true; $("thread-menu").hidden = true; }
+  if (!shown) { $("find").hidden = true; closeThreadMenu(); }
   $("find-count").textContent = chat.find ? t("ui.next.thread.found", { n: found }) : "";
 }
 `;

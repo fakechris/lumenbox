@@ -14,9 +14,9 @@ function settingsPanes() {
   }
   if (canDriveAgents()) {
     var member = typeof DRIVER_SETTINGS_PANES !== "undefined" ? DRIVER_SETTINGS_PANES.slice() : ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision"];
-    return member.concat(org ? ["topology"] : [], extra);
+    return member.concat(["appearance"], org ? ["topology"] : [], extra);
   }
-  return [];
+  return ["appearance"];
 }
 
 function numberField(labelText, value, min, max) {
@@ -28,7 +28,7 @@ function numberField(labelText, value, min, max) {
 
 function settingsPane(key) { return Object.hasOwn(NATIVE_PANES, key) ? key : ""; }
 function openSettingsPane(key) {
-  if (!canDriveAgents() || (key && settingsPanes().indexOf(key) < 0)) return;
+  if (key && settingsPanes().indexOf(key) < 0) return;
   if (key === "model" && typeof model !== "undefined") {
     model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false;
     if (model.config !== null) loadModel({ force: true, resetAll: true });
@@ -76,8 +76,26 @@ function renderSettings(view, sysStage) {
     return (t("ui.pane." + key) + " " + t("ui.pane." + key + ".about") + " " + key).toLowerCase().indexOf(q) >= 0;
   };
   var groups = typeof settingsGroupsFor === "function" ? settingsGroupsFor(panes) : [{ key: "general", panes: panes }];
+  var compact = el("select", "settings-compact");
+  compact.setAttribute("aria-label", t("ui.next.side.settings"));
+  function addOption(parent, key) {
+    var option = el("option", "", t("ui.pane." + key));
+    option.value = key;
+    option.selected = key === active;
+    parent.appendChild(option);
+  }
+  compact.addEventListener("change", function () {
+    settings.filter = "";
+    if (compact.value === "system") { system.state = null; navigateView("system"); }
+    else openSettingsPane(compact.value);
+  });
+  nav.appendChild(compact);
   var shownNav = 0;
   groups.forEach(function (group) {
+    var options = el("optgroup");
+    options.label = t("ui.next.settings.group." + group.key);
+    group.panes.forEach(function (key) { addOption(options, key); });
+    compact.appendChild(options);
     var matched = group.panes.filter(matchesPane);
     if (!matched.length) return;
     shownNav += matched.length;
@@ -94,6 +112,7 @@ function renderSettings(view, sysStage) {
     });
     nav.appendChild(box);
   });
+  if (admin) addOption(compact, "system");
   if (admin && matchesPane("system")) {
     shownNav += 1;
     var sysGroup = el("div", "settings-group"), status = el("button", "settings-item");
@@ -105,6 +124,10 @@ function renderSettings(view, sysStage) {
     status.addEventListener("click", function () { system.state = null; navigateView("system"); });
     sysGroup.appendChild(status);
     nav.appendChild(sysGroup);
+  }
+  if (!q || (t("ui.next.help") + " " + t("ui.manual")).toLowerCase().includes(q)) {
+    nav.appendChild($("settings-help").content.cloneNode(true));
+    shownNav++;
   }
   if (q && shownNav === 0) {
     var emptyNav = el("div", "settings-nav-empty");
@@ -178,8 +201,27 @@ function renderLongWork(view) {
   view.appendChild(long);
 }
 
-var SETTING_PANES = ["model", "boxes", "doors", "skills", "vault", "topology", "team", "audit", "mine", "memory", "supervision", "guests"];
+function renderAppearancePane(stage) {
+  var content = $("preferences").content.cloneNode(true);
+  var theme = content.querySelector("#theme"), lang = content.querySelector("#lang");
+  theme.value = document.documentElement.getAttribute("data-theme");
+  theme.addEventListener("change", function () {
+    document.documentElement.setAttribute("data-theme", theme.value);
+    try { localStorage.setItem("lumen-theme", theme.value); } catch (error) {}
+  });
+  lang.value = "{{@locale}}";
+  lang.addEventListener("change", function () {
+    document.cookie = "lumen-lang=" + lang.value + "; path=/; max-age=31536000; samesite=lax";
+    var url = new URL(location.href);
+    url.searchParams.delete("lang");
+    location.replace(url.href);
+  });
+  stage.appendChild(content);
+}
+
+var SETTING_PANES = ["model", "appearance", "boxes", "doors", "skills", "vault", "topology", "team", "audit", "mine", "memory", "supervision", "guests"];
 var NATIVE_PANES = {
+  appearance: renderAppearancePane,
   mine: renderMinePane, model: renderModelPane, doors: renderDoorsPane, team: renderTeamPane, audit: renderAuditPane, boxes: renderBoxesPane,
   memory: renderMemoryPane, supervision: renderSupervisionPane, guests: renderGuestsPane, machine: renderMachinePane, organisations: renderOrganisationsPane, organisation: renderOrganisationPane,
   skills: renderSkillsPane, vault: renderVaultPane, topology: renderTopologyPane,

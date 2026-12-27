@@ -65,8 +65,7 @@ export const NEXT_SIDEBAR_COLLAPSE_CSS = `
   body[data-side-collapsed="1"] .side-links { width: 100%; align-items: center; }
   body[data-side-collapsed="1"] .side-links button[data-nav] { width: 44px; height: 36px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
   body[data-side-collapsed="1"] .side-links button[data-nav]::before { width: 17px; height: 17px; }
-  body[data-side-collapsed="1"] .side-foot { flex-direction: column; width: 100%; align-items: center; gap: 4px; }
-  body[data-side-collapsed="1"] .side-foot a { display: none; }
+
 }
 @media (max-width: 720px) {
   .side-toggle { display: none; }

@@ -11,10 +11,11 @@
 [English](reference-settings.md) · 中文。本页由 `scripts/docs-reference.mjs` 生成，来源：`SETTINGS_PANES`（src/web/settings-registry.ts）。
 本页与来源不一致时 `npm test` 会失败；改来源，然后运行 `node scripts/docs-reference.mjs --write`。
 
-16 个面板。**配置**是面板在 `~/.agentbox/config.json` 里改的项；**API** 是它背后的路由。
+17 个面板。**配置**是面板在 `~/.agentbox/config.json` 里改的项；**API** 是它背后的路由。
 
 | key | 面板 | 用途 | 配置 | API |
 |---|---|---|---|---|
+| `appearance` | 语言与外观 | 选择本机的界面语言和主题。 | — | — |
 | `model` | 模型 | 主模型供应商与密钥、联网搜索密钥、无人值守努力程度、备用供应商、决策模型，以及内置提示词规则。 | `provider`, `model`, `baseUrl`, `fallbackProviders`, `env` | `/api/config`, `/api/config/test`, `/api/config/models/minimax`, `/api/prompt-parts`, `/api/provider/fallbacks`, `/api/provider/rests`, `/api/jev`, `/api/long-work` |
 | `boxes` | 沙盒 | 沙盒概览与设备入口、区域与浏览器内网白名单、启动与镜像设置；组织部署还包含配额与节点管理。 | `boxImage`, `boxCpus`, `boxes`, `personalBoxQuota`, `personBoxQuotas`, `departmentBoxQuotas`, `hostExec`, `startupItem`, `upgradeHour` | `/api/box/up`, `/api/boxes`, `/api/quotas`, `/api/directories`, `/api/box/image`, `/api/nodes`, `/api/browser-sites`, `/api/browser-sessions` |
 | `doors` | 渠道 | 已连接的应用与 MCP 服务器、即时通讯渠道、OAuth 连接器，以及等待准入的联系人。 | `channelAllow` | `/api/channels`, `/api/connectors`, `/api/apps` |

@@ -663,6 +663,7 @@ function render() {
   store.ui.answerPress = null;
   if (typeof cancelLivePatch === "function") cancelLivePatch();
   var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
+  if (!kept && (next.view === "settings" || next.view === "system")) view.scrollTop = 0;
   next.drawn = drawing;
   // The conversation opens what was open before it places the reader (renderThread): a place measured on folds still
   // closed lands at the end and reads as following (INV-2821). Whatever no thread took is restored here.
@@ -695,7 +696,7 @@ function measureChatPlace(view) {
 function renderView(view) {
   measureChatPlace(view);
   view.replaceChildren();
-  if (settings.me && ((["system", "usage", "health"].includes(next.view) && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
+  if (settings.me && ["system", "usage", "health"].includes(next.view) && !canOperateInstallation()) enterChat();
   document.body.dataset.view = next.view;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
@@ -703,7 +704,6 @@ function renderView(view) {
   $("work-tools").hidden = next.view !== "work";
   $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; if ($("jump-bar")) $("jump-bar").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
-    if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view || (button.dataset.nav === "settings" && next.view === "system")));
   });
   document.querySelectorAll("[data-layout]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.layout === next.layout)); });
@@ -888,16 +888,6 @@ function nextStart() {
   $("work-system").addEventListener("click", function () { showSystemWork(next.records !== "system"); });
   document.querySelectorAll("[data-layout]").forEach(function (button) {
     button.addEventListener("click", function () { next.layout = button.dataset.layout; render(); });
-  });
-  $("theme").addEventListener("click", function () {
-    var dark = document.documentElement.getAttribute("data-theme") !== "dark";
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    try { localStorage.setItem("lumen-theme", dark ? "dark" : "light"); } catch (error) {}
-  });
-  // The person's choice of language, kept the way the classic page keeps it (INV-1684).
-  $("lang").addEventListener("click", function () {
-    document.cookie = "lumen-lang=" + ("{{@locale}}" === "zh" ? "en" : "zh") + "; path=/; max-age=31536000; samesite=lax";
-    location.reload();
   });
   var linked = new URLSearchParams(location.search).get("task");
   readViewAddress();

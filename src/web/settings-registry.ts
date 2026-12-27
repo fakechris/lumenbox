@@ -17,6 +17,15 @@ export interface SettingsPane {
 
 export const SETTINGS_PANES: readonly SettingsPane[] = [
   {
+    key: "appearance",
+    title: "Language and appearance",
+    titleZh: "语言与外观",
+    about: "Choose the language and theme on this device.",
+    aboutZh: "选择本机的界面语言和主题。",
+    config: [],
+    apis: [],
+  },
+  {
     key: "model",
     title: "Model",
     titleZh: "模型",
