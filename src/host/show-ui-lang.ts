@@ -11,7 +11,7 @@ const signatures = {
 const catalog = new Map(Object.entries(signatures).map(([name, args]) =>
   [name, { params: args.map(key => ({ name: key, required: true })) }]));
 
-export const LANG_CARD = 'root = Column([t, go])\nt = Text("Ready?")\ngo = Button(gol, "go")\ngol = Text("Go")';
+export const LANG_CARD = 'root = Row([left, right])\nleft = Button(a, "red")\na = Text("Red")\nright = Button(b, "blue")\nb = Text("Blue")';
 
 // The upstream parser recovers partial programs and expands references. Bound the graph BEFORE
 // expanding it: one assignment per line, one parent per child, no inline calls or expressions.
@@ -20,31 +20,39 @@ function checkSource(source: string): number {
   if (!lines.length || lines.length > SHOW_UI_MAX_COMPONENTS) throw new Error(`Expected 1–${SHOW_UI_MAX_COMPONENTS} statements.`);
   const ids = new Set<string>(), children = new Set<string>();
   for (const [index, line] of lines.entries()) {
+    const invalid = (hint: string) => new Error(`Statement ${index + 1}: ${hint}`);
     const shape = line.replace(/"(?:[^"\\\r\n]|\\.)*"/g, literal => {
-      JSON.parse(literal);
+      try { JSON.parse(literal); } catch { throw invalid("Use JSON escapes in quoted text."); }
       return '""';
     });
     const parts = /^\s*([a-z]\w*)\s*=\s*([A-Z]\w*)\s*\(([^()]*)\)\s*$/.exec(shape);
     const id = parts?.[1], name = parts?.[2], args = parts?.[3]?.trim() ?? "";
-    const invalid = () => new Error(`Invalid statement ${index + 1}. Use one named component per line.`);
-    if (!id || !name || !catalog.has(name) || ids.has(id)) throw invalid();
+    if (!id || !name) {
+      if (/^\s*\w+\s*=\s*[[{]/.test(shape)) throw invalid('Put row data in data.rows and use Table("/rows") in lang.');
+      throw invalid('Use one complete assignment per line, e.g. title = Text("Ready").');
+    }
+    if (!catalog.has(name)) throw invalid(`${name} is unavailable in lang. Supported: ${Object.keys(signatures).join(", ")}.`);
+    if (ids.has(id)) throw invalid(`Duplicate id "${id}". Give each component a unique id.`);
     ids.add(id);
     let refs: string[] = [];
     if (name === "Column" || name === "Row") {
-      if (!args.startsWith("[") || !args.endsWith("]")) throw invalid();
+      if (!args.startsWith("[") || !args.endsWith("]")) throw invalid(`Use ${name}([childId, otherId]).`);
       refs = args.slice(1, -1).split(",");
     } else if (name === "Button") {
       const button = /^([a-z]\w*)\s*,\s*""$/.exec(args);
-      if (!button?.[1]) throw invalid();
+      if (!button?.[1]) throw invalid('Use Button(labelId, "event") and define labelId as Text.');
       refs = [button[1]];
-    } else if (args !== '""') throw invalid();
+    } else if (args !== '""') throw invalid(`${name} takes one quoted string.`);
     for (const ref of refs) {
       const child = ref.trim();
-      if (!/^[a-z]\w*$/.test(child) || child === SHOW_UI_ROOT || children.has(child)) throw invalid();
+      if (!/^[a-z]\w*$/.test(child) || child === SHOW_UI_ROOT) throw invalid("Reference a child id starting with a lowercase letter, other than root.");
+      if (children.has(child)) throw invalid(`"${child}" is already used. Define a separate child with a new id.`);
       children.add(child);
     }
   }
-  if (!ids.has(SHOW_UI_ROOT) || ids.size !== children.size + 1 || [...children].some(id => !ids.has(id))) throw new Error("Use root and connect every child exactly once.");
+  if (!ids.has(SHOW_UI_ROOT)) throw new Error("Name the top component root.");
+  for (const child of children) if (!ids.has(child)) throw new Error(`Define missing child "${child}" or remove its reference.`);
+  for (const id of ids) if (id !== SHOW_UI_ROOT && !children.has(id)) throw new Error(`Attach "${id}" to the card or remove its assignment.`);
   return ids.size;
 }
 
@@ -91,7 +99,7 @@ export function expandShowUi(input: Input): { input: Input } | { error: string }
   if (input?.lang === undefined) return { input };
   const { lang, ...rest } = input;
   if (typeof lang !== "string" || rest.components !== undefined || rest.close !== undefined || rest.patch !== undefined) {
-    return { error: "Use lang as a string with optional data, separate from components, patch or close." };
+    return { error: "Pass lang as a string with optional data. Omit components, patch and close. To use JSON instead, omit lang." };
   }
   try {
     return { input: { ...rest, components: components(lang) } };

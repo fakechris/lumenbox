@@ -110,10 +110,14 @@ export async function scriptedModel(t: TestContext) {
     const drawn = /tool_result/.test(last) && /"tu-card"/.test(last);
     if (drawn) await held;
     if (last.includes("Hold the draft.")) await new Promise(resolve => setTimeout(resolve, 1500));
-    const content = /Draw a card/.test(last) && !drawn
+    const content = /Show the colour choices/.test(last) && !drawn
+      ? [{ type: "tool_use", id: "tu-card", name: "ShowUI", input: {
+        surface: "colours", lang: 'root = Row([r, b])\nr = Button(red, "pick_red")\nred = Text("Red")\nb = Button(blue, "pick_blue")\nblue = Text("Blue")',
+      } }]
+      : /Draw a card/.test(last) && !drawn
       ? [{ type: "tool_use", id: "tu-card", name: "ShowUI", input: { surface: "pick", title: "Pick a cover", components: CARD } }]
       : /Ask me/.test(last) && !/tool_result/.test(last) ? [{ type: "tool_use", id: "tu-ask", name: "AskUser", input: { question: "Which font, serif or sans?", default: "Use serif." } }]
-        : [{ type: "text", text: "Done." }];
+        : [{ type: "text", text: last.includes("on card colours") && last.includes("pick_blue") ? "Blue selected." : "Done." }];
     const stop = content[0]!.type === "tool_use" ? "tool_use" : "end_turn";
     const message = { id: `msg_${requests.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
     if (body.stream !== true) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(message)); return; }

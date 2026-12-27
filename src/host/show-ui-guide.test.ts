@@ -147,9 +147,10 @@ test("a list that may be bound is described by the definition the page draws fro
 
 test("the examples in the text draw, on the processor the page uses", () => {
   for (const example of Object.values(SHOW_UI_EXAMPLES)) assert.ok(JSON.stringify(showUiTool()).includes(JSON.stringify(JSON.stringify(example)).slice(1, -1)), "an example nobody is shown");
-  const complete = JSON.parse(text.slice(text.indexOf("[{\"id\""), text.indexOf("\n\nA press comes back"))) as unknown[];
-  const card = compileSurface({ surface: "ready", components: complete }, undefined);
+  const complete = JSON.parse(text.slice(text.indexOf('{"surface":"p"'), text.indexOf("\n\nA press comes back")));
+  const card = compileSurface(complete, undefined);
   assert.ok(card.ok, card.ok ? "" : card.reason);
+  assert.match(surfaceCard({ surfaceId: complete.surface, agentName: "Ada", messages: card.full }).lines.join(" "), /Build/);
   // The board card it describes in words.
   const board = compileSurface({ surface: "board", components: [
     { id: "root", component: "Column", children: ["row", "t", "c", "a"] }, { id: "row", component: "Row", children: ["s1", "s2", "s3"] },
@@ -213,11 +214,11 @@ test("every argument the tool describes reaches the host, and `data` or `patch` 
   const whole = await dispatchTool("ShowUI", { surface: "p", patch: [{ path: "/", value: {} }] }, context);
   assert.ok(whole.isError && /pass `data`/.test(whole.text), whole.text);
   await call({ surface: "p", close: true });
-  const lang = (showUiTool().input_schema.properties as { lang: { description: string } }).lang.description;
-  assert.ok(lang.includes(LANG_CARD));
+  assert.ok(text.includes(LANG_CARD));
   const drawn = await dispatchTool("ShowUI", { surface: "p", lang: LANG_CARD }, { ...context, personCanAnswer: true });
   assert.ok(!drawn.isError, drawn.text);
-  assert.deepEqual(seen.at(-1)?.components, SHOW_UI_EXAMPLES.card);
+  const choices = surfaceCard({ surfaceId: "p", agentName: "Ada", messages: record!.messages });
+  assert.deepEqual(choices.buttons.map(button => [button.label, button.name]), [["Red", "red"], ["Blue", "blue"]]);
   assert.ok(!("lang" in seen.at(-1)!));
   const passed = new Set(seen.flatMap(input => Object.keys(input)));
   for (const argument of Object.keys(showUiTool().input_schema.properties as object)) {

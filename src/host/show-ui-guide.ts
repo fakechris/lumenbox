@@ -25,12 +25,10 @@ type Notes = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 /** The examples, as the data they are: the text prints them and the tests draw them, so neither can be right alone. */
 export const SHOW_UI_EXAMPLES = {
-  card: [
-    { id: SHOW_UI_ROOT, component: "Column", children: ["t", "go"] },
-    { id: "t", component: "Text", text: "Ready?" },
-    { id: "go", component: "Button", child: "gol", action: { event: { name: "go" } } },
-    { id: "gol", component: "Text", text: "Go" },
-  ],
+  card: {
+    surface: "p", components: [{ id: SHOW_UI_ROOT, component: "Progress", steps: { path: "/steps" } }],
+    data: { steps: [{ label: "Build", status: "doing" }] },
+  },
   field: { path: "/field" },
   picked: { path: "/picked" },
   action: { event: { name: "pick", context: { choice: "a" } } },
@@ -210,7 +208,9 @@ export function guideGaps(): string[] {
 }
 
 function description(): string {
-  return "Show a card when prose would make them squint: compare 3+ options, show 5+ rows, report steps or ask for a pick or approval. Renders in app and supported chats.\n" +
+  return "Show a card when prose would make them squint. Compare 3+ options, show 5+ rows, report steps or ask for a pick or approval. Renders in app and supported chats.\n" +
+    "When they want to choose, show clickable options and leave the choice to them. For simple cards use lang with distinct events:\n" +
+    `${LANG_CARD}\nFor forms, Progress, event context or other components use JSON instead. ` +
     `A2UI v0.9 components: include id "${SHOW_UI_ROOT}". ids = array of child IDs. ? means optional. Bind input value as ${shown(EX.field)}. Available: ${componentsText()}. ` +
     "Anything else is refused with the reason.\n\n" +
     `Don't repeat title. Board: Row of Stats, Table with status badges, Callout, Approve. Example:\n${shown(EX.card)}\n\n` +
@@ -231,10 +231,10 @@ export function showUiTool(): Anthropic.Tool {
     input_schema: {
       type: "object",
       properties: {
-        surface: { type: "string", description: "Your id for this card: short, stable, e.g. \"plan\" or \"options-1\"." },
+        surface: { type: "string", description: "Stable ASCII id, e.g. plan or options-1." },
         lang: {
           type: "string",
-          description: `Instead of components: one assignment per line, lowercase IDs used once. Only Column/Row([ids]), Text("text"), Button(labelId,"event"), Table("/rows") with data.rows, FilePreview("path").\n${LANG_CARD}`,
+          description: 'Omit components. One assignment per line, unique lowercase IDs. Only Column/Row([ids]), Text("text"), Button(labelId,"event"), Table("/rows") with rows in data, FilePreview("path").',
         },
         components: {
           type: "array",
