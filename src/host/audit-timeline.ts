@@ -30,6 +30,7 @@ export interface AuditRow {
   personName?: string;
   /** What else it was done to, by name: an agent, a secret, a door, a skill. Never a value. */
   subject?: string;
+  requestedMode?: "always_ask" | "important_only";
   phase?: "requested" | "completed";
   requestId?: string;
   secretUse?: "host" | "sandbox";
@@ -103,6 +104,7 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Om
       agentId: text(line.agentId), fileId: text(line.fileId), connectionId: text(line.connectionId) } : {}),
     box: text(line.box), boxName: text(line.boxName), before: text(line.before), after: text(line.after),
     address: text(line.address), door: text(line.door), note: text(line.reason), recordedLate: text(line.recordedLate), items: itemsOf(line.items),
+    ...(line.act === "permissions.default" && (line.to === "always_ask" || line.to === "important_only") ? { requestedMode: line.to } : {}),
     ...(line.act === "personal-box.transfer" || line.act === "personal-box.sign-ins-cleared" ? { person: text(line.to), before: text(line.from) } : {}),
   }),
   "sign-ins.jsonl": line => ({

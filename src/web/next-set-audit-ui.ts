@@ -75,7 +75,10 @@ function auditKnown(words) { return words.indexOf("ui.next.audit") !== 0; }
 /** An area's name, or the area as written. */
 function auditAreaWords(area) { var words = t("ui.next.audit.area." + area); return auditKnown(words) ? words : area; }
 /** What an act is called: its own words, else its area's, else the act as written. */
-function auditActWords(act) {
+function auditActWords(act, target) {
+  if (act === "permissions.default" && (target === "important_only" || target === "always_ask")) {
+    return t("ui.next.audit.requestedMode", { mode: t("ui.next.perm.mode." + target) });
+  }
   var own = t("ui.next.audit.act." + act), area = t("ui.next.audit.area." + act.split(".")[0]);
   return auditKnown(own) ? own : auditKnown(area) ? area + " (" + act + ")" : act;
 }
@@ -96,7 +99,7 @@ function auditRowLine(row) {
   var more = [row.phase ? t("ui.next.audit.phase." + row.phase) : "", row.note,
     row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
     row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
-  var said = who + " · " + auditActWords(row.act) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
+  var said = who + " · " + auditActWords(row.act, row.requestedMode) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
   body.appendChild(el("div", "title", said));
   if (row.act === "vault.read" || row.act === "vault.read-refused") {
     var use = row.secretUse === "sandbox" ? "useSandbox" : row.secretUse === "host" ? "useHost" : "useUnknown";

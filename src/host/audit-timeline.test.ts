@@ -106,3 +106,12 @@ test("the timeline distinguishes an upload request from its receipt and keeps th
   assert.ok(rows.every(row => row.agentId === "a-ann" && row.requestId === "request-7"));
   assert.ok(!JSON.stringify(rows).includes(PRIVATE));
 });
+
+test("default permission requests show their direction without projecting arbitrary targets", async () => {
+  const root = tempDir("agentbox-audit-modes-");
+  writeFileSync(join(root, "administration.jsonl"), ["always_ask", "important_only", PRIVATE].map((to, i) =>
+    line({ at: `2026-09-08T10:0${i}:00Z`, act: "permissions.default", by: "operator", to })).join(""));
+  const page = await auditTimeline(root, {}, NAMES, new Map());
+  assert.deepEqual(page.rows.map(row => row.requestedMode), [undefined, "important_only", "always_ask"]);
+  assert.ok(!JSON.stringify(page).includes(PRIVATE));
+});

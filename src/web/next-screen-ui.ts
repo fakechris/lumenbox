@@ -118,14 +118,23 @@ function resolvePreviewImages(rendered) {
 }
 
 /** A file from the person's machine into the folder being looked at; the agent finds it there. */
-function uploadFile(file) {
-  // Where it goes is decided now: the folder shown may change before the file has been read.
-  var reader = new FileReader(), folder = screen2.dir, path = folder.replace(/\\/$/, "") + "/" + file.name;
-  reader.onload = function () {
-    var base64 = String(reader.result).split(",")[1] || "";
-    postJson("/api/file", { path: path, base64: base64 }).then(function () { toast(t("ui.next.screen.uploaded", { name: file.name })); loadFiles(folder); }, failed);
-  };
-  reader.readAsDataURL(file);
+function uploadFile(file, folder, box) {
+  var path = folder.replace(/\\/$/, "") + "/" + file.name;
+  screen2.uploads = (screen2.uploads || Promise.resolve()).then(async function () {
+    var base64 = await new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result).split(",")[1] || ""); };
+      reader.onerror = reader.onabort = function () { reject(reader.error || new Error(file.name)); };
+      reader.readAsDataURL(file);
+    });
+    // Check the destination again, including earlier files in this batch. Not an atomic create.
+    var listing = await getJson("/api/files?boxId=" + encodeURIComponent(box) + "&dir=" + encodeURIComponent(folder));
+    if (listing.entries.some(function (item) { return item.name === file.name; }) && !window.confirm(t("ui.next.screen.replace", { path: path }))) return;
+    await postJson("/api/file", { path: path, base64: base64 });
+    toast(t("ui.next.screen.uploaded", { name: file.name }));
+    if (screenBox() === box && screen2.box === box && screen2.dir === folder && !screen2.preview) loadFiles(folder);
+  }).catch(failed);
+  return screen2.uploads;
 }
 
 /** How a file can be shown without leaving the page: as a picture, Markdown, text, or not at all. */
@@ -346,7 +355,7 @@ function filesBlock() {
   if (screen2.box === boxes.own) {
     var pick = el("button", "act", t("ui.next.screen.upload")), input = el("input");
     input.type = "file"; input.multiple = true; input.hidden = true;
-    input.addEventListener("change", function () { Array.prototype.forEach.call(input.files, uploadFile); });
+    input.addEventListener("change", function () { Array.prototype.forEach.call(input.files, function (file) { uploadFile(file, screen2.dir, screen2.box); }); input.value = ""; });
     pick.addEventListener("click", function () { input.click(); });
     box.appendChild(pick); box.appendChild(input);
   }

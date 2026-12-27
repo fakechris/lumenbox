@@ -275,3 +275,25 @@ test("a person's own action reads only the lists it changes, and the work it cha
   assert.deepEqual(p.asked().sort(), ["/api/attention", "/api/state", "/api/tasks/list"]);
   assert.ok(p.reads.some(read => read.url.includes("ids=t1")), "the work by its id, not the list");
 });
+
+test("a changed task refreshes the current search even beyond the first page and an older answer cannot undo it", async () => {
+  const p = page();
+  p.run(`installTasks({ position: "${p.position()}", tasks: [] }); findWork("reader")`);
+  await p.elapse();
+  const old = p.reads.shift()!;
+  p.run('readAgain([], "t101")');
+  await p.elapse();
+  const done = { id: "t101", status: "done" };
+  p.reads.shift()!.resolve({ position: p.position(), tasks: [done] });
+  await tick();
+  await p.elapse();
+  const current = p.reads.shift()!;
+  assert.match(current.url, /search=reader/);
+  current.resolve({ tasks: [done] });
+  await tick();
+  old.resolve({ tasks: [{ id: "t101", status: "open" }] });
+  await tick();
+  assert.equal(p.c.next.found[0].status, "done");
+  p.run('findWork("")');
+  assert.equal(p.c.next.found, null);
+});

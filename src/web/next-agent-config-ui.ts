@@ -4,7 +4,7 @@
  * through. Each is a fold on the agent's page, read when opened; none is on a default surface.
  */
 export const NEXT_AGENT_CONFIG_JS = `
-var agentConfig = { presets: null, scopes: null, files: null, file: "AGENTS.md", cap: 0, versions: null, current: null, forId: "", template: null, templateRequest: 0 };
+var agentConfig = { presets: null, files: null, file: "AGENTS.md", cap: 0, versions: null, current: null, forId: "", template: null, templateRequest: 0 };
 var STANDING_NAMES = ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"];
 
 /** Opened on another agent, what was read for the last one is not this one's. */
@@ -38,6 +38,9 @@ function lazyFold(title, key, draw) {
 }
 
 /** Model, teams and scope: part of the same save as the name. Empty means the installation's default. */
+function scopeToolsText(names) {
+  return t("ui.next.team.scopeList", { n: names.length, names: names.join(", ") });
+}
 function modelFields(agent) {
   var provider = el("select"), scope = el("select"), model = field(t("ui.next.config.model"), agent.model || "");
   var teams = field(t("ui.next.config.teams"), (agent.tags || []).join(", "));
@@ -84,7 +87,14 @@ function modelFields(agent) {
     order = order.filter(function (id) { return id !== (selectedProvider || agentConfig.defaultProvider); });
     suggest(); drawOrder();
   });
-  scope.addEventListener("change", function () { selectedScope = scope.value; });
+  var scopes = [], scopeHint = el("p", "why");
+  function showScope() {
+    var id = selectedScope === undefined ? agent.scopeId : selectedScope;
+    var row = scopes.find(function (item) { return item.id === id; });
+    scopeHint.textContent = id && !row ? t("ui.next.team.scopeUnknown") : row && row.tools ? scopeToolsText(row.tools) + " · " + t("ui.next.team.profileTools") : "";
+    scopeHint.hidden = !scopeHint.textContent;
+  }
+  scope.addEventListener("change", function () { selectedScope = scope.value; showScope(); });
   var fill = function () {
     provider.replaceChildren(); scope.replaceChildren();
     option(provider, "", t("ui.next.config.default"), !agent.provider);
@@ -94,11 +104,12 @@ function modelFields(agent) {
     // A provider this installation no longer lists is still the agent's until somebody changes it.
     if (agent.provider && !(agentConfig.presets || []).some(function (preset) { return preset.name === agent.provider; })) option(provider, agent.provider, agent.provider, true);
     option(scope, "", t("ui.next.config.noScope"), !agent.scopeId);
-    (agentConfig.scopes || []).forEach(function (row) { option(scope, row.id, row.name || row.id, row.id === agent.scopeId); });
+    scopes.forEach(function (row) { option(scope, row.id, row.name || row.id, row.id === agent.scopeId); });
     if (selectedProvider !== undefined) provider.value = selectedProvider;
     if (selectedScope !== undefined) scope.value = selectedScope;
     suggest(); drawOrder();
-    scopeLabel.hidden = !(agentConfig.scopes || []).length && !agent.scopeId;
+    scopeLabel.hidden = !scopes.length;
+    showScope();
   };
   providerLabel.appendChild(provider); scopeLabel.appendChild(scope);
   model.input.placeholder = t("ui.next.config.modelPlaceholder");
@@ -115,16 +126,16 @@ function modelFields(agent) {
       });
       fill();
     }, function () {});
-    // Scopes are an admin's to read: for anybody else there is simply none to choose.
-    getJson("/api/scopes").then(function (got) { agentConfig.scopes = got.scopes || []; fill(); }, function () { agentConfig.scopes = []; });
   }
+  // A late or refused read must never turn an unrelated edit into a scope removal.
+  getJson("/api/scopes").then(function (got) { scopes = got.scopes || []; fill(); }, function () {});
   return {
-    models: [providerLabel, picker.row, backups], teams: [teams.label, scopeLabel],
+    models: [providerLabel, picker.row, backups], teams: [teams.label, scopeLabel], scopeHint: scopeHint,
     value: function () {
       var body = { provider: provider.value, model: model.input.value.trim(), tags: teams.input.value.split(",").map(function (tag) { return tag.trim(); }).filter(Boolean) };
       var names = order.filter(Boolean);
       if (JSON.stringify(names) !== JSON.stringify(agent.fallbackProviders || [])) body.fallbackProviders = names;
-      if (!scopeLabel.hidden) body.scopeId = scope.value;
+      if (selectedScope !== undefined) body.scopeId = selectedScope;
       return body;
     },
   };

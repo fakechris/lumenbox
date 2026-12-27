@@ -111,7 +111,8 @@ function renderMember() {
   extra.teams.forEach(function (node) { moreBox.appendChild(node); });
   form.appendChild(moreBox);
   var toolsBox = el("details", "fold");
-  toolsBox.appendChild(el("summary", "", t("ui.next.member.tools")));
+  toolsBox.appendChild(el("summary", "", t("ui.next.team.profileSettings")));
+  form.appendChild(extra.scopeHint);
   toolsBox.appendChild(tools.node);
   form.appendChild(toolsBox);
   save.addEventListener("click", function () {

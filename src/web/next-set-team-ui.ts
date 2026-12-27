@@ -308,10 +308,18 @@ function scopesBlock() {
     var fold = el("details", "fold"), body = el("div", "fold-body"), name = el("input"), tools = el("input"), secrets = el("input"), hosts = el("input"), gone = el("button", "act", t("ui.next.doors.remove"));
     name.value = scope.name || ""; tools.value = (scope.tools || []).join(", "); secrets.value = (scope.secretIds || []).join(", "); hosts.value = (scope.egressHosts || []).join(", ");
     tools.placeholder = t("ui.next.team.allTools");
+    var warning = el("p", "why");
+    function checkNames() {
+      var unknown = listOf(tools.value).filter(function (name) { return team.allTools.indexOf(name) < 0; });
+      warning.hidden = !unknown.length;
+      warning.textContent = unknown.length ? t("ui.next.team.unknownTools", { names: unknown.join(", ") }) : "";
+    }
+    tools.addEventListener("input", checkNames);
+    checkNames();
     fold.open = !!scope.fresh;
     fold.appendChild(el("summary", "", scope.name || scope.id));
     gone.addEventListener("click", function () { team.scopes.splice(index, 1); render(); });
-    [labelled(t("ui.next.member.name"), name), labelled(t("ui.next.team.scopeTools"), tools), labelled(t("ui.next.team.scopeSecrets"), secrets),
+    [labelled(t("ui.next.member.name"), name), labelled(t("ui.next.team.scopeTools"), tools), warning, labelled(t("ui.next.team.scopeSecrets"), secrets),
       labelled(t("ui.next.team.scopeHosts"), hosts), gone].forEach(function (node) { body.appendChild(node); });
     fold.appendChild(body); box.appendChild(fold);
     rows.push(function () {
