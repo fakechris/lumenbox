@@ -15,6 +15,8 @@
 <p align="center">
   English · <a href="README.zh.md">简体中文</a> ·
   <a href="https://github.com/fakechris/lumenbox/releases/latest">Download for Mac</a> ·
+  <a href="https://github.com/fakechris/lumenbox-ios">iOS client</a> ·
+  <a href="https://github.com/fakechris/lumenbox-android">Android client</a> ·
   <a href="#for-organisations">For organisations</a> ·
   <a href="docs/manual/README.md">Manual</a> ·
   <a href="docs/113-system-overview.md">Architecture</a>
