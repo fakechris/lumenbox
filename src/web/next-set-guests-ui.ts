@@ -103,6 +103,13 @@ function guestKnowledgeBlock() {
     body.appendChild(labelled(t("ui.next.guests.entryTitle"), title));
     body.appendChild(labelled(t("ui.next.guests.entryText"), words));
     acts.appendChild(add);
+    var edited = el("input"), rename = el("button", "act", t("ui.next.team.rename"));
+    edited.value = collection.name;
+    rename.addEventListener("click", function () {
+      var value = edited.value.trim();
+      if (value && value !== collection.name) guestWrite("/api/guests/collections/rename", { id: collection.id, name: value });
+    });
+    body.appendChild(labelled(t("ui.next.team.rename"), edited)); acts.appendChild(rename);
     if (collection.id !== "general") {
       var away = el("button", "act", t("ui.next.guests.removeCollection"));
       away.addEventListener("click", function () {

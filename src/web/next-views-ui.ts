@@ -843,7 +843,7 @@ function writeViewAddress(view, pane, href) {
 
 function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
-  selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
+  selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : (typeof readSpendBookmark === "function" && readSpendBookmark()) || "chat", params.get("pane"));
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }

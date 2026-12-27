@@ -551,7 +551,22 @@ function deskControls(agent) {
   var hands = el("div", "acts"), clip2 = el("div", "acts");
   hands.appendChild(hold); hands.appendChild(record); hands.appendChild(pin);
   clip2.appendChild(text); clip2.appendChild(paste); clip2.appendChild(copy);
-  box.appendChild(hands); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
+  var recordings = el("button", "act", t("ui.next.archive.recordings")), list = el("div", "fold-body");
+  list.hidden = true;
+  recordings.addEventListener("click", function () {
+    if (!list.hidden) { list.hidden = true; return; }
+    recordings.disabled = true;
+    getJson("/api/recordings?agent=" + encodeURIComponent(id)).then(function (got) {
+      recordings.disabled = false; list.hidden = false; list.replaceChildren();
+      (got.recordings || []).forEach(function (item) {
+        var link = el("a", "act", item.file);
+        link.href = "/recording?agent=" + encodeURIComponent(id) + "&name=" + encodeURIComponent(item.file);
+        link.target = "_blank"; link.rel = "noopener"; list.appendChild(link);
+      });
+      if (!list.children.length) list.appendChild(el("p", "why", t("ui.next.archive.empty")));
+    }, function (error) { recordings.disabled = false; failed(error); });
+  });
+  hands.appendChild(recordings); box.appendChild(hands); box.appendChild(list); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
   var clipHint = el("p", "why", t("ui.next.desk.clipboardHint"));
   clipHint.append(el("br"), t("ui.next.desk.terminalCopyHint")); box.appendChild(clipHint); box.appendChild(clip2);
   return box;

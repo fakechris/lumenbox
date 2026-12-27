@@ -207,7 +207,7 @@ function rememberPlace() {
   // The address names the agent only while its conversation is open: that is how readViewAddress reads it back,
   // and a narrow screen showing the list is not in a conversation. Nothing else in the address is touched.
   var url = new URL(location.href), open = !!chat.agentId && document.body.dataset.open === "1";
-  ["agent", "conversation", "asker", "askerTalk"].forEach(function (key) { url.searchParams.delete(key); });
+  ["agent", "conversation", "asker", "askerTalk", "m"].forEach(function (key) { url.searchParams.delete(key); });
   if (open) { url.searchParams.set("agent", chat.agentId); sideAddress(url); }
   if (url.href !== location.href) history.replaceState(history.state, "", url);
   try { localStorage.setItem(PLACE_KEY, JSON.stringify({ box: chat.box || "", agent: chat.agentId || "" })); } catch (error) {}

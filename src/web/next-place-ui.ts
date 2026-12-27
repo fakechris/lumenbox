@@ -80,6 +80,10 @@ function sideFromAddress() {
   if (!Array.isArray(under) || !under.every(function (ref) { return ref && sideRefKeys().every(function (key) { return ref[key] === undefined || typeof ref[key] === "string"; }); })) under = [];
   var open = function (ref, at) { var layer = sideRefLayer(ref, at ? under[at - 1].session : ""); if (layer) layer.ref = ref; return layer; };
   var layer = open(top, under.length), below = under.map(open);
+  if (params.has("m") && params.get("agent") === chat.agentId) {
+    if (layer && layer.agentId === chat.agentId && layer.conversation === params.get("conversation")) layer.about.originalIndex = params.get("m");
+    else if (!layer) chat.anchor = { originalIndex: params.get("m") };
+  }
   if (!layer || below.indexOf(null) >= 0) below = [];
   if (["desktop", "files", "routines", "out"].indexOf(tab) < 0) tab = layer ? besideTabOf(top.session) : "";
   if (tab) screen2.wanted = { tab: tab, layer: layer, under: below, file: tab === "files" ? params.get("file") || "" : "", fileBox: params.get("fileBox") || "" };

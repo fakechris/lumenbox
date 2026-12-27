@@ -67,6 +67,20 @@ function adjustBlock(task) {
     if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
   });
   if (!over) body.appendChild(save);
+  if (isOrganisation()) {
+    var receipts = el("button", "act", t("ui.next.archive.receipts")), records = el("div", "fold-body");
+    receipts.addEventListener("click", function () {
+      receipts.disabled = true;
+      getJson("/api/org-knowledge/receipts?task=" + encodeURIComponent(task.id)).then(function (got) {
+        receipts.disabled = false; records.replaceChildren();
+        (got.receipts || []).forEach(function (r) {
+          records.appendChild(el("p", "why", (r.at || "").slice(0, 10) + " · " + r.by + " · " + r.decision + (r.because ? " — " + r.because : "")));
+        });
+        if (!got.receipts.length) records.appendChild(el("p", "why", t("ui.next.archive.empty")));
+      }, function (error) { receipts.disabled = false; failed(error); });
+    });
+    body.appendChild(receipts); body.appendChild(records);
+  }
   if (task.status === "done" && isOrganisation()) {
     // What a finished piece of work found, proposed as something the whole organisation knows; an admin's to do, reviewed before anybody reads it.
     var keep = el("button", "act", t("ui.next.manage.promote")), form = el("div", "fold-body"), key = "promote:" + task.id;

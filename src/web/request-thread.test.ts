@@ -31,3 +31,14 @@ test("a press on Needs you lands on the message it is about, also when it is old
   const none = read("turn=elsewhere");
   assert.deepEqual([landed(none), none.some(entry => entry.kind === "text" && entry.text === "entry 39")], [[], true]);
 });
+
+test("old message links use original indexes, even before the visible tail and across background folds", () => {
+  const shown = Array.from({ length: 100 }, (_, i) => ({ kind: "text", role: "assistant", text: String(i), background: i < 10 }) as DisplayEntry);
+  const read = (index: string) => threadAnswer(shown, new URLSearchParams("tail=6&sent=1&requests=1&originalIndex=" + index), entries => [...entries]) as DisplayEntry[];
+  for (const index of [0, 12, 98]) {
+    const page = read(String(index));
+    assert.equal(page.length, 6);
+    assert.deepEqual(page.filter(e => e.kind === "text" && e.anchored).map(e => e.kind === "text" && e.text), [String(index)]);
+  }
+  for (const index of ["-1", "1.5", "100", ""]) assert.ok(!read(index).some(e => e.kind === "text" && e.anchored));
+});

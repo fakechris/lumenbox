@@ -189,7 +189,19 @@ function historyFold(agent) {
             toast(t("ui.next.config.restored", { n: version.n })); refresh().then(renderMember);
           }, function (error) { back.disabled = false; failed(error); });
         });
-        line.appendChild(back);
+        var compare = el("button", "act", t("ui.next.archive.compare")), diff = el("div", "fold-body");
+        var current = agentConfig.current;
+        compare.addEventListener("click", function () {
+          compare.disabled = true;
+          getJson("/api/agents/config-versions/diff?agent=" + encodeURIComponent(agent.id) + "&from=" + version.n + "&to=" + current).then(function (got) {
+            compare.disabled = false; diff.replaceChildren();
+            diff.appendChild(el("b", "", "v" + got.from + " → v" + got.to));
+            (got.changes || []).forEach(function (c) { diff.appendChild(el("div", "why", c.field + ": " + c.before + " → " + c.after)); });
+            if (!got.changes.length) diff.appendChild(el("div", "why", t("ui.next.archive.same")));
+            line.after(diff);
+          }, function (error) { compare.disabled = false; failed(error); });
+        });
+        line.appendChild(compare); line.appendChild(back);
       }
       body.appendChild(line);
     });

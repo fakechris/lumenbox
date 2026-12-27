@@ -152,6 +152,7 @@ function besideRead(layer) {
     layer.pending = []; besideClaim(layer);
     if (layer.run) return getJson("/api/schedules/runs/process?" + besideRunQuery(layer));
     var whole = "&agent=" + encodeURIComponent(layer.agentId) + "&conversation=" + encodeURIComponent(layer.conversation);
+    if (layer.about.originalIndex !== undefined) whole += "&originalIndex=" + encodeURIComponent(layer.about.originalIndex);
     return getJson("/api/transcript?sync=1" + (layer.agentId === layer.home && layer.conversation.indexOf("peer-") !== 0 ? "&sent=1&requests=1&unread=1" : "") + whole);
   }, still, function () {
     var state = layer.read && layer.read.state;
@@ -369,7 +370,11 @@ function besideDraw(body, layer) {
 /** What a press asked this session to show: a question that waits in it, or the message a teammate's request came as. Once per press. */
 function besideLand(body, layer) {
   var want = layer.about.landing, node = null;
-  if (layer.about.question) node = Array.prototype.filter.call(body.querySelectorAll("[data-question-id]"), function (one) { return one.dataset.questionId === layer.about.question; })[0];
+  if (layer.about.originalIndex !== undefined) {
+    delete layer.about.originalIndex; node = body.querySelector("[data-anchored]");
+    if (!node) { toast(t("ui.next.archive.missing")); return; }
+  }
+  else if (layer.about.question) node = Array.prototype.filter.call(body.querySelectorAll("[data-question-id]"), function (one) { return one.dataset.questionId === layer.about.question; })[0];
   else if (want) {
     var at = delegationAt(layer.entries, want.from, want.text), key = at < 0 ? "" : "peer:" + layer.conversation + ":" + (layer.entries[at].at || at);
     node = key && Array.prototype.filter.call(body.querySelectorAll("details.fold"), function (one) { return one.dataset.foldKey === key; })[0];
