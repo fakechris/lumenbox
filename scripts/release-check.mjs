@@ -109,7 +109,7 @@ check("the CLI runs and prints its usage", () => {
     timeout: 30_000,
     env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", AGENTBOX_TEST: "1" },
   });
-  if (!/agentbox/i.test(out)) throw new Error("usage text did not mention agentbox");
+  if (!/^Usage: lumenbox <command>/m.test(out)) throw new Error("usage text did not name the lumenbox command");
 });
 
 check("the ShowUI browser bundle exists (docs/79)", () => {

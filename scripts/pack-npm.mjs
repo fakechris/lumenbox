@@ -46,6 +46,8 @@ const copyList = [
   "assets/icons",
   "assets/fonts",
   "README.md",
+  "README.zh.md",
+  "skills/lumenbox/SKILL.md",
   "LICENSE",
 ];
 
@@ -79,10 +81,7 @@ const npmPkg = {
     registry: "https://registry.npmjs.org/",
   },
   engines: rootPkg.engines || { node: ">=22.18.0" },
-  bin: {
-    lumenbox: "./dist/cli.js",
-    agentbox: "./dist/cli.js",
-  },
+  bin: rootPkg.bin,
   keywords: [
     "ai-agents",
     "computer-use",

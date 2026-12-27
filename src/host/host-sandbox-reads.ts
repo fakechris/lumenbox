@@ -120,4 +120,4 @@ export const TOKEN_FILES_UNDER_HOME = [
 
 /** The sentence a refused read ends with: how the person gives the agent a folder. */
 export const HOW_TO_GRANT =
-  "To give this agent a folder, the person connects it for this agent in Settings → 本机, or starts the box with agentbox host up <name> --repo <folder>[:ro]";
+  "To give this agent a folder, the person connects it for this agent in Settings → 本机, or starts the box with lumenbox host up <name> --repo <folder>[:ro]";

@@ -48,11 +48,11 @@
 ### 在命令行里
 
 ```
-agentbox usage --task t12        # 一个任务在各轮里的总花费
-agentbox usage --day 2026-11-06  # 一天的花费
-agentbox audit export --box <name> --from <date> --out <dir>   # 一个 box 的记录，密钥已打码
-agentbox scan-records            # 记录里有哪些内容看起来像凭据
-agentbox backup                  # 不停止任何东西，复制 ~/.agentbox
+lumenbox usage --task t12        # 一个任务在各轮里的总花费
+lumenbox usage --day 2026-11-06  # 一天的花费
+lumenbox audit export --box <name> --from <date> --out <dir>   # 一个 box 的记录，密钥已打码
+lumenbox scan-records            # 记录里有哪些内容看起来像凭据
+lumenbox backup                  # 不停止任何东西，复制 ~/.agentbox
 ```
 
 从其他工具通过 MCP 调用时，`fetch_deliverable` 读取一个任务的交付物。
@@ -61,7 +61,7 @@ agentbox backup                  # 不停止任何东西，复制 ~/.agentbox
 
 - *工作*：只读状态、有来源的进展和任务详情入口。当前对话没有关联时会明确说明；旧工作可在这个智能体的其他对话或全队任务中查找。
 - 任务详情：交付物、配置版本和分工。
-- 工作面板的 *技术细节*，以及 `agentbox usage`：做了什么，花了多少。
+- 工作面板的 *技术细节*，以及 `lumenbox usage`：做了什么，花了多少。
 
 ## 限制
 

@@ -42,13 +42,13 @@
 app 会替你运行看门狗和监督者。不用 app、在服务器上时：
 
 ```
-agentbox watchdog install      # 登录时启动，使用它自己的 token
-agentbox watchdog status       # 是否在运行、最近一次标记、最近的日志
-agentbox watchdog uninstall    # 停止它并撤销它的 token
-agentbox supervise --objective "<what done looks like>" --token-file <file>
+lumenbox watchdog install      # 登录时启动，使用它自己的 token
+lumenbox watchdog status       # 是否在运行、最近一次标记、最近的日志
+lumenbox watchdog uninstall    # 停止它并撤销它的 token
+lumenbox supervise --objective "<what done looks like>" --token-file <file>
 ```
 
-这些命令暂时还不在 `agentbox --help` 里。token 来自 设置 → 我的 → 你的 MCP token。在桌面端没有人登录时，这份列表属于机主。监督和看门狗的 token 都在这份列表里，点 撤销 就能停掉其中任何一个。在这种情况下，`agentbox watchdog install` 不需要 `--principal`。
+这些命令暂时还不在 `lumenbox --help` 里。token 来自 设置 → 我的 → 你的 MCP token。在桌面端没有人登录时，这份列表属于机主。监督和看门狗的 token 都在这份列表里，点 撤销 就能停掉其中任何一个。在这种情况下，`lumenbox watchdog install` 不需要 `--principal`。
 
 ## 在哪里看结果
 

@@ -165,7 +165,7 @@ export function egressDeniedBlock(events: readonly NetworkEvent[], maxLines = 10
     ...(more > 0 ? [`+${more} more`] : []),
     "</egress_denied>",
     "Outbound connections the egress relay refused during this call. A host outside this box's allow " +
-      "list (the bundle's egressHosts, or `agentbox egress --allow`) stays refused until a person lists it; " +
+      "list (the bundle's egressHosts, or `lumenbox egress --allow`) stays refused until a person lists it; " +
       "a hard-denied target can never be listed.",
   ].join("\n");
 }

@@ -157,7 +157,7 @@ test("every other door to a routine of a shared slug reaches one box's: its webh
   await settle();
   assert.deepEqual(ran.slice(-2), ["bob", "ada"], "each Retry ran its own box's routine, and the own box's bare key is the own box's, not a refusal");
 
-  // `agentbox routines runs`: the bare slug is the own box's runs, and says the other box has one; --box, or the key, is that box's.
+  // `lumenbox routines runs`: the bare slug is the own box's runs, and says the other box has one; --box, or the key, is that box's.
   const said = (args: string[]) => {
     const out: string[] = [];
     assert.equal(cmdRoutines(args, line => out.push(line), () => {}, path, () => ({ home: "box-a", idOf: name => (name === "b" ? "box-b" : undefined) })), 0);
@@ -166,7 +166,7 @@ test("every other door to a routine of a shared slug reaches one box's: its webh
   const own = said(["runs", "daily-report"]), other = said(["runs", "daily-report", "--box", "box-b"]);
   assert.equal(own.filter(line => /ada/.test(line)).length, 2, "the own box's webhook run and its Retry");
   assert.ok(!own.some(line => /bob/.test(line)), "and none of the other box's");
-  assert.match(own.at(-1)!, /another box has a routine "daily-report": agentbox routines runs daily-report --box box-b/);
+  assert.match(own.at(-1)!, /another box has a routine "daily-report": lumenbox routines runs daily-report --box box-b/);
   assert.equal(other.filter(line => /bob/.test(line)).length, 2);
   assert.ok(!other.some(line => /ada/.test(line)));
   assert.deepEqual(said(["runs", b]), other, "the key the API's routine id uses reads the same");

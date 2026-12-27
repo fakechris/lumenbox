@@ -68,7 +68,7 @@ users:
     assert.ok(output.includes(`kubernetes (fakechris/lumenbox:${version})`), output);
   });
 
-  const webReady = /agentbox web.*on (http:\/\/127\.0\.0\.1:\d+)[^\n]*\n/;
+  const webReady = /lumenbox web.*on (http:\/\/127\.0\.0\.1:\d+)[^\n]*\n/;
   await checkHostd(dir, ["web", "--port", "0", "--no-box"], {
     ...env, SMOKE_APP_ID: "cli_smoke", SMOKE_APP_SECRET: "fixture",
   }, webReady, async output => {

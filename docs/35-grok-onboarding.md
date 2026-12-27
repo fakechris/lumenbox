@@ -40,7 +40,7 @@ terminal on that VM; she talks to her bot.
 5. **The bot tells her how to connect.** `lumen-bridge.sh connect-hint`, verbatim: read the
    token over Tailscale SSH from the laptop (`ssh box@lumenbox-… cat ~/.lumen/token` — it never
    passes through the chat), then in LumenBox *Settings → Boxes → Attach* with name `grok`, the
-   URL and the token; or the one-line `agentbox box attach …`. Then what she will see: a box
+   URL and the token; or the one-line `lumenbox box attach …`. Then what she will see: a box
    named `grok`, where she creates an agent whose desktop is `:10` on that VM.
 6. **Later.** The VM has no cron and no systemd; after a reboot the daemon is down. The routine
    that came with the template runs `status` every hour and `start` when needed, and speaks only

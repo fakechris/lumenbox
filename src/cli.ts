@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * agentbox CLI.
+ * LumenBox CLI.
  */
 
 import { personRoot } from "./agents/principal-root.ts";
@@ -100,8 +100,8 @@ async function cmdBoxBuild(): Promise<number> {
 
   out(`Building ${config.image}. This takes a few minutes the first time.`);
   await manager.build(context, line => out(dim(line)));
-  out("Done. Start it with `agentbox box up`.");
-  out(`Publish it with \`agentbox box push\` (needs \`docker login\`).`);
+  out("Done. Start it with `lumenbox box up`.");
+  out(`Publish it with \`lumenbox box push\` (needs \`docker login\`).`);
   return 0;
 }
 
@@ -161,7 +161,7 @@ async function cmdBoxUp(argv: string[]): Promise<number> {
     out("The orchestrator runs inside the box. Nothing here drives it.");
   } else {
     out("");
-    out("Each agent gets its own desktop inside the box. Run `agentbox web` to see them.");
+    out("Each agent gets its own desktop inside the box. Run `lumenbox web` to see them.");
   }
   return 0;
 }
@@ -205,7 +205,7 @@ async function cmdBoxStatus(): Promise<number> {
 
   if (status.state !== "running") {
     out("");
-    out("Start it with `agentbox box up`.");
+    out("Start it with `lumenbox box up`.");
     return 0;
   }
 
@@ -239,7 +239,7 @@ async function cmdBoxStatus(): Promise<number> {
 
 async function cmdBoxDown(argv: string[]): Promise<number> {
   const manager = new BoxManager(boxConfig());
-  holdBoxDown(manager.config.containerName, "agentbox box down"); await manager.down({ remove: argv.includes("--rm") }); // the app's keeper leaves it stopped (INV-1550)
+  holdBoxDown(manager.config.containerName, "lumenbox box down"); await manager.down({ remove: argv.includes("--rm") }); // the app's keeper leaves it stopped (INV-1550)
   out(argv.includes("--rm") ? "Box stopped and removed." : "Box stopped.");
   return 0;
 }
@@ -377,7 +377,7 @@ async function cmdBoxShot(argv: string[]): Promise<number> {
 async function cmdBoxExec(argv: string[]): Promise<number> {
   const command = argv.join(" ").trim();
   if (!command) {
-    err("Usage: agentbox box exec <command>");
+    err("Usage: lumenbox box exec <command>");
     return 1;
   }
   const manager = new BoxManager(boxConfig());
@@ -400,8 +400,8 @@ function cmdAgents(): number {
   const agents = registry.list();
 
   if (agents.length === 0) {
-    out("No agents yet. `agentbox chat` creates a coordinator to start with,");
-    out("or make one directly: agentbox agent new <name> <description>");
+    out("No agents yet. `lumenbox chat` creates a coordinator to start with,");
+    out("or make one directly: lumenbox agent new <name> <description>");
     return 0;
   }
 
@@ -424,7 +424,7 @@ function cmdAgents(): number {
 function cmdAgentNew(argv: string[]): number {
   const [name, ...rest] = argv;
   if (!name) {
-    err("Usage: agentbox agent new <name> [description]");
+    err("Usage: lumenbox agent new <name> [description]");
     return 1;
   }
   const registry = new AgentRegistry();
@@ -466,7 +466,7 @@ async function cmdBoxAttach(argv: string[]): Promise<number> {
   const { flags } = parseArgs(flagList);
   const tokenFile = flags.get("--token-file");
   if (!name || !baseUrl || typeof tokenFile !== "string") {
-    err("Usage: agentbox box attach <name> <url> --token-file F [--display-floor N] [--work-dir D]");
+    err("Usage: lumenbox box attach <name> <url> --token-file F [--display-floor N] [--work-dir D]");
     return 1;
   }
   const floor = flags.get("--display-floor");
@@ -517,7 +517,7 @@ async function cmdHostUp(argv: string[]): Promise<number> {
   const [name, ...flagList] = argv;
   const { flags, positional } = parseArgs(flagList);
   if (!name) {
-    err("Usage: agentbox host up <name> [--work D] [--repo P[:ro]]... [--port N]");
+    err("Usage: lumenbox host up <name> [--work D] [--repo P[:ro]]... [--port N]");
     return 1;
   }
   const workDir = typeof flags.get("--work") === "string" ? resolve(String(flags.get("--work"))) : join(homedir(), "agentbox-work");
@@ -570,7 +570,7 @@ async function cmdHostUp(argv: string[]): Promise<number> {
 async function cmdBoxDetach(argv: string[]): Promise<number> {
   const [name] = argv;
   if (!name) {
-    err("Usage: agentbox box detach <name>");
+    err("Usage: lumenbox box detach <name>");
     return 1;
   }
   try {
@@ -615,7 +615,7 @@ function cmdBundle(argv: string[]): number {
   if (sub === "list") {
     const all = bundles.list();
     const { defaults, boxes } = bundles.attachments();
-    if (all.length === 0) out(dim("No bundles. Run `agentbox bundle migrate` to make them from scopes, or edit bundles.json."));
+    if (all.length === 0) out(dim("No bundles. Run `lumenbox bundle migrate` to make them from scopes, or edit bundles.json."));
     for (const bundle of all) {
       const parts = [
         bundle.skills !== undefined ? `skills ${bundle.skills.length}` : "skills all",
@@ -688,7 +688,7 @@ async function cmdTemplate(argv: string[]): Promise<number> {
     if (sub === "import") {
       const [file, ...flags] = args;
       if (!file) {
-        err("Usage: agentbox template import <path> [--name N]");
+        err("Usage: lumenbox template import <path> [--name N]");
         return 1;
       }
       const nameAt = flags.indexOf("--name");
@@ -710,7 +710,7 @@ async function cmdTemplate(argv: string[]): Promise<number> {
       const [agent] = args;
       const id = agent === undefined ? undefined : await agentIdOf(agent);
       if (id === undefined) {
-        err("Usage: agentbox template share <agent>");
+        err("Usage: lumenbox template share <agent>");
         return 1;
       }
       const result = await call("/api/templates/share", { agent: id });
@@ -719,14 +719,14 @@ async function cmdTemplate(argv: string[]): Promise<number> {
         return 1;
       }
       out(`Asked ${bold(agent!)}: "${String(result.json.sent)}"`);
-      out(dim(`  Watch the chat; when it has staged a version, run: agentbox template download ${agent}`));
+      out(dim(`  Watch the chat; when it has staged a version, run: lumenbox template download ${agent}`));
       return 0;
     }
     if (sub === "download") {
       const [agent, ...flags] = args;
       const id = agent === undefined ? undefined : await agentIdOf(agent);
       if (id === undefined) {
-        err("Usage: agentbox template download <agent> [-o path]");
+        err("Usage: lumenbox template download <agent> [-o path]");
         return 1;
       }
       const result = await call(`/api/templates/download?agent=${encodeURIComponent(id)}`);
@@ -742,7 +742,7 @@ async function cmdTemplate(argv: string[]): Promise<number> {
     err(`Unknown template command: ${sub ?? "(none)"}. One of: import, share, download.`);
     return 1;
   } catch (error) {
-    err(`Could not reach the web server at ${base}: ${error instanceof Error ? error.message : String(error)}. Is \`agentbox web\` running?`);
+    err(`Could not reach the web server at ${base}: ${error instanceof Error ? error.message : String(error)}. Is \`lumenbox web\` running?`);
     return 1;
   }
 }
@@ -928,7 +928,7 @@ async function cmdChat(argv: string[]): Promise<number> {
     await orchestrator.waitMcpReady();
 
     const agent = agentArg ? orchestrator.registry.resolve(agentArg) : orchestrator.ensureDefaultAgent();
-    if (agent === undefined) { err("No agent is here: this installation's boxes run on Kubernetes, so it has no starter team. Name one: agentbox chat <name>."); return 1; }
+    if (agent === undefined) { err("No agent is here: this installation's boxes run on Kubernetes, so it has no starter team. Name one: lumenbox chat <name>."); return 1; }
     out(dim(`talking to ${agent.profile.name} (${agent.id})`));
     out("");
 
@@ -994,7 +994,7 @@ function mintControlKey(): string[] {
     "This is the only time it is printed. Give it to the deployment as AGENTBOX_CONTROL_KEY:",
     "",
     `  kubectl create secret generic agentbox-control-key -n agentbox --from-literal=AGENTBOX_CONTROL_KEY=${key}`,
-    `  AGENTBOX_CONTROL_KEY=${key} agentbox control up`,
+    `  AGENTBOX_CONTROL_KEY=${key} lumenbox control up`,
     "",
     "It encrypts the box tokens already in the store, so changing it on an existing deployment",
     "makes those unreadable: mint one before the first start, or expect to re-register the boxes.",
@@ -1144,7 +1144,7 @@ async function cmdEgress(argv: string[]): Promise<number> {
     }
     out("");
     out(`${bold("egress relay")} running. Point a box at it with:`);
-    out(dim("  AGENTBOX_EGRESS_RELAY=host.docker.internal:8790 agentbox box up --recreate"));
+    out(dim("  AGENTBOX_EGRESS_RELAY=host.docker.internal:8790 lumenbox box up --recreate"));
     out(dim("Ctrl-C to stop."));
     await new Promise<void>(resolve => server.on("close", resolve));
     return 0;
@@ -1220,7 +1220,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
       onReady: url => {
         stopped = untilStopped();
         out("");
-        out(`${bold("agentbox web")} on ${url}`);
+        out(`${bold("lumenbox web")} on ${url}`);
         out(dim("Open it in a browser. Ctrl-C to stop."));
       },
     });
@@ -1236,9 +1236,9 @@ async function cmdWeb(argv: string[]): Promise<number> {
 
 // --- dispatch -------------------------------------------------------------
 
-const USAGE = `agentbox — multi-agent orchestrator with a Docker box and Linux computer-use
+const USAGE = `LumenBox — run AI agents on computers you control
 
-Usage: agentbox <command> [args]
+Usage: lumenbox <command> [args]
 
 Box:
   box build                 Build fakechris/lumenbox:<version> and tag :latest
@@ -1472,10 +1472,10 @@ async function main(): Promise<number> {
         case "detach":
           return cmdBoxDetach(boxArgs);
         case "rotate-token": { // by the running server, whose connections switch with it (docs/106 §5 R7)
-          if (!boxArgs[0]) { err("Usage: agentbox box rotate-token <name>"); return 1; }
+          if (!boxArgs[0]) { err("Usage: lumenbox box rotate-token <name>"); return 1; }
           const answer = await viaWeb("/api/boxes/rotate-token", { box: boxArgs[0] }).catch((error: Error) => { err(error.message); return null; });
           if (answer === null) return 1;
-          if (answer === undefined) { err("No running LumenBox answered for that box. Start it (`agentbox web` or the app) and try again: the running server rotates, so its connections switch with it."); return 1; }
+          if (answer === undefined) { err("No running LumenBox answered for that box. Start it (`lumenbox web` or the app) and try again: the running server rotates, so its connections switch with it."); return 1; }
           out(String(answer.note ?? "rotated"));
           return 0;
         }
@@ -1773,12 +1773,12 @@ async function main(): Promise<number> {
 
     case "extensions": {
       if (rest[0] !== "reload") {
-        err("Usage: agentbox extensions reload");
+        err("Usage: lumenbox extensions reload");
         return 1;
       }
       const result = await viaWeb("/api/extensions/reload", {});
       if (result === undefined) {
-        err("No web server is running here; the next `agentbox web` loads the extensions anyway.");
+        err("No web server is running here; the next `lumenbox web` loads the extensions anyway.");
         return 1;
       }
       const list = (key: string) => ((result[key] as string[] | undefined) ?? []).join(", ") || "-";
@@ -1790,7 +1790,7 @@ async function main(): Promise<number> {
         // Applies an edit to mcpServers in config.json to the running web server (R36).
         const result = await viaWeb("/api/mcp/reload", {});
         if (result === undefined) {
-          err("No web server is running here; the next `agentbox web` reads config.json anyway.");
+          err("No web server is running here; the next `lumenbox web` reads config.json anyway.");
           return 1;
         }
         const list = (key: string) => ((result[key] as string[] | undefined) ?? []).join(", ") || "-";
@@ -1823,7 +1823,7 @@ async function main(): Promise<number> {
       // happened, in one place, with every gap named.
       const date = rest[0];
       if (date === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        err("usage: agentbox day <YYYY-MM-DD> [--chat <chatKey>]");
+        err("usage: lumenbox day <YYYY-MM-DD> [--chat <chatKey>]");
         return 2;
       }
       const flags = new Map<string, string>();
@@ -1876,7 +1876,7 @@ async function main(): Promise<number> {
       // only: citations resolve, the agent's own turn is not its own evidence, the short
       // version is short, and the digest is not the list it was asked not to be.
       if (rest[0] !== "validate" || rest[1] === undefined) {
-        err("usage: agentbox digest validate <runKey>");
+        err("usage: lumenbox digest validate <runKey>");
         return 2;
       }
       const runKey = rest[1];

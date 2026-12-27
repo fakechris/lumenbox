@@ -73,9 +73,9 @@ urgency: urgent        # 不写，或写 `normal`，就是普通的例行任务
 ### 在命令行里
 
 ```
-agentbox routines runs <name> [--limit N]   # 一个例行任务最近的运行，以及它是否被暂停
-agentbox routines runs <name> --box <box>   # 另一只沙盒里同名例行任务的同样信息
-agentbox events [--agent A] [--source S] [--open|--closed] [--limit N]
+lumenbox routines runs <name> [--limit N]   # 一个例行任务最近的运行，以及它是否被暂停
+lumenbox routines runs <name> --box <box>   # 另一只沙盒里同名例行任务的同样信息
+lumenbox events [--agent A] [--source S] [--open|--closed] [--limit N]
                                             # 发生过的事，以及每件是怎么处理的
 ```
 

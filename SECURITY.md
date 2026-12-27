@@ -4,8 +4,7 @@ Please report a vulnerability in LumenBox privately, not in a public issue:
 
 **https://github.com/fakechris/lumenbox/security/advisories/new**
 
-Only the maintainers see a report there. Say what you found, the version (`agentbox --version`
-or Settings → About), how to reproduce it, and what it lets someone do. You will get an
+Only the maintainers see a report there. Say what you found, the version (Settings → About), how to reproduce it, and what it lets someone do. You will get an
 acknowledgement within three working days and a first assessment within ten. We fix what we
 can confirm, credit you in the advisory unless you ask us not to, and publish the advisory when a
 fixed release is out.

@@ -443,7 +443,7 @@ export interface WebOptions {
    * that read it answered 500 for any caller that left it out.
    */
   provider?: ProviderProfile;
-  useBox?: boolean; /** Started by the desktop app (`agentbox web --desktop`, passed by the Electron shell): a first start on an empty roster creates the Owner (INV-1685). */ desktop?: boolean;
+  useBox?: boolean; /** Started by the desktop app (`lumenbox web --desktop`, passed by the Electron shell): a first start on an empty roster creates the Owner (INV-1685). */ desktop?: boolean;
   onReady?: (url: string) => void;
   onLog?: (line: string) => void;
 }
@@ -2560,7 +2560,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         return;
       }
       res.writeHead(503, { "content-type": "text/plain" });
-      res.end("The box is not available. Start it with `agentbox box up`.");
+      res.end("The box is not available. Start it with `lumenbox box up`.");
       return;
     }
 

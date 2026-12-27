@@ -38,9 +38,9 @@ There is no command for it in a chat.
 
 ### From the command line
 
-`agentbox usage --day 2026-12-24` or `agentbox usage --task t12`. It reads the detailed records only, which cover the last days.
+`lumenbox usage --day 2026-12-24` or `lumenbox usage --task t12`. It reads the detailed records only, which cover the last days.
 
-`agentbox usage export <work> [--out <file>]` writes one piece of work as an ATIF 2.0 trajectories file (`<work>.atif.jsonl`
+`lumenbox usage export <work> [--out <file>]` writes one piece of work as an ATIF 2.0 trajectories file (`<work>.atif.jsonl`
 in the current folder unless you name another), for a tool that reads that format. The usage page shows the whole
 command, with the id, under a piece of work you have opened. LumenBox has to be running: it decides whether the work is yours to read, and
 writes nothing when it is not. The file holds who ran under whom, every model call and tool call with its times and token

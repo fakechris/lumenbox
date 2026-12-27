@@ -121,10 +121,10 @@ That is the case for the daily column's "Ada alone".
 ### From the command line
 
 ```
-agentbox web                       # first start: "created Ada, Rex, Ops, Vera to start with"
-agentbox agents                    # the four, with their descriptions
-agentbox chat Ada "<request>"
-agentbox usage --day 2026-11-06    # what the day cost
+lumenbox web                       # first start: "created Ada, Rex, Ops, Vera to start with"
+lumenbox agents                    # the four, with their descriptions
+lumenbox chat Ada "<request>"
+lumenbox usage --day 2026-11-06    # what the day cost
 ```
 
 ## Run monitoring
@@ -153,14 +153,14 @@ agentbox usage --day 2026-11-06    # what the day cost
 - Add a catalog agent when the work needs one: Ada proposes it, and you agree.
 - Start a supervised goal for long work (Settings → Supervision).
 - Add the [ship team](ship.md) for code, or the [media desk](media-desk.md) for content.
-- `agentbox skill install` lets Claude Code or Codex hand work to this team over MCP.
+- `lumenbox skill install` lets Claude Code or Codex hand work to this team over MCP.
 
 ## The run this page is based on
 
 - Cost: [docs/83](../../83-team-vs-single-eval.md) §2 and its raw episodes in
   `research/2026-10-24-inv1340/eval.json` (`brief` run 2 and `verify` run 2, configuration
   `team`). The research folder is not in the repository.
-- The minimal version, reproduced on 2026-11-06 in a new, empty home with `agentbox web
+- The minimal version, reproduced on 2026-11-06 in a new, empty home with `lumenbox web
   --no-box` and a scripted model that has no key. The first start printed "created Ada, Rex,
   Ops, Vera to start with", and the app listed the four. Not reproduced: a reply from a real
   model, the chat steps (they need a registered Feishu or DingTalk app), and any cost.

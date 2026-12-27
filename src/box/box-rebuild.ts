@@ -43,7 +43,7 @@ export interface RebuildDeps {
 
 export async function rebuildBox(deps: RebuildDeps, options: { confirmed: boolean }): Promise<RebuildResult> {
   const before = await deps.state();
-  if (before.runningId === undefined || before.runningId === "") return { outcome: "no-box", detail: "There is no box to rebuild. Start one with `agentbox box up`." };
+  if (before.runningId === undefined || before.runningId === "") return { outcome: "no-box", detail: "There is no box to rebuild. Start one with `lumenbox box up`." };
   deps.onOutput(REBUILD_KEEPS_AND_LOSES);
   const findings = await deps.preflight();
   if (findings.runningJobs.length > 0) {

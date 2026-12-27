@@ -63,12 +63,12 @@ export async function cmdUsage(rest: string[], deps: Deps): Promise<number> {
 
 export async function cmdUsageExport(argv: string[], deps: Omit<Deps, "home">): Promise<number> {
   const at = argv.indexOf("--out"), named = at === -1 ? undefined : argv[at + 1], work = argv.find((one, i) => !one.startsWith("--") && (at === -1 || i !== at + 1));
-  if (!work || (at !== -1 && !named)) { deps.err("Usage: agentbox usage export <work> [--out <file>]"); return 1; }
+  if (!work || (at !== -1 && !named)) { deps.err("Usage: lumenbox usage export <work> [--out <file>]"); return 1; }
   let reply: Response;
   try {
     reply = await fetch(`${deps.base}/api/usage-report?${new URLSearchParams({ root: work, export: "atif" })}`, { headers: { authorization: `Bearer ${deps.token()}` }, signal: AbortSignal.timeout(60_000) });
   } catch {
-    deps.err("No running LumenBox answered. Start it (`agentbox web` or the app) and try again: the running server decides who may read a piece of work.");
+    deps.err("No running LumenBox answered. Start it (`lumenbox web` or the app) and try again: the running server decides who may read a piece of work.");
     return 1;
   }
   const body = (await reply.json().catch(() => ({}))) as { file?: string; left?: ExportLeft; gone?: boolean; error?: string };

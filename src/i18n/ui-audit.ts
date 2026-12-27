@@ -29,7 +29,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.export.started": ["已开始下载。", "The download has started."],
   "ui.next.audit.export.badRange": ["请选择先后有序的两个日期。", "Choose two dates in order."],
   "ui.next.audit.export.recorded": ["这次导出本身也会记入管理记录。", "The export itself goes on the administration record."],
-  "ui.next.audit.export.verify": ["校验导出包：在装有 LumenBox 的机器上运行 agentbox audit verify <文件>，不需要联网。账本中间少了一行，它会指出是哪个文件。", "To check a package, run agentbox audit verify <file> on a computer with LumenBox; it needs no network. If a line is missing from the middle of a ledger, it names the file."],
+  "ui.next.audit.export.verify": ["校验导出包：在装有 LumenBox 的机器上运行 lumenbox audit verify <文件>，不需要联网。账本中间少了一行，它会指出是哪个文件。", "To check a package, run lumenbox audit verify <file> on a computer with LumenBox; it needs no network. If a line is missing from the middle of a ledger, it names the file."],
   "ui.next.audit.timeline.title": ["审计时间线", "Audit timeline"],
   "ui.next.audit.timeline.why": ["各本审计账本里的操作，最新的在前：谁、做了什么、对谁、何时、从哪里。只能查看，不能隐藏或修改任何一条。密钥只显示名称，沙盒只显示名称，不显示里面的内容。", "The acts in every audit ledger, newest first: who did what to whom, when and from where. It can only be read: no line can be hidden or changed. A secret is shown by its name and a sandbox by its name, never what is in it."],
   "ui.next.audit.person": ["人", "Person"],

@@ -121,7 +121,7 @@ the browser and the debugging port together, and recreates from the image the bo
 by its image id, read before the update, not by a tag that a later build may have moved —
 when it does not. The page is a `data:` URL, not a website — a verification that reaches the network
 turns every passing blip into a rollback, which is a more destructive failure than the one
-it guards against. `agentbox box rollback` does the same by hand, for a box that breaks
+it guards against. `lumenbox box rollback` does the same by hand, for a box that breaks
 later rather than during an upgrade.
 
 **R8 — Re-seeding overwrites image-owned config.** The entrypoint copies the image's
@@ -202,7 +202,7 @@ situation is decided there, and what it cannot decide — whether a person accep
 what the preflight found — it answers `ask`. The person who answers is the one who acts:
 pressing *Apply update* in Settings → Boxes, or an admin replying `upgrade` in the chat
 the notice reached, starts the shared update in `box-update.ts`, which waits for work in
-flight and keeps the volumes. `agentbox box upgrade` prints the findings and stops at
+flight and keeps the volumes. `lumenbox box upgrade` prints the findings and stops at
 `--yes`. (A consent ledger that let a chat reply pre-authorise a later CLI run was retired
 once the reply started the update itself: nothing wrote it any more.)
 
@@ -213,13 +213,13 @@ Ordered by (risk × impact) ÷ effort, the same lens as the roadmap.
 All eight rules are implemented.
 
 - `npm run build:image` builds and keeps the image it replaced as `:previous`.
-- `agentbox box upgrade` is the whole sequence, and is safe to put on a timer: it notices
+- `lumenbox box upgrade` is the whole sequence, and is safe to put on a timer: it notices
   whether a new image exists, inspects the box, decides, and either upgrades or explains
   what it is waiting for. It backs up both volumes before the destructive step, verifies
   the box that came back, and rolls back if it does not work.
-- `agentbox box up --recreate` is the same destructive step without the deciding, for when
+- `lumenbox box up --recreate` is the same destructive step without the deciding, for when
   a person has already decided.
-- `agentbox box rollback` goes back a version by hand.
+- `lumenbox box rollback` goes back a version by hand.
 - The web server notices an available update and tells every admin, once per image. Since
   INV-1538 it also performs one, when an admin asks (§6). The earlier ruling — the server
   never recreates the box — was there to keep one copy of the destructive sequence, the one
@@ -315,7 +315,7 @@ one line, which starts `upgrade:` (on macOS, `~/Library/Logs/LumenBox/server.log
 
 Nothing else changes. A roster with anyone on it, a redeemed code, or a server started without
 `--desktop` keeps what it had. Verified on a temporary home: a roster holding only an armed
-bootstrap code, started with `agentbox web --no-box --desktop`, came up with the Owner, no
+bootstrap code, started with `lumenbox web --no-box --desktop`, came up with the Owner, no
 `bootstrap-code` file, `/bootstrap` answering 404, and the `upgrade:` line in the log.
 
 ## 9. A desktop roster that is one person several times becomes one Owner — when you say so (INV-1698)
@@ -335,5 +335,5 @@ Not confirming changes nothing. A roster that changed between the preview and th
 is refused; one that changed between the confirmation and the start is left as it is and the
 journal says `abandoned`. Verified on a temporary home with a de-identified six-person roster
 (`src/host/testing/six-identities.ts`): previewed, confirmed and restarted with
-`agentbox web --no-box --desktop`, it came up with one Owner holding the six identities, the
+`lumenbox web --no-box --desktop`, it came up with one Owner holding the six identities, the
 two MCP tokens theirs, and the `upgrade:` line in the log.

@@ -149,7 +149,7 @@ test("system prompt says the box is unavailable when there is none", () => {
       hasBox: false,
     });
     assert.match(prompt, /box is not running/);
-    assert.match(prompt, /agentbox box up/, "the prompt tells it how to be fixed");
+    assert.match(prompt, /lumenbox box up/, "the prompt tells it how to be fixed");
   } finally {
     cleanup();
   }

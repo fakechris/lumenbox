@@ -16,7 +16,7 @@ principal on the door, not a hand in the box.
 ## In the app
 
 Nothing to install. The desktop app runs the watchdog, together with the supervisor's run queue,
-as one child process beside the server: `agentbox supervision`. The app starts it once the server
+as one child process beside the server: `lumenbox supervision`. The app starts it once the server
 is ready, restarts it if it exits, restarts it when settings change, and stops it on quit. On
 first start the process issues its own door token for the installation's admin, labelled
 "LumenBox supervision" under Settings → Mine → Your MCP tokens. On the desktop with nobody signed in
@@ -35,7 +35,7 @@ admin's. With no single admin, sign in as the person the token is for. The token
 watchdog raises is in that person's name. Then run:
 
 ```
-agentbox watchdog --token lmbx_… [--url http://127.0.0.1:7777] [--on-down 'osascript -e "display notification \"LumenBox is down\""']
+lumenbox watchdog --token lmbx_… [--url http://127.0.0.1:7777] [--on-down 'osascript -e "display notification \"LumenBox is down\""']
 ```
 
 The token can come from `AGENTBOX_WATCHDOG_TOKEN` instead. Other flags:
@@ -55,9 +55,9 @@ On a headless machine, run it by hand, or install it as a launchd service. App u
 Install it once and it starts at login and restarts if it exits:
 
 ```
-agentbox watchdog install            # mints a token for the installation's admin, decision model on
-agentbox watchdog status             # running or not, the last flag, the recent log
-agentbox watchdog uninstall          # stops it, revokes its token, removes its files
+lumenbox watchdog install            # mints a token for the installation's admin, decision model on
+lumenbox watchdog status             # running or not, the last flag, the recent log
+lumenbox watchdog uninstall          # stops it, revokes its token, removes its files
 ```
 
 `install` takes the same `--stall-minutes`, `--paused-minutes` and `--on-down` flags, plus

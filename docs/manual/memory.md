@@ -49,7 +49,7 @@ agent saves it. Ask it to forget something the same way; it asks you to confirm 
 
 ### From the command line
 
-There is no memory command. `agentbox backup` copies the memory with the rest of
+There is no memory command. `lumenbox backup` copies the memory with the rest of
 `~/.agentbox`, which is where the memory lives on your machine.
 
 ## Where to see the result

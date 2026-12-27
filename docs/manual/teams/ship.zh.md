@@ -65,7 +65,7 @@ skill 随每个沙盒一起提供，所以人设只需说明什么时候读哪�
 
 ## 运行成本
 
-**依据：**本安装自己的记录（`~/.agentbox/usage.jsonl` 和 `turns.jsonl`），对象是从 `catalog:heng` 安装的智能体，共 93 轮，时间从 2026-11-03 15:24 到 2026-11-04 02:46 UTC。模型是 MiniMax-M3.1-Flash。金额使用本安装 `config.json` 里的费率，每百万 token：输入 0.30，输出 1.20，缓存读取 0.06，币种就是 `agentbox usage` 打印为 `$` 的那一种。费率表里这些费率登记在 `MiniMax-M3.1-Flash-Preview` 名下。每一行都标着 `cache_unknown`，所以 `agentbox usage` 本身不给出这些轮次的金额。下面的数字假设没有缓存写入，提供商报告的也是 0。
+**依据：**本安装自己的记录（`~/.agentbox/usage.jsonl` 和 `turns.jsonl`），对象是从 `catalog:heng` 安装的智能体，共 93 轮，时间从 2026-11-03 15:24 到 2026-11-04 02:46 UTC。模型是 MiniMax-M3.1-Flash。金额使用本安装 `config.json` 里的费率，每百万 token：输入 0.30，输出 1.20，缓存读取 0.06，币种就是 `lumenbox usage` 打印为 `$` 的那一种。费率表里这些费率登记在 `MiniMax-M3.1-Flash-Preview` 名下。每一行都标着 `cache_unknown`，所以 `lumenbox usage` 本身不给出这些轮次的金额。下面的数字假设没有缓存写入，提供商报告的也是 0。
 
 | 项目 | 时间 | 模型调用 | 输入 | 输出 | 缓存读取 | 金额 |
 |---|---|---|---|---|---|---|
@@ -74,7 +74,7 @@ skill 随每个沙盒一起提供，所以人设只需说明什么时候读哪�
 | 这 71 轮里最贵的一个审查轮次 | — | — | — | — | — | 1.43 |
 | 全部 93 个审查轮次（71 个正常结束，13 个停在 60 次调用上限，9 个中止） | 10.8 h | — | — | — | — | 23.73 |
 
-还没有测量的：整个团队完成一个任务。这个安装上没有装 Lin。Mo 唯一的一轮在 2026-09-08，是它的设置轮次，它的用量记录在 48 小时后被压缩掉了。测量方法：用这个团队模板新建团队，交给 Mo 一项改动去写规格。让 Lin 实现、Heng 审查，并把 `AGENTBOX_USAGE_RETAIN_HOURS` 设得足够长。然后在该任务上运行 `agentbox usage --task tN`。
+还没有测量的：整个团队完成一个任务。这个安装上没有装 Lin。Mo 唯一的一轮在 2026-09-08，是它的设置轮次，它的用量记录在 48 小时后被压缩掉了。测量方法：用这个团队模板新建团队，交给 Mo 一项改动去写规格。让 Lin 实现、Heng 审查，并把 `AGENTBOX_USAGE_RETAIN_HOURS` 设得足够长。然后在该任务上运行 `lumenbox usage --task tN`。
 
 ## 搭一个最小版本
 
@@ -94,9 +94,9 @@ skill 随每个沙盒一起提供，所以人设只需说明什么时候读哪�
 ### 在命令行里
 
 ```
-agentbox agents                                  # 安装后会列出 Mo、Lin 和 Heng
-agentbox chat Mo "给团队写一页说明：……给谁用、怎样算做成、明确不做哪些。"
-agentbox usage --task t12                        # 这个任务有了轮次之后，看它花了多少
+lumenbox agents                                  # 安装后会列出 Mo、Lin 和 Heng
+lumenbox chat Mo "给团队写一页说明：……给谁用、怎样算做成、明确不做哪些。"
+lumenbox usage --task t12                        # 这个任务有了轮次之后，看它花了多少
 ```
 
 这个团队只能从 app 新建，或者由某个智能体用 `CreateAgent` 加 `from: ship` 新建；没有安装命令。
@@ -121,10 +121,10 @@ agentbox usage --task t12                        # 这个任务有了轮次之�
 - 工作需要有来源支撑的数字时，添加 `xi`（分析师）。
 - 建一个例行任务，让 Heng 每晚审查每一项新改动（自动化 → *+ 新建*）。
 - 把调好的 Lin 存成模板（配置 → *让它起草模板*），留给下一个沙盒用。
-- 为 Claude Code 或 Codex 安装 LumenBox skill（`agentbox skill install`），从你自己的编辑器把工作交给这个团队。
+- 为 Claude Code 或 Codex 安装 LumenBox skill（`lumenbox skill install`），从你自己的编辑器把工作交给这个团队。
 
 ## 本页依据的那次运行
 
 - 成本：一个安装的记录，即 `turns.jsonl` 和 `usage.jsonl` 里的轮次 `809ab446-1ebf-4884-a063-29790ca09ae6` 及同一智能体的其余 92 个轮次，于 2026-11-06 读取。算法已在上面写明，可以重算。
-- 最小版本：2026-11-06 在一个全新的空 home 里复现。它运行 `agentbox web --no-box`，使用一个没有密钥的脚本化模型（`AGENTBOX_PROVIDER=custom` 指向一个本地桩）。*在 app 里* 的第 1–3 步跑通了：团队已新建，出现了三个智能体（自 INV-1680 起在 `ship` 团队里），Mo 回复并产生一条用量记录（`in 1,200 out 60`），`agentbox usage` 打印了它。由于没有沙盒，每个智能体都记录了“cannot install its recipe; it will start blank”。没有复现的部分：第 4 步（需要沙盒和模型）、聊天里的步骤，以及任何成本。
+- 最小版本：2026-11-06 在一个全新的空 home 里复现。它运行 `lumenbox web --no-box`，使用一个没有密钥的脚本化模型（`AGENTBOX_PROVIDER=custom` 指向一个本地桩）。*在 app 里* 的第 1–3 步跑通了：团队已新建，出现了三个智能体（自 INV-1680 起在 `ship` 团队里），Mo 回复并产生一条用量记录（`in 1,200 out 60`），`lumenbox usage` 打印了它。由于没有沙盒，每个智能体都记录了“cannot install its recipe; it will start blank”。没有复现的部分：第 4 步（需要沙盒和模型）、聊天里的步骤，以及任何成本。
 - 设计：[docs/94](../../94-catalog.md)（目录），[docs/75](../../75-cost-per-accepted-task.md)（为什么成本按被接受的任务计算）。

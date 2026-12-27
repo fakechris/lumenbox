@@ -249,7 +249,7 @@ is also what a crash leaves behind. The old instruction to `box down` first was 
 the formats had already solved, and its real cost was that a backup requiring downtime does not get
 taken.
 
-`AGENTBOX_BACKUP_HOURS=6` makes `agentbox web` do it on a timer, with one at startup so a fresh
+`AGENTBOX_BACKUP_HOURS=6` makes `lumenbox web` do it on a timer, with one at startup so a fresh
 deployment has a copy before it has run anything. `AGENTBOX_BACKUP_KEEP` (default 7) bounds how many
 are kept — by count rather than by age, because "keep the last seven" survives a machine that was
 off for a month and "delete older than a week" throws them all away on the first run after.
@@ -293,7 +293,7 @@ State it plainly, because a deployment decision depends on it.
   `src/egress/hard-deny.ts`): every cloud metadata address (169.254.0.0/16, `fd00:ec2::254`,
   `metadata.google.internal`), and the host itself — loopback, `host.docker.internal` and its
   kin — except the ports that are channels on purpose: the web port (MCP face and model relay)
-  and the relay's own (`agentbox egress relay --host-ports 7777,…`). The same two rules are
+  and the relay's own (`lumenbox egress relay --host-ports 7777,…`). The same two rules are
   applied again to every address a name *resolves to* (INV-1343, `hardDeniedAddress`), and the
   relay dials the address it checked rather than the name, so an allow-listed domain whose DNS
   answer is 169.254.169.254 or 127.0.0.1 is refused with the answer in the event's `detail`; a
@@ -421,7 +421,7 @@ built in `src/host/host-sandbox.ts`:
   form offers. The form's `enabled`/`cwd` save merges into `hostExec` and no longer erases
   hand-written keys.
 - **The native environment box reads only what it was given (INV-2395).** The same sandbox runs
-  every command of a `kind: "host"` box (`agentbox host up`, `src/boxd/confinement.ts`) with
+  every command of a `kind: "host"` box (`lumenbox host up`, `src/boxd/confinement.ts`) with
   `confineReads`: reads only under its granted folders (ro and rw), its work, state and temp
   directories, the system's directories and a measured list of places tools need to run
   (`src/host/host-sandbox-reads.ts`: `~/.gitconfig`, `~/.nvm`, `~/.cargo`, bash's startup
@@ -429,7 +429,7 @@ built in `src/host/host-sandbox.ts`:
   credential place. Seatbelt denies `file-read*` and allows those back; bubblewrap binds only
   those into an empty read-only root instead of `--ro-bind / /`. A refused read carries the
   `<sandbox_violations>` block naming the path and saying how the person adds the folder (Settings
-  → 本机, or `agentbox host up <name> --repo <folder>:ro`). `RunOnHost` and local MCP servers keep
+  → 本机, or `lumenbox host up <name> --repo <folder>:ro`). `RunOnHost` and local MCP servers keep
   the orchestrator's reads: each `RunOnHost` command is approved; an MCP server reads its own
   install wherever it is.
 - **One agent's command reaches one agent's folders (INV-2394).** The desktop app's daemon holds
@@ -553,7 +553,7 @@ AGENTBOX_PUBLIC_URL=https://box.example.com
 
 That check is now one case of a declared level (docs/106 §5): **local** — only this machine
 reaches the port; **private** — a tailnet or a company network; **public** — the Internet.
-`agentbox web` and `agentbox control up` read it once, at start, and refuse a configuration
+`lumenbox web` and `lumenbox control up` read it once, at start, and refuse a configuration
 weaker than the level requires, naming what is missing.
 
 | Bind | `AGENTBOX_EXPOSURE` | Level |
@@ -716,12 +716,12 @@ changes. An attached box reached at an `https://` address — a terminator in fr
 certificate checked on every connection, the desktop's included: one an authority vouches for is
 verified, and renews without anyone being asked; any other has its public key pinned the first
 time it is seen (`<home>/box-pins.json`, said in the log), and a different key is refused before
-anything is sent, with a sentence naming the box and `agentbox box attach <name> <url>
+anything is sent, with a sentence naming the box and `lumenbox box attach <name> <url>
 --token-file <file> --replace`, which forgets the pin. Attaching a box, or moving one with
 `--replace`, pins afresh.
 
 **Changing a box's token.** Settings → Computers → a computer → **Rotate token** (an Admin), or
-`agentbox box rotate-token <name>` while LumenBox runs. The box keeps running and nothing is
+`lumenbox box rotate-token <name>` while LumenBox runs. The box keeps running and nothing is
 re-attached. The box accepts the new token from the moment the host names it, and the old one
 until five minutes after the host has saved the new one and told it so — the overlap is for
 requests already on their way and for other processes on this machine still holding the old file.
@@ -760,7 +760,7 @@ missing one stops the start with what to set, all of them at once (docs/106 §5 
   changes with the new variable, so each one reads as drifted once. Changing the key means
   re-creating the boxes.
 - **No password in clear on the gateway's list** (docs/10 S-3). Each password in
-  `AGENTBOX_CONTROL_USERS` is replaced by what `printf '%s' "$PASSWORD" | agentbox control
+  `AGENTBOX_CONTROL_USERS` is replaced by what `printf '%s' "$PASSWORD" | lumenbox control
   hash-password` prints (`alice:scrypt.15.…:acme`); a public gateway refuses a list with any
   password in clear, and refuses to generate one. Below public a list may mix the two, and the
   start says how many are in clear.
@@ -776,7 +776,7 @@ that is on by default, which is the right trade on a laptop and the wrong one on
 snapshotted, since the snapshot carries both halves.
 
 ```
-agentbox control key    # prints a fresh key once, with the kubectl line
+lumenbox control key    # prints a fresh key once, with the kubectl line
 ```
 
 `deploy/kubernetes/control-plane.yaml` requires an `agentbox-control-key` Secret. That reference is

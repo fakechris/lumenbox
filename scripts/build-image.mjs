@@ -119,4 +119,4 @@ await docker.run(["build", ...buildArgs, "-t", versioned, "-t", release, "-t", `
 console.log(`\nbuilt ${versioned}`);
 console.log(`       ${release}`);
 console.log(`       ${REPO}:latest -> ${tag}`);
-console.log(`\nUpgrade with: agentbox box up --recreate`);
+console.log(`\nUpgrade with: lumenbox box up --recreate`);

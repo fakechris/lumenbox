@@ -55,9 +55,9 @@ agent, once a channel names it or you address it with `@name`.
 These talk to the running app:
 
 ```
-agentbox template import <path> [--name <name>]              # make an agent from a template file, directory or zip
-agentbox template share <agent>                              # ask the agent to draft a template of itself
-agentbox template download <agent> [-o <path>] [--dir] [--zip]  # save the latest staged template
+lumenbox template import <path> [--name <name>]              # make an agent from a template file, directory or zip
+lumenbox template share <agent>                              # ask the agent to draft a template of itself
+lumenbox template download <agent> [-o <path>] [--dir] [--zip]  # save the latest staged template
 ```
 
 ## Where to see the result

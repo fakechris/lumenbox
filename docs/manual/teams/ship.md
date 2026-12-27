@@ -83,9 +83,9 @@ card asks for it instead of the agent failing halfway.
 **Basis:** this installation's own records (`~/.agentbox/usage.jsonl` and `turns.jsonl`) for the
 agent installed from `catalog:heng`, for its 93 turns from 2026-11-03 15:24 to 2026-11-04 02:46 UTC. The model is
 MiniMax-M3.1-Flash. Money uses the rates in this installation's `config.json`, per million
-tokens: 0.30 input, 1.20 output, 0.06 cache read, in the currency `agentbox usage` prints as `$`.
+tokens: 0.30 input, 1.20 output, 0.06 cache read, in the currency `lumenbox usage` prints as `$`.
 The table holds those rates under the name `MiniMax-M3.1-Flash-Preview`. Every row says
-`cache_unknown`, so `agentbox usage` itself withholds money for these turns. The figures below
+`cache_unknown`, so `lumenbox usage` itself withholds money for these turns. The figures below
 assume no cache writes, and the provider reported 0.
 
 | What | Time | Model calls | Input | Output | Cache read | Money |
@@ -99,7 +99,7 @@ What is not measured yet: the whole team on one task. Lin was not installed on t
 installation. Mo's only turn, on 2026-09-08, was its set-up turn, and its usage rows were
 compacted after 48 hours. Measure it this way: make the team from its template and give Mo one change to
 specify. Let Lin build it and Heng review it, with `AGENTBOX_USAGE_RETAIN_HOURS` long enough.
-Then run `agentbox usage --task tN` on the task.
+Then run `lumenbox usage --task tN` on the task.
 
 ## Build the minimal version
 
@@ -120,9 +120,9 @@ Then run `agentbox usage --task tN` on the task.
 ### From the command line
 
 ```
-agentbox agents                                  # Mo, Lin and Heng are listed after the install
-agentbox chat Mo "给团队写一页说明：……给谁用、怎样算做成、明确不做哪些。"
-agentbox usage --task t12                        # what that task cost, once it has turns
+lumenbox agents                                  # Mo, Lin and Heng are listed after the install
+lumenbox chat Mo "给团队写一页说明：……给谁用、怎样算做成、明确不做哪些。"
+lumenbox usage --task t12                        # what that task cost, once it has turns
 ```
 
 The team is made from the app or by an agent's `CreateAgent` with `from: ship`; there is no
@@ -153,7 +153,7 @@ install command.
 - Add `xi` (分析师) when the work needs numbers with sources behind them.
 - Make a routine that has Heng review every new change each night (Automations → *+ New*).
 - Save the tuned Lin as a template (Configure → *Ask it to draft a template*) for the next sandbox.
-- Install the LumenBox skill for Claude Code or Codex (`agentbox skill install`) to hand the team
+- Install the LumenBox skill for Claude Code or Codex (`lumenbox skill install`) to hand the team
   work from your own editor.
 
 ## The run this page is based on
@@ -162,10 +162,10 @@ install command.
   siblings by the same agent in `turns.jsonl` and `usage.jsonl`, read on 2026-11-06. The
   arithmetic is above, so it can be re-run.
 - The minimal version, reproduced on 2026-11-06 in a new, empty home. It ran
-  `agentbox web --no-box` with a scripted model that has no key (`AGENTBOX_PROVIDER=custom`
+  `lumenbox web --no-box` with a scripted model that has no key (`AGENTBOX_PROVIDER=custom`
   pointed at a local stub). Steps 1–3 of *In the app* ran: the team was made,
   three agents appeared (on the `ship` team since INV-1680), Mo answered with one usage row (`in 1,200 out 60`), and
-  `agentbox usage` printed it. Without a sandbox, each agent logged "cannot install its recipe; it
+  `lumenbox usage` printed it. Without a sandbox, each agent logged "cannot install its recipe; it
   will start blank". Not reproduced: step 4 (it needs a sandbox and a model), the chat steps, and
   any cost.
 - Design: [docs/94](../../94-catalog.md) (the catalog), [docs/75](../../75-cost-per-accepted-task.md)

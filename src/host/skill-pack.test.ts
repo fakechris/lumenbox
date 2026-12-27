@@ -39,6 +39,8 @@ test("install lands the packaged SKILL.md for Claude Code and Codex, and prints 
   assert.equal(readFileSync(codex, "utf8"), packaged);
   const output = printed.join("\n");
   assert.ok(output.includes("claude mcp add lumenbox") && output.includes("[mcp_servers.lumenbox]"), "both clients' entries");
+  assert.match(output, /-- lumenbox mcp/);
+  assert.ok(output.includes('"command": "lumenbox"') && output.includes('command = "lumenbox"'));
   assert.ok(output.includes(TOKEN_PLACEHOLDER), "the token is a placeholder");
   for (const text of [output, readFileSync(claude, "utf8")]) assert.ok(!text.includes(sentinel), "no token, from the environment or anywhere");
 

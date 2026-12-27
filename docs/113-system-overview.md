@@ -30,7 +30,7 @@ page uses *sandbox* in prose and keeps `box` in code, paths and identifiers.
 
 **At a glance.**
 
-- One server process (`agentbox web`) holds everything about people and agents: the roster,
+- One server process (`lumenbox web`) holds everything about people and agents: the roster,
   transcripts, memory, tasks, every ledger. It keeps them as files in one directory,
   `AGENTBOX_HOME`. In an organisation that is **one** volume for the whole organisation, `/state`
   (PVC `agentbox-organisation-state`).
@@ -118,7 +118,7 @@ flowchart TB
     browser["Browser: the page"]
     phoneapp["Phone app"]
   end
-  subgraph server["Server process: agentbox web (src/web, src/host, src/agents, src/channels)"]
+  subgraph server["Server process: lumenbox web (src/web, src/host, src/agents, src/channels)"]
     web["Web server and page"]
     api["/api/v1 client API"]
     mcpd["MCP side door /mcp"]
@@ -159,10 +159,10 @@ flowchart TB
 
 | Container | Runs as | Owns | Backed by |
 |---|---|---|---|
-| Server (`agentbox web`) | one Node process; on a Mac a child of the Electron app, in an organisation the `agentbox-organisation` Deployment, in the multi-tenant edition `hostd` inside each tenant's sandbox | people, agents, turns, policy, channels, records | `src/cli.ts` (`case "web"`), `src/web/server.ts`, `electron/main.cjs` (`spawn … web --port … --desktop`), `deploy/kubernetes/organisation.yaml`, `docker/box/entrypoint.sh` (`AGENTBOX_HOST_ENABLED`) |
+| Server (`lumenbox web`) | one Node process; on a Mac a child of the Electron app, in an organisation the `agentbox-organisation` Deployment, in the multi-tenant edition `hostd` inside each tenant's sandbox | people, agents, turns, policy, channels, records | `src/cli.ts` (`case "web"`), `src/web/server.ts`, `electron/main.cjs` (`spawn … web --port … --desktop`), `deploy/kubernetes/organisation.yaml`, `docker/box/entrypoint.sh` (`AGENTBOX_HOST_ENABLED`) |
 | Registry and bus | inside the server | which agents exist and which sandbox each is in; agent-to-agent messages | `src/agents/registry.ts`, `src/agents/bus.ts` |
 | Sandbox and its daemon | a container (Docker) or pod (Kubernetes) from the one image; `boxd` as the unprivileged `box` user | desktops, input, capture, shell, files, browser, recordings | `docker/box/Dockerfile`, `docker/box/entrypoint.sh`, `src/boxd/main.ts`, `src/protocol/index.ts` (`BOXD_PORT = 1337`) |
-| Control plane and gateway | `agentbox control up` | tenants, allocation, sign-in, proxying, usage collection, the model relay | `src/control/main.ts`, `src/control/gateway.ts`, `src/control/store.ts`, `src/control/collector.ts`, `src/relay/server.ts`, `deploy/kubernetes/control-plane.yaml` |
+| Control plane and gateway | `lumenbox control up` | tenants, allocation, sign-in, proxying, usage collection, the model relay | `src/control/main.ts`, `src/control/gateway.ts`, `src/control/store.ts`, `src/control/collector.ts`, `src/relay/server.ts`, `deploy/kubernetes/control-plane.yaml` |
 | Phone relay | a separate stateless WebSocket server | pairing phones to a personal Mac with no open port; sees ciphertext only | `src/mobile-relay/relay-server.ts`, `src/mobile-relay/noise.ts`; host side `src/web/phone-relay.ts` |
 | Push gateway | a separate stateless HTTP server | turning a `{ to, connId, seq }` wake into an APNs or FCM push | `src/push-gateway/gateway-server.ts`, `src/push-gateway/store.ts` |
 | Electron app | the desktop shell on a Mac | supervising the server and the `supervision` process, the window, the tray, organisation connections in the keychain | `electron/main.cjs`, `electron/organisations.cjs`, `electron/keychain.cjs` |
@@ -258,7 +258,7 @@ flowchart LR
 ## 2. Runtime view
 
 Five paths, each a sequence diagram. A participant is a process; the table under each diagram
-gives the file and function for every step. "Server" is the one `agentbox web` process: the channel
+gives the file and function for every step. "Server" is the one `lumenbox web` process: the channel
 manager, the bus, the turn loop, the policy gate and `/api/v1` all run in it.
 
 ### 2.1 A DingTalk message reaches a person's own agent, and the reply comes back
@@ -459,8 +459,8 @@ flowchart TB
     subgraph app["Electron app (electron/main.cjs)"]
       win["Window and tray"]
     end
-    srv["agentbox web --desktop on 127.0.0.1:7777"]
-    sup["agentbox supervision"]
+    srv["lumenbox web --desktop on 127.0.0.1:7777"]
+    sup["lumenbox supervision"]
     home[("~/.agentbox: the server's state")]
     logs[("~/Library/Logs/LumenBox: server.log, supervision.log")]
     subgraph engine["Docker engine"]
@@ -605,7 +605,7 @@ flowchart TB
 
 | Element | Backed by |
 |---|---|
-| `agentbox control up --allocator kubernetes --relay`, ports 8080 and 8788, one replica, Recreate | `deploy/kubernetes/control-plane.yaml` |
+| `lumenbox control up --allocator kubernetes --relay`, ports 8080 and 8788, one replica, Recreate | `deploy/kubernetes/control-plane.yaml` |
 | Store `/state/control/control.db` (SQLite, `node:sqlite`) on `agentbox-control-state`, with the gateway's signing key `identity-key` beside it | `src/control/main.ts` (`join(agentboxHome(), "control")`, `control.db`, `identity-key`), `src/control/store.ts` |
 | Tenant pod runs the orchestrator inside (`AGENTBOX_HOST_ENABLED=1`), trusts the gateway's identity | `fixedEnv` in `src/control/kubernetes.ts` |
 | Gateway injects the UI token and a signed identity (Ed25519) | `src/control/gateway.ts`, `src/web/gateway-identity.ts` (`x-agentbox-identity`) |
@@ -653,9 +653,9 @@ Kinds are the four of docs/05 §2.4.1, declared as `LEDGER_KIND` in the file tha
 (`src/host/jsonl.ts`): **record** (compaction moves lines to a monthly archive
 `<name>.<yyyy-mm>.jsonl`, never loses one), **queue** (settled lines dropped), **state** (one line
 per key kept), **feed** (old lines fall off). *Append-only* means a file that never compacts and so
-declares no kind. *Export* means `agentbox audit export` (`src/host/audit-export.ts` for one box;
+declares no kind. *Export* means `lumenbox audit export` (`src/host/audit-export.ts` for one box;
 `--all`, or Settings → Audit, for the whole organisation over a window as one package that
-`agentbox audit verify` checks offline: `src/host/org-audit-export.ts`, `src/host/audit-verify.ts`,
+`lumenbox audit verify` checks offline: `src/host/org-audit-export.ts`, `src/host/audit-verify.ts`,
 docs/111 §3.1). Paths are
 relative to `AGENTBOX_HOME` unless a volume is named.
 

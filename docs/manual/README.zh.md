@@ -34,35 +34,35 @@
 
 | 概念 | 在 app 里 | 在聊天里 | 命令行 | 状态词 | 页面 |
 |---|---|---|---|---|---|
-| 沙盒 | 侧栏 → 沙盒 | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | 沙盒在线 · 沙盒不可用 | [沙盒](box.zh.md) |
-| 智能体 | 侧栏 `+`；配置；设置 → 团队 → 智能体 | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | 运行中 · 等你处理 · 已暂停 | [智能体](agent.zh.md) |
+| 沙盒 | 侧栏 → 沙盒 | `桌面`, `屏幕` | `lumenbox box up`, `box list`, `box status`, `box attach` | 沙盒在线 · 沙盒不可用 | [沙盒](box.zh.md) |
+| 智能体 | 侧栏 `+`；配置；设置 → 团队 → 智能体 | `@name`, `团队` | `lumenbox agents`, `lumenbox agent new` | 运行中 · 等你处理 · 已暂停 | [智能体](agent.zh.md) |
 | 团队 | 配置 → 团队；侧栏里的 `teams` | `团队` | — | 在或不在某个智能体上 | [智能体](agent.zh.md) |
 | 团队模板 | 新建智能体 → 从模板新建 | — | — | 可选 · 已新建 | [模板](templates.zh.md) |
-| 模板 | 侧栏 模板 → 套用到 | — | `agentbox template import`, `share`, `download` | 已暂存 · 已套用 | [模板](templates.zh.md) |
+| 模板 | 侧栏 模板 → 套用到 | — | `lumenbox template import`, `share`, `download` | 已暂存 · 已套用 | [模板](templates.zh.md) |
 | 配置版本 | 配置 → 历史；`config vN` 标签 | — | — | 生效中 · 从下一轮起生效 | [智能体](agent.zh.md) |
 | 工具权限 | 配置 → 工具 标签 | — | — | 允许 · 先问我 · 关闭 | [确认](approvals.zh.md) |
 | 渠道 | 设置 → 渠道 → 添加渠道 | 聊天本身；`bind <code>` | — | 已连接 · 未连接 | [渠道](channels.zh.md) |
 | 群 | 设置 → 渠道，群规则 | 这个群 | — | 仅在被点名时 · 全部回答 | [渠道](channels.zh.md) |
 | 连接器 | 设置 → 渠道 → 连接器 | — | — | 已连接 · 未连接 | [渠道](channels.zh.md) |
-| skill | 在聊天框里输入 `/` | — | `agentbox skills import`, `skills improve` | 在某个沙盒中存在或不存在 | [skill](skills.zh.md) |
-| 给 Claude Code 和 Codex 用的 LumenBox skill | 设置 → 我的 → 你的 MCP token | — | `agentbox skill install` | — | [skill](skills.zh.md) |
-| 记忆 | 设置 → 记忆 | — | `agentbox backup` 会复制它 | 有效 · 已撤回 | [记忆](memory.zh.md) |
+| skill | 在聊天框里输入 `/` | — | `lumenbox skills import`, `skills improve` | 在某个沙盒中存在或不存在 | [skill](skills.zh.md) |
+| 给 Claude Code 和 Codex 用的 LumenBox skill | 设置 → 我的 → 你的 MCP token | — | `lumenbox skill install` | — | [skill](skills.zh.md) |
+| 记忆 | 设置 → 记忆 | — | `lumenbox backup` 会复制它 | 有效 · 已撤回 | [记忆](memory.zh.md) |
 | 团队记忆审核 | 设置 → 团队 → 团队记忆 | — | — | 等待中 · 已批准 · 已拒绝 | [记忆](memory.zh.md) |
-| 任务 | 工作；这件工作的面板 | `看板`, `可以`, `停`, `/continue`, `/recover` | `agentbox usage --task tN` | open · doing · blocked · review · done · dropped | [任务与记录](tasks-and-records.zh.md) |
-| 用量 | 设置 → 系统 → 用量 | — | `agentbox usage` | — | [用量](usage.zh.md) |
+| 任务 | 工作；这件工作的面板 | `看板`, `可以`, `停`, `/continue`, `/recover` | `lumenbox usage --task tN` | open · doing · blocked · review · done · dropped | [任务与记录](tasks-and-records.zh.md) |
+| 用量 | 设置 → 系统 → 用量 | — | `lumenbox usage` | — | [用量](usage.zh.md) |
 | 运行状况 | 设置 → 系统 → 运行状况 | — | — | — | [运行状况](health.zh.md) |
 | 交付物 | 任务详情 → 交付物 | 文件出现在聊天里 | MCP `fetch_deliverable` | 已交付 | [任务与记录](tasks-and-records.zh.md) |
 | 分工 | 任务详情 → 分工；分支挂在各自的线程下 | — | — | 已发出 · 已开始 · 已隔离 · 已汇报 · 已合并 · 已放弃 | [任务与记录](tasks-and-records.zh.md) |
-| 记录 | 工作面板底部的“技术细节” | — | `agentbox usage`, `audit export`, `scan-records` | 只追加 | [任务与记录](tasks-and-records.zh.md) |
+| 记录 | 工作面板底部的“技术细节” | — | `lumenbox usage`, `audit export`, `scan-records` | 只追加 | [任务与记录](tasks-and-records.zh.md) |
 | 确认 | 聊天里的确认卡片；设置 → 我的 | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | 等待中 · 已允许 · 已拒绝 · 已过期 | [确认](approvals.zh.md) |
-| 连接的文件夹（本机） | 设置 → 本机，只在那台Mac上的应用里 | — | `agentbox host up --repo`（单独的原生环境） | 只读 · 可修改；在线 · 不在线 | [本机](this-computer.zh.md) |
+| 连接的文件夹（本机） | 设置 → 本机，只在那台Mac上的应用里 | — | `lumenbox host up --repo`（单独的原生环境） | 只读 · 可修改；在线 · 不在线 | [本机](this-computer.zh.md) |
 | 要的密钥 / 设置 | 输入框上方智能体的那张卡片；设置 → 团队 → 密钥 | 一条指向应用的消息 | — | 只在本机上 · 也在它的沙盒里 · 先不给 | [密钥](secrets.zh.md) |
 | 凭据检查 | “开始前需要”卡片 | `… 开始前需要：` | — | 缺失 · 即将过期 · 已就位 | [确认](approvals.zh.md) |
-| 例行任务 | 自动化；设置 → 团队 → 例行任务 | `定时` | `agentbox routines runs <slug>` | 关闭 · 观察 · 自动；已暂停 | [自动化](automations.zh.md) |
+| 例行任务 | 自动化；设置 → 团队 → 例行任务 | `定时` | `lumenbox routines runs <slug>` | 关闭 · 观察 · 自动；已暂停 | [自动化](automations.zh.md) |
 | 目标 | 设置 → 监督 | `/goal <text>` | MCP `goal_start` | 进行中 · 验证中 · 已暂停 · 已完成 · 已清除 | [监督](supervision.zh.md) |
-| 看门狗 | 设置 → 监督 → 看门狗 | 任务聊天里的一条提醒 | `agentbox watchdog` | 开 · 关 | [监督](supervision.zh.md) |
-| 监督者 | 设置 → 监督 → 开始受监督的目标 | — | `agentbox supervise` | 排队中 · 运行中 | [监督](supervision.zh.md) |
-| MCP 端点 | 设置 → 我的 → 你的 MCP token | — | `agentbox mcp` | token 有效 · 已吊销 | [skill](skills.zh.md) |
+| 看门狗 | 设置 → 监督 → 看门狗 | 任务聊天里的一条提醒 | `lumenbox watchdog` | 开 · 关 | [监督](supervision.zh.md) |
+| 监督者 | 设置 → 监督 → 开始受监督的目标 | — | `lumenbox supervise` | 排队中 · 运行中 | [监督](supervision.zh.md) |
+| MCP 端点 | 设置 → 我的 → 你的 MCP token | — | `lumenbox mcp` | token 有效 · 已吊销 | [skill](skills.zh.md) |
 | 个人令牌（`/api/v1`） | 设置 → 我的 → 脚本用的个人令牌；签发时只显示一次 | — | — | 有效 · 已过期 · 已吊销 | [设置参考](reference-settings.zh.md) |
 | 服务令牌（`/api/v1`） | 设置 → 团队 → 服务令牌（管理员）：只读范围，以及能读哪些智能体和工作 | — | — | 有效 · 已过期 · 已吊销 | [设置参考](reference-settings.zh.md) |
 | 机主（Owner） | 设置 → 团队 → 人员：Owner · 机主 | — | — | 机主，唯一的人 | [渠道](channels.zh.md) |

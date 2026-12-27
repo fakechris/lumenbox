@@ -153,7 +153,7 @@ test("on a host box every path a delegation names is in the work directory, the 
   for (const bad of [undefined, "", "/", "relative/work", "/Users/some one/work", "/w/$(x)"]) {
     const refused = boxPaths({ kind: "host", ...(bad !== undefined ? { workDir: bad } : {}) }, "a1");
     assert.ok("error" in refused, `${String(bad)} is refused`);
-    assert.match(refused.error, /agentbox host up --work/);
+    assert.match(refused.error, /lumenbox host up --work/);
   }
 });
 

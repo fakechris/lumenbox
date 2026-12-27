@@ -17,9 +17,9 @@
 
 在组织里，管理员可以把一个 skill 发布给所有人：**组织 skill** 在每个沙盒里都能用，各处相同，在沙盒里只读。
 
-导入的 skill 不等于已安装的 skill：`agentbox skills import` 把每个 skill 变成一份教学草稿，由人来发布。请到 app 顶部的 *教学草稿* 查看。
+导入的 skill 不等于已安装的 skill：`lumenbox skills import` 把每个 skill 变成一份教学草稿，由人来发布。请到 app 顶部的 *教学草稿* 查看。
 
-LumenBox 还为*其他*编程智能体提供一个 skill：`agentbox skill install` 给 Claude Code 或 Codex 装上一个 skill，让它通过 MCP 入口操作 LumenBox。
+LumenBox 还为*其他*编程智能体提供一个 skill：`lumenbox skill install` 给 Claude Code 或 Codex 装上一个 skill，让它通过 MCP 入口操作 LumenBox。
 
 ## 怎么做
 
@@ -43,9 +43,9 @@ LumenBox 还为*其他*编程智能体提供一个 skill：`agentbox skill insta
 ### 在命令行里
 
 ```
-agentbox skills import <dir> [--agent <name>]           # 每个 skill 变成一份教学草稿
-agentbox skills improve <skill-dir> --material <dir>    # 根据示例提出改进版本
-agentbox skill install [--claude] [--codex]             # 给 Claude Code / Codex 用的 LumenBox skill
+lumenbox skills import <dir> [--agent <name>]           # 每个 skill 变成一份教学草稿
+lumenbox skills improve <skill-dir> --material <dir>    # 根据示例提出改进版本
+lumenbox skill install [--claude] [--codex]             # 给 Claude Code / Codex 用的 LumenBox skill
 ```
 
 `skill install` 把 skill 复制到 `~/.claude/skills/lumenbox/`（Claude Code，默认）或 `~/.codex/skills/lumenbox/`（Codex），并打印需要添加的 MCP 配置行。它从不修改那个客户端的配置。这一行需要一个 token：设置 → 我的 → *你的 MCP token* → *签发*。app 必须正在运行。

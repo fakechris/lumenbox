@@ -83,7 +83,7 @@ or a phone you can only put the request aside.
 
 ### From the command line
 
-- `agentbox host up <name> --repo <folder>[:ro]` still starts a native environment of its own,
+- `lumenbox host up <name> --repo <folder>[:ro]` still starts a native environment of its own,
   with the folders you name on the command line. That is separate from the app's list.
 - The app's list is `~/.agentbox/this-computer.json`. Read it if you need to. Edit it only from
   the app.

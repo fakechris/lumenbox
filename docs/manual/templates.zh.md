@@ -38,9 +38,9 @@ app 默认打开新界面。点侧边栏第一个沙盒标题上的 `+`。它给
 这些命令与正在运行的 app 通信：
 
 ```
-agentbox template import <path> [--name <name>]              # 用模板文件、目录或 zip 新建一个 agent
-agentbox template share <agent>                              # 请这个 agent 为自己起草一个模板
-agentbox template download <agent> [-o <path>] [--dir] [--zip]  # 保存最新暂存的模板
+lumenbox template import <path> [--name <name>]              # 用模板文件、目录或 zip 新建一个 agent
+lumenbox template share <agent>                              # 请这个 agent 为自己起草一个模板
+lumenbox template download <agent> [-o <path>] [--dir] [--zip]  # 保存最新暂存的模板
 ```
 
 ## 在哪里看结果

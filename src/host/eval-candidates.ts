@@ -312,7 +312,7 @@ export function describeCandidates(run: CandidateRun, out: string): string[] {
 }
 
 const USAGE = [
-  "usage: agentbox eval candidates [--from <iso>] [--to <iso>] [--box <id|name>] [--out <file>] [--in-repo]",
+  "usage: lumenbox eval candidates [--from <iso>] [--to <iso>] [--box <id|name>] [--out <file>] [--in-repo]",
   "  Replies the answer review judged not PASS, with what was asked and what was answered, as candidate",
   "  evaluation cases in a local file. The last 30 days unless a range is given. Makes no model call and",
   "  adds nothing to the corpus. Refuses to write inside a git work tree without --in-repo.",

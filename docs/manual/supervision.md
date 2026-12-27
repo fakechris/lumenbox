@@ -51,15 +51,15 @@ A watchdog flag also arrives as a notice in the task's chat.
 The app runs the watchdog and the supervisor for you. Without the app, on a server:
 
 ```
-agentbox watchdog install      # start it at login, with its own token
-agentbox watchdog status       # is it running, its last flag, its recent log
-agentbox watchdog uninstall    # stop it and revoke its token
-agentbox supervise --objective "<what done looks like>" --token-file <file>
+lumenbox watchdog install      # start it at login, with its own token
+lumenbox watchdog status       # is it running, its last flag, its recent log
+lumenbox watchdog uninstall    # stop it and revoke its token
+lumenbox supervise --objective "<what done looks like>" --token-file <file>
 ```
 
-These commands are not in `agentbox --help` yet. A token comes from Settings → Mine → Your
+These commands are not in `lumenbox --help` yet. A token comes from Settings → Mine → Your
 MCP tokens. On the desktop with nobody signed in, that list is the Owner's (机主): the supervision and watchdog tokens are there,
-and Revoke ends either one. `agentbox watchdog install` needs no `--principal` there.
+and Revoke ends either one. `lumenbox watchdog install` needs no `--principal` there.
 
 ## Where to see the result
 

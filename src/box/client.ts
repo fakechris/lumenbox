@@ -115,7 +115,7 @@ export function assertCompatible(health: Pick<HealthResult, "protocol" | "protoc
   const speaks = health.protocol;
   const box = `The box at ${where} is older than this host expects (it speaks ${speaks}; this host needs at least ${BOXD_PROTOCOL_MIN}).`;
   throw new BoxError(canRecreate
-    ? `${box} Rebuild the image and recreate the container: \`npm run build:box\`, rebuild the image, then \`agentbox box up --recreate\`. Note that \`box down\` and \`box up\` restart the old container and will not fix this.`
+    ? `${box} Rebuild the image and recreate the container: \`npm run build:box\`, rebuild the image, then \`lumenbox box up --recreate\`. Note that \`box down\` and \`box up\` restart the old container and will not fix this.`
     : `${box} The daemon is too old; whoever runs it must upgrade it.`, undefined, "refused");
 }
 

@@ -30,7 +30,7 @@ useTempDirCleanup();
 
 test("platform diagnostics name both platforms and a native install path", () => {
   const problem = imagePlatformProblem("image:1", "linux/arm64\n", "linux/amd64\n")!;
-  for (const detail of ["image:1", "linux/arm64", "linux/amd64", "npm run build:image", "Go toolchain", "agentbox box up --recreate", "release image"]) {
+  for (const detail of ["image:1", "linux/arm64", "linux/amd64", "npm run build:image", "Go toolchain", "lumenbox box up --recreate", "release image"]) {
     assert.ok(problem.includes(detail), `missing ${detail}: ${problem}`);
   }
   // The registry usually has the right one: the first thing to try is a pull for the server's platform (INV-2896).
@@ -240,7 +240,7 @@ test("a missing image is pulled, and a failed pull says how to build it", async 
     }),
     (error: unknown) => {
       assert.ok(error instanceof DockerError);
-      assert.match(error.message, /agentbox box build/);
+      assert.match(error.message, /lumenbox box build/);
       assert.match(error.message, /fakechris\/lumenbox:0\.3\.0/);
       return true;
     },
@@ -289,7 +289,7 @@ test("a registry that has the tag but not this platform is not reported as a mis
       (error: unknown) => {
         assert.ok(error instanceof DockerError);
         assert.match(error.message, /the registry has this tag, but no image for this Docker server's platform/);
-        assert.match(error.message, /agentbox box build/);
+        assert.match(error.message, /lumenbox box build/);
         assert.ok(error.message.includes(detail), "the registry's own words stay");
         assert.ok(!/registry did not answer|no such image or tag/.test(error.message), error.message);
         return true;
@@ -325,7 +325,7 @@ test("a pull failure says whether the registry answered or never answered (INV-8
       assert.ok(error instanceof DockerError);
       assert.match(error.message, /registry did not answer/);
       assert.match(error.message, /mirror/i);
-      assert.match(error.message, /agentbox box build/);
+      assert.match(error.message, /lumenbox box build/);
       return true;
     },
   );

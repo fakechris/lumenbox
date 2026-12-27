@@ -43,5 +43,5 @@ export const UI_NEXT_NEW_AGENT: Record<string, readonly [string, string]> = {
   "ui.next.new.read": ["读取", "Read it"],
   "ui.next.new.importGo": ["导入", "Import"],
   "ui.next.new.wrongKind": ["只能导入 .json 或 .zip 文件。", "Only a .json or a .zip file can be imported."],
-  "ui.next.new.tooBig": ["这个文件超过 700 KB，页面上导入不了。请在命令行用 agentbox template import 导入。", "This file is over 700 KB, which the page cannot import. Import it on the command line with agentbox template import."],
+  "ui.next.new.tooBig": ["这个文件超过 700 KB，页面上导入不了。请在命令行用 lumenbox template import 导入。", "This file is over 700 KB, which the page cannot import. Import it on the command line with lumenbox template import."],
 };

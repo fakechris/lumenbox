@@ -279,7 +279,7 @@ export async function cmdImprove(argv: string[], out: (line: string) => void = l
   // `--from-sessions [days]`: also mine the agent's real sessions (default the last 14 days).
   const fromSessionsDays = argv.includes("--from-sessions") ? Number(value("--from-sessions")) || 14 : undefined;
   if (agentName === undefined) {
-    out("Usage: agentbox improve <agent> [--scenarios 8-12] [--from-sessions [days]]");
+    out("Usage: lumenbox improve <agent> [--scenarios 8-12] [--from-sessions [days]]");
     return 1;
   }
   const { agentboxHome, applyConfigEnv, loadConfig } = await import("../config.ts");

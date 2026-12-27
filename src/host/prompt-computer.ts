@@ -233,7 +233,7 @@ export function boxSection(context: ComputerContext): string {
 
 Your box is not running right now, so \`computer\`, \`bash\`, and the file tools are
 unavailable. Say so rather than pretending to act; the user can start it with
-\`agentbox box up\`.`;
+\`lumenbox box up\`.`;
   }
 
   const sees = context.vision !== false;

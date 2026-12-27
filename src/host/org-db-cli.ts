@@ -11,7 +11,7 @@ export function cmdOrgDatabase(home: string, args: string[], out: (line: string)
   const postgres = backend === "postgres" && args.length === 3 && uriPath && !uriPath.includes("://");
   const schema = args.length === 1 && ["validate", "plan", "upgrade"].includes(command ?? "");
   if (!schema && !status && (command !== "migrate" || !(sqlite || postgres))) {
-    err("Usage: agentbox org-db status | org-db plan | org-db validate | org-db upgrade | org-db migrate sqlite | org-db migrate postgres URI_FILE");
+    err("Usage: lumenbox org-db status | org-db plan | org-db validate | org-db upgrade | org-db migrate sqlite | org-db migrate postgres URI_FILE");
     return 1;
   }
   let selected = false;

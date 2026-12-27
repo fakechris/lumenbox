@@ -17,7 +17,7 @@ export interface AuditFlags { box?: string; all: boolean; from?: string; to?: st
 
 export interface AuditIo { home: string; registry: () => AgentRegistry; out(line: string): void; err(line: string): void; now?: () => Date }
 
-export const AUDIT_USAGE = "usage: agentbox audit export --box <id|name> | --all [--from <iso>] [--to <iso>] [--out <path>]; agentbox audit verify <package>";
+export const AUDIT_USAGE = "usage: lumenbox audit export --box <id|name> | --all [--from <iso>] [--to <iso>] [--out <path>]; lumenbox audit verify <package>";
 
 export async function auditCommand(sub: string | undefined, flags: AuditFlags, io: AuditIo): Promise<number> {
   const fail = (what: string, error: unknown) => { io.err(`audit ${what}: ${error instanceof Error ? error.message : String(error)}`); return 1; };

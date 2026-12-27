@@ -168,7 +168,7 @@ On the laptop (Tailscale signed in to the same account):
   2. In LumenBox: Settings → Boxes → Attach
        name: grok    URL: http://${ip:-<tailscale-ip>}:$BOXD_PORT    token: (paste)
      or on the command line:
-       agentbox box attach grok http://${ip:-<tailscale-ip>}:$BOXD_PORT --token-file <(ssh $(whoami)@${host:-<this-box>} cat ~/.lumen/token) --display-floor 10
+       lumenbox box attach grok http://${ip:-<tailscale-ip>}:$BOXD_PORT --token-file <(ssh $(whoami)@${host:-<this-box>} cat ~/.lumen/token) --display-floor 10
   3. Create an agent in box "grok". Its desktop is :10 here — the host bot's own desktops are untouched.
 HINT
 }

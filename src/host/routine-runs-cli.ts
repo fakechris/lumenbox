@@ -27,7 +27,7 @@ export function cmdRoutines(args: readonly string[], out: (line: string) => void
   const [sub, slug, ...rest] = args;
   const boxAt = rest.indexOf("--box"), box = boxAt >= 0 ? rest[boxAt + 1] : undefined;
   if (sub !== "runs" || slug === undefined || slug === "" || (boxAt >= 0 && (box === undefined || box === "" || box.startsWith("--")))) {
-    err("Usage: agentbox routines runs <slug> [--box <id>] [--limit N]");
+    err("Usage: lumenbox routines runs <slug> [--box <id>] [--limit N]");
     return 1;
   }
   const limitAt = rest.indexOf("--limit");
@@ -40,7 +40,7 @@ export function cmdRoutines(args: readonly string[], out: (line: string) => void
   for (const line of formatRuns(key, runsOf(records, key, { limit }), holds.holdOf(key))) out(line);
   if (box === undefined && !slug.includes("@")) {
     const others = new Set(readRunLedger(path).flatMap(record => (record.slug === slug && record.box !== undefined ? [record.box] : [])));
-    for (const other of others) out(`  another box has a routine "${slug}": agentbox routines runs ${slug} --box ${other}`);
+    for (const other of others) out(`  another box has a routine "${slug}": lumenbox routines runs ${slug} --box ${other}`);
   }
   return 0;
 }

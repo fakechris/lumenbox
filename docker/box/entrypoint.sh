@@ -39,7 +39,7 @@ trap shutdown TERM INT
 
 if [[ -z "${BOXD_TOKEN:-}" ]]; then
   log "FATAL: BOXD_TOKEN is not set. The daemon exposes shell access and refuses"
-  log "       to run without a token. Start the box via 'agentbox box up'."
+  log "       to run without a token. Start the box via 'lumenbox box up'."
   exit 1
 fi
 

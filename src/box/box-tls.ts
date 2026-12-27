@@ -99,7 +99,7 @@ export class BoxPins {
     throw new BoxCertificateRefused(
       `${label ?? `The box at ${origin}`} presented a different certificate (key ${presented}; the one pinned on ${pinned.pinnedAt.slice(0, 10)} is ${pinned.key}). ` +
         "Not connecting: something other than that box may be answering at its address. If its certificate was replaced on purpose, re-attach it: " +
-        `agentbox box attach ${label ?? "<name>"} ${baseUrl} --token-file <file> --replace`
+        `lumenbox box attach ${label ?? "<name>"} ${baseUrl} --token-file <file> --replace`
     );
   }
 }

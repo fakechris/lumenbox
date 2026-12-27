@@ -486,7 +486,7 @@ function proseOf(line, allowed) {
     .replace(/`[^`]*`/g, " ")
     .replace(/\{\{?[\w.@-]+\}\}?/g, " ") // a placeholder ({box}, {{ui.key}}) is code: the word put there is checked where it is written
     .replace(/(^|[\s(（"“])~?\/[\w.\/-]+/g, "$1 ") // a path, typed as it is (/home/box/work)
-    .replace(/\bagentbox(?:\s+[a-z][\w-]*){1,2}/g, " ") // a command, typed as it is (agentbox box up)
+    .replace(/\b(?:lumenbox|agentbox)(?:\s+[a-z][\w-]*){1,2}/g, " ") // a command, typed as it is (agentbox box up)
     .replace(/\b[a-z]+:[\w<>*-]+/gi, " ") // an identifier with its prefix, typed as it is (agent:id, oauth:<provider>)
     .replace(/<!--.*?-->/g, " ")
     .replace(/\]\([^)]*\)/g, "] ")

@@ -95,10 +95,10 @@ chat group / app ──▶ Ada ──┬── small job: does it herself ──
 ### 在命令行里
 
 ```
-agentbox web                       # 第一次启动："created Ada, Rex, Ops, Vera to start with"
-agentbox agents                    # 这四个 agent 及其描述
-agentbox chat Ada "<request>"
-agentbox usage --day 2026-11-06    # 这一天花了多少
+lumenbox web                       # 第一次启动："created Ada, Rex, Ops, Vera to start with"
+lumenbox agents                    # 这四个 agent 及其描述
+lumenbox chat Ada "<request>"
+lumenbox usage --day 2026-11-06    # 这一天花了多少
 ```
 
 ## 运行监控
@@ -120,9 +120,9 @@ agentbox usage --day 2026-11-06    # 这一天花了多少
 - 工作需要时，添加一个目录里的智能体：Ada 提议，你同意。
 - 长期工作可以启动一个受监督的目标（设置 → 监督）。
 - 代码工作加上[研发团队](ship.zh.md)，内容工作加上[内容团队](media-desk.zh.md)。
-- `agentbox skill install` 让 Claude Code 或 Codex 通过 MCP 把工作交给这个团队。
+- `lumenbox skill install` 让 Claude Code 或 Codex 通过 MCP 把工作交给这个团队。
 
 ## 本页依据的那次运行
 
 - 成本：[docs/83](../../83-team-vs-single-eval.md) §2 及其原始场景记录 `research/2026-10-24-inv1340/eval.json`（`brief` 第 2 次运行和 `verify` 第 2 次运行，配置为 `team`）。research 文件夹不在仓库里。
-- 最小版本：2026-11-06 在一个全新的空 home 里复现，使用 `agentbox web --no-box` 和一个没有密钥的脚本化模型。第一次启动打印了“created Ada, Rex, Ops, Vera to start with”，app 列出了这四个智能体。没有复现的部分：真实模型的回复、聊天里的步骤（需要一个已注册的飞书或钉钉应用），以及任何成本。
+- 最小版本：2026-11-06 在一个全新的空 home 里复现，使用 `lumenbox web --no-box` 和一个没有密钥的脚本化模型。第一次启动打印了“created Ada, Rex, Ops, Vera to start with”，app 列出了这四个智能体。没有复现的部分：真实模型的回复、聊天里的步骤（需要一个已注册的飞书或钉钉应用），以及任何成本。

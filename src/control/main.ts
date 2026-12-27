@@ -134,7 +134,7 @@ export async function startControlPlane(
     const token = readBoxToken();
     if (token === undefined) {
       throw new Error(
-        "The static allocator needs an existing box: run `agentbox box up --with-host` first, " +
+        "The static allocator needs an existing box: run `lumenbox box up --with-host` first, " +
           "or use --allocator compose."
       );
     }
@@ -264,7 +264,7 @@ export async function startControlPlane(
   let identity: IdentityProvider;
   if (listed !== undefined) {
     identity = listed;
-    if (listed.plain > 0) out(`  ${listed.plain} password(s) on AGENTBOX_CONTROL_USERS are in clear; \`agentbox control hash-password\` prints what to put instead (a public gateway refuses them).`);
+    if (listed.plain > 0) out(`  ${listed.plain} password(s) on AGENTBOX_CONTROL_USERS are in clear; \`lumenbox control hash-password\` prints what to put instead (a public gateway refuses them).`);
   } else {
     // Generated rather than defaulted to something blank or guessable, and printed once. The
     // alternative — a control plane that starts with no credential — is how a demo becomes an

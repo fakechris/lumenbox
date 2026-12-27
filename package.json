@@ -2,9 +2,10 @@
   "name": "agentbox",
   "version": "0.5.23",
   "private": true,
-  "description": "Your own team of AI agents, each with a real computer to work on — reached from your desktop and your chat apps, taken over at any moment, and believed on the record, not on its word.",
+  "description": "An AI team that works on computers you control and brings back results you can check.",
   "type": "module",
   "bin": {
+    "lumenbox": "./dist/cli.js",
     "agentbox": "./dist/cli.js"
   },
   "scripts": {
@@ -22,6 +23,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "node scripts/test-floor.mjs",
     "scenario": "node --experimental-transform-types scripts/scenario-live.mjs",
+    "lumenbox": "node --experimental-transform-types src/cli.ts",
     "agentbox": "node --experimental-transform-types src/cli.ts",
     "smoke": "node --experimental-transform-types scripts/smoke.mjs",
     "check:desktop-page": "node --experimental-transform-types scripts/desktop-page-check.mjs",

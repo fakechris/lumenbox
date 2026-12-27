@@ -682,7 +682,7 @@ export class BoxManager {
 
     if (!this.config.token) {
       throw new DockerError(
-        "No box token configured. Set AGENTBOX_TOKEN, or let `agentbox box up` generate one."
+        "No box token configured. Set AGENTBOX_TOKEN, or let `lumenbox box up` generate one."
       );
     }
     const environment = await dockerEnvironment();
@@ -737,7 +737,7 @@ export class BoxManager {
     if (!status.boxdUrl) {
       throw new DockerError(
         `Container is running but port ${BOXD_PORT} is not published. ` +
-          "It may have been created outside agentbox; re-run with --recreate."
+          "It may have been created outside LumenBox; re-run with --recreate."
       );
     }
 
@@ -956,7 +956,7 @@ export class BoxManager {
     if (status.state !== "running" || !status.boxdUrl) {
       throw new DockerError(
         `Box ${this.config.containerName} is not running (state: ${status.state}). ` +
-          "Run `agentbox box up`."
+          "Run `lumenbox box up`."
       );
     }
     return new BoxClient({ baseUrl: status.boxdUrl, token: this.config.token });

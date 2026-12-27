@@ -250,7 +250,7 @@ keeps one rotated generation. An organisation's retention period is not configur
 ### 3.1 The organisation's audit package
 
 An Admin exports the whole installation's audit for a time window from Settings → Audit; the
-operator does the same with `agentbox audit export --all [--from] [--to] [--out file.tar.gz]`
+operator does the same with `lumenbox audit export --all [--from] [--to] [--out file.tar.gz]`
 (`src/host/org-audit-export.ts`, `src/web/audit-export-routes.ts`). The export is an audit act:
 `audit.export` (`subject` is the window, `<from>/<to>`) is written to `administration.jsonl`
 before anything is read, and when it cannot be written nothing is exported. The page's request
@@ -282,7 +282,7 @@ first line whose time falls in the window to the last that does, in the ledger's
 outside the window (a revocation written late, a standing grant re-stated by a compaction) stays
 in rather than leaving a hole. The chain starts from `before`, the SHA-256 of the ledger's line
 just before `first` (null when the run starts at the ledger's first line), and each line `l`
-moves it to `SHA-256(previous + "\n" + l)`; `head` is where it ends. `agentbox audit verify
+moves it to `SHA-256(previous + "\n" + l)`; `head` is where it ends. `lumenbox audit verify
 <package>` (a `.tar.gz`, or the directory it unpacks to) checks every file's count, bytes,
 digest and chain with nothing but the package, and fails naming the file when a line is missing,
 added, changed or moved.
@@ -358,7 +358,7 @@ settings and export remain available in the app.
 ### Organisation database on a single server
 
 Use the installed CLI with the service account and the same AGENTBOX_HOME as the server.
-Run `agentbox org-db status` to check the selected backend. The legacy result means no
+Run `lumenbox org-db status` to check the selected backend. The legacy result means no
 migration was selected. The JSON output contains no connection details. A failed database
 check exits nonzero. Check the target home before making changes.
 
@@ -367,8 +367,8 @@ home for a new installation. With an existing installation, use its current home
 standard roster path. Choose one command before starting the server.
 
 ```sh
-agentbox org-db migrate sqlite
-agentbox org-db migrate postgres /run/secrets/organisation-database-uri
+lumenbox org-db migrate sqlite
+lumenbox org-db migrate postgres /run/secrets/organisation-database-uri
 ```
 
 The second command expects a file readable by the server containing a PostgreSQL URI. Mount
@@ -397,14 +397,14 @@ the upgrade. Resolve it in the original roster, then retry. No automatic identit
 
 ### Schema changes on an existing database
 
-`agentbox org-db plan` reports the current version, latest supported version and pending
-changes. `agentbox org-db validate` checks the selected installation, expected table and
+`lumenbox org-db plan` reports the current version, latest supported version and pending
+changes. `lumenbox org-db validate` checks the selected installation, expected table and
 index names, column order and migration history. Both fail on an unknown version. A valid
 database may still have pending upgrades. These commands do not apply database migrations.
 The CLI still opens the installation home using the normal home format rules.
 
 For an upgrade, stop writers and take a coordinated backup of the home and volumes. Run
-`agentbox org-db upgrade` with permission to create schema objects, then validate again
+`lumenbox org-db upgrade` with permission to create schema objects, then validate again
 and check that pending is empty. Restart the service using its runtime credentials.
 Version 1 remains supported. Its first upgrade registers the baseline in
 `org_schema_migrations`. Released SQL is append-only. Each entry records a checksum
@@ -494,7 +494,7 @@ admins are told once per window.
 
 An Admin can put one agent back on stopping lines, as a personal install has, in
 Settings → Team → each agent's ceilings ("Stop at its lines"). The choice is
-written to the administration ledger as `spend.operating`. `agentbox doctor`
+written to the administration ledger as `spend.operating`. `lumenbox doctor`
 prints which lines alert, which stop, the ceiling and the agents on stopping
 lines.
 

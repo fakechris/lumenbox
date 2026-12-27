@@ -191,7 +191,7 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
   const stateRoot = () => join(options.workDir !== undefined && options.workDir !== "" ? options.workDir : systemTmp, ".state");
   const widen = (context?: ConfineContext) =>
     `Tools and engines keep their state in ${context === undefined ? join(stateRoot(), "<agent>") : join(stateRoot(), stateName(context.actor))} ($${Object.keys(STATE_VARIABLES).join(", $")}), not in the person's home, whose engine logins this box never sees. ` +
-    "The person widens the rules by granting a directory rw in the box's bundle (agentbox host up --repo)";
+    "The person widens the rules by granting a directory rw in the box's bundle (lumenbox host up --repo)";
   return {
     wrap(command, args, context) {
       const reason = sandbox.unavailableReason();

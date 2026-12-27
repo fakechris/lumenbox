@@ -53,7 +53,7 @@ host is a separate question, and that nothing answers it yet:
   cannot use Kubernetes: `provisionedBoxDriver` refuses `AGENTBOX_BOX_BACKEND=kubernetes` when
   the process is the desktop app (`src/box/kubernetes-box.ts:95`). The rest of the axis is
   enforced nowhere.
-- **Any machine can give a box to any installation that hands it a code.** `agentbox box
+- **Any machine can give a box to any installation that hands it a code.** `lumenbox box
   connect --control <installation> --code lbx-…` registers the machine's daemon as a box there
   (`src/cli.ts:582`, `POST /api/boxes/register` at `src/web/server.ts:3220`; docs/30,
   "Connection codes"). The code is checked against the installation that minted it. Nothing
@@ -78,7 +78,7 @@ belong to that installation.
 | **this computer** (本机) — Docker | `kind: "docker"`, `src/box/docker.ts` | Yes: the default box, made on the first run | Only on an organisation node (§4) |
 | **a VM** — joined with `box attach` or a connection code | `kind: "attached"`, `attachedBox` (`src/box/boxes.ts:114`); `docker/box/lumen-bridge.sh` prepares one | Yes: a VM the Owner runs (the Grok Bot box) | Yes: a VM the organisation runs (§6, Q2) |
 | **the organisation's cluster** — a Kubernetes pod | `KubernetesBoxDriver`, `AGENTBOX_BOX_BACKEND=kubernetes` | No: refused on the desktop (`src/box/kubernetes-box.ts:95`) | Yes: the default and preferred host (docs/95 §3, INV-1692) |
-| **native environment** (原生环境) — the machine itself, without a container | `kind: "host"`, `agentbox host up`, `box connect --kind host` | As today: `host up` on the Owner's own computer (INV-438), beside `RunOnHost` | Only on an organisation node (§5) |
+| **native environment** (原生环境) — the machine itself, without a container | `kind: "host"`, `lumenbox host up`, `box connect --kind host` | As today: `host up` on the Owner's own computer (INV-438), beside `RunOnHost` | Only on an organisation node (§5) |
 
 Two rules hold in every cell:
 
@@ -142,7 +142,7 @@ this machine holds and whose it is.
 
 What each answer makes:
 
-- **Personal machine.** Today's first run, unchanged: the shell starts `agentbox web --desktop`
+- **Personal machine.** Today's first run, unchanged: the shell starts `lumenbox web --desktop`
   (`electron/main.cjs:142-144`), `ensureOwner` makes the Owner (`src/host/installation.ts`,
   docs/22 §1a), and the Docker box is the first entry of `boxes.json`. The Owner may attach
   VMs they run and may start a native environment with `host up`.
@@ -302,12 +302,12 @@ what the personal desktop app now does with the `host` box kind §5 describes, a
 it departs from §5.
 
 **Who starts it.** On a personal machine the LumenBox app starts the native-environment daemon
-(the same headless boxd `agentbox host up` and an organisation node start, `src/box/headless-boxd.ts`)
+(the same headless boxd `lumenbox host up` and an organisation node start, `src/box/headless-boxd.ts`)
 while the person has "Let agents use this computer" (让智能体使用本机) on in Settings → 本机. It
 listens on `127.0.0.1:13386` only. The app restarts it after a death on a bounded wait (2, 4, 8,
 16, 32 s), and after the sixth death in a row leaves it stopped and says why on the page; where
 the OS sandbox is unavailable it is not run at all. Quitting the app stops it, so "the app is
-closed" and "this computer is not online" are the same thing. `agentbox host up` keeps working
+closed" and "this computer is not online" are the same thing. `lumenbox host up` keeps working
 as before, for a native environment of its own with the folders it is given on the command line.
 
 **One list, per agent — the departure from §5.** §5 says agents in a native environment box all

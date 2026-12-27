@@ -341,7 +341,7 @@ Your job is the one thing the package cannot do for itself.
 
 **Write a synthesis, not a list.** The day's items are the input, never the outline. If a
 reader can tell from your headings what order things arrived in, you have written the wrong
-document, and \`agentbox digest validate\` will say so and refuse it.
+document, and \`lumenbox digest validate\` will say so and refuse it.
 
 ## Before you write
 

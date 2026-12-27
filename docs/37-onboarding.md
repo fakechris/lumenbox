@@ -7,7 +7,7 @@
 # 37 — Getting started, every way in
 
 What a person does on day one, path by path. The README says the short version; this is the
-whole of it. Product name LumenBox; the command line still says `agentbox`.
+whole of it. The command is `lumenbox`. Existing scripts can keep calling `agentbox`.
 Each word for a thing you meet here (sandbox, agent, channel, team, task) means one thing, and
 [the glossary](glossary.md) says what. This page is the quickstart; [the manual](manual/README.md)
 has a page for each thing you meet afterwards — what it is, and how to use it from the app, a
@@ -55,7 +55,7 @@ closing the window keeps the sandbox running.
   one organisation (INV-1697). Enter the organisation's address (and a node name, the host name by
   default), then sign in to the organisation as one of its Admins with Feishu or DingTalk — no code
   to type. The organisation issues the node credential, which the app keeps in the keychain
-  ("LumenBox node"), and the app starts `agentbox node run` in `userData/node`: the machine's Docker
+  ("LumenBox node"), and the app starts `lumenbox node run` in `userData/node`: the machine's Docker
   sandbox (`<name>-docker`) and its native environment (`<name>-native`) register with the organisation.
   A member who is not an Admin cannot enrol a node. The native environment joins with nobody in
   it; an Admin opens it in Settings → Sandboxes → Nodes, which is refused while its shell is not
@@ -64,7 +64,7 @@ closing the window keeps the sandbox running.
   loopback otherwise. Revoking the node there stops its sandboxes; the app then says it was revoked.
   On a Mac that runs a business desktop application, the node can open the machine's own screen
   to the `computer` tool (INV-1707): start the app with `AGENTBOX_NODE_SCREEN=1` (or run
-  `agentbox node run --screen`), and in System Settings → Privacy & Security give the app that
+  `lumenbox node run --screen`), and in System Settings → Privacy & Security give the app that
   starts the node **Screen Recording** and **Accessibility**. LumenBox reads both and never asks for
   them: until they are granted every screen action is refused with PERMISSION_DENIED and nothing is
   sent. The screen is desktop 1 of the native environment, one agent at a time; every click, key or
@@ -210,12 +210,12 @@ the supervisor's model and the agent's model spend.
 
 - **The page says the sandbox is unavailable.** If something outside LumenBox stopped it (a
   `docker stop`, an engine restart), LumenBox starts it again within a minute, tells admins,
-  and lets agents whose turns it stopped go on. A sandbox you stopped with `agentbox box down`
-  stays stopped. To start it yourself: Settings → Sandbox → Start; or `agentbox box up` in
-  a terminal (the CLI is `dist/cli.js` inside the app bundle, or `npm run agentbox --` from a
+  and lets agents whose turns it stopped go on. A sandbox you stopped with `lumenbox box down`
+  stays stopped. To start it yourself: Settings → Sandbox → Start; or `lumenbox box up` in
+  a terminal (the CLI is `dist/cli.js` inside the app bundle, or `npm run lumenbox --` from a
   checkout).
-- **Docker is fine but the desktop never comes up.** `agentbox box status` prints the
-  container's state, ports and health, and `agentbox box logs` what it printed; docs/38
+- **Docker is fine but the desktop never comes up.** `lumenbox box status` prints the
+  container's state, ports and health, and `lumenbox box logs` what it printed; docs/38
   "The desktop" says what each part is.
 - **The agent says it has no key.** Settings → provider; keys are per installation, and a
   restart applies them.
