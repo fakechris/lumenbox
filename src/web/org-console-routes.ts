@@ -1,3 +1,5 @@
+import { validRule } from "../host/org-budgets.ts";
+import { unrecorded } from "./admin-act.ts";
 import { agentboxHome, configCredentialSource, loadConfig } from "../config.ts";
 import type { Locale } from "../i18n/locale.ts";
 import type { AdminScope, Principals } from "../host/principals.ts";
@@ -7,9 +9,17 @@ import type { ProviderProfile } from "../host/provider.ts";
 import { modelPresets } from "./model-settings.ts";
 import { changeDelegation, changeOrgRole, orgAdminPage } from "./org-admin.ts";
 
+import { operations, readHandovers } from "./org-operations.ts";
+import type { Orchestrator } from "../host/orchestrator.ts";
+import type { PersonalBoxes } from "../host/personal-boxes.ts";
+
 interface ConsoleDeps {
+  host: Orchestrator;
+  personalBoxes: PersonalBoxes;
+  mayReadBox: (box: string) => boolean;
+  driveRefusal: (agent: string) => string | undefined;
   principals: Principals;
-  provider: ProviderProfile;
+
   locale: () => Locale;
   by: string;
   scopes: () => AdminScope[];
@@ -38,8 +48,8 @@ export function selectionPatch(input: Record<string, unknown>, live: ProviderPro
 }
 
 export async function consoleRoute(route: string, deps: ConsoleDeps): Promise<{status:number;body:unknown;mime?:string} | undefined> {
-  if (!["GET /admin","GET /api/admin/storage","GET /api/admin/delegations","POST /api/admin/delegations",
-    "POST /api/admin/role","GET /api/admin/sessions","GET /api/admin/selection"].includes(route)) return;
+  if (!["GET /admin","GET /api/admin/operations","GET /api/admin/handovers","GET /api/admin/storage","GET /api/admin/delegations","POST /api/admin/delegations",
+    "GET /api/admin/budgets","POST /api/admin/budgets","POST /api/admin/stop","POST /api/admin/role","GET /api/admin/sessions","GET /api/admin/selection"].includes(route)) return;
   const { principals, record } = deps;
   if (principals.installation().mode !== "organisation") return { status:404, body:{} };
   const scopes = deps.scopes();
@@ -50,10 +60,20 @@ export async function consoleRoute(route: string, deps: ConsoleDeps): Promise<{s
   const denied = { status:0, body:{} };
   if (!delegated && deps.refusedAdmin()) return denied;
   switch (route) {
+    case "GET /api/admin/budgets": return { status:200, body:deps.host.spendLimits!.organisationView() };
+    case "GET /api/admin/handovers": {
+      const body = await readHandovers(agentboxHome(), deps.personalBoxes, principals);
+      return deps.refusedAdmin() ? denied : { status:200, body };
+    }
+    case "GET /api/admin/operations": {
+      const body = await operations(deps.host, deps.mayReadBox, id => deps.driveRefusal(id) === undefined);
+      principals.reload();
+      return deps.refusedAdmin() ? denied : { status:200, body };
+    }
     case "GET /admin": return { status:200, body:orgAdminPage(deps.locale(), scopes.length ? scopes : undefined), mime:"text/html" };
     case "GET /api/admin/storage": return { status:200, body:organisationStorage(agentboxHome()) };
     case "GET /api/admin/delegations": return { status:200, body:{people:principals.delegationTargets()} };
-    case "GET /api/admin/selection": return { status:200, body:selection(deps.provider) ?? {models:[]} };
+    case "GET /api/admin/selection": return { status:200, body:selection(deps.host.provider) ?? {models:[]} };
     case "GET /api/admin/sessions": {
       const self = principals.signedIn(deps.by)?.id;
       return { status:200, body:{ people:principals.list().filter(p => p.role !== "admin" && p.id !== self).map(({id,name}) => ({id,name})) } };
@@ -62,5 +82,30 @@ export async function consoleRoute(route: string, deps: ConsoleDeps): Promise<{s
   const body = await deps.read();
   principals.reload();
   if (deps.refusedAdmin()) return denied;
+  if (route === "POST /api/admin/budgets") {
+    const limits = deps.host.spendLimits!, budgets = limits.organisation;
+    const { scope, rule, previous } = body;
+    if (typeof scope !== "string" || !budgets.directory?.enabled() ||
+      !(budgets.targets().has(scope) || (budgets.rules.has(scope) && rule === null)) || (rule !== null && !validRule(rule)))
+      return { status:400, body:{error:"Invalid budget"} };
+    const current = budgets.rules.get(scope);
+    if (current ? !validRule(previous) || current.mode !== previous.mode || current.tokens !== previous.tokens : previous !== null)
+      return { status:409, body:{error:"Budget changed. Refresh and review."} };
+    const next = rule && { tokens:rule.tokens, mode:rule.mode };
+    const refused = unrecorded(record, { act:"spend.organisation", subject:scope, before:JSON.stringify(current ?? null), after:JSON.stringify(next) });
+    if (refused) return refused;
+    limits.setOrganisationBudget({ scope, rule:next });
+    return { status:200, body:{ok:true} };
+  }
+  if (route === "POST /api/admin/stop") {
+    const { bus, registry } = deps.host;
+    const turn = bus.flight.all().find(t => t.agentId === body.agent && t.turnId === body.turnId && t.executionId === body.executionId);
+    if (!turn || !registry.has(turn.agentId) || !deps.mayReadBox(registry.boxOf(turn.agentId).id) || deps.driveRefusal(turn.agentId))
+      return { status:409, body:{ error:"Turn changed or unavailable" } };
+    const refused = unrecorded(record, { act:"work.stop", agentId:turn.agentId, subject:turn.turnId });
+    if (refused) return refused;
+    const stopped = bus.flight.stopTurn(turn.agentId,turn.conversation,turn.turnId,turn.executionId);
+    return { status:stopped ? 202 : 409, body:{ stopped } };
+  }
   return route === "POST /api/admin/role" ? changeOrgRole(principals, body, deps.by, record) : changeDelegation(principals, body, record);
 }

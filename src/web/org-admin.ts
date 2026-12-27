@@ -1,3 +1,4 @@
+import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { NEXT_SETTINGS_WORKSPACE_CSS } from "./next-settings-workspace-ui.ts";
 import { readFileSync } from "node:fs";
@@ -63,7 +64,7 @@ body{display:block;height:auto;padding:var(--set-shell-gap);font-variant-numeric
 a{text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .settings-stage-head{align-items:center}
 h1,h2,p{margin:0;font-weight:600}h1{font-size:var(--set-fs-stage)}h2{font-size:var(--set-fs-group);margin-top:var(--set-stage-gap)}
-section{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--set-card-gap)}
+section,.usage-lines{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--set-card-gap)}
 .row{background:var(--set-surface-card);border:var(--set-border-card);border-radius:var(--set-radius-card);padding:var(--set-card-pad);font-size:var(--set-fs-nav)}
 .confirm{display:flex;align-items:center;gap:var(--set-card-gap);flex-wrap:wrap;flex-basis:100%;padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);background:var(--set-surface-inset)}
 .row span{flex:1 1 160px;min-width:0}b{font-weight:600}
@@ -72,6 +73,10 @@ p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
 label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px;min-width:0;color:var(--soft);font-size:var(--set-fs-meta)}
 .field input{width:100%;min-width:0;font-size:var(--set-fs-body)}.row code{flex-basis:100%;color:var(--muted)}
 .row [hidden]{display:none}
+.handover-preview>span{flex-basis:100%;display:grid;gap:6px;font-weight:600}
+.handover-preview summary{cursor:pointer;font-weight:400;color:var(--blue)}
+.handover-preview label{margin-right:auto;min-width:0;flex-wrap:wrap}
+.handover-preview select{min-width:0}
 input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius:var(--set-radius-control);padding:6px 8px;background:var(--surface);color:var(--text)}
 #notice:empty{display:none}#notice{background:var(--ok-soft);color:var(--ok);padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);font-size:var(--set-fs-body)}
 #notice[role=alert]{background:var(--bad-soft);color:var(--bad)}
@@ -87,12 +92,13 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
-const labels = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",
+const labels = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",tickets:"{{ui.org.console.tickets}}",
   delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
   sessions:"{{ui.org.console.sessions}}",directory:"{{ui.org.console.directory-duty}}",selection:"{{ui.org.console.selection}}",
+  assets:"{{ui.org.console.assets}}",work:"{{ui.org.console.work}}",budget:"{{ui.org.console.budget}}",
   quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}",audit:"{{ui.org.console.audit}}"};
 const dutyKeys=${JSON.stringify(ADMIN_SCOPES)},allowed=${JSON.stringify(scopes ?? null)};
-const pages=Object.fromEntries(Object.entries(labels).filter(([key])=>allowed?allowed.includes(key):!["sessions","directory","selection"].includes(key)));
+const pages=Object.fromEntries(Object.entries(labels).filter(([key])=>allowed?allowed.includes(key):!["directory","selection"].includes(key)));
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
 function add(parent,tag,text,style){
   const node=document.createElement(tag); if(text!=null)node.textContent=text;if(style)node.className=style;parent.append(node);return node;
@@ -110,7 +116,7 @@ function action(r,label,run,style){
   return b;
 }
 async function api(path,body){
-  const res=await fetch("/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
+  const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
   const data=await res.json().catch(()=>null);
   if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
   if(!res.ok||!data){if([401,403].includes(res.status))panel.replaceChildren();throw Error(data?.error||String(res.status))}
@@ -145,7 +151,6 @@ async function change(button,path,body,question){
   if(result.restartNeeded)return draw("{{ui.org.console.restart}}");
   await draw(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
 }
-function configure(r,pane){link(r,"{{ui.org.console.open-settings}}","/?ui=next&once=1&view=settings&pane="+pane).target="_blank"}
 function peopleView(people,inventory){
   const apply=filterRows();
   for(const p of people){
@@ -157,8 +162,7 @@ function peopleView(people,inventory){
     save.disabled=true;role.onchange=()=>{save.disabled=role.value===p.role};
     if(p.self)continue;
     action(r,"{{ui.org.console.sign-out}}",button=>change(button,"principals/logout",{principalId:p.id},p.name+" · "+"{{ui.org.console.end-all-sessions}}"));
-    if(!p.lastAdmin)action(r,"{{ui.org.console.offboard}}",button=>change(button,"principals/remove",{principalId:p.id,disposition:{action:"keep",boxIds:owned.map(b=>b.id)}},
-      p.name+" · "+"{{ui.org.console.revoke-access-and-retain-boxes-for-handover}}"),"act-danger");
+    if(!p.lastAdmin)action(r,"{{ui.org.console.offboard}}",button=>offboard(button,p,owned,inventory.people),"act-danger");
   }
   apply();
 }
@@ -168,6 +172,9 @@ function boxesView({boxes,people}){
     const pending=box.handedFrom?.clear==="pending";
     const state=pending?"{{ui.org.console.pending-clear}}":box.transferAsked?"{{ui.org.console.awaiting-consent}}":box.orphaned?"{{ui.org.console.retained}}":box.status;
     const r=row(box.displayName||box.name,box.ownerName+" · "+state);
+    if(box.orphaned&&box.pendingRemoval&&box.retained){
+      action(r,"{{ui.org.console.finish-retention}}",b=>change(b,"personal-boxes/admin",{action:"keep",id:box.id,expectedOwner:box.owner},box.name+" · {{ui.org.console.finish-retention}}?"));
+    }
     if(!box.orphaned&&(box.dataRetained||box.status==="interrupted"||pending)){
       action(r,"{{ui.org.console.recover}}",button=>change(button,"personal-boxes/admin",{action:"recover",id:box.id,expectedOwner:box.owner},box.name+" · {{ui.org.console.recover}}?"));
     }
@@ -193,7 +200,14 @@ function onboard(d,list){
   const source=pick(dir,d.doors.map(x=>[x.channelId,x.name]),"{{ui.org.console.directory}}");source.value=d.channelId;
   source.onchange=()=>{door=source.value;dept="";draw()};
   action(dir,"{{ui.org.console.sync}}",button=>change(button,"directories/sync",{channelId:d.channelId},"{{ui.org.console.apply-directory-changes}}"));
-  if(d.held)configure(row("{{ui.org.console.sync-needs-review}}"),"team");
+  if(d.held){
+    const names=d.held.people.map(x=>x.name+" · "+x.subject).join(", ");
+    const reasons={empty:"{{ui.next.directory.held.empty}}",halved:"{{ui.next.directory.held.halved}}",many:"{{ui.next.directory.held.many}}"};
+    const held=row("{{ui.org.console.sync-needs-review}}",reasons[d.held.reason]+" "+names);
+    const body={channelId:d.channelId,previousHold:d.held.at,subjects:d.held.people.map(x=>x.subject)};
+    action(held,"{{ui.next.directory.heldDismiss}}",b=>change(b,"activations/held/dismiss",body,"{{ui.next.directory.heldDismiss}}?"));
+    action(held,"{{ui.next.directory.heldConfirm}}",b=>change(b,"activations/held/confirm",body,names+" · {{ui.org.console.end-all-sessions}}"),"act-danger");
+  }
   const branch=pick(dir,[["","{{ui.org.console.department}}"],...d.departments.map(x=>[x.vendorId,x.name])],"{{ui.org.console.department-label}}");branch.value=dept;
   branch.onchange=()=>{dept=branch.value;draw()};
   for(const p of list||d.requests){
@@ -266,13 +280,14 @@ function quotasView(data){
   apply();
 }
 ${ORG_SETTINGS_JS}
+${ORG_OPERATIONS_JS}
 async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
-    const settings={sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
+    const settings={tickets:["admin/handovers",ticketsView],sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
       delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
     if(settings[key]){
       const [path,show]=settings[key],data=await api(path);
@@ -284,12 +299,10 @@ async function draw(message=""){
       if(id===generation)(key==="storage"?storageView:quotasView)(data);
       return;
     }
-    if(key==="audit"){
-      const {rows}=await api("audit?limit=100");if(id!==generation)return;
-      if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
-      for(const x of rows)row(x.act,[new Date(x.at).toLocaleString(),x.by,x.person||x.box||x.subject].filter(Boolean).join(" · "));
-      return
-    }
+    if(key==="budget")return await budgetView(id);
+    if(key==="assets")return await assetView(id);
+    if(key==="work")return await workView(id);
+    if(key==="audit")return await auditView();
     if(key==="join"){
       const d=await api("activations?channelId="+encodeURIComponent(door));
       const list=[];
@@ -311,6 +324,13 @@ async function draw(message=""){
       const card=link(grid,label,"#"+key);card.className="gateway-card";
       add(card,"b",count,"gateway-kpi");
     }
+    if(roster.disk)row(pages.storage,roster.disk.percent+"% · "+new Date(roster.disk.checkedAt).toLocaleString());
+    if(roster.ledger?.failing||roster.ledger?.pending||roster.ledger?.lost)
+      row("{{ui.org.console.health}}",[roster.ledger.failing?.reason,"{{ui.org.console.pending}} "+roster.ledger.pending,"{{ui.org.console.lost}} "+roster.ledger.lost].filter(Boolean).join(" · "));
+    const attention=inventory.boxes.filter(b=>b.orphaned||b.handedFrom?.clear==="pending"||b.pendingRemoval);
+    link(row(pages.tickets,attention.length+" {{ui.org.console.review}}"),pages.tickets,"#tickets");
+    const operations=row(pages.work);
+    link(operations,pages.work,"#work");link(operations,pages.budget,"#budget");link(operations,pages.assets,"#assets");
     add(panel,"h2","{{ui.org.console.getting-started}}");
     link(row("{{ui.org.console.identity-and-sign-in}}"),"{{ui.org.console.open-settings}}","#identity");
     link(row("{{ui.org.console.models-and-providers}}"),"{{ui.org.console.open-settings}}","#models");

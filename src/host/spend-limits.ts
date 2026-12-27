@@ -1,3 +1,4 @@
+import { OrganisationBudgets, type BudgetChange } from "./org-budgets.ts";
 /**
  * What one agent may spend on the model (INV-1615): a line for the day and a line for one wake.
  *
@@ -75,6 +76,7 @@ export type SpendNotice =
   | { kind: "wake" | "day"; paused?: boolean; model?: string; turnId?: string; amount: number; reserved: number; tokens: number; limit: number; tokenLimit: number };
 
 export interface SpendRow extends Priceable {
+  principal?: string;
   agentId: string;
   agentName: string;
   turnId?: string;
@@ -128,6 +130,7 @@ export interface SpendLimitDeps {
 }
 
 type LedgerLine =
+  | ({ kind:"org-budget"; at:string } & BudgetChange)
   | { kind: "alert"; at: string; scope: string; expires: number }
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
   | { kind: "budget"; at: string; agentId: string; mode: BudgetMode | null }
@@ -156,6 +159,27 @@ function tokens(count: number): string {
 }
 
 export class SpendLimits {
+  readonly organisation = new OrganisationBudgets();
+
+  setOrganisationBudget(change: BudgetChange) {
+    this.write({kind:"org-budget", at:this.now().toISOString(), ...change});
+    this.organisation.apply(change);
+  }
+
+  organisationView() {
+    this.tallyFor("");
+    return this.organisation.view();
+  }
+
+  overBudget(person?: string, unavailable?: () => string | undefined) {
+    if (!this.organisation.rules.size || !this.organisation.directory?.enabled()) return false;
+    const { day } = this.tallyFor("");
+    return this.organisation.check(person,(scope,level,used,rule) => {
+      this.alertOnce(JSON.stringify(["daily",day,scope,level,rule.tokens,rule.mode]),24,
+        "Daily budget " + scope + " reached " + level + "% (" + used + "/" + rule.tokens + " tokens, " + rule.mode + ").");
+    }, unavailable?.() !== undefined);
+  }
+
   private readonly limits = new Map<string, Partial<SpendLimitConfig>>();
   private readonly days = new Map<string, Tally>();
   /** Keyed by agent and turn, in order of the last row each was charged. */
@@ -310,7 +334,7 @@ export class SpendLimits {
   reserveUnreported(row: SpendRow): SpendVerdict {
     this.tallyFor(row.agentId); // load before adding, so this reservation is charged once
     const held = { at: this.now().toISOString(), row };
-    if (this.path !== undefined) appendLineDurably(this.path, JSON.stringify({ kind: "reservation", ...held }));
+    this.write({ kind:"reservation", ...held });
     this.reservations.push(held);
     return this.charge(row, true);
   }
@@ -325,8 +349,10 @@ export class SpendLimits {
     const tally = this.tallyFor(row.agentId);
     const price = reservation ? this.reservationPrice(row) : priceOf(row, this.deps.rates());
     const wake = this.wakeFor(row.agentId, row.turnId ?? "");
+    this.organisation.count(row);
     this.add(tally, row, price, reservation);
     this.add(wake, row, price, reservation);
+    this.overBudget(row.principal);
     const limits = this.limitsOf(row.agentId);
     const name = this.deps.nameOf(row.agentId);
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
@@ -442,17 +468,20 @@ export class SpendLimits {
     const today = dayOf(this.now());
     if (this.loadedDay !== today) {
       this.days.clear();
+      this.organisation.reset();
       this.wakes.clear();
       this.loadedDay = today;
       const rates = this.deps.rates();
       for (const row of this.deps.ledger()) {
         if (row.rejection !== undefined) continue;
         const tally = this.blank(row.agentId, today);
+        this.organisation.count(row);
         this.add(tally, row, priceOf(row, rates));
       }
       for (const held of this.reservations) {
         if (dayOf(new Date(held.at)) !== today) continue;
         const tally = this.blank(held.row.agentId, today);
+        this.organisation.count(held.row);
         this.add(tally, held.row, this.reservationPrice(held.row), true);
         this.add(this.wakeFor(held.row.agentId, held.row.turnId ?? ""), held.row, this.reservationPrice(held.row), true);
       }
@@ -470,7 +499,9 @@ export class SpendLimits {
   }
 
   private write(line: LedgerLine): void {
-    if (this.path !== undefined) appendLine(this.path, JSON.stringify(line));
+    if (!this.path) return;
+    if (line.kind === "reservation" || line.kind === "org-budget") appendLineDurably(this.path, JSON.stringify(line));
+    else appendLine(this.path, JSON.stringify(line));
   }
 
   private restore(path: string): void {
@@ -479,7 +510,8 @@ export class SpendLimits {
       if (text.trim() === "") continue;
       try {
         const line = JSON.parse(text) as LedgerLine;
-        if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
+        if (line.kind === "org-budget") this.organisation.apply(line);
+        else if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
         else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, Math.max(this.rolling.get(line.scope) ?? 0, line.expires));
         else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
         else if (line.kind === "budget") { if (line.mode === null) this.budgets.delete(line.agentId); else this.budgets.set(line.agentId, line.mode); }

@@ -1,6 +1,7 @@
 /** An agent's spend lines (INV-1615): priced with the ledger's rates, reminded at 80%, the wake ends at its line, the day pauses and the next day resumes, an unpriced model counts in tokens and is named. */
 
 import { test } from "node:test";
+import { PolicyGate, DEFAULT_LIMITS } from "./policy.ts";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -360,4 +361,44 @@ test("a stop reminder cannot swallow an administrator alert, and a failed declar
   limits.setBudgetMode("vic", "alert");
   for (const count of [200, 100, 100]) assert.equal(limits.note(row("vic", "t1", count)).kind, "ok");
   assert.equal(attempts, 2);
+});
+
+test("organisation daily budgets share a department across agents, deduplicate warnings, and keep independent caps after restart", () => {
+  const path = join(tempDir("org-spend-"), "limits.jsonl");
+  const directory = {
+    enabled: () => true, people: () => ["a","b","c"].map(id => ({id,name:id})),
+    departments: () => [{key:"d",name:"D"}], membership: (id:string) => ({ departmentKeys:id === "c" ? [] : ["d","d"] }),
+  };
+  const {limits,calls,clock} = harness({path});
+  limits.organisation.directory = directory;
+  limits.setOrganisationBudget({scope:"department:d",rule:{mode:"stop",tokens:100}});
+  limits.setOrganisationBudget({scope:"person:a",rule:{mode:"alert",tokens:40}});
+  const ledger = [row("x","1",80,0,"m",{principal:"a"}),row("y","2",12,0,"m",{principal:"b",cacheReadTokens:8})];
+  const gate = new PolicyGate({path:join(tempDir("org-budget-policy-"),"policy.jsonl"),limits:DEFAULT_LIMITS,spendLines:()=>limits});
+  const admitted=(principalId:string)=>gate.check({kind:"model-call",agentId:"x",agentName:"X",round:0,principalId}).allow;
+  assert.ok(admitted("a"));
+  assert.ok(limits.overBudget("a",()=>"unavailable"));
+  assert.equal(limits.overBudget("c",()=>"unavailable"),false);
+  limits.note(ledger[0]!);
+  assert.equal(limits.overBudget("a"),false);
+  assert.equal(limits.overBudget("b"),false);
+  assert.equal(calls.notify.length,2);
+  limits.note(ledger[1]!);
+  assert.equal(admitted("a"),false);
+  assert.equal(admitted("c"),true);
+  assert.equal(limits.overBudget("a"),true);
+  assert.equal(limits.overBudget("b"),true);
+  assert.equal(limits.overBudget("c"),false);
+  assert.equal(calls.notify.length,3);
+  const after = harness({path,ledger:[...ledger,row("z","3",42),row("z","4",100,0,"m",{rejection:"no"})]});
+  after.limits.organisation.directory = directory;
+  assert.equal(after.limits.overBudget("b"),true);
+  assert.equal(after.calls.notify.length,0);
+  assert.equal(after.limits.organisationView().find(x=>x.scope==="org")?.used,142);
+  after.limits.setOrganisationBudget({scope:"department:d",rule:null});
+  assert.equal(after.limits.overBudget("b"),false);
+  after.limits.setOrganisationBudget({scope:"org",rule:{mode:"stop",tokens:142}});
+  assert.equal(after.limits.overBudget(),true);
+  clock.now.setDate(clock.now.getDate()+1);
+  assert.equal(limits.overBudget("a"),false);
 });
