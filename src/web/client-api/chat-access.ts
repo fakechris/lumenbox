@@ -21,6 +21,7 @@ import { chatFilesRoot } from "../../host/prompt.ts";
 import type { Messages } from "../../channels/messages.ts";
 import type { FileSource } from "../box-write.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
+import { markSidechats } from "../sidechat.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { ChangeLedger, ChangeLine } from "./change-ledger.ts";
 import { type ChatAccess, type LiveEvent, type UploadRecord, conversationIdOf, messagesOf } from "./conversations.ts";
@@ -68,7 +69,8 @@ const WRITES = new Set(["prompt", "steered", "turn_started", "turn_finished", "t
 /** What is said by somebody: a step, a status line or a notice is not, so it is never the latest thing said. */
 const SAID = new Set(["person", "agent", "teammate", "question", "card"]);
 
-export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore" | "transcriptPathFor">, changes: ChangeLedger, log: (line: string) => void) {
+type ChatRegistry = Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore" | "transcriptPathFor" | "contextMode" | "contextVersion">;
+export function chatAccess(world: ChatWorld, registry: ChatRegistry, changes: ChangeLedger, log: (line: string) => void) {
   const watchers = new Map<string, Set<(event: LiveEvent) => void>>();
   const dirty = new Set<string>(), sentIn = new Set<string>();
   const keyOf = (agentId: string, conversation: string) => `${agentId}\n${conversation}`;
@@ -166,7 +168,11 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     running: (agentId, conversation) => world.active(agentId, conversation),
     activeTurnId: (agentId, conversation) => world.currentTurn(agentId, conversation)?.turnId ?? null,
     unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
-    display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
+    display: (agentId, conversation) => {
+      const entries = world.display(agentId, conversation);
+      if (conversation === MAIN_CONVERSATION) markSidechats(registry, agentId, entries);
+      return { epoch: registry.contextVersion(agentId, conversation), entries };
+    },
     latest,
     send: input => world.send(input),
     record: entry => world.record(entry),

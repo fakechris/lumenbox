@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.32.30",
-  "api": "1.32",
+  "version": "1.33.30",
+  "api": "1.33",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "eaf63dd7e2df7b6dd41cc58efe2740b27785d312a432aa0109b488129c7852bd",
-      "bytes": 633832
+      "sha256": "8848bd6fc39ebbe9de810cfcd101001c43f1e1073b6a7b20fb72bf6f2bcf41a5",
+      "bytes": 645185
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -376,8 +376,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "7c2c17963535b59e464046a90674ddd9207f6d3cfcb0ef713d60cb8563fcd5ce",
-      "bytes": 1588
+      "sha256": "95a7cd9e275babaab19dbd856e69fe9d740a97a68519bd49f11398f5a2918156",
+      "bytes": 1631
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -385,8 +385,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "7b4c11a0569ae87053bf26aa20cde5491bcd29f26759879b4e8278980addfb51",
-      "bytes": 1881
+      "sha256": "527d72d77090014ea11fb1cc26cc9fe4d4aef8bca4bb0fa03ff2359010e092c6",
+      "bytes": 1924
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -628,8 +628,8 @@
       "operationId": "listMessages",
       "schema": "MessagePage",
       "source": "contract test",
-      "sha256": "258fd22b47a1407f8d1993ecc724bacd6ae8df3ad97da828201d5bae85c0cfdb",
-      "bytes": 1833
+      "sha256": "dae0a6dddd5423f5dcc846ee7e17e17153b10be7c4b496492a8b7bfc0c34613d",
+      "bytes": 1998
     },
     {
       "path": "examples/forward-compat/listMessages.json",
@@ -637,8 +637,8 @@
       "operationId": "listMessages",
       "schema": "MessagePage",
       "source": "examples/responses/listMessages.json, as a newer server",
-      "sha256": "b65f97d34c77147bad2c722020191ddba19feb986f5915bfd5419f04be7b0611",
-      "bytes": 2638
+      "sha256": "5cb67877d2074e21ee985faec3713d180805c17f2847baf35cc5e81bc6807143",
+      "bytes": 2803
     },
     {
       "path": "examples/responses/listRoutineRuns.json",
@@ -999,6 +999,24 @@
       "source": "examples/responses/startOAuth.json, as a newer server",
       "sha256": "d65ea2fdc6cc28ac3509c51b134af4b2b85d0692acfce99a0c8ce70096bc80d4",
       "bytes": 252
+    },
+    {
+      "path": "examples/responses/startSidechat.json",
+      "role": "response",
+      "operationId": "startSidechat",
+      "schema": "MessageSent",
+      "source": "contract test",
+      "sha256": "1b002572c60dcc59a4c16a96828a9eb1500522502aae71d69b35a8924b72cdb0",
+      "bytes": 337
+    },
+    {
+      "path": "examples/forward-compat/startSidechat.json",
+      "role": "forward-compat",
+      "operationId": "startSidechat",
+      "schema": "MessageSent",
+      "source": "examples/responses/startSidechat.json, as a newer server",
+      "sha256": "f992a78f24f7690eb2d817068345b9231851ead815d65ce9d50a1f083db1a4d8",
+      "bytes": 431
     },
     {
       "path": "examples/responses/stopTurn.json",

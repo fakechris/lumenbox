@@ -26,6 +26,7 @@ import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
 import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
+import { SEND_SCHEMAS, SIDECHAT_OPERATION } from "./schema-send.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { REPLY_OPERATIONS, REPLY_SCHEMAS } from "./schema-reply.ts";
 import { AGENT_UNREAD_FIELDS, CONVERSATION_UNREAD_FIELDS, UNREAD_OPERATIONS, UNREAD_SCHEMAS } from "./schema-unread.ts";
@@ -39,7 +40,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 32;
+export const API_REVISION = 33;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -453,6 +454,8 @@ export const SCHEMAS = {
     unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
     routineId: text("The routine whose own conversation this is, where its runs happen: its slug; `{slug}@{the agent's boxId}` names it in its box. Absent on any other."),
+    mainConversationId: text("For a side chat, the main conversation it came from."),
+    sidePoint: text("For a side chat, the original cutoff. Find the source by its sidechats link, including inside a grouped message."),
     ...CONVERSATION_UNREAD_FIELDS,
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {
@@ -472,6 +475,8 @@ export const SCHEMAS = {
     at: time("When it was written, when the record kept the time."),
     text: text("The words, for `person`, `agent`, `teammate` and `status`."),
     from: text("Who it is from: a teammate's name, or the chat a person wrote in (`dingtalk`, `feishu`, `telegram`, `routine`)."),
+    sidePoint: text("Opaque inclusive cutoff for startSidechat. Present only on eligible main messages; a grouped message includes the entire batch."),
+    sidechats: list(ref("SidechatLink"), "Side chats opened from this message. Refresh the source page after a new chat."),
     aside: flag("An agent's words beside its steps: commentary rather than its answer."),
     label: text("For a `notice`: what started the turn."),
     files: list(text("A file's name."), "Files the agent sent with these words."),
@@ -508,23 +513,7 @@ export const SCHEMAS = {
     items: list(ref("Message"), "The messages on this page."),
     nextCursor: text("The next page's cursor; absent on the last page."),
   }, ["items"]),
-  SendMessage: request("A person's message to the agent. Sent twice with one `clientMessageId` (or one `Idempotency-Key`) within 24 hours, it reaches the agent once.", {
-    clientMessageId: text("The client's own id for this message, kept across retries: a UUID.", { pattern: "^[A-Za-z0-9_-]{8,128}$" }),
-    text: text("The words: empty only when `attachmentIds` names a file — a message of files alone.", { maxLength: 20_000 }),
-    attachmentIds: list(text("An `Upload.id`."), "Files uploaded to this conversation to send with it (`POST /uploads`), at most 10."),
-  }, ["clientMessageId", "text"]),
-  CardAction: request("A press on a card the agent drew (ShowUI): it reaches the agent as the page's press does, and continues the work the card was drawn for.", {
-    clientMessageId: text("As in `SendMessage`.", { pattern: "^[A-Za-z0-9_-]{8,128}$" }),
-    surfaceId: text("The card's `surfaceId`.", { maxLength: 200 }),
-    action: text("The action's name, as the card's A2UI names it.", { maxLength: 200 }),
-    contextJson: text("The action's context, a JSON object in a string, when the card gives one.", { maxLength: 4000 }),
-  }, ["clientMessageId", "surfaceId", "action"]),
-  MessageSent: object("The message is in the agent's queue. It appears in `/messages` once the agent starts on it, with `messageId` in its `sentIds`.", {
-    messageId: text("The message's id on the record."),
-    clientMessageId: text("The `clientMessageId` that was sent."),
-    conversationId: text("The conversation."),
-    acceptedAt: time("When it was taken."),
-  }, ["messageId", "clientMessageId", "conversationId", "acceptedAt"]),
+  ...SEND_SCHEMAS,
   TurnStop: object("A stop asked for. A stop ends the agent's turn as the page's Stop does; work it was doing stays on the board.", {
     conversationId: text("The conversation."),
     stopped: flag("Whether a turn was running in it to stop."),
@@ -992,6 +981,7 @@ export const OPERATIONS = [
     summary: "Read or write an agent's desktop clipboard",
     description: "Requires box membership and a driver or admin role. Paste is optional and does not grant control of the desktop stream.",
   },
+  SIDECHAT_OPERATION,
   ...START_OPERATIONS,
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];

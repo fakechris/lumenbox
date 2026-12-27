@@ -95,7 +95,7 @@ export const CARD = [
  * kept, to count the turns a message made.
  */
 export async function scriptedModel(t: TestContext) {
-  const requests: { tools: number; last: string }[] = [];
+  const requests: { tools: number; last: string; history: string }[] = [];
   let release: () => void = () => {};
   const held = new Promise<void>(resolve => { release = resolve; });
   const model = createServer(async (req, res) => {
@@ -106,7 +106,7 @@ export async function scriptedModel(t: TestContext) {
     if (brief) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(brief)); return; }
     const lastMessage = body.messages?.at(-1);
     const last = typeof lastMessage?.content === "string" ? lastMessage.content : JSON.stringify(lastMessage?.content ?? "");
-    requests.push({ tools: body.tools?.length ?? 0, last });
+    requests.push({ tools: body.tools?.length ?? 0, last, history: JSON.stringify(body.messages) });
     const drawn = /tool_result/.test(last) && /"tu-card"/.test(last);
     if (drawn) await held;
     if (last.includes("Hold the draft.")) await new Promise(resolve => setTimeout(resolve, 1500));

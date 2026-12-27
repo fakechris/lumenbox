@@ -130,6 +130,9 @@ export type DisplayEntry = (
   | { kind: "consent"; id: string; at: string; decision: ConsentDecision; detail: string; action?: string; phrase?: Phrase; by: ConsentBy; reason?: string; local?: { kind: string }; note?: string }
   | {
       kind: "text";
+      sidePoint?: string;
+      sidechats?: { id: string; title: string }[];
+      bubbles?: Extract<DisplayEntry, { kind: "text" }>[];
       role: "user" | "assistant"; provenance?: "unknown";
       /** Where a request came from, when it was not this page: the chat door, or a routine the person set (INV-1845). */
       source?: "feishu" | "dingtalk" | "telegram" | "routine";
@@ -440,26 +443,29 @@ export function toDisplayEntries(
       continue;
     }
     const spans = admittedText(raw as HistoryEntry);
-    if (spans && (spans.context || (layout === "bubbles" && spans.messages.length > 1))) {
+    let batch: { bubbles?: Extract<DisplayEntry, { kind: "text" }>[] } = {};
+    if (spans && (spans.context || spans.messages.length > 1)) {
       owedOpening = true; background = false; asked.clear();
-      if (layout === "v1") {
-        push({ kind: "text", role: "user", text: spans.person, ...stamp(raw) });
-      } else {
-        // Ranges follow admission order. Never shift a later receipt onto an earlier message if the ledger has gaps.
-        const { causedBy: ids = [], ...metadata } = stamp(raw);
-        const people = heard.filter(row => row.speaker.by === "person");
-        const matched = people.length === spans.messages.length;
-        const direct = ids.length === spans.messages.length;
-        for (const [index, message] of spans.messages.entries()) {
-          const receipt = direct ? heard.find(row => row.id === ids[index]) : matched ? people[index] : undefined;
-          const id = receipt?.id ?? (direct ? ids[index] : undefined);
-          const source = messageSource(receipt?.conversation);
-          push({ kind: "text", role: "user", text: message, ...metadata, ...(id ? { causedBy: [id] } : {}),
-            ...(receipt ? { messageAt: receipt.at } : {}), ...(source ? { source } : {}) });
-        }
+      const bubbles: Extract<DisplayEntry, { kind: "text" }>[] = [];
+      // Ranges follow admission order. Never shift a later receipt onto an earlier message if the ledger has gaps.
+      const { causedBy: ids = [], ...metadata } = stamp(raw);
+      const people = heard.filter(row => row.speaker.by === "person");
+      const matched = people.length === spans.messages.length;
+      const direct = ids.length === spans.messages.length;
+      for (const [index, message] of spans.messages.entries()) {
+        const receipt = direct ? heard.find(row => row.id === ids[index]) : matched ? people[index] : undefined;
+        const id = receipt?.id ?? (direct ? ids[index] : undefined);
+        const source = messageSource(receipt?.conversation);
+        bubbles.push({ kind: "text", role: "user", text: message, ...metadata, ...(id ? { causedBy: [id] } : {}),
+          ...(receipt ? { messageAt: receipt.at } : {}), ...(source ? { source } : {}) });
       }
-      if (spans.context) push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
-      continue;
+      if (layout === "bubbles" || spans.context) {
+        if (layout === "v1") push({ kind: "text", role: "user", text: spans.person, ...stamp(raw), bubbles });
+        else bubbles.forEach(push);
+        if (spans.context) push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
+        continue;
+      }
+      batch = { bubbles };
     }
     if (heard.length > 0) {
       // Who said it, as the host knew when the agent started on it (INV-1845): nothing here is read off the text.
@@ -469,7 +475,7 @@ export function toDisplayEntries(
         owedOpening = true; background = false; asked.clear();
         const door = messageSource(heard[0]!.conversation);
         const receivedAt = heard.find(row => row.speaker.by === "person")?.at;
-        push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw), ...(receivedAt !== undefined ? { messageAt: receivedAt } : {}) });
+        push({ kind: "text", role: "user", text, ...batch, ...(door !== undefined ? { source: door } : {}), ...stamp(raw), ...(receivedAt !== undefined ? { messageAt: receivedAt } : {}) });
       } else if (by("teammate")) {
         background = !heard.some(row => row.asked);
         const messages = parseWakePrompt(text, knownNames) ?? heard.flatMap(row => row.speaker.by === "teammate" ? [{ from: row.speaker.from, priority: false, text }] : []);
@@ -510,7 +516,7 @@ export function toDisplayEntries(
         continue;
       }
       owedOpening = true; background = false; asked.clear();
-      push({ kind: "text", role: "user", ...(!person && !fromChat ? { provenance: "unknown" as const } : {}), text, ...stamp(raw) });
+      push({ kind: "text", role: "user", ...batch, ...(!person && !fromChat ? { provenance: "unknown" as const } : {}), text, ...stamp(raw) });
       continue;
     }
 

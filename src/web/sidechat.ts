@@ -8,6 +8,7 @@ import { type DisplayEntry, toDisplayEntries } from "./transcript.ts";
 // The transcript filename already persists both endpoints. Only the nonce is chosen by the page.
 // A prefix digest disambiguates repeated text, including multiple bubbles in a single turn.
 const branch = /^sidechat-([a-f0-9]{32})-[a-zA-Z0-9_-]{8,64}$/;
+export const sidePointOf = (id: string) => branch.exec(id)?.[1];
 export function isSidechat(id: string) {
   return id.startsWith("sidechat-");
 }
@@ -25,35 +26,46 @@ export function conversationsForPage(registry: AgentRegistry, agent: string, onl
 }
 
 type Word = Extract<DisplayEntry, { kind: "text" }>;
-function* points(rows: DisplayEntry[], agent: string, epoch: number) {
+function* points(rows: readonly DisplayEntry[], agent: string, epoch: number) {
   const digest = createHash("sha256").update(JSON.stringify([agent, "main", epoch]));
-  for (const row of rows) {
-    if (row.kind !== "text" || row.aside || !row.text) continue;
-    digest.update(JSON.stringify([row.role, row.turnId, row.causedBy, row.callId, row.at, row.text]));
-    yield { row, key: digest.copy().digest("hex").slice(0, 32) };
+  for (const entry of rows) {
+    if (entry.kind !== "text") continue;
+    // v1 keeps a batch in one row. Its cutoff is the last bubble, with links from all of them.
+    for (const row of entry.bubbles ?? [entry]) {
+      if (row.aside || !row.text) continue;
+      digest.update(JSON.stringify([row.role, row.turnId, row.causedBy, row.callId, row.at, row.text]));
+      // Keep previously issued digests stable, but never quote folded background turns.
+      if (!row.background) yield { row, entry, key: digest.copy().digest("hex").slice(0, 32) };
+    }
   }
 }
 
-export function markSidechats(registry: AgentRegistry, agent: string, rows: DisplayEntry[]) {
+type SideRegistry = Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextMode" | "contextVersion">;
+export function markSidechats(registry: SideRegistry, agent: string, rows: readonly DisplayEntry[]) {
   if (registry.contextMode(agent) !== "normal") return;
   const links = new Map<string, { id: string; title: string }[]>();
   for (const { id } of registry.listConversations(agent)) {
-    const key = branch.exec(id)?.[1];
+    const key = sidePointOf(id);
     if (!key) continue;
     const list = links.get(key) ?? [];
     list.push({ id, title: registry.conversationFirstLine(agent, id)?.slice(0, 60) ?? "" });
     links.set(key, list);
   }
   for (const list of links.values()) list.sort((a, b) => a.id.localeCompare(b.id));
-  for (const { row, key } of points(rows, agent, registry.contextVersion(agent))) {
-    Object.assign(row, { sidePoint: key, sidechats: links.get(key) });
+  let previous: Word | undefined;
+  for (const { entry, key } of points(rows, agent, registry.contextVersion(agent))) {
+    if (entry !== previous) delete entry.sidechats;
+    previous = entry;
+    entry.sidePoint = key;
+    const list = links.get(key);
+    if (list) entry.sidechats = [...(entry.sidechats ?? []), ...list];
   }
 }
 
 // Re-project the host record at admission and again at dispatch. Never replay tool calls,
 // hidden prompts, approvals, or a summary which could have been made after the selected point.
 export function sideReference(registry: AgentRegistry, bus: Pick<AgentBus, "heard">, agent: string, conversation: string) {
-  const key = branch.exec(conversation)?.[1];
+  const key = sidePointOf(conversation);
   if (!key || registry.contextMode(agent) !== "normal") return;
   const rows = toDisplayEntries(
     registry.readTranscript(agent),

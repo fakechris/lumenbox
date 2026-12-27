@@ -433,6 +433,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   answerInboxItem: { action: "reject", reason: "no" },
   decideWork: { decision: "keep-open", note: "no" },
   exportMessages: { messageIds: ["missing"] },
+  startSidechat: { clientMessageId: "contract-side-0001", text: "hello", sidePoint: "0".repeat(32) },
   sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
   sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
   issueDesktopTicket: { mode: "view" },
@@ -475,6 +476,11 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
     const token = (await box.phone()).tokens.accessToken;
     const { items } = await (await box.call(box.op("listMessages"), { token })).json() as { items: { id: string; kind: string }[] };
     return box.call(box.op("exportMessages"), { token, body: { messageIds: [items.find(row => row.kind === "agent")!.id] } });
+  },
+  startSidechat: async (box, token) => {
+    const { items } = await (await box.call(box.op("listMessages"), { token })).json() as { items: { sidePoint?: string }[] };
+    const sidePoint = items.find(item => item.sidePoint)?.sidePoint;
+    return box.call(box.op("startSidechat"), { token, body: { ...WELL_FORMED.startSidechat, sidePoint } });
   },
   sendMessage: (box, token) => box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-sent-0001", text: "Please check the cover." } }),
   sendNow: async (box, token) => {
