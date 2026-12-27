@@ -189,6 +189,7 @@ test("automation refresh shows discovery, ignores an old response and renders th
   });
   let view = node("main");
   const context = vm.createContext({
+    setTimeout: () => 1, clearTimeout: () => {},
     settings, boxes: { state: { connected: false } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
     getJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     failed: (error: Error) => errors.push(error),
@@ -250,6 +251,7 @@ test("automation creation guides an offline user to Computers and preserves the 
   const payloads: unknown[] = [];
   let view = new Node("main");
   const context = vm.createContext({
+    setTimeout: () => 1, clearTimeout: () => {},
     settings, boxes, next, t: String,
     el: (tag: string, _cls: string, text: string) => new Node(tag, text),
     field: (text: string, value: string) => {
