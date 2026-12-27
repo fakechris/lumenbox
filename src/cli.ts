@@ -1292,6 +1292,7 @@ Templates (through the running web server; docs/29):
                             Save the latest staged template as a file, directory or zip.
 
 State:
+  org-db setup              Choose storage for a new, empty organisation home.
   org-db status             Verify organisation storage and show counts as JSON.
   org-db plan               Show pending schema migrations.
   org-db validate           Check the schema and migration history.
@@ -1444,6 +1445,10 @@ async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const [command, ...rest] = argv;
   if (command === "org-db") {
+    if (rest[0] === "setup") {
+      try { (await import("./host/org-migrate.ts")).assertFreshHome(agentboxHome()); }
+      catch { err("Existing home. Use org-db status and the offline migration procedure."); return 1; }
+    }
     // Match web's shell-over-config precedence before even a home format upgrade.
     // Applying the whole environment here would also migrate unrelated provider settings.
     const saved = loadConfig(() => { throw new Error("Check the installation configuration before inspecting or migrating organisation storage."); });
@@ -1515,6 +1520,7 @@ async function main(): Promise<number> {
     case "backup":
       return (await import("./host/backup-cli.ts")).cmdBackup(rest, out, err, dim);
     case "org-db":
+      if (rest[0] === "setup") return (await import("./host/org-setup.ts")).setupCommand(agentboxHome(),rest.slice(1),out,err);
       return (await import("./host/org-db-cli.ts")).cmdOrgDatabase(agentboxHome(), rest, out, err);
 
     case "agents":

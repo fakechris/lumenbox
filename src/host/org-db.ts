@@ -1,14 +1,11 @@
 import { relationalMembers, storeMembers, indexDirectory } from "./org-relations.ts";
 import { initializeBaseline, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
-import { DatabaseSync } from "node:sqlite";
-import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
+import { openAdapter } from "./org-adapters.ts";
 import { basename, dirname, join, resolve } from "node:path";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
-
-declare const ORG_PG_WORKER: string;
-type Row = Record<string, string>;
-export type Backend = "sqlite" | "postgres";
+import { existsSync, readFileSync } from "node:fs";
+import type { Backend } from "./org-dialects.ts";
+export type { Backend } from "./org-dialects.ts";
 export interface OrgConfig { backend: Backend; installation: string; uriPath?: string }
 export const marker = "organisation-db.json";
 const stores = new Map<string, OrgDatabase>();
@@ -33,66 +30,21 @@ export function databaseAt(home: string): OrgDatabase | undefined {
 }
 
 export class OrgDatabase {
-  private readonly sqlite?: DatabaseSync;
-  private readonly worker?: Worker;
-  private readonly port?: MessageChannel["port1"];
-  private stopped = false;
-  private inside = false;
+  private readonly adapter;
+  readonly query;
+  readonly transaction;
+  readonly sql;
   constructor(readonly home: string, readonly config: OrgConfig, create = false) {
     if (!config.installation) throw new Error("Missing installation id");
-    if (config.backend === "sqlite") {
-      const path = join(home, "organisation.sqlite");
-      if (!create && !existsSync(path)) throw new Error("Missing organisation database");
-      this.sqlite = new DatabaseSync(path);
-      chmodSync(path, 0o600);
-      this.sqlite.exec("PRAGMA busy_timeout=4000");
-      this.sqlite.exec("PRAGMA foreign_keys=ON");
-    } else if (config.backend === "postgres" && config.uriPath && /^postgres(ql)?:\/\//.test(readFileSync(config.uriPath, "utf8").trim())) {
-      const { port1, port2 } = new MessageChannel();
-      this.port = port1;
-      const bundled = typeof ORG_PG_WORKER !== "undefined";
-      this.worker = new Worker(bundled ? ORG_PG_WORKER : new URL(import.meta.url.endsWith(".ts") ? "./org-pg-worker.ts" : "./org-pg-worker.js", import.meta.url), {
-        eval: bundled, workerData: { channel: port2, uriPath: config.uriPath, installation: config.installation, create }, transferList: [port2],
-      });
-      this.worker.on("error", () => { this.stopped = true; });
-      this.worker.unref();
-    } else throw new Error("Invalid organisation database configuration");
+    this.adapter = openAdapter(home,config,create,() => this.close());
+    this.query = this.adapter.query;
+    this.transaction = this.adapter.transaction;
+    this.sql = this.adapter.sql;
   }
   checkReady(): void { checkIdentity(this.query(identityQuery), this.config.installation); }
   close(): void {
     if (stores.get(this.home) === this) stores.delete(this.home);
-    this.stopped = true;
-    this.sqlite?.close();
-    this.port?.close();
-    void this.worker?.terminate();
-  }
-  query(sql: string, ...values: string[]): Row[] {
-    if (this.stopped) throw new Error("Organisation database unavailable");
-    if (this.sqlite) return this.sqlite.prepare(sql).all(...values) as Row[];
-    let index = 0;
-    const signal = new Int32Array(new SharedArrayBuffer(4));
-    this.port!.postMessage({ sql: sql.replaceAll("?", () => "$" + ++index), values, signal, inside: this.inside });
-    if (Atomics.wait(signal, 0, 0, 9000) === "timed-out") {
-      this.close();
-      throw new Error("Organisation database timed out");
-    }
-    const answer = receiveMessageOnPort(this.port!)?.message;
-    if (!answer?.rows) throw new Error("Organisation database query failed");
-    return answer.rows;
-  }
-  transaction<T>(action: () => T): T {
-    if (this.inside) return action();
-    this.query(this.sqlite ? "BEGIN IMMEDIATE" : "BEGIN");
-    this.inside = true;
-    try {
-      if (!this.sqlite) this.query("SELECT pg_advisory_xact_lock(7812493)");
-      const result = action();
-      this.query("COMMIT");
-      return result;
-    } catch (error) {
-      if (!this.stopped) this.query("ROLLBACK");
-      throw error;
-    } finally { this.inside = false; }
+    this.adapter.close();
   }
   initialize(version?: number): void {
     this.transaction(() => {
@@ -129,7 +81,7 @@ export class OrgDatabase {
             seen.add(id);
             const old = held.get(id), payload = JSON.stringify(rest);
             if (old && Number(old.position_no) === index && old.name === name && old.role === role && old.data === payload) continue;
-            const sql = "INSERT INTO org_members VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET position_no=excluded.position_no,name=excluded.name,role=excluded.role,data=excluded.data";
+            const sql = this.sql.member;
             this.query(sql, id, String(index), name, role, payload);
           }
           for (const id of held.keys()) if (!seen.has(id!)) this.query("DELETE FROM org_members WHERE id=?", id!);
@@ -142,11 +94,11 @@ export class OrgDatabase {
         indexDirectory(this, data);
       } else if (name === "session-epochs.json") {
         for (const [id, epoch] of Object.entries(JSON.parse(data))) {
-          this.query("INSERT INTO org_sessions VALUES(?,?) ON CONFLICT(principal) DO UPDATE SET epoch=excluded.epoch WHERE org_sessions.epoch<excluded.epoch", id, String(epoch));
+          this.query(this.sql.session, id, String(epoch));
         }
         document = "{}";
       }
-      this.query("INSERT INTO org_documents VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", name, document);
+      this.query(this.sql.document, name, document);
     });
   }
   append(name: string, data: string): void {
@@ -156,7 +108,7 @@ export class OrgDatabase {
     return [...this.iterate(name)];
   }
   *iterate(name: string): Generator<string> {
-    const last = this.query("SELECT CAST(MAX(seq) AS TEXT) AS last FROM org_events WHERE stream=?", name)[0]?.last;
+    const last = this.query(this.sql.lastEvent, name)[0]?.last;
     if (!last) return;
     let cursor = "0";
     while (cursor !== last) {
@@ -170,7 +122,7 @@ export class OrgDatabase {
     return JSON.stringify(this.query("SELECT name,data FROM org_documents WHERE name IN ('boxRevision','rosterRevision') ORDER BY name"));
   }
   saveBox(id: string, owner: string, request: string, data: string): void {
-    this.query("INSERT INTO org_boxes VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,request=excluded.request,data=excluded.data", id, owner, request, data);
+    this.query(this.sql.box, id, owner, request, data);
     this.put("boxRevision", crypto.randomUUID());
   }
 }

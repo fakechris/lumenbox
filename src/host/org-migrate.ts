@@ -3,7 +3,7 @@ import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
 import { reserveWriter } from "../process-lock.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deepStrictEqual } from "node:assert";
@@ -24,6 +24,27 @@ export function migrateOrganisation(directory: string, target: Omit<OrgConfig, "
   const home = resolve(directory);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   offline(home, () => importRecords(home, target));
+}
+
+// Recheck under both writer locks immediately before provisioning. A legacy installation
+// has no backend marker, so checking only databaseAt(home) would silently migrate it.
+export function assertFreshHome(home: string) {
+  const allowed = new Set(["FORMAT","format-migrations.jsonl"]);
+  for (const lock of [HOME_LOCK_FILE,"principals.json"]) for (const suffix of [".lock.sqlite",".lock.sqlite-journal"]) allowed.add(lock + suffix);
+  if (existsSync(home) && readdirSync(home).some(name=>!allowed.has(name))) throw new Error("Organisation home is not empty");
+}
+
+export function setupOrganisation(directory: string, provision: () => Omit<OrgConfig,"installation">) {
+  const home = resolve(directory);
+  assertFreshHome(home);
+  mkdirSync(home,{recursive:true,mode:0o700});
+  offline(home, () => {
+    assertFreshHome(home);
+    const target = provision();
+    assertFreshHome(home);
+    importRecords(home,target);
+  });
+  return schemaPlan(databaseAt(home)!);
 }
 
 export function upgradeOrganisation(directory: string) {
@@ -48,6 +69,7 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
     const dest = new OrgDatabase(home, config, true);
     try {
       dest.transaction(() => {
+        if (dest.query(dest.sql.occupied).length) throw new Error("Expected an empty destination");
         dest.initialize();
         if (source) copyHistory(source, dest);
         for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
@@ -104,7 +126,7 @@ export function snapshotOrganisation(from: string, output: string): void {
       dest.initialize(current);
       copyHistory(source, dest);
       for (const row of source.query("SELECT name,data FROM org_documents")) {
-        dest.query("INSERT INTO org_documents VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", row.name!, row.data!);
+        dest.query(dest.sql.document, row.name!, row.data!);
       }
       for (const row of source.query("SELECT * FROM org_members")) {
         dest.query("INSERT INTO org_members VALUES(?,?,?,?,?)", row.id!, String(row.position_no), row.name!, row.role!, row.data!);

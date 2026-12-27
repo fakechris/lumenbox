@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Backend } from "./org-db.ts";
+import { dialects, type Backend } from "./org-dialects.ts";
 
 // Append only. Both dialects participate in the digest, even on a single-backend installation.
 export const changes = [
@@ -28,9 +28,21 @@ export const changes = [
 ];
 
 export function statements(change: typeof changes[number], backend: Backend) {
-  return change.sql.map(sql => sql.replace("{sequence}", backend === "sqlite" ? "INTEGER" : "BIGSERIAL"));
+  return change.sql.map(sql => sql.replace("{sequence}", dialects[backend].sequence));
 }
+// Never derive an old digest from the current driver registry. Extend this list only at
+// a new migration boundary. A new driver must supply its own verified baseline for old SQL.
+const checksumFormats: readonly { from: number; engines: readonly Backend[] }[] = [
+  { from: 1, engines: ["sqlite","postgres"] },
+];
+
+function checksum(version: number, change: typeof changes[number]) {
+  const format = checksumFormats.findLast(entry => version >= entry.from)!;
+  const sql = format.engines.map(engine => statements(change, engine));
+  return createHash("sha256").update(JSON.stringify([version, change.name, ...sql])).digest("hex");
+}
+
 export const migrations = changes.map((change, index) => ({
   version: index + 1, name: change.name,
-  checksum: createHash("sha256").update(JSON.stringify([index + 1, change.name, statements(change, "sqlite"), statements(change, "postgres")])).digest("hex"),
+  checksum: checksum(index + 1, change),
 }));

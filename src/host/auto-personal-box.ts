@@ -103,8 +103,8 @@ export class AutoPersonalBoxes {
     if (this.store) {
       if (outcome === undefined) this.store.query("DELETE FROM org_provision WHERE owner=?", owner);
       else {
-        const where = outcome === "had" ? " WHERE org_provision.outcome<>'created'" : "";
-        this.store.query("INSERT INTO org_provision VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET outcome=excluded.outcome, at=excluded.at" + where, owner, outcome, new Date().toISOString());
+        const sql = outcome === "had" ? this.store.sql.provisionUnlessCreated : this.store.sql.provision;
+        this.store.query(sql, owner, outcome, new Date().toISOString());
       }
       return;
     }

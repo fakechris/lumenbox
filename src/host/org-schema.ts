@@ -10,14 +10,9 @@ function history(db: OrgDatabase) {
 export function schemaPlan(db: OrgDatabase) {
   db.checkReady();
   const current = Number(db.document("schema"));
-  const sqlite = db.config.backend === "sqlite";
-  const catalog = sqlite
-    ? db.query("SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name LIKE 'org_%'")
-    : db.query("SELECT relname AS name FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','i') AND relname LIKE 'org_%'");
+  const catalog = db.query(db.sql.catalog);
+  const fields = db.query(db.sql.columns);
   const names = new Set(catalog.map(row => row.name));
-  const fields = sqlite
-    ? db.query("SELECT m.name AS relation,p.name AS field FROM sqlite_master m,pragma_table_info(m.name) p WHERE m.type='table' AND m.name LIKE 'org_%' ORDER BY m.name,p.cid")
-    : db.query("SELECT table_name AS relation,column_name AS field FROM information_schema.columns WHERE table_schema=current_schema() AND table_name LIKE 'org_%' ORDER BY table_name,ordinal_position");
   for (const [index, change] of changes.entries()) {
     for (const sql of change.sql) {
       const name = /^CREATE (?:TABLE|INDEX) (\w+)/.exec(sql)?.[1];

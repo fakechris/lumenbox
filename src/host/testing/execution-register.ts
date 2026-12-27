@@ -23,6 +23,7 @@ export const register = [
   ["host/model-retries.ts#ModelRetries", "appendLineDurably", "retries", "ModelRetries", "model retry loop", "turn and due time", "check remaining retry"],
   ["host/orchestrate.ts#Orchestrations", "appendLineDurably", "plans", "Orchestrations", "orchestration owner", "plan and steps", "resume unfinished plan"],
   ["host/outbox-drafts.ts#OutboxDrafts", "appendLineDurably", "drafts", "OutboxDrafts", "approver", "grant and expiry", "restore awaiting decision"],
+  ["host/org-managed-postgres.ts#module", "writeFileSync writeFileSync", "managed PostgreSQL deployment", "organisation operator", "operator", "private Compose project and URI", "inspect retained project before retrying setup"],
   ["host/outbox.ts#Outbox", "appendLineDurably renameSync writeFileSync", "receipts", "Outbox", "transport", "dispatch identity", "reconcile unknown delivery"],
   ["host/pending-work.ts#PendingWork", "appendLine appendLineDurably appendLineDurably renameSync writeFileSync", "pending", "PendingWork", "work owner", "admission", "recheck pending handoff"],
   ["host/person-waits.ts#PersonWaits", "appendLine", "waits", "PersonWaits", "wait owner", "wait identity", "restore outstanding requests"],
