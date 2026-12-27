@@ -297,6 +297,9 @@ try {
   assert.equal((await admin.request.post(base+"/api/principals/remove",{data:preview})).status(),409);
   await row("Ada").getByRole("button",{name:"Offboard"}).click();
   await row("Ada").getByText(/external credentials/).waitFor();
+  await row("Ada").getByRole("button",{name:"Cancel"}).press("Escape");
+  assert.ok(await row("Ada").getByRole("button",{name:"Offboard"}).evaluate(b=>b===document.activeElement));
+  await row("Ada").getByRole("button",{name:"Offboard"}).click();
   await row("Ada").getByRole("button",{name:"Cancel"}).click();
   assert.ok(new Principals().byId("fixture:Ada"));
   await click(row("Ada"),"Offboard","principals/remove");

@@ -33,7 +33,10 @@ async function offboard(button,p,owned,people){
   const target=boxes.length?add(bar,"label","{{ui.org.console.recipient}}"):null;
   const to=target?pick(target,[["","{{ui.org.console.retain}}"],...options],"{{ui.org.console.recipient}}"):null;
   if(target)bar.insertBefore(target,bar.querySelector("button"));
-  if(!await ok||id!==generation)return;
+  if(!await ok){
+    button.disabled=false;button.focus();return;
+  }
+  if(id!==generation)return;
   const recipient=to?.value;
   try{
     await api("principals/remove",{principalId:p.id,previousRole:p.role,previousIdentities:p.identities,handover:true,
