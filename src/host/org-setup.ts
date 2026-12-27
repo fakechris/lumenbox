@@ -63,7 +63,7 @@ export function chooseStorage(out: Output, confirm: (mode:Mode)=>Promise<ReturnT
 }
 
 export async function setupCommand(home:string,args:string[],out:Output,err:Output) {
-  const usage = "agentbox org-db setup [sqlite | managed [port] | postgres <uri-file>]";
+  const usage = "lumenbox org-db setup [sqlite | managed [port] | postgres <uri-file>]";
   try { assertFreshHome(home); }
   catch { err("Existing home. Use org-db status and the offline migration procedure."); return 1; }
   try {

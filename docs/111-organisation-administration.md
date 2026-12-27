@@ -365,15 +365,15 @@ check exits nonzero. Check the target home before making changes.
 #### First installation
 
 Before starting the server, use an empty, dedicated AGENTBOX_HOME. Run
-`agentbox org-db setup` in a terminal. Open the loopback URL it prints, select storage,
+`lumenbox org-db setup` in a terminal. Open the loopback URL it prints, select storage,
 then type the selected mode into the launching terminal. On a remote host, forward the
 printed port to the same local port over SSH. The wizard expires after ten minutes without
-a choice. It accepts no credentials. After setup, check `agentbox org-db validate` and
-`agentbox org-db status`, start the server and continue at `/admin`. For unattended installs,
+a choice. It accepts no credentials. After setup, check `lumenbox org-db validate` and
+`lumenbox org-db status`, start the server and continue at `/admin`. For unattended installs,
 choose exactly one command instead.
 
-- `agentbox org-db setup sqlite` keeps data in the home. No database container is required.
-- `agentbox org-db setup managed` requires local Docker with Compose and a host-native
+- `lumenbox org-db setup sqlite` keeps data in the home. No database container is required.
+- `lumenbox org-db setup managed` requires local Docker with Compose and a host-native
   server. The optional last argument sets the loopback port (default 55432). Only this
   choice can pull the PostgreSQL 16 Alpine image and start a container. The separate Compose
   project uses the postgres profile, a persistent named volume and restart unless stopped.
@@ -382,7 +382,7 @@ choose exactly one command instead.
   private and persistent. It contains compose.yaml and the database-uri file.
   From that directory use `docker compose --profile postgres ps`, `stop` or `start`.
   Do not remove the volume. Back it up together with the home and sandbox volumes.
-- `agentbox org-db setup postgres /run/secrets/organisation-database-uri` uses a database
+- `lumenbox org-db setup postgres /run/secrets/organisation-database-uri` uses a database
   provided by the operator. Use a dedicated empty database with schema creation rights.
   Store the URI in a restricted file outside the home at a stable path, including any TLS
   options required by the database operator. The server must see this path on each restart.
