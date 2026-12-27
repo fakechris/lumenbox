@@ -76,7 +76,11 @@ export const STEPS = [
       await source.hover({ timeout: 5000 });
       await source.getByRole("button", {name:c.t("ui.next.msg.branch")}).click({timeout:5000});
       for (const [question, answer] of [["SC-ASK", "SC-FIRST"], ["SC-ASK again", "SC-SECOND"]]) {
+        // Simulate a second client submitting the identical admission while the first reply is outstanding.
+        const duplicate = page.waitForRequest(r => r.url().endsWith("/api/prompt") && r.method() === "POST")
+          .then(request => c.api("/api/prompt", request.postDataJSON()));
         await input.fill(question, {timeout:5000}); await input.press("Enter");
+        await duplicate;
         await page.locator("#screen-body").getByText(answer,{exact:true}).first().waitFor({timeout:10000});
       }
       const side = new URL(page.url()).searchParams.get("session");
@@ -88,10 +92,17 @@ export const STEPS = [
       const {entries} = await c.get("/api/transcript?sync=1&"+params);
       const replies = entries.filter(row=>row.role==="assistant");
       if (replies.length !== 2) throw new Error("historical replies copied to side trace");
-      for (const row of replies) {
-        const {calls} = await c.get("/api/transcript?"+params+"&calls="+row.turnId);
-        if (!calls.length || calls.some(call => call.turnId !== row.turnId)) throw new Error("trace: "+JSON.stringify(calls.map(call=>[call.kind,call.turnId])));
-      }
+      const callIds = async () => {
+        const ids = [];
+        for (const row of replies) {
+          const {calls} = await c.get("/api/transcript?"+params+"&calls="+row.turnId);
+          if (!calls.length || calls.some(call => !call.id || call.turnId !== row.turnId)) throw new Error("trace crossed turns");
+          ids.push(...calls.map(call => call.id));
+        }
+        if (new Set(ids).size !== ids.length) throw new Error("duplicate call in side trace");
+        return ids;
+      };
+      const trace = await callIds();
       const again = {agent:c.meta.agent,conversation:side,text:"SC-ASK",messageId:entries.find(row=>row.role==="user").causedBy[0]};
       // Even a receipt for an earlier admission cannot grant a viewer a write. Recheck before replay.
       const rejected = await c.api("/api/prompt",again,{"x-agentbox-role":"viewer"}).then(()=>"",error=>error.message);
@@ -108,6 +119,7 @@ export const STEPS = [
       await source.locator(".sidechat-link").first().click({timeout:10000});
       await page.locator("#screen-body").getByText("SC-SECOND",{exact:true}).first().waitFor({timeout:5000});
       await page.locator("#screen-body .beside-back").click();
+      if (JSON.stringify(await callIds()) !== JSON.stringify(trace)) throw new Error("trace changed across reopen");
       const after = await totals(), kept = await mainUsage();
       if (after.tokens - before.tokens !== used.tokens || after.calls - before.calls !== used.calls || after.hit !== used.cache.share ||
         kept.tokens !== original.tokens || kept.calls !== original.calls) throw new Error("opening, retry or reload changed usage: " + JSON.stringify({before, after, original, kept}));
