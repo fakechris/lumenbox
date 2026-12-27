@@ -253,6 +253,19 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
   assert.match(sections[0]!.text(), /技能草稿.*待审阅 1/, "pending teaching draft leads Settings → Skills");
   assert.equal(sections[1]!.dataset.skillsWorkspace, "1");
 
+  ctx.team = { installation: { mode: "organisation" } };
+  ctx.orgSkillsBlock = () => null;
+  ctx.render();
+  view.all().find(n => n.dataset.skillsTab === "org")!.handlers.get("click")!();
+  assert.ok(view.text().includes(t("ui.next.auto.reading")));
+  ctx.orgSkillsBlock = () => el("section", "setting", "Shared terminology");
+  ctx.render();
+  assert.ok(view.text().includes("Shared terminology"));
+  ctx.team.installation.mode = "single-machine";
+  ctx.render();
+  assert.ok(!view.all().some(n => n.dataset.skillsTab === "org"));
+  assert.ok(!view.text().includes("Shared terminology"));
+
   const dutyCard = vm.runInContext(`renderSkillHealthCard({
     slug: "stream", name: "Stream", health: "ready", enabled: true,
     duty: { process: "listed", restart: "disabled", reportedBySkill: { observedAt: 1000, processed: 1, source: 3 } }

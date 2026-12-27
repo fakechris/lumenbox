@@ -55,16 +55,16 @@ function loadSkillsUi() {
 }
 
 function sendPromptToChat(text) {
-  if (typeof returnFromSettings === "function") returnFromSettings();
-  else navigateView("chat");
-  setTimeout(function () {
-    var input = $("composer-text");
-    if (!input) return;
-    input.value = text; draftKeep(chatComposer.key);
-    input.focus();
-    if (typeof sizeChatComposer === "function") sizeChatComposer();
-    if (typeof renderStopSend === "function") renderStopSend();
-  }, 50);
+  if (!chat.agentId) { toast(t("ui.next.skills.selectAgent")); return; }
+  var key = chatTarget();
+  openChat(chat.agentId, chat.conversation);
+  if (key !== chatComposer.key || key !== chatTarget() || watchOnly() || composerHolds(key)) {
+    toast(t("ui.next.skills.mergeDraftBusy")); return;
+  }
+  setChatDraft(key, text);
+  var input = $("composer-text");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
 }
 
 function agentForSandbox(boxId) {
@@ -105,9 +105,7 @@ function updateSharedSkill(item, boxId, button) {
     }
     openChat(chosen.id);
     var conversation = chatTarget();
-    if (chat.agentId !== chosen.id || (typeof watchOnly === "function" && watchOnly()) ||
-        (typeof chatDraft === "function" && chatDraft(conversation)) ||
-        (typeof attachCount === "function" && attachCount())) {
+    if (chat.agentId !== chosen.id || chatComposer.key !== conversation || watchOnly() || composerHolds(conversation)) {
       toast(t("ui.next.skills.mergeDraftBusy"));
       return;
     }
@@ -537,7 +535,7 @@ function renderSkillsPane(view) {
     ["catalog", t("ui.next.skills.tab.catalog"), 0],
   ];
   if (admin && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
-  if (admin && typeof orgSkillsBlock === "function") tabEntries.push(["org", t("ui.next.skills.tab.org"), 0]);
+  if (admin && typeof orgSkillsBlock === "function" && settings.setup?.edition !== "personal" && team.installation?.mode !== "single-machine") tabEntries.push(["org", t("ui.next.skills.tab.org"), 0]);
   var active = tabEntries.some(function (e) { return e[0] === skillsUi.tab; }) ? skillsUi.tab : "installed";
 
   var subtabs = el("div", "settings-subtabs");
@@ -562,11 +560,7 @@ function renderSkillsPane(view) {
     return;
   }
   if (active === "org") {
-    if (typeof orgSkillsBlock === "function") {
-      var host = el("div");
-      orgSkillsBlock(host);
-      view.appendChild(host);
-    }
+    view.appendChild(orgSkillsBlock() || el("p", "empty", t("ui.next.auto.reading")));
     return;
   }
 

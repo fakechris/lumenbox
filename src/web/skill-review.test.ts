@@ -69,7 +69,7 @@ test("admin review stages only the current offer as data for an owned box, leavi
     next: { view: "settings", agents: { a: { name: "A", id: "a", boxId: "mine" } } }, boxById: () => box,
     settings: { pane: "team" }, location: { search: "?orgOffer=o1-12345678" }, canOperateInstallation: () => true, render() { redraws++; },
     chat: { agentId: "a" }, chatComposer: { key: "main", quotes: new Map(), pending: new Set() },
-    chatTarget: () => "main", chatDraft: () => draft, watchOnly: () => false, attachCount: () => files.length,
+    chatTarget: () => "main", composerHolds: () => !!draft || !!files.length, watchOnly: () => false, attachCount: () => files.length,
     setChatDraft: (_key: string, value: string) => { draft = value; },
     attachFiles: (list: File[]) => files.push(...list), File, openChat: () => {}, toast: () => {}, loadOrgSkills: () => {},
     el: () => new Element(), selectOf: (rows: string[][], value: string) => {
@@ -149,7 +149,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   const next = { view: "settings", agents: { a: { boxId: "one" } } };
   const box = { connected: true };
   const state = vm.createContext({ next, boxById: () => box, settings: { pane: "mine" }, location: { search: "?orgSkill=weekly-notes" }, render() {}, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
-    failed: () => { failures++; }, chatDraft: () => draft, setChatDraft: (_key: string, text: string) => { draft = text; },
+    chat: { agentId: "a" }, chatComposer: { key: "target" }, watchOnly: () => false,
+    failed: () => { failures++; }, composerHolds: () => !!draft, setChatDraft: (_key: string, text: string) => { draft = text; },
     getJson: async (url: string) => {
       assert.equal(url, "/api/org-skills/offers/mine?shared=weekly-notes&digest=first");
       if (offline) throw new Error("removed");

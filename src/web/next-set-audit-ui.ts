@@ -12,7 +12,7 @@
  */
 export const NEXT_SET_AUDIT_JS = `
 var auditExport = { busy: false, error: "" };
-var auditView = { tab: "admin", person: "", box: "", kind: "", from: "", to: "", rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
+var auditView = { read: 0, tab: "admin", person: "", box: "", kind: "", from: null, to: null, rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
 
 function auditDay(offset) { var at = new Date(Date.now() + offset * 86400000); return at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); }
 
@@ -39,19 +39,36 @@ function auditSelect(words, value, choices, onChange) {
 
 /** Reads a page of the timeline for the filters; \`more\` adds the next page under what is shown. */
 function loadAudit(more) {
-  if (!auditView.from) { auditView.from = auditDay(-30); auditView.to = auditDay(0); }
-  var span = auditWindow(auditView.from, auditView.to), query = new URLSearchParams({ from: span.from.toISOString(), to: span.to.toISOString() });
+  var read = ++auditView.read;
+  if (auditView.from === null) auditView.from = auditDay(-30);
+  if (auditView.to === null) auditView.to = auditDay(0);
+  var span = auditWindow(auditView.from, auditView.to);
+  if (!more) { auditView.next = ""; auditView.rows = null; auditView.error = ""; }
+  if (isNaN(span.from.getTime()) || isNaN(span.to.getTime()) || span.from > span.to) {
+    auditView.error = t("ui.next.audit.export.badRange"); auditView.rows = []; auditView.loading = false;
+    return;
+  }
+  var query = new URLSearchParams({ from: span.from.toISOString(), to: span.to.toISOString() });
   ["person", "box", "kind"].forEach(function (key) { if (auditView[key]) query.set(key, auditView[key]); });
   if (more && auditView.next) query.set("before", auditView.next);
   auditView.loading = true;
   getJson("/api/audit?" + query.toString()).then(function (got) {
+    if (read !== auditView.read) return;
     auditView.rows = (more ? auditView.rows || [] : []).concat(got.rows || []); auditView.next = got.next || "";
     auditView.kinds = got.kinds || []; auditView.people = got.people || []; auditView.boxes = got.boxes || []; auditView.error = "";
-  }, function (error) { auditView.rows = auditView.rows || []; auditView.error = error.message || String(error); })
-    .then(function () { auditView.loading = false; if (next.view === "settings") render(); });
+  }, function (error) {
+    if (read !== auditView.read) return;
+    auditView.rows = auditView.rows || []; auditView.error = error.message || String(error);
+  }).then(function () {
+    if (read !== auditView.read) return;
+    auditView.loading = false; if (next.view === "settings") render();
+  });
 }
 
-function auditFilter(key, value) { auditView[key] = value; auditView.next = ""; loadAudit(false); }
+function invalidateAudit() {
+  auditView.read++; auditView.loading = false; auditView.rows = null; auditView.next = ""; auditView.error = "";
+}
+function auditFilter(key, value) { auditView[key] = value; auditExport.error = ""; loadAudit(false); render(); }
 
 /** Whether \`t\` found words: a key it does not know comes back as itself. */
 function auditKnown(words) { return words.indexOf("ui.next.audit") !== 0; }
@@ -98,18 +115,18 @@ function auditTimelineBlock() {
   if (auditView.rows === null && !auditView.loading) loadAudit(false);
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   var fields = el("div", "audit-filters"), list = el("div", "setting-list");
-  var from = auditView.from || auditDay(-30), to = auditView.to || auditDay(0);
+  var from = auditView.from, to = auditView.to;
   left.appendChild(el("h2", "group", t("ui.next.audit.timeline.title")));
   if (auditView.rows !== null && !auditView.error) {
     left.appendChild(el("span", "chip", t(auditView.next ? "ui.next.audit.loadedMore" : "ui.next.audit.loadedCount", { n: auditView.rows.length })));
   }
   head.appendChild(left);
-  var hasFilters = !!(auditView.person || auditView.box || auditView.kind || (auditView.from && auditView.from !== auditDay(-30)) || (auditView.to && auditView.to !== auditDay(0)));
+  var hasFilters = !!(auditView.person || auditView.box || auditView.kind || auditView.from !== auditDay(-30) || auditView.to !== auditDay(0));
   if (hasFilters) {
     var clear = el("button", "act", t("ui.next.audit.clearFilters"));
     clear.addEventListener("click", function () {
       auditView.person = ""; auditView.box = ""; auditView.kind = ""; auditView.from = auditDay(-30); auditView.to = auditDay(0); auditView.next = "";
-      loadAudit(false);
+      auditExport.error = ""; loadAudit(false); render();
     });
     head.appendChild(clear);
   }
@@ -135,7 +152,7 @@ function auditTimelineBlock() {
   if (auditView.next) {
     var acts = el("div", "acts"), more = el("button", "act", t("ui.next.audit.more"));
     more.disabled = auditView.loading;
-    more.addEventListener("click", function () { loadAudit(true); });
+    more.addEventListener("click", function () { loadAudit(true); render(); });
     acts.appendChild(more); box.appendChild(acts);
   }
   return box;
@@ -147,6 +164,7 @@ function exportAudit(fromDay, toDay) {
   if (isNaN(span.from.getTime()) || isNaN(span.to.getTime()) || span.from > span.to) { auditExport.error = t("ui.next.audit.export.badRange"); render(); return; }
   auditExport.busy = true; auditExport.error = ""; render();
   postJson("/api/audit/export", { from: span.from.toISOString(), to: span.to.toISOString() }).then(function (got) {
+    invalidateAudit(); // The server recorded the export before returning its one-use link.
     var link = el("a");
     link.href = got.url; link.download = ""; link.hidden = true;
     document.body.appendChild(link); link.click(); link.remove();
@@ -159,7 +177,7 @@ function auditExportBlock() {
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   var strip = el("div", "export-strip"), copy = el("div", "export-strip-copy");
   var go = el("button", "act-primary", t(auditExport.busy ? "ui.next.audit.export.working" : "ui.next.audit.export.window"));
-  var from = auditView.from || auditDay(-30), to = auditView.to || auditDay(0);
+  var from = auditView.from, to = auditView.to;
   left.appendChild(el("h2", "group", t("ui.next.audit.export.title")));
   left.appendChild(el("span", "chip", t("ui.next.audit.windowLabel", { from: from, to: to })));
   head.appendChild(left); box.appendChild(head);
@@ -180,6 +198,7 @@ function renderAuditPane(view) {
       btn.dataset.auditTab = pair[0];
       btn.setAttribute("aria-pressed", String(auditView.tab === pair[0]));
       btn.addEventListener("click", function () {
+        if (pair[0] === "admin") invalidateAudit();
         auditView.tab = pair[0];
         if (auditView.tab !== "sandbox" && typeof activity !== "undefined") clearTimeout(activity.timer);
         render();
