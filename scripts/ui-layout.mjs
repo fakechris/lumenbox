@@ -98,6 +98,11 @@ try {
     assert.equal(new URL(page.url()).hash, "");
     await page.goBack();
     await page.locator("#view .needbox").filter({ hasText: "2026-05-01" }).waitFor();
+    await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=guests");
+    await page.getByRole("button", { name: lang === "zh" ? "访客知识库" : "Knowledge base", exact: true }).click();
+    const general = lang === "zh" ? "组织通用" : "General";
+    await page.getByText(general + " · 0", { exact: true }).click();
+    assert.equal(await page.locator("details.fold[open] input").last().inputValue(), general);
     metrics.push({ lang, controls: words.length });
     await page.unrouteAll({ behavior: "wait" }); // Finish in-flight state reads before disposing their responses.
     assert.deepEqual(errors, []);
