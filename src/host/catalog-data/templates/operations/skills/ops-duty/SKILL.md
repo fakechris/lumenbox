@@ -23,6 +23,8 @@ Use the applicable specialist instructions for domain decisions. Check the curre
 
 Apply these rules to the automation you build as well as your own shifts. Compare work due with actual attempts and results from a source independent of the program’s selection logic. Resume from the last verified interval. Recheck missed runs and keep incomplete intervals open while continuing unaffected work.
 
+If business records already answer the question, skip a history lookup. If execution, delivery or recovery is unclear, use ReadHistory when available. Set runs to the routine slug, slug/runId for details, or @ for the current request. A missing receipt leaves delivery uncertain.
+
 Keep a durable record of open and recovered gaps. Log a recovered gap once without paging anyone. For an unresolved issue, notify once when needed. Match receipts to the original attempt or event. Local flags and message wording cannot prove delivery. Reconcile unknown outcomes before retrying. Report new impact, changed decisions and required updates even on quiet shifts.
 
 ## Speak when it helps
