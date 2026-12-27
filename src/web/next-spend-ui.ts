@@ -168,10 +168,21 @@ function usageControls() {
   top.appendChild(usageSelect("usage-by", t("ui.usage.by"), spend.by, ["when", "work"].map(function (by) { return { value: by, label: t("ui.usage.by." + by) }; }), function (by) { usageSet(function () { spend.by = by; }); }));
   var again = usageButton(t("ui.usage.again"), loadUsage); again.id = "usage-again"; again.classList.add("usage-end"); top.appendChild(again);
   filters.style.marginTop = "10px";
-  ["origin", "agent", "role", "kind", "model"].concat(spend.more ? more : more.filter(function (one) { return spend.filters[one] !== undefined; })).forEach(function (dimension) {
-    var one = usageFilter(dimension); if (one) filters.appendChild(one);
+  filters.dataset.ownState = "1";
+  var expandable = false;
+  ["origin", "agent", "role", "kind", "model"].concat(more).forEach(function (dimension) {
+    var one = usageFilter(dimension);
+    if (!one) return;
+    if (more.includes(dimension) && spend.filters[dimension] === undefined) {
+      expandable = true;
+      if (!spend.more) return;
+    }
+    filters.appendChild(one);
   });
-  var open = usageButton(t("ui.usage.more"), function () { spend.more = !spend.more; usagePaint(); }); open.id = "usage-more"; open.setAttribute("aria-expanded", String(spend.more)); filters.appendChild(open);
+  if (expandable) {
+    var open = usageButton(t("ui.usage.more"), function () { spend.more = !spend.more; usagePaint(); });
+    open.id = "usage-more"; open.setAttribute("aria-expanded", String(spend.more)); filters.appendChild(open);
+  }
   if (Object.keys(spend.filters).length) { var clear = usageButton(t("ui.usage.clear"), function () { usageSet(function () { spend.filters = {}; }); }); clear.id = "usage-clear"; filters.appendChild(clear); }
   return [top, filters];
 }

@@ -19,12 +19,14 @@ export const NEXT_SET_ORG_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
-var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
+var orgSkills = { revision: 0, data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
 
 function loadOrgSkills() {
   if (orgSkills.loading) return;
   orgSkills.loading = true;
-  getJson("/api/org-skills").then(function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; })
+  var revision = orgSkills.revision;
+  getJson("/api/org-skills").then(function (got) { if (revision === orgSkills.revision) orgSkills.data = got; },
+    function () { if (revision === orgSkills.revision) orgSkills.data = false; })
     .then(function () { return getJson("/api/org-skills/offers").then(function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }); })
     .then(function () { orgSkills.loading = false; if (next.view === "settings") render(); });
 }
@@ -46,7 +48,12 @@ function orgSkillSetupBlock(setup) {
   if (setup.signIn) say(t("ui.next.orgSkills.setup.signedIn", { check: setup.signIn.check }));
   return part;
 }
-function keepOrgSkills(got) { orgSkills.data = got; orgSkills.note = ""; orgSkills.histories.clear(); orgSkills.rollingBack = ""; render(); }
+function keepOrgSkills(got) {
+  orgSkills.revision++;
+  orgSkills.data = got; orgSkills.note = ""; orgSkills.histories.clear(); orgSkills.rollingBack = "";
+  if (typeof invalidateSkillsUi === "function") invalidateSkillsUi();
+  render();
+}
 function orgSkillsRefused(error) { orgSkills.note = error && error.message ? error.message : String(error); render(); }
 
 /** A folder picked on this computer, as a skill's files: the folder's own name dropped, hidden files and anything that is not text left out. */
@@ -61,14 +68,34 @@ function readSkillFolder(list) {
   });
 }
 
-function publishOrgSkill(body, button) {
+function publishOrgSkill(body, button, picker) {
+  if (orgSkills.publishing) return;
+  orgSkills.publishing = true;
   button.disabled = true;
+  if (picker) picker.disabled = true;
+  function release() {
+    orgSkills.publishing = false;
+    if (picker) picker.disabled = false;
+  }
   var payload = Object.assign({}, body);
   if (orgSkills.changeNote && orgSkills.changeNote.trim()) payload.note = orgSkills.changeNote.trim();
-  postJson("/api/org-skills/publish", payload).then(function (got) {
+  var prepared = body === null ? readSkillFolder(picker.files).then(function (files) { payload.files = files; },
+    function () { throw new Error(t("ui.next.orgSkills.unreadable")); }) : Promise.resolve();
+  prepared.then(function () { return postJson("/api/org-skills/publish", payload); }).then(function (got) {
+    release();
     toast(t("ui.next.orgSkills.published", { name: got.published }));
+    if (picker) picker.value = "";
     orgSkills.template = null; orgSkills.changeNote = ""; keepOrgSkills(got); warnOf(got); render(); setTimeout(loadOrgSkills, 4000);
-  }, function (error) { button.disabled = false; orgSkillsRefused(error); });
+  }, function (error) { release(); button.disabled = false; orgSkillsRefused(error); });
+}
+
+// A team refresh can arrive during a native file dialog. Reuse the input only in the same pane and source.
+function orgSkillPicker(source) {
+  var key = "org-skill-" + source, kept = next.keptView && next.keptView.fields["key:" + key];
+  if (kept && kept.picker) return kept.picker;
+  var input = el("input");
+  input.type = "file"; input.dataset.editKey = key;
+  return input;
 }
 
 /** Where a new skill, or a new version of one, comes from. */
@@ -79,24 +106,33 @@ function orgSkillPublishForm() {
   from.addEventListener("change", function () { orgSkills.from = from.value; orgSkills.note = ""; render(); });
   line.appendChild(from);
   if (orgSkills.from === "folder") {
-    var folder = el("input"); folder.type = "file"; folder.multiple = true; folder.setAttribute("webkitdirectory", ""); folder.setAttribute("aria-label", t("ui.next.orgSkills.fromFolder"));
+    var folder = orgSkillPicker("folder");
+    folder.multiple = true; folder.setAttribute("webkitdirectory", ""); folder.setAttribute("aria-label", t("ui.next.orgSkills.fromFolder"));
     go.addEventListener("click", function () {
       if (!folder.files || !folder.files.length) { orgSkillsRefused(new Error(t("ui.next.orgSkills.pickFolder"))); return; }
-      readSkillFolder(folder.files).then(function (files) { publishOrgSkill({ files: files }, go); });
+      publishOrgSkill(null, go, folder);
     });
     line.appendChild(folder);
   } else if (orgSkills.from === "template") {
-    var file = el("input"); file.type = "file"; file.accept = ".json,application/json"; file.setAttribute("aria-label", t("ui.next.orgSkills.fromTemplate"));
-    file.addEventListener("change", function () {
-      if (!file.files || !file.files[0]) return;
-      file.files[0].text().then(function (text) { orgSkills.template = JSON.parse(text); orgSkills.note = ""; }).catch(function () { orgSkills.template = null; orgSkills.note = t("ui.next.orgSkills.notTemplate"); }).then(render);
-    });
+    var file = orgSkillPicker("template"); file.accept = ".json,application/json"; file.setAttribute("aria-label", t("ui.next.orgSkills.fromTemplate"));
+    file.onchange = function () {
+      var selected = file.files && file.files[0];
+      if (!selected) return;
+      orgSkills.template = null;
+      selected.text().then(function (text) {
+        if (file.files[0] !== selected || !file.isConnected) return;
+        orgSkills.template = JSON.parse(text); orgSkills.note = "";
+      }).catch(function () {
+        if (file.files[0] === selected && file.isConnected) orgSkills.note = t("ui.next.orgSkills.notTemplate");
+      }).then(render);
+      render();
+    };
     line.appendChild(file);
     if (orgSkills.template) {
       var tplSkills = orgSkills.template.skills || [];
       var which = selectOf(tplSkills.map(function (skill) { return [skill.slug, skill.name || skill.slug]; }), (tplSkills[0] && tplSkills[0].slug) || "");
       which.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
-      go.addEventListener("click", function () { publishOrgSkill({ template: orgSkills.template, skill: which.value }, go); });
+      go.addEventListener("click", function () { publishOrgSkill({ template: orgSkills.template, skill: which.value }, go, file); });
       line.appendChild(which);
     } else go.disabled = true;
   } else {
@@ -115,6 +151,10 @@ function orgSkillPublishForm() {
       if (!orgSkills.boxSkills.length) go.disabled = true;
     } else go.disabled = true;
   }
+  if (orgSkills.publishing) {
+    go.disabled = true; from.disabled = true;
+    if (folder || file) (folder || file).disabled = true;
+  } else if (folder || file) (folder || file).disabled = false;
   line.appendChild(go);
   form.appendChild(line);
   var noteInput = el("input");
@@ -621,7 +661,7 @@ function skillLinkBlock() {
         postJson("/api/org-skills/install", { box: agent.boxId, slug: data.slug }).then(function (res) {
           delete data.installing; syncBtns();
           toast(t("ui.next.orgSkills.installedShared", { slug: data.slug, version: res.version || data.version }));
-          if (typeof skillsUi !== "undefined") skillsUi.data = null;
+          if (typeof invalidateSkillsUi === "function") invalidateSkillsUi();
         }, function (err) { delete data.installing; syncBtns(); failed(err); });
       });
       box.appendChild(installBtn);
