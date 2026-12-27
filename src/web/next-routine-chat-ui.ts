@@ -111,7 +111,7 @@ function routineDialog(row, receipt) {
       historyPending = false;
       var retryHistory = el("button", "", t("ui.next.system.retry"));
       retryHistory.onclick = loadHistory;
-      list.replaceChildren(el("small", "", error.message), retryHistory);
+      list.replaceChildren(el("small", "", error instanceof TypeError ? t("ui.rc.historyOffline") : error.message), retryHistory);
     });
   }
   history.ontoggle = loadHistory;

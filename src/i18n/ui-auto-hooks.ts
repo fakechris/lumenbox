@@ -4,6 +4,7 @@
  */
 export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
   "ui.rc.edit": ["编辑定时任务", "Edit routine"],
+  "ui.rc.historyOffline": ["暂时无法读取运行记录，请检查连接后重试。", "Could not load run history. Check your connection and try again."],
   "ui.rc.history": ["查看运行记录", "Run history"],
   "ui.rc.more": ["高级设置", "Advanced"],
   "ui.rc.repeat": ["重复", "Repeat"],
