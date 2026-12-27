@@ -1,4 +1,4 @@
-# agentbox on Kubernetes
+# LumenBox on Kubernetes
 
 The control plane runs in the cluster and gives each tenant a box that is itself a pod. Per
 tenant: one Pod, one ClusterIP Service (`boxdUrl` is `http://<pod>.<ns>.svc:1337` and never
