@@ -441,7 +441,7 @@ members receive a baseline event. Existing audit ledgers retain actor and action
 Installing a release, signing in, editing members and restarting the server leave existing
 storage and schema versions unchanged. Versions 1 and 2 retain their document representation.
 The operator explicitly selects a new database with `org-db migrate` or upgrades an existing
-one with `org-db upgrade`. Both actions target version 7. A duplicate sign-in blocks
+one with `org-db upgrade`. Both actions target version 8. A duplicate sign-in blocks
 the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
 
 ### Shared storage and personal installations
@@ -470,8 +470,18 @@ is authoritative even for an empty ledger. Custom paths outside the home remain 
 | 5 | Sign-in failures, desktop sessions, policy decisions, routine grants and vault audit metadata. |
 | 6 | Skill releases and setup, knowledge events, connector records and shared catalog settings. |
 | 7 | Agent configuration versions, memory audit records and network events. |
+| 8 | Channel identities and routing, model preferences and budgets, and sandbox quotas by default, department and person. |
 
-A database upgrade imports only the newly adopted streams. The importer compares the
+Version 8 uses the same settings store for an explicitly migrated personal SQLite home
+and for organisations on SQLite, PostgreSQL or MySQL. Before adoption, consolidate any
+external `AGENTBOX_CONFIG` into the home's standard `config.json` and remove the override.
+After adoption, edit managed fields through the app or Admin. Old values in that file and
+`channels.json` no longer apply, even if all corresponding database rows are removed.
+Keep local settings, environment variables, endpoint URLs and custom model credentials
+with the home. Protect the complete backup, including any `config.json.pending` file
+needed to finish an interrupted save. Upgrading the app alone does not select a database.
+
+A database upgrade imports only the newly adopted data. The importer compares the
 ordered payloads and archive flags before commit. Archived decisions remain available
 for export and are excluded from live permission replay. Malformed records block import.
 Repair the source on a copy and verify the repair before retrying. Keep the original backup.

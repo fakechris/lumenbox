@@ -229,7 +229,9 @@ function storageView(data){
     for(const [key,label] of [
       ["org_usage","{{ui.org.console.usage-rows}}"],["org_usage_history","{{ui.org.console.history-rows}}"],
       ["org_budget_events","{{ui.org.console.budget-rows}}"],["org_security_events","{{ui.org.console.security-rows}}"],
-      ["org_asset_events","{{ui.org.console.asset-rows}}"],["org_config_events","{{ui.org.console.config-rows}}"]
+      ["org_asset_events","{{ui.org.console.asset-rows}}"],["org_config_events","{{ui.org.console.config-rows}}"],
+      ["org_channels","{{ui.org.console.channel-rows}}"],["org_model_settings","{{ui.org.console.model-rows}}"],
+      ["org_box_quotas","{{ui.org.console.quota-rows}}"]
     ])if(key in data.counts)add(row(label),"b",String(data.counts[key]),"gateway-kpi");
   }else add(panel,"p","{{ui.org.console.legacy-note}}");
   add(panel,"h2","{{ui.org.console.maintenance}}");

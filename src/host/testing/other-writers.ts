@@ -39,7 +39,6 @@ export const otherWriters = new Map<string, string>([
   // Channel routing, platform identities, chat history and adapter cursors. Host queue ownership begins at ingress.
   ["channels/card-ledger.ts", "appendLine renameSync writeFileSync"],
   ["channels/conversations.ts", "appendLine renameSync writeFileSync"],
-  ["channels/identity.ts", "renameSync:2 writeFileSync:2"],
   ["channels/messages.ts", "appendLine"],
   ["channels/sent-ledger.ts", "appendLine"],
   ["channels/sent-roots.ts", "appendLine renameSync writeFileSync"],

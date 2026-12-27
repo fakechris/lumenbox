@@ -252,6 +252,11 @@ try {
     assert.equal(report.counts.org_usage,databaseAt(home).lines("usage.jsonl").length);
     assert.ok(report.counts.org_budget_events>=1);
     assert.ok(report.counts.org_config_events>=302);
+    if(Number(initial)>=8){
+      assert.ok(report.counts.org_channels>=1);
+      assert.ok(report.counts.org_model_settings>=1);
+      assert.ok(report.counts.org_box_quotas>=1);
+    }
   }
   await checkLayout("zh","dark",360,"storage");
   await checkLayout("en","light",1280,"storage");
@@ -384,6 +389,10 @@ try {
       const db = databaseAt(restored);
       assert.equal(db.config.backend,"sqlite");
       assert.equal(db.document("schema"),initial);
+      if(Number(initial)>=8) {
+        assert.equal(Number(db.query("SELECT quota FROM org_box_quotas WHERE scope_kind='personalBoxQuota'")[0].quota),5);
+        assert.equal(db.query("SELECT channel_type FROM org_channels WHERE id='fixture'")[0].channel_type,"feishu");
+      }
       if(Number(initial)>=7) {
         assert.equal(Number(db.query("SELECT input_tokens AS n FROM org_usage WHERE usage_seq=1")[0].n),3);
         assert.ok(db.lines("spend-limits.jsonl").length);

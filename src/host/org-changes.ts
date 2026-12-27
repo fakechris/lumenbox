@@ -53,6 +53,11 @@ export const changes = [
       "event_kind TEXT NOT NULL, subject_key TEXT NOT NULL, data TEXT NOT NULL)",
     "CREATE INDEX org_config_events_stream ON org_config_events(stream,archived,seq)",
   ] },
+  { name: "shared-settings", sql: [
+    "CREATE TABLE org_model_settings (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
+    "CREATE TABLE org_box_quotas (scope_kind TEXT NOT NULL, subject TEXT NOT NULL, quota INTEGER NOT NULL CHECK(quota BETWEEN 0 AND 99), PRIMARY KEY(scope_kind,subject))",
+    "CREATE TABLE org_channels (id TEXT PRIMARY KEY, channel_type TEXT NOT NULL, incarnation INTEGER NOT NULL CHECK(incarnation=1), position_no INTEGER NOT NULL UNIQUE, data TEXT NOT NULL)",
+  ] },
 ];
 
 export function statements(change: typeof changes[number], backend: Backend) {

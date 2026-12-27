@@ -11,13 +11,14 @@
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { migrateRegionalGlobalKeys } from "./config-migrations.ts";
 import { applyProviderSettings, savedModelDefaults, savedProviderSettings, type ModelDefaultSettings, type ProviderSavedSettings } from "./config-provider-settings.ts";
 import { savedBudgets, type ModelBudget } from "./host/model-budget.ts";
 import { pinLegacyCustom, applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
-import { readJsonObject, setAside, writeSnapshot } from "./snapshot-file.ts";
+import { hasDatabaseSettings, loadSettings, readSettings, saveSettings } from "./host/settings-store.ts";
+import { setAside, writeSnapshot } from "./snapshot-file.ts";
 
 export interface AgentboxConfig {
   /**
@@ -270,7 +271,7 @@ export function promptOverridesDir(): string {
 
 export function embeddedHostEnabled() { return process.env.AGENTBOX_HOST_ENABLED === "1"; }
 
-export function agentboxHome(): string {
+function configuredHome(): string | undefined {
   const named = process.env.AGENTBOX_HOME;
   if (named !== undefined && named !== "") return named;
   // Under test, the default is refused rather than returned.
@@ -285,17 +286,31 @@ export function agentboxHome(): string {
   // (tests/conftest.py) — so this refuses, loudly, naming the fix.
   // A file run alone (`node --test one.test.ts`) skips the runner that sets AGENTBOX_TEST, so the process is also known by Node's own mark and by its name (INV-3484).
   if (process.env.AGENTBOX_TEST === "1" || process.env.NODE_TEST_CONTEXT !== undefined || /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? "")) {
+    return undefined;
+  }
+  return join(homedir(), ".agentbox");
+}
+
+export function agentboxHome(): string {
+  const home = configuredHome();
+  if (!home) {
     throw new Error(
       "agentboxHome() was called under test with no AGENTBOX_HOME set. Tests must not " +
         "touch the live installation at ~/.agentbox — pass a temp directory explicitly, " +
         "or set AGENTBOX_HOME for this test."
     );
   }
-  return join(homedir(), ".agentbox");
+  return home;
 }
 
 export function configPath(): string {
-  return process.env.AGENTBOX_CONFIG ?? join(agentboxHome(), "config.json");
+  const override = process.env.AGENTBOX_CONFIG;
+  if (override === undefined) return join(agentboxHome(), "config.json");
+  const home = configuredHome();
+  if (home && resolve(override) !== resolve(home,"config.json") && hasDatabaseSettings(home)) {
+    throw new Error("Database settings require the standard config.json path. Check AGENTBOX_CONFIG.");
+  }
+  return override;
 }
 
 /** `turnBudget: { calls, repeats }` — each optional, each a whole number within sane bounds. */
@@ -347,25 +362,9 @@ function readHour(value: unknown, onWarn: (message: string) => void): number | u
   return value;
 }
 
-export function loadConfig(onWarn: (message: string) => void = () => {}): AgentboxConfig {
-  const path = configPath();
-  if (!existsSync(path)) return { ...DEFAULT_CONFIG };
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    onWarn(`config: ${path} is not valid JSON (${detail}), using defaults`);
-    return { ...DEFAULT_CONFIG };
-  }
-
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    onWarn(`config: ${path} should contain an object, using defaults`);
-    return { ...DEFAULT_CONFIG };
-  }
-
-  const raw = parsed as Record<string, unknown>;
+export function loadConfig(onWarn: (message: string) => void = () => {}, localOnly = false): AgentboxConfig {
+  const raw = loadSettings(configPath(),onWarn,localOnly);
+  if (!raw) return { ...DEFAULT_CONFIG };
   // Read once and held: the spread idiom below calls its reader twice, which is harmless
   // for a silent parse and not for one that warns — a single malformed box would be
   // reported to the user twice.
@@ -842,7 +841,7 @@ export function saveConfig(
   const path = configPath();
   // A file that cannot be read is never saved over (INV-2848): it may hold keys a person can still recover, so it is
   // kept beside the new one under another name, and the save starts from the defaults as it would with no file.
-  const stored = readJsonObject(path);
+  const stored = readSettings(path);
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
@@ -926,8 +925,7 @@ export function saveConfig(
     else delete raw.env;
   }
 
-  mkdirSync(dirname(path), { recursive: true });
-  writeSnapshot(path, `${JSON.stringify(raw, null, 2)}\n`, 0o600); // 0600 even over an existing 0644 file: this save may be the one that first puts a key in it
+  saveSettings(path,raw);
   return path;
 }
 

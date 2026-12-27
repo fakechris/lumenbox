@@ -20,8 +20,7 @@
  */
 
 import { isAgentId } from "../identity-target.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readChannels, saveChannels } from "../host/settings-store.ts";
 
 export interface TailmsgRecordConfig {
   port?: number;
@@ -36,9 +35,8 @@ export interface TailmsgRecordConfig {
   };
 }
 
-export type ChannelType = "feishu" | "dingtalk" | "telegram" | "tailmsg";
-
-export const GRANDFATHERED_TYPES: readonly ChannelType[] = ["feishu", "dingtalk", "telegram"];
+import { GRANDFATHERED_TYPES, type ChannelType } from "./channel-types.ts";
+export { GRANDFATHERED_TYPES, type ChannelType };
 
 /** Missing by means legacy display-name rules, never an implicit ID grant. */
 export type RoomRules = { by?: "chatKey"; allow: string[]; deny: string[] };
@@ -126,10 +124,11 @@ interface ChannelsFile {
  */
 export function ensureChannelRecords(path: string, boxId: string, pin?: (value: string, box: string) => string | undefined): ChannelRecord[] {
   let existing: ChannelRecord[] = [];
-  if (existsSync(path)) {
+  const stored = readChannels(path);
+  if (stored !== undefined) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
+      parsed = JSON.parse(stored);
     } catch {
       throw new Error(
         `${path} (channels.json) is not valid JSON. Not re-minting channel ids over it: ` +
@@ -167,12 +166,7 @@ export function ensureChannelRecords(path: string, boxId: string, pin?: (value: 
     record.defaultAgent = id;
     added = true;
   }
-  if (added || !existsSync(path)) {
-    mkdirSync(dirname(path), { recursive: true });
-    const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(temp, `${JSON.stringify({ channels: existing }, null, 2)}\n`, "utf8");
-    renameSync(temp, path);
-  }
+  if (added || stored === undefined) saveChannels(path,existing);
   return existing;
 }
 
@@ -262,7 +256,7 @@ export function upsertChannelRecord(
       },
     ];
   }
-  writeChannelRecords(path, updated);
+  saveChannels(path, updated);
   return updated;
 }
 
@@ -273,15 +267,8 @@ export function removeChannelRecord(path: string, id: string, boxId: string): Ch
   }
   const records = ensureChannelRecords(path, boxId);
   const updated = records.filter(record => record.id !== id);
-  writeChannelRecords(path, updated);
+  saveChannels(path, updated);
   return updated;
-}
-
-function writeChannelRecords(path: string, records: ChannelRecord[]): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ channels: records }, null, 2)}\n`, "utf8");
-  renameSync(temp, path);
 }
 
 function isChannelRecord(value: unknown): value is ChannelRecord {
