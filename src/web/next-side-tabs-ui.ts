@@ -13,7 +13,7 @@ export const NEXT_SIDE_TABS_CSS = `
 .screen [data-holds="1"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
 .side-chips { flex: none; display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 6px max(24px, calc(50% - 390px)) 0; }
 @media (max-width: 720px) { .side-chips { padding-inline: 14px; } }
-.side-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 4px 9px;
+.side-chip { display: inline-flex; align-items: center; min-width: 0; min-height: 30px; padding: 4px 9px;
   border: 0; border-radius: 7px; background: transparent; color: var(--soft); font: inherit; font-size: 12.5px; cursor: pointer; }
 .side-chip:hover, .side-chip:focus-visible { background: var(--rail); color: var(--text); }
 .side-chip [data-state="running"] { color: var(--blue); } .side-chip [data-state="waiting"] { color: var(--warn); font-weight: 600; }
@@ -79,7 +79,9 @@ function sideAskedUnread(agent) { return chat.agentId === agent.id && (chat.load
 function sideTabName(agent, tab) {
   var count = tab === "routines" ? settings.routines && sideRoutines(agent).length
     : tab === "out" && sideOutHeld(agent) && !sideAskedUnread(agent) ? sideDispatched(agent).length + sideAsked(agent).length : null;
-  return t("ui.next.screen." + tab) + (typeof count === "number" ? " " + count : "");
+  var label = t("ui.next.screen." + tab);
+  if (typeof count !== "number") return label;
+  return label + " " + (tab === "out" ? t("ui.next.screen.outTotal", { n: count }) : count);
 }
 /** Whether the agent's work sent out has been read. It asks for nothing: only the tabs do that, when they are open. */
 function sideOutHeld(agent) { var held = screen2.sideOut; return !!held && held.agentId === agent.id && pageReadHas(held.read) && held.read.state !== "failed"; }
