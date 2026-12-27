@@ -54,6 +54,22 @@ function refreshRoutineCards(force) {
   }
   getJson("/api/schedules").then(done, function () { done(null); });
 }
+function eachEntryWithLatestRoutineCards(entries, visit) {
+  // A single request can edit several fields separately. Each card opens the same current task.
+  var lastReceipt = new Map();
+  function routineKey(entry) {
+    var ref = entry.told && entry.routine;
+    return ref && entry.turnId && ref.boxId && ref.slug && JSON.stringify([entry.turnId, ref.boxId, ref.slug]);
+  }
+  entries.forEach(function (entry) {
+    var key = routineKey(entry);
+    if (key) lastReceipt.set(key, entry);
+  });
+  entries.forEach(function (entry, index) {
+    var key = routineKey(entry);
+    if (!key || lastReceipt.get(key) === entry) visit(entry, index);
+  });
+}
 function routineChatCard(entry) {
   var node = el("div", "msg rc-message"), card = el("button", "routine-card"), copy = el("span", "rc-copy"), title = el("b"), status = el("small"), action = el("span", "rc-open");
   var ref = entry.routine, latest;

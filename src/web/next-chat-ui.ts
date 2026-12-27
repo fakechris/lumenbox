@@ -513,26 +513,14 @@ function drawEntries(target, entries, between, conversation, beside) {
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
   var history = consentHistory(entries), beforeEntries = target.lastChild;
-  // A single request can edit several fields separately. Each card opens the same current task.
-  var lastReceipt = new Map();
-  function routineKey(entry) {
-    var ref = entry.told && entry.routine;
-    return ref && entry.turnId && ref.boxId && ref.slug && JSON.stringify([entry.turnId, ref.boxId, ref.slug]);
-  }
-  entries.forEach(function (entry) {
-    var key = routineKey(entry);
-    if (key) lastReceipt.set(key, entry);
-  });
   function flush(until) {
     if (steps.length === 0) return;
     target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step, beside && who)); // next-fold-ui.ts
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
-  entries.forEach(function (entry, index) {
+  eachEntryWithLatestRoutineCards(entries, function (entry, index) {
     if (history.holds(entry)) return;
-    var key = routineKey(entry);
-    if (key && lastReceipt.get(key) !== entry) return;
     var before = between ? between(entry) : [];
     if (before.length) { flush(); before.forEach(function (node) { target.appendChild(node); }); }
     if (entry.at) lastAt = entry.at;
