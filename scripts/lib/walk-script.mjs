@@ -170,6 +170,11 @@ export function reply(lang, said, turn) {
     if (rounds === 2) return [call("UseMcpTool", { tool: "PackTemplate", arguments: { description: draft.description, skill_draft: draft.slug } })];
     return [text(lang === "zh" ? "草稿已准备好。" : "The draft is ready.")];
   }
+  if (has("只记录每小时的触发") || has("record hourly triggers only")) {
+    return rounds ? [text(lang === "zh" ? "已更新任务。" : "Updated the routine.")] : [call("edit_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: 'schedule: "0 9 * * 1-5"', new: 'schedule: "@hourly"',
+    })];
+  }
   if (has("walk-paused-routine")) {
     if (rounds === 1) return [call("edit_file", {
       path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: "invalid-cron", new: '"0 9 * * 1"',

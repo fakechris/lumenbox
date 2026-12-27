@@ -6,6 +6,12 @@
  * conversation DOM (user text selection, expanded `<details>` folds, scrollbars) stays untouched.
  */
 export const NEXT_CHAT_LIVE_JS = String.raw`
+function liveTold(event) {
+  if (event.routine && auto.chatCards) auto.chatCards.at = 0;
+  chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, routine: event.routine, files: event.files || [], messageAt: event.at }]);
+  render();
+}
+
 function liveBarText(agent) {
   var name = agent ? agent.name : "";
   if (!chat.live) return "";

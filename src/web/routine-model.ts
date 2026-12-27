@@ -1,3 +1,4 @@
+import { routineEditor } from "./routine-switch.ts";
 import { randomUUID } from "node:crypto";
 import { publishBinding, readBinding, routineDefaultPath } from "../host/routine-default.ts";
 import { loadConfig, saveConfig } from "../config.ts";
@@ -149,6 +150,7 @@ type Setting = {
  * who one routine runs as is for anybody signed in, checked against the agents they direct.
  */
 export function scheduleSetting(route: string): Setting | undefined {
+  if (route === "POST /api/schedules/editor") return { admin: false, set: routineEditor };
   if (route === "POST /api/schedules/model") return { admin: true, set: async (host, access, body, record) => setRoutineModel(host, access, body, record) };
   if (route === "POST /api/schedules/default-runner") return { admin: true, set: async (host, access, body, record) => setDefaultRunner(host, access, body, record) };
   if (route === "POST /api/schedules/runner") return { admin: false, set: async (host, access, body, _record, signedIn) => setRoutineRunner(host, access, body, signedIn) };

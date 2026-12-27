@@ -99,7 +99,10 @@ conversation. So the body must stand alone: name paths, sources and the bar for
 
 ## Changing, pausing, removing
 
-- Change: `edit_file` the frontmatter or steps; it applies within seconds.
+- Change: follow the saved routine receipt in this conversation to its existing slug.
+  Check the current file and the requested change together. Edit that file with
+  `edit_file`, preserving unrelated settings and any pause. If several tasks fit,
+  ask which one. A saved file alone does not establish that the scheduler is running it.
 - Pause: add `paused: true`. A routine that arrived from a template starts paused;
   leave that line for a person to switch on in Automations.
 - Remove: when asked, or when its reason has expired. Move the folder out of `skills/`

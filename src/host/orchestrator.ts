@@ -894,7 +894,7 @@ export class Orchestrator {
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
     this.skillProvenance.routineSaved = saved => this.runners().saved(saved);
     this.skillProvenance.indexedRoots = () => this.skillRoots();
-    this.skillProvenance.pausedSchedule = async (slug, agent) => {
+    this.skillProvenance.syncSchedule = async (slug, agent) => {
       const box = this.registry.boxOf(agent);
       const current = await this.skillsFor(box.id).readFresh();
       return !!current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused)
