@@ -130,7 +130,7 @@ export interface RunRecord {
  * The ledger's lines, in order. A torn last line is the normal cost of append-only: it is skipped
  * rather than refusing to start, which would make one bad byte turn every automation off.
  */
-export function readRunLedger(path: string): RunRecord[] {
+export function readRunLedger(path: string, incomplete?: () => void): RunRecord[] {
   if (!existsSync(path)) return [];
   const records: RunRecord[] = [];
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -138,7 +138,8 @@ export function readRunLedger(path: string): RunRecord[] {
     try {
       const record = JSON.parse(line) as RunRecord;
       if (typeof record.slug === "string" && !Number.isNaN(Date.parse(record.at))) records.push(record);
-    } catch { /* torn line */ }
+      else incomplete?.();
+    } catch { incomplete?.(); }
   }
   return records;
 }

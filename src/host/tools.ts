@@ -107,7 +107,7 @@ import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId }
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts"; import { officeConnector } from "./office-write.ts";
-import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
+import { prepareDesktop, withOperationTool } from "./operation-tool.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
@@ -142,6 +142,7 @@ import { currentExecution, type ExecutionCheck } from "./derived-execution.ts";
 import { interruptedCommand, unlessStopped } from "./stop.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
+import { ownHistory } from "./own-evidence.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
 
 const personStopped = (context: ToolContext) => context.policy?.isStopped(context.agent.id) === true;
@@ -324,7 +325,7 @@ export interface ToolContext extends TellContext, CommentsContext {
   /** Durable inbound message ids this turn derives memory from. */
   memorySources?: readonly string[];
   /** The team's task board. Absent means the Tasks tool answers that there is none. */
-  tasks?: TaskStore; outbox?: Pick<OutboxDrafts, "newId" | "record" | "waitingRoutine">; routineOutbound?: RoutineOutboundBridge; routineRunOf?: RoutineRunOf; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
+  tasks?: TaskStore; outbox?: import("./own-evidence.ts").DraftReads; routineOutbound?: RoutineOutboundBridge; routineRunOf?: RoutineRunOf; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
   /** The completion gate (INV-771), where a goal's claim_complete goes. */
   goalGate?: GoalGate;
   /** The scopes registry, so a secret granted by the caller's scope resolves. */
@@ -386,7 +387,7 @@ export interface ToolContext extends TellContext, CommentsContext {
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
   offeredTools?: readonly Anthropic.Tool[];
-  ownRuns?: (slug: string) => string;
+  ownRuns?: import("./own-evidence.ts").OwnRuns;
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -1443,12 +1444,12 @@ export function buildTools(
     {
       name: "ReadHistory",
       description:
-        "Read conversation history or inspect your own scheduled runs first when diagnosing a missed task. " +
+        "Read history or diagnose missed tasks from your runs. " +
         "Use the returned conversation IDs for transcripts. Read compact anchored excerpts (#42 or e1#42 after reset); pass around for context. Search matches transcript words only.",
       input_schema: {
         type: "object",
         properties: {
-          runs: { type: "string", description: "Own scheduled runs: slug or * for recent results, child conversations and receipts." },
+          runs: { type: "string", description: "Own runs: * or slug. Detail: slug/runId. @: current request. Page with from." },
           conversation: { type: "string", description: "An explicit earlier conversation to inspect; omitted reads this work. Use main for earlier team-room work." },
           search: {
             type: "string",
@@ -4341,11 +4342,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "ReadHistory": {
-      if (input.runs !== undefined) {
-        if (!context.ownRuns || context.side || context.audit || input.agent !== undefined)
-          return { text: "Only your own run history is available in a regular turn.", isError: true };
-        return { text: context.ownRuns(String(input.runs)) };
-      }
+      if (input.runs !== undefined) return ownHistory(context, input);
       const who = String(input.agent ?? "").trim();
       // A teammate's history is readable on purpose: everyone here shares a box and a filesystem
       // already, `private` is documented as accident prevention rather than a boundary, and the

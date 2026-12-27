@@ -1862,7 +1862,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks,
       registry: this.registry,
       files: this.files,
-      ...this.scheduler.turnReads(agent.id, agentBoxId, this.registry),
+      ...this.scheduler.turnReads(agent.id, agentBoxId, this.registry, this.turns),
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),

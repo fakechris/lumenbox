@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: design-review
-     updated: 2026-12-26
+     updated: 2026-12-27
 -->
 # 设计哲学与评审指南 · Design principles for autonomous work
 
