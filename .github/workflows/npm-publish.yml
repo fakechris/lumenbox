@@ -29,7 +29,7 @@ jobs:
 
       - name: Install dependencies and build CLI + runtime artifacts
         run: |
-          npm ci
+          OPENUI_TELEMETRY_DISABLED=1 npm ci
           npm run build
 
       - name: Stage @lumenopen/lumenbox tarball directory

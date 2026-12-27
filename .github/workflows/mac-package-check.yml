@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
       - name: Require the standard Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - run: npm run build

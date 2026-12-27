@@ -158,6 +158,7 @@ test("person-response tools refuse forged calls without current human ingress", 
   const calls = await Promise.all([
     dispatchTool("AskUser", { question: "Should I proceed?" }, context),
     dispatchTool("AskSecret", { id: "API_KEY", description: "Required to continue." }, context),
+    dispatchTool("ShowUI", { surface: "approval", lang: 'root = Button(label, "approve")\nlabel = Text("Approve")' }, context),
     dispatchTool("ShowUI", { surface: "approval", components: [{ id: "root", component: "Button", action: { event: { name: "approve" } } }] }, context),
     dispatchTool("HandOverDesktop", { instruction: "Please sign in.", reason: "auth" }, context),
   ]);

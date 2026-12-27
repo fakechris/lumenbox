@@ -16,6 +16,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ZodTypeAny } from "zod";
 import { DOCKER_WORK } from "./box-paths.ts";
+import { LANG_CARD } from "./show-ui-lang.ts";
 import { SHOW_UI_ITEMS } from "./show-ui-components.ts";
 import { actionText, SHOW_UI_COMPONENTS, SHOW_UI_FUNCTIONS, SHOW_UI_ROOT, showUiCatalog } from "./show-ui.ts";
 
@@ -209,20 +210,13 @@ export function guideGaps(): string[] {
 }
 
 function description(): string {
-  return "Show the person a card you compose when prose would make them squint. Use one when you are " +
-    "comparing three or more options side by side, showing a table of five or more rows, reporting " +
-    "progress through several steps, or asking the person to pick or approve something with a press. " +
-    "Otherwise answer in text. It renders in the app and, as far as it can, in their chat.\n\n" +
-    `\`components\` is an A2UI v0.9 component list; one has id "${SHOW_UI_ROOT}"; an id names another component, and ids is a plain JSON array of them. ` +
-    `? marks what may be left out: the default is good. What the person fills in is a \`value\` bound as ${shown(EX.field)}. Available: ${componentsText()}. ` +
+  return "Show a card when prose would make them squint: compare 3+ options, show 5+ rows, report steps or ask for a pick or approval. Renders in app and supported chats.\n" +
+    `A2UI v0.9 components: include id "${SHOW_UI_ROOT}". ids = array of child IDs. ? means optional. Bind input value as ${shown(EX.field)}. Available: ${componentsText()}. ` +
     "Anything else is refused with the reason.\n\n" +
-    "Do not repeat `title` as a heading inside the card. A board card: a Row of three Stat, a Table with a badge status column, " +
-    `a Callout for the one thing that must not be missed, an Approve. A complete card:\n${shown(EX.card)}\n\n` +
+    `Don't repeat title. Board: Row of Stats, Table with status badges, Callout, Approve. Example:\n${shown(EX.card)}\n\n` +
     `A press comes back as a message like \`${actionText({ ...EX.action.event, surfaceId: "s1" })}\` — your event name and context; ` +
     `to get a field's value back, bind it in the context: ${shown(EX.fieldContext)}. ` +
-    "Your turn does not end: say what the card is for in a line and continue, or stop if you are waiting on it. " +
-    "The same `surface` again: new `components` redraw it; only `data` or `patch` moves what it shows (a Progress between " +
-    "tool calls) and keeps what the person entered; `close: true` removes it. A property may be computed on the page from the card's " +
+    "Explain in one line. Continue unless waiting for input. Reuse surface to redraw. data or patch alone updates values, preserving untouched inputs. close:true removes it. Compute from " +
     `data: ${shown(EX.computed)}; functions giving a ${functionsText()}. Use AskUser for a ` +
     "plain question; use this when the shape of the information is the point.";
 }
@@ -238,6 +232,10 @@ export function showUiTool(): Anthropic.Tool {
       type: "object",
       properties: {
         surface: { type: "string", description: "Your id for this card: short, stable, e.g. \"plan\" or \"options-1\"." },
+        lang: {
+          type: "string",
+          description: `Instead of components: one assignment per line, lowercase IDs used once. Only Column/Row([ids]), Text("text"), Button(labelId,"event"), Table("/rows") with data.rows, FilePreview("path").\n${LANG_CARD}`,
+        },
         components: {
           type: "array",
           description: "The A2UI components: the whole card each time.",

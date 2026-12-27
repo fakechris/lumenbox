@@ -32,6 +32,7 @@ import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-pat
 import { randomUUID } from "node:crypto";
 import { buildInfo } from "./build-info.ts";
 import { envNumber, hostTokens } from "../config.ts";
+import { expandCardBlock } from "./show-ui-lang.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
@@ -2733,16 +2734,15 @@ ${outcome.text}`;
       newerLook = undefined;
       if (response.content.some(block => block.type === "tool_use")) {
         console.error(`[conduct] ${agent.profile.name}: tool call during the newer-message look dropped, not run`);
-        const said = response.content.filter((block): block is Anthropic.TextBlock => block.type === "text");
+        const said = response.content.filter(block => block.type === "text");
         response.content = said.some(block => block.text.trim() !== "") ? said : [{ type: "text", text: looked, citations: null }];
         // The stored copy too: an unpaired tool_use left in history is rejected if anything
         // (a Stop hook) sends the model round again.
         messages[messages.length - 1] = { role: "assistant", content: response.content };
       }
     }
-    const toolUses = response.content.filter(
-      (block): block is Anthropic.ToolUseBlock => block.type === "tool_use"
-    );
+    response.content = response.content.map(expandCardBlock);
+    const toolUses = response.content.filter(block => block.type === "tool_use");
 
     // Conduct rule 1 ("reply first") is prompt text, and prompt text is a request, not a
     // guarantee. Log what actually happened on the opening round of a person-opened turn so
@@ -2771,7 +2771,7 @@ ${outcome.text}`;
         role: "assistant",
         kind: "blocks",
         blocks: response.content.filter(
-          (block): block is Anthropic.TextBlock | Anthropic.ToolUseBlock => block.type === "text" || block.type === "tool_use"
+          block => block.type === "text" || block.type === "tool_use"
         ),
         at,
         ...made(),
@@ -2801,7 +2801,7 @@ ${outcome.text}`;
       const fileDraft = () => registry.appendTranscript(agent.id, {
         role: "assistant",
         kind: "blocks",
-        blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
+        blocks: response.content.filter(block => block.type === "text"),
         at: new Date().toISOString(),
         ...made(),
       } satisfies TranscriptEntry, conversation);

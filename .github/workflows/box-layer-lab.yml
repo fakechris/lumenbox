@@ -40,7 +40,7 @@ jobs:
         with:
           go-version-file: src/xwatchdog/go.mod
           cache: false
-      - run: npm ci && npm run build:box
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci && npm run build:box
       - name: Resolve the Debian packages natively in the pinned base
         run: node scripts/box-apt.mjs resolve ${{ matrix.arch }}
       - run: node scripts/box-layer-lab.mjs ${{ matrix.arch }} transfer.json
