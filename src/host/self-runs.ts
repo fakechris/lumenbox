@@ -10,8 +10,10 @@ export function ownReader(records: readonly RunRecord[], agent: string, box: str
     if (selector === "@") return turnPage(agent, box, from, turns, undefined, work, sources);
     const match = /^([a-zA-Z0-9_-]+)\/[a-zA-Z0-9_-]+(?:\/turns)?$/.exec(selector);
     if (match) return runPage(records, agent, box, keyFor(match[1]!), selector, from, availability, turns);
-    const visible = records.filter(r => !r.agent || r.agent === agent || r.event === "resumed");
-    return selfRuns(visible, keyFor, key => runsOf(visible, key, { limit: records.length, running: running(key), review: true }),
+    // Starts, finishes and holds change the routine across runners. Fold them before
+    // selecting owned runs. A receipt from another runner can never add evidence.
+    const history = records.filter(r => r.event !== "receipt" || !r.agent || r.agent === agent);
+    return selfRuns(history, keyFor, key => runsOf(history, key, { limit: records.length, running: running(key), review: true }),
       agent, selector, inspect, from, availability);
   };
 }

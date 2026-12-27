@@ -134,3 +134,18 @@ test("older omitted rows are not negative delivery evidence", () => {
   assert.match(query("returns/r1"), /older records omitted.*does not establish/);
   assert.match(query("@"), /No visible retained.*runs=/);
 });
+
+test("a new runner supersedes the old retry without exposing the new run or its receipts", () => {
+  const rows: RunRecord[] = [start, { ...finish, result: "failed", retrying: 1 }];
+  const query = read(rows);
+  assert.equal(summary(query("returns"))[0].retrying, 1);
+  const next = { ...base, agent: "b", run: "private-run", at: "2026-01-01T01:00:00Z" };
+  rows.push({ ...next, event: "started", conversation: "private-thread" });
+  assert.equal(summary(query("returns"))[0].retrying, undefined);
+  rows.push({ ...next, event: "receipt", receipt: { kind: "send", id: "x", status: "private-status" } },
+    { ...next, event: "finished", result: "done" });
+  const history = query("*");
+  assert.deepEqual(summary(history).map((r: { run: string }) => r.run), ["r1"]);
+  assert.doesNotMatch(history, /private-|"retrying"/);
+  assert.equal(query("returns/private-run"), query("returns/absent"));
+});
