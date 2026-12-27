@@ -289,6 +289,26 @@ try {
   const admin = await browser.newContext({
     extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" },
   });
+  // Only an administrator can load deployment diagnostics, even when the box is shared.
+  const peer = await browser.newContext({ extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-peer" } });
+  assert.equal((await peer.request.get(meta.base + "/api/cache-insights")).status(), 403);
+  await peer.close();
+  for (const lang of ["zh", "en"]) {
+    const page = await admin.newPage();
+    const row = { key: "1 @ abcdef1", firstSeen: Date.now(), start: Date.now(), end: Date.now(), calls: 1, read: 90,
+      input: 100, known: 100, knownCalls: 1, hit: 0.9, coverage: 1, miss: 10, inferred: 0, writes: 0 };
+    const parts = ["phase:first", "hour:1", "cohort:example", "prefix:across/history"].map(key => ({ ...row, key }));
+    await page.route("**/api/cache-insights*", route => route.fulfill({ json: { builds: [
+      { ...row, parts }, { ...row, key: "0 @ abcdef0", parts: parts.map(p => ({ ...p, hit: 0.8, read: 80, miss: 20 })) },
+    ] } }));
+    await page.goto(meta.base + "/?lang=" + lang + "&view=usage");
+    await page.locator(".cache-report summary").click();
+    await page.selectOption("#cache-group", "cohort");
+    assert.match(await page.locator(".cache-report").innerText(), /90.00% vs 80.00% · Δ 10.00 pp/);
+    await page.selectOption("#cache-group", "prefix");
+    assert.match(await page.locator(".cache-report").innerText(), /across\/history/);
+    await page.close();
+  }
   // A private notification must open the named turn even when another agent is selected.
   for (const lang of ["zh", "en"]) {
     const page = await admin.newPage();

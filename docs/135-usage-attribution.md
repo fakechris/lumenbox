@@ -161,3 +161,26 @@ recorded main turn; every one of them must be readable. A colleague, fork or eng
 that is all there is, the work keeps its tokens and has no name. The rule is one function, `src/web/work-source.ts`,
 shared with `GET /api/spend`. The operator and the Owner of a single machine read everything, also what names a removed
 agent. This page only reads. It changes nobody's rights and no run.
+
+## Cache diagnostics for administrators
+
+Open System → Usage → Developer diagnostics. Its selection is independent of the regular usage page.
+The admin route `GET /api/cache-insights` checks agent visibility before grouping or choosing example turns.
+The ordinary conversation footer keeps its cumulative figure. A local operator can use the same calculation
+with `node --experimental-transform-types scripts/cache-insights.mjs --home DIR --since ISO --until ISO`.
+Dates are optional and the upper bound is exclusive. Treat JSON exports as operational data since they
+can identify routines, deployments and example turns.
+
+Each new call carries the reporting host's build, commit and cache policy. Assign a unique, nonsecret
+`AGENTBOX_DEPLOYMENT_ID` per rollout, using 1–80 ASCII letters, digits, dots, underscores or hyphens.
+Without a valid ID a process boot gets its own identifier. Rollbacks can therefore be inspected separately.
+Bump `CACHE_POLICY` in cache-stamp.ts when changing the reuse strategy. Model calls retain the phase,
+observed prefix changes, gap band and reductions where available. These categories survive compaction.
+Earlier calls use a matching turn header when possible. The first retained call is an observation, not a
+deployment timestamp. A date boundary through a compressed 15-minute bucket counts it by its start.
+
+The hit denominator includes all input classes on calls whose read count is known. Misses include writes.
+Compare raw results with shared cohorts by provider, model, scope, routine, phase, purpose and input size.
+Both rates in that comparison use the selected build's input weights over matched cohorts only. Check
+matched coverage and sample sizes before drawing conclusions. Prefix changes can coincide with a lower rate
+without causing it. No request text is added to the usage ledger.

@@ -23,6 +23,7 @@
 import { cacheReadShare, type ReportedUsage } from "./cache-figures.ts";
 export { cacheFigures, cacheKnown, cacheReadShare, isCall, isUse, type CacheFigures, type ReportedUsage } from "./cache-figures.ts";
 
+import { cacheStamp, type CacheStamp } from "./cache-stamp.ts";
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ModelCalls } from "./model-calls.ts";
@@ -120,6 +121,11 @@ export function meteredTokens(usage: ProviderUsage | null | undefined): MeteredT
 export const LEDGER_KIND: LedgerKind = "feed";
 
 export interface UsageRecord {
+  buildStamp?: CacheStamp;
+  requestPhase?: "first" | "later" | "helper";
+  prefixChange?: string;
+  prefixGap?: string;
+  contextReduction?: string;
   /** Monotonic within this file. What a collector remembers instead of a time. */
   seq: number;
   at: string;
@@ -262,6 +268,7 @@ export class UsageLog {
   readonly history: UsageHistory;
   /** The rows compaction took off this file, kept as single calls for a time (detail-archive.ts). */
   private readonly detail: DetailArchive;
+  private readonly buildStamp = cacheStamp(process.env);
   private readonly labels = usageLabels(process.env);
   /** Every call still on file, by id: one reported again is not made again. Once compaction has added a call up, its id is gone, and a report of it that late counts as new. */
   private readonly written = new Map<string, number>();
@@ -331,7 +338,8 @@ export class UsageLog {
     const before = entry.call === undefined ? undefined : this.written.get(entry.call);
     if (before !== undefined) return { ...entry, seq: before, at: now.toISOString() };
     const source = entry.source ?? this.sources.of(entry.turnId), labels = Object.keys(this.labels).length > 0 ? this.labels : undefined;
-    const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), call: randomUUID(), ...entry, ...(source ? { source } : {}), ...(labels ? { labels } : {}) };
+    const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), call: randomUUID(), ...entry, buildStamp: this.buildStamp,
+      ...(entry.kind !== "turn" ? { requestPhase: "helper" as const } : {}), ...(source ? { source } : {}), ...(labels ? { labels } : {}) };
     this.written.set(full.call!, full.seq);
     try {
       mkdirSync(dirname(this.path), { recursive: true });

@@ -183,3 +183,17 @@ test("system comparison identifies the first changed instruction on both wire fo
     assert.equal(report.systemBlock, 2);
   }
 });
+
+test("a completed call exposes only categorical cache observations for the usage ledger", () => {
+  const calls = new ModelCalls(join(tempDir("cache-observation-"), "calls.jsonl"));
+  const first = calls.start(scope);
+  first.observe?.("endpoint", request());
+  first.end({ status: "completed" });
+  assert.equal(first.cacheObservation.prefixChange, "first");
+  const next = calls.start({ ...scope, turnId: "next" });
+  next.observe?.("endpoint", request([b,a]));
+  next.end({ status: "completed" });
+  assert.match(next.cacheObservation.prefixChange, /^across\/.*toolOrder/);
+  assert.equal(next.cacheObservation.prefixGap, "<1m");
+  assert.doesNotMatch(JSON.stringify(next.cacheObservation), /private-|endpoint/);
+});

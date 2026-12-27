@@ -312,7 +312,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import { adminReport, isAdminReport } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
+import { adminReport, isAdminReport, usageFeed } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
@@ -3530,7 +3530,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const afterSeq = Number.isFinite(since) && since > 0 ? since : 0;
           const visible = orchestrator.usage.since(afterSeq, Number.MAX_SAFE_INTEGER).filter(record => caller.userId === undefined || mayReadAgent(record.agentId));
           send(res, 200, {
-            records: visible.slice(0, 500),
+            records: visible.slice(0, 500).map(usageFeed),
             totals: orchestrator.usage.sum(visible),
           });
           return;
