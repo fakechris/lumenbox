@@ -19,7 +19,7 @@
 import type { TokenRecord } from "./token-ledger.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import type { Principals } from "../host/principals.ts";
+import type { Principal, Principals } from "../host/principals.ts";
 import type { ClientTokenKind, CredentialKind, Scope, ServiceView } from "./client-api/schema.ts";
 
 export interface StoredToken {
@@ -66,6 +66,12 @@ function sameHash(a: string, b: string): boolean {
   const left = Buffer.from(a, "hex");
   const right = Buffer.from(b, "hex");
   return left.length === right.length && left.length > 0 && timingSafeEqual(left, right);
+}
+
+const rosterBound = (entry: StoredToken) => entry.via === "person" || (entry.via === undefined && !entry.principalId.includes(":"));
+function heldBy(person: Principal, entry: StoredToken) {
+  return rosterBound(entry) ? entry.principalId === person.id || !!person.aliases?.includes(entry.principalId)
+    : person.identities.includes(entry.principalId);
 }
 
 export class McpTokenStore {
@@ -197,7 +203,7 @@ export class McpTokenStore {
     const entry = this.entryFor(presented);
     if (entry === undefined) return undefined;
     const id = entry.principalId;
-    if (entry.via === "person" || (entry.via === undefined && !id.includes(":"))) return principals.byId(id)?.id;
+    if (rosterBound(entry)) return principals.byId(id)?.id;
     return principals.isKnown(id) ? principals.resolve(id).id : undefined;
   }
 
@@ -217,9 +223,18 @@ export class McpTokenStore {
    * Throws when the file may hold others of theirs: once it is repaired they would be live again (INV-3398).
    */
   revokeFor(ids: readonly string[], signInOnly = false, by = "directory"): number {
+    return this.revokeMatching(entry => ids.includes(entry.principalId) && !(signInOnly && entry.via === "person"), by);
+  }
+
+  heldCount(person: Principal) { return this.tokens.filter(entry => heldBy(person,entry)).length; }
+
+  revokeHolder(person: Principal, by: string) {
+    return this.revokeMatching(entry => heldBy(person,entry), by);
+  }
+
+  private revokeMatching(ends: (entry: StoredToken) => boolean, by: string) {
     if (this.unverified !== undefined) throw new Error(`${this.unverified}; repair or remove it first, and restart`);
     const before = this.tokens.length, at = new Date().toISOString();
-    const ends = (entry: StoredToken) => ids.includes(entry.principalId) && !(signInOnly && entry.via === "person");
     const gone = this.tokens.filter(ends), kept = this.tokens;
     this.tokens = this.tokens.filter(entry => !ends(entry));
     // A write that fails leaves them in force here too, so the caller's refusal is the whole truth (INV-3398).

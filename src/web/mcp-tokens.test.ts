@@ -132,3 +132,20 @@ test("a client API token is kept apart from the side door's: hashed, prefixed, e
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("offboarding removes roster and alias credentials without confusing a different person's identically named sign-in", () => {
+  const path=join(tempDir("holder-"),"mcp-tokens.json");
+  const store=new McpTokenStore(path);
+  const person={id:"door:a",aliases:["former"],name:"A",role:"driver" as const,identities:["door:b"]};
+  const mine=store.mint("door:a","test",new Date(),"person");
+  const other=store.mint("door:a","test",new Date(),"sign-in");
+  store.mint("door:b","test",new Date(),"sign-in");
+  store.mintClient({kind:"personal",principalId:"former",label:"test",scopes:[],by:"operator",expiresAt:new Date(Date.now()+60000)});
+  assert.equal(store.heldCount(person),3);
+  assert.equal(store.revokeHolder(person,"operator"),3);
+  const after=new McpTokenStore(path);
+  assert.equal(after.heldCount(person),0);
+  assert.equal(after.principalFor(mine.token),undefined);
+  assert.equal(after.principalFor(other.token),"door:a");
+  assert.equal(after.revokeHolder(person,"operator"),0);
+});

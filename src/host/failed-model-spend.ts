@@ -6,7 +6,8 @@ import { knownContextWindow } from "./compaction.ts";
 import type { SpendLimits } from "./spend-limits.ts";
 import type { UsageLog, UsageRecord } from "./usage.ts";
 
-export function reserveFailedModelSpend(profile: ProviderProfile, scope: Pick<UsageRecord, "agentId" | "agentName" | "workId" | "turnId" | "conversation" | "round">, limits?: SpendLimits, usage?: Pick<UsageLog, "record">, recovery?: Pick<ModelRetries, "holdCost">) {
+export function reserveFailedModelSpend(profile: ProviderProfile, scope: Pick<UsageRecord, "agentId" | "agentName" | "workId" | "turnId" | "conversation" | "round" | "principal">,
+  limits?: SpendLimits, usage?: Pick<UsageLog, "record">, recovery?: Pick<ModelRetries, "holdCost">) {
   // The model's entire window plus maximum output is a ceiling, not a token estimate.
   // Cache classes are priced at the highest configured input rate by SpendLimits.
   const bound = { inputTokens: Math.max(profile.contextWindow ?? 0, knownContextWindow(profile) ?? 0) || 200_000, outputTokens: profile.maxTokens, cacheReadTokens: 0, cacheWriteTokens: 0 };

@@ -96,7 +96,7 @@ try {
     await r.getByRole("button",{name,exact:true}).click();
     await r.getByRole("button",{name:"Confirm",exact:true}).click();
     assert.equal((await res).status(),200);
-    await page.getByText("Submitted.",{exact:false}).waitFor();
+    await page.getByText(name==="Offboard"?"Access revoked.":"Submitted.",{exact:false}).waitFor();
   }
   await open("home");
   assert.equal(await page.locator(".grid a").count(),3);
@@ -125,10 +125,24 @@ try {
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);
   assert.equal((await member.request.post(base+"/api/quotas",{data:{personalBoxQuota:0}})).status(),403);
-  for(const key of ["identity","models","delegations"]){
+  for(const key of ["assets","work","budget","audit","identity","models","delegations"]){
     await checkLayout("zh","dark",360,key);
     await checkLayout("en","light",1280,key);
   }
+  await open("budget");
+  const budget = row("Organisation");
+  await budget.getByLabel("Daily token limit").fill("123456");
+  await click(budget,"Save","admin/budgets");
+  const readBudget=async()=> (await (await admin.request.get(base+"/api/admin/budgets")).json()).find(b=>b.scope==="org");
+  assert.deepEqual((await readBudget()).rule,{tokens:123456,mode:"alert"});
+  const staleBudget={scope:"org",previous:null,rule:{tokens:1,mode:"stop"}};
+  assert.equal((await admin.request.post(base+"/api/admin/budgets",{data:staleBudget})).status(),409);
+  assert.equal((await member.request.post(base+"/api/admin/budgets",{data:staleBudget})).status(),403);
+  assert.equal((await member.request.post(base+"/api/admin/stop",{data:{}})).status(),403);
+  await budget.getByLabel("Daily token limit").fill("");
+  await click(budget,"Save","admin/budgets");
+  assert.equal((await readBudget()).rule,null);
+  await open("delegations");
   const grant=row("Ada");
   await grant.getByLabel("Sandbox quotas").check();
   await click(grant,"Save","admin/delegations");
@@ -141,7 +155,7 @@ try {
   for(const path of ["admin/delegations","admin/role","config","channels/records","channels/public-url","audit/export"]){
     assert.equal((await postAsMember(path)).status(),403,path);
   }
-  for(const path of ["admin/storage","audit","admin/delegations","admin/identity","channels"]){
+  for(const path of ["admin/storage","admin/operations","admin/handovers","admin/budgets","audit","admin/delegations","admin/identity","channels"]){
     assert.equal((await member.request.get(base+"/api/"+path)).status(),403,path);
   }
   assert.equal((await (await member.request.get(base+"/api/me")).json()).delegatedAdmin,true);
@@ -279,16 +293,29 @@ try {
     assert.ok(disposable.has(box.name));
     docker("exec","-u","box",box.name,"sh","-c","mkdir -p /home/box/.config && touch /home/box/.config/example-session /home/box/work/example-document");
   }
+  const preview={principalId:"fixture:Ada",handover:true,previousRole:"driver",previousIdentities:[],disposition:{action:"keep",boxIds:[box.id]}};
+  assert.equal((await admin.request.post(base+"/api/principals/remove",{data:preview})).status(),409);
+  await row("Ada").getByRole("button",{name:"Offboard"}).click();
+  await row("Ada").getByText(/external credentials/).waitFor();
+  await row("Ada").getByRole("button",{name:"Cancel"}).press("Escape");
+  assert.ok(await row("Ada").getByRole("button",{name:"Offboard"}).evaluate(b=>b===document.activeElement));
   await row("Ada").getByRole("button",{name:"Offboard"}).click();
   await row("Ada").getByRole("button",{name:"Cancel"}).click();
   assert.ok(new Principals().byId("fixture:Ada"));
   await click(row("Ada"),"Offboard","principals/remove");
   assert.ok(!new Principals().byId("fixture:Ada"));
   assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
+  const tickets=async()=> (await (await admin.request.get(base+"/api/admin/handovers")).json());
+  assert.equal((await tickets()).length,1);
+  assert.equal((await tickets())[0].assets[0].state,"retained");
+  await open("tickets");
+  await row("fixture:Ada").getByText(/Revoked/).waitFor();
   await open("boxes");
   await row("Ada").locator("select").selectOption("fixture:Sam");
   await click(row("Ada"),"Transfer","personal-boxes/admin");
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
+  assert.equal((await tickets())[0].assets[0].owner,"fixture:Sam");
+  if(!driver)assert.equal((await tickets())[0].complete,false);
   const stale = await admin.request.post(base+"/api/personal-boxes/admin",{data:{id:box.id,action:"recover",expectedOwner:"fixture:Ada"}});
   assert.equal(stale.status(),409);
   await click(row("Ada"),"Restore sandbox","personal-boxes/admin");
@@ -385,6 +412,8 @@ try {
     assert.ok([401,403].includes((await member.request.get(base+"/api/me")).status()));
     console.log("PASS explicit SQLite migration after legacy rollback and restart");
   }
+  assert.equal((await tickets())[0].assets[0].owner,"fixture:Sam");
+  assert.equal((await tickets())[0].revoked,true);
   console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
 } finally {
   await browser?.close();

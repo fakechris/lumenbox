@@ -285,6 +285,8 @@ export class UsageLog {
    * the records it lost are gone.
    */
   private unavailableReason: string | undefined;
+  /** One notification per new call, including helpers that have no turn spend verdict. */
+  onUsage?: (row: UsageRecord, persisted: boolean) => void;
 
   /**
    * The last few turns' opening cache share per agent and conversation, for the low-hit
@@ -341,9 +343,11 @@ export class UsageLog {
     const full: UsageRecord = { seq: this.nextSeq++, at: now.toISOString(), call: randomUUID(), ...entry, buildStamp: this.buildStamp,
       ...(entry.kind !== "turn" ? { requestPhase: "helper" as const } : {}), ...(source ? { source } : {}), ...(labels ? { labels } : {}) };
     this.written.set(full.call!, full.seq);
+    let persisted = false;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendLine(this.path, JSON.stringify(full));
+      persisted = true;
       this.lines++;
       if (this.lines > this.compactAt) this.compact();
     } catch (error) {
@@ -353,6 +357,8 @@ export class UsageLog {
       this.unavailableReason ??= `a usage record could not be written (${detail})`;
       this.onWarn(`usage: cannot write ${this.path} (${detail})`);
     }
+    try { this.onUsage?.(full, persisted); }
+    catch { this.unavailableReason ??= "usage accounting failed"; this.onWarn("usage: accounting failed"); }
     return full;
   }
 
