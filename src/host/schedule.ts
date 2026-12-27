@@ -930,10 +930,10 @@ export class Scheduler {
     const skill = skills[0], key = this.key({ slug, boxId: skill?.boxId });
     if (skill === undefined) return { ok: false, reason: `No scheduled skill "${slug}".` };
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
-    if (skill.mode === "observe") return { ok: false, reason: `${skill.name} is recording only. Select “Run normally again” in Automations before running it.` };
     if (skill.paused === true) return { ok: false, reason: `${skill.name} is paused. In Automations, select Turn on beside this routine, then select Run now again.` };
     const held = this.holds.holdOf(key);
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
+    if (skill.mode === "observe") return { ok: false, reason: `${skill.name} is recording only. Select “Run normally again” in Automations before running it.` };
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key)) return { ...going, reason: this.live.faultOf(key) ?? going.reason };
     // An ended routine is closed to a run by hand too, and to a retry, but for the retry of the run that was its last by count: that is that run still.
