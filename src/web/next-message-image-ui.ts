@@ -19,6 +19,7 @@ export const MESSAGE_IMAGE_JS = String.raw`
 function messageCanvas(rows) {
   var canvas = el("canvas"), ctx = canvas.getContext("2d"), y = 28;
   var segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  var words = new Intl.Segmenter(undefined, { granularity: "word" });
   var font = "18px system-ui, sans-serif";
   ctx.font = font;
   var cards = rows.map(function (row) {
@@ -29,9 +30,13 @@ function messageCanvas(rows) {
     }
     for (var paragraph of row.text.split(/\r\n?|\n/)) {
       var line = "";
-      for (var part of segmenter.segment(paragraph)) {
-        if (line && ctx.measureText(line + part.segment).width > 450) { push(line); line = ""; }
-        line += part.segment;
+      for (var word of words.segment(paragraph)) {
+        if (line && ctx.measureText(line + word.segment).width > 450) { push(line); line = ""; }
+        if (ctx.measureText(word.segment).width <= 450) { line += word.segment; continue; }
+        for (var part of segmenter.segment(word.segment)) {
+          if (line && ctx.measureText(line + part.segment).width > 450) { push(line); line = ""; }
+          line += part.segment;
+        }
       }
       push(line);
     }
