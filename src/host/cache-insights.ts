@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cacheKnown, isCall } from "./cache-figures.ts";
 import type { UsageLog, UsageRecord } from "./usage.ts";
-import type { UsageSum } from "./usage-history.ts";
+import { inputBand, type UsageSum } from "./usage-history.ts";
 import { DetailArchive } from "./detail-archive.ts";
 import { observation } from "./cache-stamp.ts";
 import { priceOf, type Rates } from "./spend.ts";
@@ -36,7 +36,7 @@ function isCallRow(r: Row) {
   return "calls" in r ? r.kind !== "anomaly" && r.model !== "rejected" && r.rejection === undefined : isCall(r);
 }
 function bucket(key: string) {
-  return { key, calls: 0, knownCalls: 0, input: 0, known: 0, read: 0, writes: 0, miss: 0, inferred: 0,
+  return { key, calls: 0, knownCalls: 0, writeCalls: 0, input: 0, known: 0, read: 0, writes: 0, miss: 0, inferred: 0,
     start: Infinity, end: -Infinity, turns: new Set<string>(), roots: new Set<string>(), cost: 0, unpriced: 0, unlinked: 0, unlinkedTurns: 0,
     example: undefined as undefined | { agentId: string; conversation: string; turnId: string; miss: number } };
 }
@@ -58,7 +58,9 @@ function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | 
       b.example = { agentId: row.agentId, conversation: row.conversation, turnId: row.turnId, miss };
     }
   }
-  b.writes += row.cacheWriteTokens;
+  if ("known" in row ? row.known.write : cacheKnown(row, "cacheWrite")) {
+    b.writeCalls += count; b.writes += row.cacheWriteTokens;
+  }
 }
 function finish(b: Bucket) {
   return { ...b, turns: b.turns.size, roots: b.roots.size, hit: b.known ? b.read / b.known : null, coverage: b.input ? b.known / b.input : null };
@@ -102,15 +104,15 @@ export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filter
     const reduction = row.contextReduction ?? detail?.contextReduction ?? "unknown";
     const opening = prefix.startsWith("across/") ? "comparable" : prefix === "first" ? "noPrior" : "uncompared";
     const cost = priceOf(row, filters.rates ?? {});
-    const band = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+    const band = "calls" in row ? row.inputBand ?? (row.calls === 1 ? inputBand(row) : undefined) : inputBand(row);
     const hour = new Date(at).toISOString().slice(0, 13);
     const cohort = [row.provider, row.model, scope, routine ?? "-", phase, row.kind ?? "other",
-      band < 8000 ? "<8k" : band < 32000 ? "8–32k" : band < 128000 ? "32–128k" : "≥128k"].join(" · ");
+      band].join(" · ");
     let group = groups.get(key);
     if (!group) { group = new Map(); groups.set(key, group); }
     for (const label of ["total", "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
       "scope:" + scope, "kind:" + (row.kind ?? "other"), "policy:" + policy, "deployment:" + deployment,
-      "gap:" + gap, "reduction:" + reduction, "prefix:" + prefix, "cohort:" + cohort, "hour:" + hour, ...(phase === "first" ? ["openingHour:" + hour, "opening:" + opening] : []),
+      "gap:" + gap, "reduction:" + reduction, "prefix:" + prefix, ...(band ? ["cohort:" + cohort] : []), "hour:" + hour, ...(phase === "first" ? ["openingHour:" + hour, "opening:" + opening] : []),
       ...(routine ? ["routine:" + routine] : []), ...(row.labels?.experiment ? ["experiment:" + row.labels.experiment + "/" + (row.labels.arm ?? "?")] : [])]) {
       let b = group.get(label);
       if (!b) { b = bucket(label); group.set(label, b); }
@@ -125,12 +127,12 @@ export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filter
   return { builds, invalidDates, coarse, cut: snapshot.cut, damaged: snapshot.damaged };
 }
 
-export async function insights(home: string, snapshot: Snapshot, filters: Filters = {}) {
+export async function insights(home: string, snapshot: Snapshot, filters: Filters = {}, ledger = join(home, "usage.jsonl")) {
   const wanted = new Set([...snapshot.sums, ...snapshot.rows].flatMap(r => !r.buildStamp && r.turnId ? [r.turnId] : []));
   const { found, damaged } = await headers(home, wanted);
   const prefix = new Map<string, Partial<ReturnType<typeof observation>>>();
   let incomplete = false;
-  const calls = join(home, "usage.jsonl.calls.jsonl");
+  const calls = ledger + ".calls.jsonl";
   const missing = new Set(snapshot.rows.flatMap(r => !r.prefixChange && r.kind === "turn" && r.call ? [r.call] : []));
   const archived = new DetailArchive(calls + ".detail");
   if (missing.size) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
@@ -142,11 +144,11 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
         try {
           const row = JSON.parse(line);
           if (!missing.has(row.id)) continue;
-          if (row.context?.reductions) prefix.set(row.id, observation(undefined, row.context.reductions));
-          if (row.result?.prefix) {
-            prefix.set(row.id, { ...prefix.get(row.id), ...observation(row.result.prefix) });
-            missing.delete(row.id);
-          }
+          const info = prefix.get(row.id) ?? {};
+          if (row.context?.reductions) info.contextReduction = observation(undefined, row.context.reductions).contextReduction;
+          if (row.result?.prefix) Object.assign(info, observation(row.result.prefix));
+          prefix.set(row.id, info);
+          if (info.prefixChange && info.contextReduction) missing.delete(row.id);
         } catch { incomplete = true; }
       }
     } catch { incomplete = true; }

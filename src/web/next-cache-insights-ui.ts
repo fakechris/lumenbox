@@ -67,7 +67,7 @@ function cacheInsights() {
     cacheSetTime(from,mid-hours*3600000); cacheSetTime(to,Math.min(Date.now(),mid+hours*3600000)); cacheRead();
   }
   controls.append(usageButton(t("ui.cache.apply"),cacheRead,"act"),usageButton(t("ui.cache.24h-from-first-record"),function(){cacheWindowAt(24);} ),
-    usageButton("±72h",function(){cacheWindowAt(72);}),usageButton(t("ui.cache.reset"),function(){picked={}; from.value=to.value=""; current=previous=null; cacheRead();}));
+    usageButton("±72h",function(){cacheWindowAt(72);}),usageButton(t("ui.cache.reset"),function(){picked={}; from.value=to.value=""; current=previous=undefined; cacheRead();}));
   box.append(controls,filters,body);
   function cacheRead() {
     var request=++token, q=new URLSearchParams(picked); filters.replaceChildren();
@@ -95,11 +95,11 @@ function cacheInsights() {
     var builds=data.builds, keys=builds.map(function(b){return b.key;});
     var known=builds.filter(function(b){return b.key!=="unknown";});
     current=builds.find(function(b){return current && b.key===current.key;}) || known[0] || builds[0];
-    previous=builds.find(function(b){return previous && b.key===previous.key && b!==current;}) || known.find(function(b){return b!==current;});
+    if (previous!==null) previous=builds.find(function(b){return previous && b.key===previous.key && b!==current;}) || known.find(function(b){return b!==current;});
     if (!current) { body.textContent=t("ui.cache.no-calls-reset-filters-to"); return; }
     filters.appendChild(usageSelect("cache-current",t("ui.cache.build"),current.key,cacheOptions(keys),function(k){current=builds.find(function(b){return b.key===k;});cacheDraw();}));
     if (builds.length>1) filters.appendChild(usageSelect("cache-base",t("ui.cache.baseline"),
-      previous ? previous.key : "",cacheOptions([""].concat(keys.filter(function(k){return k!==current.key;}))),function(k){previous=builds.find(function(b){return b.key===k;});cacheDraw();}));
+      previous ? previous.key : "",cacheOptions([""].concat(keys.filter(function(k){return k!==current.key;}))),function(k){previous=k?builds.find(function(b){return b.key===k;}):null;cacheDraw();}));
     ["provider","model","scope","phase","routine","deployment"].forEach(function(k){
       var list=Array.from(new Set(builds.flatMap(function(b){return cacheSubset(b,k).map(cacheValue);})));
       if (!list.length && !picked[k]) return;
@@ -117,8 +117,9 @@ function cacheInsights() {
     cacheTable([t("ui.cache.build-and-records"),count,t("ui.cache.inferred"),hit,coverage,t("ui.cache.reads"),t("ui.cache.known-input"),t("ui.cache.all-input"),t("ui.cache.writes"),miss,t("ui.cache.miss-turn"),t("ui.cache.cost-work")],
       [current,previous].filter(Boolean).map(function(b){
         var title=el("div","",cacheLabel(b.key));title.appendChild(el("small","",new Date(b.start).toLocaleString()+" – "+new Date(b.end).toLocaleString()));
-        return [title,fmt(b.calls),fmt(b.inferred),pct(b.hit),pct(b.coverage),fmt(b.read),fmt(b.known),fmt(b.input),fmt(b.writes),fmt(b.miss),
-          b.turns && b.knownCalls===b.calls && !b.unlinkedTurns ? fmt(Math.round(b.miss/b.turns)) : na,b.roots && !b.unpriced && !b.unlinked ? b.cost.toFixed(4) : na];
+        return [title,fmt(b.calls),fmt(b.inferred),pct(b.hit),pct(b.coverage),b.knownCalls?fmt(b.read):na,fmt(b.known),fmt(b.input),
+          b.writeCalls===b.calls?fmt(b.writes):na,b.knownCalls?fmt(b.miss):na,
+          b.turns && b.knownCalls===b.calls && !b.unlinkedTurns ? fmt(Math.round(b.miss/b.turns)) : na,b.roots && !b.unpriced && !b.unlinked ? (b.cost/b.roots).toFixed(4) : na];
       }));
     body.appendChild(el("p","why",t("ui.cache.cost-per-work-uses-current")));
     var tracks=[current,previous].filter(Boolean), metrics={hit:hit,first:t("ui.cache.first-call-hit"),miss:miss,unit:t("ui.cache.miss-turn"),cost:t("ui.cache.cost-work")};
@@ -166,7 +167,8 @@ function cacheInsights() {
         var calls=el("button","act",t("ui.next.calls.open")), panel=el("div","call-records"); panel.hidden=true;
         calls.onclick=function(){showModelCalls(calls,e,e.agentId);};detail.replaceChildren(calls,panel);calls.click();detail.scrollIntoView({block:"nearest"});
       }):na;
-      return [dimension==="prefix" ? cacheValue(r) : cacheLabel(cacheValue(r)),fmt(r.calls),pct(r.hit),pct(old && old.hit),cacheDiff(r,old),pct(r.coverage),fmt(r.miss),pct(current.miss?r.miss/current.miss:null),open];
+      return [dimension==="prefix" ? cacheValue(r) : cacheLabel(cacheValue(r)),fmt(r.calls),pct(r.hit),pct(old && old.hit),cacheDiff(r,old),pct(r.coverage),r.knownCalls?fmt(r.miss):na,
+        pct(r.knownCalls && current.miss?r.miss/current.miss:null),open];
     }));
     body.appendChild(detail);
   }

@@ -86,3 +86,25 @@ test("fork inherits the routine key, matched cohorts separate size bands, interv
   assert.equal(b.parts.find(p=>p.key==="scope:fork")?.calls,2);
   assert.equal(b.parts.filter(p=>p.key.startsWith("cohort:")).length,2);
 });
+
+test("compaction groups by original call size and never invents a legacy size or write", () => {
+  const small = row({ inputTokens: 4920, cacheWriteTokens: 0, requestPhase: "later", metering: "cache_unknown", reported: { cacheRead: 80 } });
+  const sums = sumUsage([small, small, { ...small, inputTokens: 9000 }]);
+  assert.equal(sums.length, 2);
+  const report = () => aggregate({ ...snapshot([]), sums }, new Map()).builds[0]!;
+  assert.equal(report().parts.find(p => p.key.endsWith("<8k"))?.calls, 2);
+  assert.equal(report().writeCalls, 0);
+  assert.equal(report().knownCalls, 3);
+  delete sums[0]!.inputBand;
+  assert.equal(report().parts.filter(p => p.key.startsWith("cohort:")).length, 1);
+  assert.equal(report().calls, 3);
+});
+
+test("a rotated start and its result join across a custom call ledger", async () => {
+  const home = tempDir("insights-"), ledger = join(home, "custom.jsonl");
+  writeFileSync(ledger + ".calls.jsonl.previous", JSON.stringify({ id:"split", context:{ reductions:[{outcome:"trim"}] } }));
+  writeFileSync(ledger + ".calls.jsonl", JSON.stringify({ id:"split", result:{ prefix:{ state:"first" } } }));
+  const r = await insights(home, snapshot([row({call:"split"})]), {}, ledger);
+  const labels = r.builds[0]!.parts.map(b => b.key);
+  assert.ok(labels.includes("prefix:first") && labels.includes("reduction:trim"));
+});
