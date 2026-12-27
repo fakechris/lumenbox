@@ -36,7 +36,7 @@ import { renderStanding, type StandingSnapshot } from "./standing.ts";
 import { describeTask, type Task } from "./tasks.ts"; import { FIRST_RUN_CUE, inputGuide } from "./model-text.ts";
 import { isForkConversation } from "./tools.ts"; import { type BoxPlace, inBox, memoryDir, standingRoot, workDir } from "./box-paths.ts";
 
-/** Teammates listed inline before falling back to "read the agent directory". */
+/** Inline roster size before referring to the directory. */
 export const AGENT_DIRECTORY_LIMIT = 40;
 
 const BASE_PROMPT = `You are one of several agents that a single user runs together as a team.
@@ -863,7 +863,7 @@ export const VOLATILE_SECTIONS: readonly PromptSection[] = [
   },
   {
     name: "skills",
-    render: context => renderSkills(visibleTo(context.skills ?? [], context.agent.profile.name)),
+    render: context => renderSkills(visibleTo(context.skills ?? [], context.agent.profile.name, context.agent.id)),
   },
   {
     name: "heard",

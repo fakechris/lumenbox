@@ -27,7 +27,7 @@
 | `guests` | 访客 | 只在组织里有：决定哪些智能体接待群聊访客、使用哪些知识集与频次限制，维护访客知识库，并审查待放行回答与历史问答记录。 | — | `/api/guests`, `/api/guests/audit` |
 | `organisation` | 本组织 | 只在组织里、给管理员：成员登录用的渠道应用、公开地址、激活成员，各带状态。其余设置在「渠道」和「团队」里。 | — | `/api/channels`, `/api/channels/public-url`, `/api/activations` |
 | `organisations` | 组织 | 桌面应用在单机部署之外连接的组织：通过地址或邀请链接加入、打开或断开；令牌仅保存在系统钥匙串中。 | — | — |
-| `skills` | 技能 | 沙盒已安装技能、共享技能目录、桌面示范学习草稿，以及组织技能库管理。 | — | `/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts` |
+| `skills` | 技能与扩展 | 管理已安装的技能，添加扩展，审核草稿。 | — | `/api/extensions`, `/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts` |
 | `vault` | 凭据与密钥 | 安全保存网站登录凭据与接口密钥，供智能体在授权范围内使用且不在对话中暴露明文。 | — | `/api/secure-store`, `/api/vault` |
 | `topology` | 资源拓扑 | 组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图，管理员评估节点影响范围与交接。 | — | `/api/org-topology`, `/api/boxes` |
 | `system` | 系统 | 运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本、全局治理与机器进程诊断。 | — | `/api/state`, `/api/exceptions`, `/api/event-ledger`, `/api/usage-report`, `/api/health-report`, `/api/work-management`, `/api/tasks/archive`, `/api/diagnostics/resources` |

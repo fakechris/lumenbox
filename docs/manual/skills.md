@@ -4,7 +4,7 @@
      status: current
      covers: skill
      audience: user
-     updated: 2026-12-18
+     updated: 2026-12-26
 -->
 # Skills
 
@@ -21,8 +21,9 @@ with a set of starter skills. A skill with a `schedule:` or a `trigger:` is a ro
 In an organisation, an Admin can publish a skill to everybody: an **organisation skill** is
 available in every sandbox, the same everywhere, and read-only there.
 
-An imported skill is not an installed one: `lumenbox skills import` makes each skill a teaching
-draft, and a person publishes it. Check *Teaching drafts* at the top of the app.
+New sandboxes start with seven skills, including operations duty. In **Settings → Skills & extensions → Extensions** an administrator can add optional skills to this sandbox or search ClawHub. Submitting a search sends your query to ClawHub. Selecting a result downloads its files for review. Choose a target agent and review the source, instructions and every helper file before publishing. Local imports with `lumenbox skills import` use the same review. The agent selection controls the prompt index. Other agents and coding engines with access to this sandbox can still read its files.
+
+To connect a remote MCP service, choose **Add custom MCP** in Extensions. Test the connection and select the tools to allow. The wizard defaults to this sandbox. Clearing all tools in the connection’s permissions pauses it. Only an administrator can grant installation-wide access or confirm running a local command.
 
 LumenBox also ships a skill for *other* coding agents: `lumenbox skill install` gives Claude
 Code or Codex a skill that drives LumenBox through its MCP endpoint.
@@ -33,7 +34,7 @@ Code or Codex a skill that drives LumenBox through its MCP endpoint.
 
 - **See the skills:** type `/` at the start of the chat input. A menu lists the skills in this
   agent's sandbox; picking one writes "Use the … skill." in the chat input for you to send.
-- **Review imported skills:** press *Teaching drafts* at the top of the app.
+- **Review imported skills:** open *Skill drafts* under *Skills & extensions*.
 - **Publish a skill to the whole organisation** (Admins): Settings → Team → *Organisation
   skills* → *Publish or update a skill*. Choose a skill folder on your computer, a skill of a
   template file, or a skill in a sandbox you may enter, and press *Publish*. Publishing a name that

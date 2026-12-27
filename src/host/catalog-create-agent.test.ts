@@ -229,7 +229,9 @@ test("a built-in agent and a team of built-in agents are still made from their p
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team", tools: ["bash", "CreateAgent"], tags: ["home"] });
     const greeted: string[] = [];
-    const one = await createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: id => greeted.push(id) });
+    const installed: string[][] = [];
+    const one = await createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: id => greeted.push(id), provision: async names => installed.push(names) });
+    assert.deepEqual(installed, [expertNamed("lin")!.skills]);
     assert.equal(one.isError, undefined, one.text);
     const lena = registry.list().find(agent => agent.profile.name === "Lena");
     assert.ok(lena !== undefined);

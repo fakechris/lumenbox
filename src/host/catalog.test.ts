@@ -115,10 +115,11 @@ test("installing a crew creates each member once, on the crew's team, with catal
   try {
     const { startWebServer } = await import("../web/server.ts");
     let base = "";
+    const { memorySkillsBox } = await import("../testing/memory-skills-box.ts");
+    const memory = memorySkillsBox();
     const client = new Proxy({
       health: async () => ({ ok: true, resolution: undefined, contract: undefined }),
-      listDir: async (path: string) => ({ path, entries: [] }),
-      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      ...memory.box,
       writeFile: async (path: string, content: string) => ({ path, bytes_written: content.length }),
     }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
     const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
@@ -132,7 +133,10 @@ test("installing a crew creates each member once, on the crew's team, with catal
       assert.equal(response.status, 200);
       return (await response.json()) as { created: { name: string }[]; skipped: string[] };
     };
+    const installed = (slug: string) => memory.files.has("/home/box/work/skills/" + slug + "/SKILL.md");
+    assert.ok(!installed("diagnose"));
     const first = await install("ship");
+    for (const skill of expertNamed("lin")!.skills) assert.ok(installed(skill), skill + " was provisioned before the expert started");
     assert.deepEqual(first.created.map(row => row.name).sort(), ["Heng", "Lin", "Mo"]);
     const agents = () => new AgentRegistry(join(home, "agents")).list();
     for (const name of ["Heng", "Lin", "Mo"]) {

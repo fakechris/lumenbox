@@ -369,6 +369,7 @@ export interface ToolContext extends TellContext, CommentsContext {
   orchestrations?: Orchestrations;
   /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
   createBesideBatch?: CreateBesideBatch;
+  provisionSkills?: (names: string[]) => Promise<void>;
   /** The MCP face (docs/33): routes a delegated engine may call the host's MCP tools through. */
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
@@ -1286,18 +1287,14 @@ export function buildTools(
     {
       name: "CreateAgent",
       description:
-        "Create a new agent — a new teammate — with a name and a persona. Returns its id so " +
-        "you can message it immediately. Use this when a body of work deserves a dedicated " +
-        "owner with its own memory and chat. There is no tool to delete an agent, so only " +
-        "create one that is genuinely worth keeping; the user removes agents themselves. " +
+        "Create a permanent teammate only for work needing its own memory and chat. " +
+        "Returns its id for messaging. Only the user can delete agents. " +
         "Write the persona in four short parts and nothing else: ONLY job (the one thing it " +
         "owns), Anti-jobs (what it must never pick up, by name — this is what keeps two agents " +
         "out of each other's lane), Voice (how it talks), Wake (when it should act and when it " +
         "should stay quiet). If the persona names a concrete first assignment, the agent " +
         "starts on it at once instead of introducing itself.\n\n" +
-        "Making several for one job: give every one of them the same `tags`, named for the job. " +
-        "Five agents made together and left untagged scatter through an alphabetical list and " +
-        "the person cannot see the team they asked for.\n\n" +
+        "Making several for one job: use the same job-specific `tags` so the team stays together.\n\n" +
         "Create from what you already know. Do not interview the person about the new " +
         "agent's preferences first — language, cadence, priorities, how it connects to " +
         "things: those are its questions to ask, in its own chat, where the answers land " +
@@ -4208,6 +4205,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (from !== "") {
         return createFromCatalog({
           from, name: String(input.name ?? "").trim(), tags: askedTags, creator: context.agent, registry: context.registry,
+          provision: context.provisionSkills,
           greet: id => greetNewAgent(context, id), createBesideBatch: context.createBesideBatch,
         });
       }

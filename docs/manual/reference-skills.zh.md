@@ -11,7 +11,7 @@
 [English](reference-skills.md) · 中文。本页由 `scripts/docs-reference.mjs` 生成，来源：`starterSkillsWithEvals()`（src/host/starter-skills.ts）和 `hubSkillSlugs()`（src/host/catalog.ts，包在 src/host/catalog-data/skills 里）。
 本页与来源不一致时 `npm test` 会失败；改来源，然后运行 `node scripts/docs-reference.mjs --write`。
 
-26 个入门 skill，每个沙盒都会放进去；17 个 hub 包，随目录里的智能体一起提供。**运行方式**是 skill 自己的 `schedule:` 或 `trigger:`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。
+新沙盒默认安装 7 项（research-brief、data-brief、skill-authoring、check-before-delivering、acting-for-them、forget、ops-duty），其他技能可在设置的扩展页添加。**运行方式**是 skill 自己的 `schedule:` 或 `trigger:`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。
 
 | slug | 名称 | 说明 | 运行方式 | 来源 |
 |---|---|---|---|---|
@@ -45,6 +45,7 @@
 | `minimax-xlsx` | minimax-xlsx | Open, create, read, analyze, edit, or validate Excel/spreadsheet files (.xlsx, .xlsm, .csv, .tsv). Use when the user asks to create, build, modify, analyze, read, validate, or format any Excel spreadsheet, financial model, pivot table, or tabular data file. | 按需 | hub |
 | `morning-summary` | morning-summary | Summarise yesterday's work directory changes into one morning note. | 按需 | starter |
 | `notion` | notion | Use when someone asks you to find, read, create or update pages or databases in Notion (Notion 页面, 写到 Notion, Notion 数据库). | 按需 | starter |
+| `ops-duty` | ops-duty | Run an operational queue, take a shift handover, handle a request in a shared conversation, or follow up on unfinished work. | 按需 | starter |
 | `research-brief` | research-brief | Use when someone asks you to research or look into a topic (调研, 研究一下, 查一下) and wants a written, sourced brief. | 按需 | starter |
 | `routines-and-skills` | routines-and-skills | Use when a request recurs or is time-based ("every Monday", "remind me", "tell me when X is said"), when changing, pausing or removing a routine, or when saving or editing a reusable skill. | 按需 | hub |
 | `sense-and-propose` | sense-and-propose | Look around on a schedule and put what needs attention on the board as proposals — a todo, a problem, an opportunity, a decision — each with its source and evidence; a person commits what is worth doing. | 按需 | starter |

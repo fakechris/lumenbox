@@ -130,12 +130,12 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
   },
   {
     key: "skills",
-    title: "Skills",
-    titleZh: "技能",
-    about: "Installed sandbox skills, shared catalogs, desktop teaching drafts, and organisation skill library management.",
-    aboutZh: "沙盒已安装技能、共享技能目录、桌面示范学习草稿，以及组织技能库管理。",
+    title: "Skills & extensions",
+    titleZh: "技能与扩展",
+    about: "Manage installed skills, add extensions and review drafts.",
+    aboutZh: "管理已安装的技能，添加扩展，审核草稿。",
     config: [],
-    apis: ["/api/skills/health", "/api/org-skills", "/api/teaching-drafts"],
+    apis: ["/api/extensions", "/api/skills/health", "/api/org-skills", "/api/teaching-drafts"],
   },
   {
     key: "vault",

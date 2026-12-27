@@ -63,7 +63,7 @@ async function main() {
   if (has("--dry-run")) {
     console.log(`\n${chosen.length} task(s) × ${configs.join("+")} × ${runs} run(s) = ${chosen.length * configs.length * runs} episodes; judges: ${judgeNames.join(", ") || "none"}\n`);
     for (const task of chosen) console.log(`  ${task.id.padEnd(14)} ${task.kind.padEnd(10)} ${task.say.split("\n")[0].slice(0, 90)}`);
-    const { STARTER_TEAM } = await import("../src/host/orchestrator.ts");
+    const { EXAMPLE_TEAM: STARTER_TEAM } = await import("../src/host/starter-team.ts");
     const single = singleAgentFrom(STARTER_TEAM);
     console.log(`\nteam: ${STARTER_TEAM.map(member => `${member.name} (${member.title}, ${member.tools?.length ?? "all"} tools)`).join(", ")}`);
     console.log(`single: ${single.name} with ${single.tools?.length ?? "all"} tools; description ${single.description.length} chars\n`);
@@ -104,7 +104,7 @@ async function evaluate(runs, chosen, configs, judgeNames, realConfig) {
     return { name, profile, client: createClient(profile) };
   });
   console.log(`\n  agents: ${provider.label} ${provider.model}; judges: ${judges.map(judge => `${judge.profile.label} ${judge.profile.model}`).join(", ") || "none"}; box: ${process.env.AGENTBOX_CONTAINER ?? "(default — the live box!)"}\n`);
-  const { STARTER_TEAM } = await import("../src/host/orchestrator.ts");
+  const { EXAMPLE_TEAM: STARTER_TEAM } = await import("../src/host/starter-team.ts");
   const single = singleAgentFrom(STARTER_TEAM);
   const episodes = [];
   for (const task of chosen) {

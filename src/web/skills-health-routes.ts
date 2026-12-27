@@ -9,8 +9,9 @@
  *   - `ready`: all declared prerequisites satisfied
  */
 
+import { starterSkillsWithEvals } from "../host/starter-skills.ts";
+import { parseSkillFile, type Skill } from "../host/skills.ts";
 import { dutyViews, type DutyView } from "../host/duty-view.ts";
-import type { Skill } from "../host/skills.ts";
 import type { UnreadSkill } from "../host/skills-unread.ts";
 import {
   allRevisionsOf,
@@ -62,7 +63,13 @@ export interface OrgSkillMeta {
   required: boolean;
 }
 
+// Localize only the shipped descriptions. A personal rewrite must remain visible.
+const taskCopies = new Map(starterSkillsWithEvals()
+  .filter(s => ["ops-duty", "research-brief", "data-brief"].includes(s.slug))
+  .map(s => [s.slug, parseSkillFile(s.content).meta.description]));
+
 export interface SkillHealthItem {
+  defaultDescription?: boolean;
   slug: string;
   name: string;
   description: string;
@@ -172,6 +179,7 @@ export function computeSkillHealth(
     slug: skill.slug,
     name: skill.name,
     description: skill.description,
+    ...(source === "personal" && skill.scope === "global" && skill.name === skill.slug && taskCopies.get(skill.slug) === skill.description ? { defaultDescription: true } : {}),
     scope: skill.scope,
     path: skill.path,
     source,

@@ -488,6 +488,13 @@ export const SERVER_ERRORS = {
   "err.skills-no-readable-box": ["没有你能打开的沙盒，所以这里没有可显示的技能。", "There is no sandbox you can open, so there are no skills to show here."],
   "err.skills-pause-withdrawn": ["技能已不能暂停：这个开关从未真正停止技能。不想用某个技能，请把它移除。", "Skills can no longer be paused: the switch never actually stopped a skill. To stop using one, remove it."],
   "err.apps-name-taken": ["已有一个全组织使用的 MCP 服务器叫这个名字，请换一个名字。", "An MCP server everyone uses already has this name. Choose another name."],
+  "err.apps-connection-changed": ["连接已更改，请刷新后重试。", "The connection changed. Refresh and try again."],
+  "err.apps-tool-list": ["请选择允许使用的工具。", "Select the tools to allow."],
+  "err.extension-access": ["请检查沙盒、目标智能体和管理员权限。", "Check the sandbox, target agent and administrator access."],
+  "err.extension-offline": ["请先连接沙盒。", "Connect the sandbox first."],
+  "err.extension-local": ["技能不可用，请检查沙盒中是否已有同名副本。", "Skill unavailable. Check the sandbox for an existing copy."],
+  "err.extension-unknown": ["找不到此扩展或操作，请刷新后重试。", "Unknown extension or action. Refresh and try again."],
+  "err.extension-unavailable": ["无法加载扩展。{reason}", "Could not load the extension. {reason}"],
   "err.apps-probe-failed": ["连接测试没有通过，这个 MCP 服务器保持关闭。", "The connection test failed, so this MCP server stays off."],
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],

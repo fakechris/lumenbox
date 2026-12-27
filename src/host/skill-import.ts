@@ -6,7 +6,7 @@ import { agentTargetByName } from "../identity-target.ts";
  * An import is never installed directly. Each skill becomes a teaching draft (teach-drafts.ts), the
  * same gate a demonstration goes through: a person reads it and publishes it, or does not. What
  * this module adds is the translation: frontmatter reduced to ours (name, description,
- * scope: global, allowed-tools mapped onto our tool names, unknown names reported), helper files
+ * agent scope, allowed-tools mapped onto our tool names, unknown names reported), helper files
  * carried beside it, and the refusals — a skill naming the host's own records, a credential in any
  * file — decided before a draft exists. The body is never rewritten.
  */
@@ -114,7 +114,7 @@ export function allowedToolsRaw(text: string): string | undefined {
 }
 
 /** Our frontmatter for an imported SKILL.md: name, description, scope, mapped allowed-tools; body kept. */
-export function translateSkill(text: string, ours: ReadonlySet<string> = KNOWN_TOOL_NAMES): { skill: string; tools: string[]; unknown: string[]; name: string } {
+export function translateSkill(text: string, ours: ReadonlySet<string> = KNOWN_TOOL_NAMES, agentId?: string): { skill: string; tools: string[]; unknown: string[]; name: string } {
   const parsed = parseSkillFile(text);
   const name = (parsed.meta.name ?? "").trim();
   const description = (parsed.meta.description ?? "").replace(/\s+/g, " ").trim();
@@ -122,7 +122,9 @@ export function translateSkill(text: string, ours: ReadonlySet<string> = KNOWN_T
   const raw = allowedToolsRaw(text);
   const mapped = raw === undefined ? { tools: [], unknown: [] } : allowedToolsFrom(raw, ours);
   const quote = (value: string) => (/: |\s#|^["']/.test(value) ? JSON.stringify(value) : value);
-  const head = [`name: ${quote(name)}`, `description: ${quote(description)}`, "scope: global", ...(mapped.tools.length > 0 ? [`allowed-tools: ${mapped.tools.join(", ")}`] : [])];
+  if (agentId !== undefined && !/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid import target");
+  const scope = agentId === undefined ? ["scope: global"] : ["scope: agent", "owner: id:" + agentId];
+  const head = [`name: ${quote(name)}`, `description: ${quote(description)}`, ...scope, ...(mapped.tools.length > 0 ? [`allowed-tools: ${mapped.tools.join(", ")}`] : [])];
   return { skill: `---\n${head.join("\n")}\n---\n\n${parsed.body}\n`, tools: mapped.tools, unknown: mapped.unknown, name };
 }
 
@@ -136,7 +138,7 @@ export function importProposal(
   if (original === undefined) return { refused: "no SKILL.md" };
   let translated: ReturnType<typeof translateSkill>;
   try {
-    translated = translateSkill(original, ours);
+    translated = translateSkill(original, ours, target.agentId);
   } catch (error) {
     return { refused: error instanceof Error ? error.message : String(error) };
   }
@@ -150,7 +152,7 @@ export function importProposal(
     return { refused: checked.reverted.find(r => r.path === "SKILL.md")?.reason ?? checked.refused ?? "SKILL.md was refused" };
   }
   const files = Object.fromEntries([...checked.files].filter(([path]) => path !== "SKILL.md"));
-  const digest = createHash("sha256").update(JSON.stringify([target.from, translated.skill, files])).digest("hex").slice(0, 32);
+  const digest = createHash("sha256").update(JSON.stringify([target.agentId, target.from, translated.skill, files])).digest("hex").slice(0, 32);
   const proposal: TeachProposal = {
     boxId: target.boxId,
     agentId: target.agentId,

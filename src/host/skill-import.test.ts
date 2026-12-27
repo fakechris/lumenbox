@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { findSkillFolders, importProposal, translateSkill } from "./skill-import.ts";
+import { parseSkillFile, skillFrom, visibleTo } from "./skills.ts";
 import { TeachDrafts } from "./teach-drafts.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -30,7 +31,7 @@ test("a skills/ folder of two becomes two drafts with our frontmatter, mapped to
     const pr = importProposal(folders[1]!, { boxId: "box", agentId: "ada", from: folders[1]!.dir });
     assert.ok(!("refused" in pr));
     const { proposal, report } = pr as Exclude<typeof pr, { refused: string }>;
-    assert.match(proposal.skill!, /^---\nname: pr-watch\ndescription: Watch a pull request until the review bots finish\nscope: global\nallowed-tools: /);
+    assert.match(proposal.skill!, /^---\nname: pr-watch\ndescription: Watch a pull request until the review bots finish\nscope: agent\nowner: id:ada\nallowed-tools: /);
     assert.ok(!proposal.skill!.includes("license:"), "keys we do not use are dropped");
     assert.match(proposal.skill!, /# PR watch\n\nRun scripts\/digest\.py every minute\./, "the body is kept as written");
     assert.deepEqual(proposal.files, { "scripts/digest.py": "print('ok')\n" }, "dotfolders are not carried");
@@ -42,6 +43,12 @@ test("a skills/ folder of two becomes two drafts with our frontmatter, mapped to
     const drafts = new TeachDrafts(join(root, ".drafts"));
     const draft = drafts.create(proposal);
     assert.equal(draft.status, "draft");
+    const imported = skillFrom("imported-pr-watch", parseSkillFile(draft.skill!));
+    assert.ok("skill" in imported);
+    assert.equal(visibleTo([imported.skill], "Renamed", "ada").length, 1);
+    assert.equal(visibleTo([imported.skill], "Ada", "other").length, 0);
+    assert.equal(visibleTo([imported.skill], "id:ada", "other").length, 0);
+    assert.throws(() => drafts.create({ ...proposal, agentId: "other" }), /import target/);
     const writes: string[] = [];
     return drafts.approve(draft.id, draft.digest, "chris", async (_box, path) => { writes.push(path); }).then(done => {
       assert.equal(done.status, "published");
@@ -86,6 +93,7 @@ test("a draft's helper files cannot escape the skill or replace SKILL.md", () =>
   try {
     const drafts = new TeachDrafts(root);
     const base = { boxId: "b", agentId: "a", eventsPath: "import:/x", skill: translateSkill(EXPORTED).skill, question: null, source: { kind: "import" as const, from: "/x" } };
+    assert.throws(() => drafts.create({ ...base, sessionId: "global" }), /import target/);
     assert.throws(() => drafts.create({ ...base, sessionId: "import-1", files: { "../evil.sh": "x" } }), /Invalid imported files/);
     assert.throws(() => drafts.create({ ...base, sessionId: "import-2", files: { "SKILL.md": "x" } }), /Invalid imported files/);
     assert.throws(() => drafts.create({ ...base, sessionId: "import-3", source: undefined, files: { "a.sh": "x" } } as never), /Invalid imported files/, "only imports carry files");

@@ -29,6 +29,8 @@ async function served(config: Record<string, unknown>, run: (post: (path: string
   process.env.AGENTBOX_HOME = home;
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
   const files = new Map<string, string>();
+  let seeded!: () => void;
+  const ready = new Promise<void>(resolve => { seeded = resolve; });
   let stop: (() => void) | undefined;
   try {
     let base = "";
@@ -44,6 +46,14 @@ async function served(config: Record<string, unknown>, run: (post: (path: string
         return { path, entries: [...entries].map(([name, type]) => ({ name, type, size: 0 })) };
       },
       exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      uploadFile: async (path: string, content: string) => {
+        files.set(path, Buffer.from(content, "base64").toString("utf8"));
+        if (path.endsWith("/skills/.seeded")) seeded();
+      },
+      readFile: async (path: string) => {
+        if (!files.has(path)) throw new Error("ENOENT");
+        return { content: files.get(path) };
+      },
       writeFile: async (path: string, content: string) => { files.set(path, content); return { path, bytes_written: content.length }; },
     }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
     const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
@@ -52,6 +62,7 @@ async function served(config: Record<string, unknown>, run: (post: (path: string
       const response = await fetch(base + path, { method: "POST", headers: { authorization: "Bearer waiting-fixture", "content-type": "application/json" }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as Record<string, unknown> };
     };
+    await ready; // Compare template writes against the complete startup files.
     await run(async (path, body) => {
       const response = await raw(path, body);
       assert.equal(response.status, 200, path);
@@ -85,11 +96,12 @@ test("catalog install rejects a later member's unowned recipe before creating an
     const conflictDir = recipeDirFor(members[1]!.template.profile.name, registry.defaultBox());
     files.set(`${conflictDir}/recipe.json`, "catalog sentinel bytes");
     const before = registry.list().map(agent => agent.id);
+    const beforeFiles = [...files];
     const response = await raw("/api/catalog/install", { slug: "sales-desk" });
     assert.equal(response.status, 409);
     assert.match(String(response.body.error), /Nothing was changed/);
     assert.deepEqual(new AgentRegistry(join(process.env.AGENTBOX_HOME!, "agents")).list().map(agent => agent.id), before);
-    assert.deepEqual([...files], [[`${conflictDir}/recipe.json`, "catalog sentinel bytes"]]);
+    assert.deepEqual([...files], beforeFiles, "a conflict wrote no files, including skills");
     assert.equal(existsSync(join(process.env.AGENTBOX_HOME!, "template-recipe-paths.json")), false);
     assert.equal(existsSync(join(process.env.AGENTBOX_HOME!, "learnings")), false);
   });

@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import type { Skill } from "../host/skills.ts";
+import { type Skill, parseSkillFile } from "../host/skills.ts";
+import { starterSkillsWithEvals } from "../host/starter-skills.ts";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { OrgSkills } from "../host/org-skills.ts";
 import { tr } from "../i18n/messages.ts";
@@ -26,6 +27,15 @@ function fakeSkill(overrides: Partial<Skill>): Skill {
     ...overrides,
   };
 }
+
+test("only unchanged local task descriptions use the short translated copy", () => {
+  const options = { boxId: "one", connectedConnectors: new Set<string>(), availableSecrets: new Set<string>(), canConsent: true };
+  const ops = starterSkillsWithEvals().find(item => item.slug === "ops-duty")!;
+  const task = fakeSkill({ slug: ops.slug, name: ops.slug, description: parseSkillFile(ops.content).meta.description! });
+  assert.equal(computeSkillHealth(task, options).defaultDescription, true);
+  assert.equal(computeSkillHealth({ ...task, description: "My custom queue" }, options).defaultDescription, undefined);
+  assert.equal(computeSkillHealth({ ...task, origin: "organisation" }, options).defaultDescription, undefined);
+});
 
 test("computeSkillHealth classifies ready, missing_connector, pending_consent, and env_not_ready (INV-2780)", () => {
   const ready = computeSkillHealth(fakeSkill({ slug: "ready-one", name: "Ready" }), {

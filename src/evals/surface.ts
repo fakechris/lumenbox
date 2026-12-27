@@ -18,7 +18,7 @@ import { type EpisodeOptions, runEpisode } from "../host/scenario.ts";
 import { fakeModel } from "../host/testing/fake-model.ts";
 import { blankIds } from "./cache.ts";
 import { canonical, digest } from "./corpus.ts";
-import { say, starterSkills } from "./subjects.ts";
+import { say, starterSkillSet } from "./subjects.ts";
 
 /**
  * Which agent, as an episode describes one. Everything is optional: the default is the agent the
@@ -78,7 +78,7 @@ export async function promptSurface(configuration: AgentConfiguration = {}): Pro
     first ??= structuredClone({ system: params.system, tools: params.tools, messages: params.messages }) as Anthropic.MessageCreateParams;
     return say("A deterministic stand-in answered; no model was asked.");
   }, { streamText: true });
-  const starters = starterSkills();
+  const starters = starterSkillSet(true);
   const result = await runEpisode({
     team: configuration.team ?? [{ name: "Nova" }],
     says: configuration.unattended === true ? [] : ["hello"],

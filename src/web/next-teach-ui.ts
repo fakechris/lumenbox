@@ -38,6 +38,10 @@ function teachDetail(draft) {
     send.addEventListener("click", function () { if (answer.value.trim()) teachDecide(draft, "clarify", { answer: answer.value.trim() }, t("ui.next.teach.redrafted")); });
     box.appendChild(el("div", "needbox", draft.question)); box.appendChild(answer); box.appendChild(send);
   }
+  if (draft.source && draft.source.kind === "import") {
+    box.appendChild(el("p", "why", draft.source.from));
+    if (draft.unknownTools && draft.unknownTools.length) box.appendChild(el("p", "warn", draft.unknownTools.join(", ")));
+  }
   if (draft.skill) { var text = el("pre", "raw"); text.textContent = draft.skill; box.appendChild(text); }
   (draft.hints || []).forEach(function (hint) { box.appendChild(el("p", "why", typeof hint === "string" ? hint : hint.message || hint.text || "")); });
   Object.keys(draft.files || {}).forEach(function (name) {

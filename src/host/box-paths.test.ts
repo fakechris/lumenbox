@@ -98,15 +98,25 @@ test("a host box's skills are seeded, indexed and judged in <work>/skills, never
     listDir: async (path: string) => { outside(path); const names = new Set([...files.keys()].filter(file => file.startsWith(`${path}/`)).map(file => file.slice(path.length + 1).split("/")[0]!)); if (names.size === 0) throw new Error("no such directory"); return { entries: [...names].map(name => ({ name, type: files.has(`${path}/${name}`) ? "file" : "directory" })) }; },
     readFile: async (path: string) => { outside(path); const content = files.get(path); if (content === undefined) throw new Error("no such file"); return { content }; },
     uploadFile: async (path: string, base64: string) => { outside(path); files.set(path, Buffer.from(base64, "base64").toString("utf8")); },
-    exec: async (command: string) => { for (const path of command.match(/\/[^\s']+/g) ?? []) if (path !== "/dev/null") outside(path); return { stdout: "" }; },
+    exec: async (command: string) => { for (const path of command.match(/\/[^\s']+/g) ?? []) if (path !== "/dev/null") outside(path); return { stdout: files.get(`${dir}/.seeded`) ?? "" }; },
   };
   const seeded = await seedStarterSkills(box, () => {}, dir);
-  assert.ok(seeded.seed.length > 0, "starters were seeded");
+  assert.deepEqual([...seeded.seed, ...seeded.hub].sort(), ["acting-for-them", "check-before-delivering", "data-brief", "forget", "ops-duty", "research-brief", "skill-authoring"]);
   assert.ok([...files.keys()].every(file => file.startsWith(`${dir}/`)), "every file under <work>/skills");
   const loaded = await loadSkills(box, [], dir);
   assert.equal(loaded.read, true);
   assert.equal(loaded.skills.length, seeded.seed.length + seeded.hub.length, "every seeded skill and package is in the index");
   assert.ok(loaded.skills.every(skill => skill.path.startsWith(`${dir}/`)));
+  const extra = await seedStarterSkills(box, () => {}, dir, ["code-review", "diagnose"]);
+  assert.deepEqual(extra.seed, ["code-review"]);
+  assert.deepEqual(extra.hub, ["diagnose"]);
+  assert.ok((await loadSkills(box, [], dir)).skills.some(s => s.slug === "diagnose"));
+  files.delete(`${dir}/code-review/SKILL.md`);
+  await seedStarterSkills(box, () => {}, dir, ["code-review"]);
+  assert.equal(files.has(`${dir}/code-review/SKILL.md`), false, "a template cannot restore a deleted skill");
+  await seedStarterSkills(box, () => {}, dir, ["code-review"], true);
+  assert.ok(files.has(`${dir}/code-review/SKILL.md`), "a deliberate reinstall can");
+  await assert.rejects(seedStarterSkills({ ...box, listDir: async () => { throw new Error("offline"); } }, () => {}, dir, ["code-review"], true), /offline/);
   // A write there is a write into a skill — the contract, the control-surface check and provenance see it — and `~/work` is the person's here.
   assert.equal(skillSlugOf(`${dir}/hello/SKILL.md`, dir), "hello");
   assert.equal(skillSlugOf("~/work/skills/hello/SKILL.md", dir), undefined);

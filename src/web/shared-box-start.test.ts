@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DOCKER_BOX_PATHS } from "../host/box-paths.ts";
+import { seedStarterSkills } from "../host/starter-skills.ts";
 import { SkillCache } from "../host/skill-cache.ts";
 import { CATALOG_EXPERTS } from "../host/catalog.ts";
 import { catalogTemplate } from "../host/template.ts";
@@ -8,52 +9,7 @@ import { SharedBoxStart } from "./shared-box-start.ts";
 import { seedConnectedStarterSkills } from "./starter-skills-on-box-connect.ts";
 import { registerTemplateStagedNotification, type StagedTemplate, type TemplateStagedEvent } from "./template-staged-notification.ts";
 
-function memorySkillsBox() {
-  const files = new Map<string, string>();
-  const directories = new Set<string>();
-  let failMkdir = false;
-  const box = {
-    listDir: async (path: string) => {
-      const prefix = `${path.replace(/\/+$/, "")}/`;
-      const entries = new Map<string, string>();
-      for (const directory of directories) {
-        const rest = directory.startsWith(prefix) ? directory.slice(prefix.length) : "";
-        if (rest !== "" && !rest.includes("/")) entries.set(rest, "directory");
-      }
-      for (const file of files.keys()) {
-        const rest = file.startsWith(prefix) ? file.slice(prefix.length) : "";
-        if (rest !== "" && !rest.includes("/")) entries.set(rest, "file");
-      }
-      return { entries: [...entries].map(([name, type]) => ({ name, type })) };
-    },
-    readFile: async (path: string) => {
-      const content = files.get(path);
-      if (content === undefined) throw new Error(`no file ${path}`);
-      return { content };
-    },
-    uploadFile: async (path: string, base64: string) => {
-      files.set(path, Buffer.from(base64, "base64").toString("utf8"));
-    },
-    exec: async (command: string) => {
-      if (command.startsWith("cat ")) {
-        const path = command.slice(4).split(/\s/, 1)[0]!;
-        return { stdout: files.get(path) ?? "" };
-      }
-      if (command.startsWith("mkdir -p ")) {
-        if (failMkdir) throw new Error("mkdir denied");
-        for (const path of command.slice(9).split(/\s+/)) {
-          let current = "";
-          for (const part of path.split("/").filter(Boolean)) {
-            current += `/${part}`;
-            directories.add(current);
-          }
-        }
-      }
-      return { stdout: "" };
-    },
-  };
-  return { box, files, setFailMkdir: (value: boolean) => { failMkdir = value; } };
-}
+import { memorySkillsBox } from "../testing/memory-skills-box.ts";
 
 test("INV-2041 / INV-2595: shared startup rejects duplicates and a late Box start seeds skills", async () => {
   let release!: (result: { connected: boolean; detail: string }) => void;
@@ -125,8 +81,13 @@ test("INV-2041 / INV-2595: shared startup rejects duplicates and a late Box star
 
     await requestStart();
     const exportSkillPath = `${skillsDir}/export-template/SKILL.md`;
+    assert.equal(cache.current().skills.length, 7);
+    assert.ok(cache.current().skills.some(skill => skill.slug === "ops-duty"));
+    assert.ok(!memory.files.has(exportSkillPath), "sharing is available but optional");
+    await seedStarterSkills(memory.box, () => {}, skillsDir, ["export-template"], true);
+    await cache.refresh(true);
     const exportSkill = memory.files.get(exportSkillPath);
-    assert.ok(exportSkill, "starting the previously-offline Box seeds the real export-template skill");
+    assert.ok(exportSkill, "selecting the optional export skill installs the real file");
     assert.match(exportSkill, /name: export-template/);
     assert.ok(cache.current().skills.some(skill => skill.slug === "export-template"), "the refreshed cache makes it available to the next model turn without a Web restart");
     assert.deepEqual([finalStart?.done, finalStart?.ok], [true, true]);
@@ -148,8 +109,9 @@ test("INV-2041 / INV-2595: shared startup rejects duplicates and a late Box star
       boxClientById: id => { assert.equal(id, "fresh"); return fresh.box; },
       skillsFor: () => freshCache,
     }, () => skillsDir, () => {}, "fresh");
-    assert.match(fresh.files.get(exportSkillPath) ?? "", /name: export-template/);
-    assert.ok(freshCache.current().skills.some(skill => skill.slug === "export-template"));
+    assert.match(fresh.files.get(skillsDir + "/ops-duty/SKILL.md") ?? "", /name: ops-duty/);
+    assert.ok(freshCache.current().skills.some(skill => skill.slug === "ops-duty"));
+    assert.equal(fresh.files.has(exportSkillPath), false, "optional installs stay with their box");
 
     process.env.AGENTBOX_TEMPLATES = "0";
     const disabled = memorySkillsBox();
@@ -160,6 +122,7 @@ test("INV-2041 / INV-2595: shared startup rejects duplicates and a late Box star
       skillsFor: () => disabledCache,
     };
     await seedConnectedStarterSkills(disabledHost, () => skillsDir, () => {});
+    await seedStarterSkills(disabled.box, () => {}, skillsDir, ["export-template"], true);
     assert.equal(disabled.files.has(exportSkillPath), false, "disabled template sharing still filters out the export skill");
   } finally {
     if (previousGate === undefined) delete process.env.AGENTBOX_TEMPLATES;

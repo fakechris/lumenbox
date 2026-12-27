@@ -55,7 +55,7 @@ export interface CustomConnectorRecord {
   /** Vault secret IDs created and owned by this connector (only these may be deleted on remove). */
   ownedSecretIds?: string[];
   discoveredTools: DiscoveredToolSummary[];
-  /** Optional pruned subset of tool names when total exceeds TOOL_BUDGET_WARNING. */
+  /** Explicit tool grants. An empty list grants nothing. Older records may omit it. */
   allowedTools?: string[];
   enabled: boolean;
   backgroundSync: boolean;
@@ -491,7 +491,8 @@ export function customConnectorsToMcpConfigs(
     const name = item.name.trim();
     const box = item.scope === "sandbox" ? item.boxId : undefined;
     if (!isValidConnectorName(name) || (item.scope === "sandbox" && !box)) continue;
-    const allowed = item.allowedTools !== undefined && item.allowedTools.length > 0 ? { allowedTools: [...item.allowedTools] } : {};
+    const names = item.allowedTools ?? (item.transport === "url" ? (item.discoveredTools ?? []).map(tool => tool.name) : undefined);
+    const allowed = names !== undefined ? { allowedTools: [...names] } : {};
     const refs = item.secretRefs ?? {};
     if (item.transport === "url" && item.url && item.status === "connected") {
       // A record saved before credentials kept their place sent its first secret as Bearer; it still does, until saved again.
@@ -759,6 +760,10 @@ export class CustomConnectorStore {
     }
     if (typeof patch.backgroundSync === "boolean") item.backgroundSync = patch.backgroundSync;
     if (Array.isArray(patch.allowedTools)) item.allowedTools = patch.allowedTools;
+    if (item.kind === "mcp" && item.allowedTools?.length === 0) {
+      item.enabled = false;
+      item.status = "paused";
+    }
     item.updatedAt = new Date().toISOString();
     this.save();
     return { ...item };

@@ -493,12 +493,12 @@ export function intersectTools(
 /** Compact menu for the CreateAgent tool description. */
 export function catalogMenu(): string {
   const experts = CATALOG_EXPERTS.map(
-    entry => `${entry.slug} (${entry.title}: ${entry.summary})`
+    entry => `${entry.slug} (${entry.title})`
   ).join(" ");
-  const crews = CATALOG_CREWS.map(entry => `${entry.slug} (${entry.name}: ${entry.summary})`).join(" ");
+  const crews = CATALOG_CREWS.map(entry => `${entry.slug} (${entry.name})`).join(" ");
   return (
     `Built-in catalog — pass from as the slug after the user agrees. Experts: ${experts}. ` +
     // A crew whose members carry routines installs them too: they arrive paused, for a person to turn on.
-    `Crews (several agents; any routines arrive paused): ${crews}. Prefer a catalog row over inventing a similar persona or team.`
+    `Crews (several agents; any routines arrive paused): ${crews}. Add a permanent role only on request.`
   );
 }

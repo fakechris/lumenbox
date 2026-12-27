@@ -25,7 +25,7 @@
 import type { Repository } from "./bundles.ts";
 import { connectorSatisfied } from "./mcp-connectors.ts";
 import { connectionSecretId, oauthProvider } from "./oauth.ts";
-import type { Skill, SkillNeeds } from "./skills.ts";
+import { ownedByAgent, type Skill, type SkillNeeds } from "./skills.ts";
 import { commandId, internalName, matchesMember } from "./vault-names.ts";
 import { grantCovers, type SecretView } from "./vault.ts";
 
@@ -95,7 +95,7 @@ export interface CoverageWorld {
  */
 export function mountedSkills<S extends CoverageSkill & { scope?: string; owner?: string }>(skills: readonly S[], agent: CoverageAgent): S[] {
   const named = new Set((agent.bundles ?? []).flatMap(bundle => bundle.needs.skills ?? []));
-  return skills.filter(skill => (skill.scope === "agent" && skill.owner === agent.name) || named.has(skill.slug));
+  return skills.filter(skill => (skill.scope === "agent" && ownedByAgent(skill.owner, agent.name, agent.id)) || named.has(skill.slug));
 }
 
 /** The connector a tool-list entry names, when it names one: `mcp:notion__search` → `mcp:notion`. */

@@ -16,13 +16,7 @@ import { progressContext as openProgressContext, selectedProgressBinding } from 
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
 import { tellToolReceipt } from "./skill-share.ts";
-/**
- * The agent turn loop.
- *
- * A manual tool-use loop rather than the SDK's tool runner, because a turn here
- * has to be abortable mid-flight: a priority message from a teammate supersedes
- * background work, and the abort has to land between tool calls.
- */
+/** A manual loop lets priority messages interrupt background work between tool calls. */
 
 import type { TurnEvent, TurnSink } from "./turn-events.ts";
 import { abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { answeredAndRun } from "./task-meaning.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
@@ -438,7 +432,7 @@ export interface TurnDeps {
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
-  orchestrations?: Orchestrations; /** For CreateAgent. */ createBesideBatch?: ToolContext["createBesideBatch"];
+  orchestrations?: Orchestrations; createBesideBatch?: ToolContext["createBesideBatch"]; provisionSkills?: ToolContext["provisionSkills"];
   /** The MCP face (docs/33), for Delegate. */
   mcpFace?: McpFace;
   modelRelay?: ModelRelay;
@@ -1499,7 +1493,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // The skills this turn's prompt lists — narrowed by the box's bundles, then by who may see each —
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
-  const dutySkills = visibleTo(offeredSkills, agent.profile.name);
+  const dutySkills = visibleTo(offeredSkills, agent.profile.name, agent.id);
   const visibleSkillCount = dutySkills.length;
   // Project history against the same admission policy used to describe the final tool roster.
   const openingRun = inbound[0]?.routineRunId ? deps.routineRunOf?.(conversation, workId) : undefined;
@@ -3236,7 +3230,7 @@ ${outcome.text}`;
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,
             workId,
             pendingWork: deps.pendingWork,
-            orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
+            orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch, provisionSkills: deps.provisionSkills,
             mcpFace: deps.mcpFace,
             modelRelay: deps.modelRelay, delegateProvider: answering, workerGrant: inbound[0]?.childScope?.worker, childTools,
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),

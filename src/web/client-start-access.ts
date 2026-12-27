@@ -39,7 +39,7 @@ export function clientStartAccess(
       // As a turn is offered them (orchestrator.ts, turn.ts): its box's, narrowed by the box's bundles, then by who may see each.
       skillsOf: async agentId => {
         const box = registry.boxOf(agentId);
-        return visibleTo(narrowSkills((await orchestrator.skillsFor(box.id).refresh()).skills, orchestrator.bundles.forBox(box)), registry.get(agentId).profile.name);
+        return visibleTo(narrowSkills((await orchestrator.skillsFor(box.id).refresh()).skills, orchestrator.bundles.forBox(box)), registry.get(agentId).profile.name, agentId);
       },
       switchRoutine: (routine, change, by) => switchRoutine(routineSwitch, routine, change, by),
     },
