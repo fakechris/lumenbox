@@ -52,6 +52,7 @@ function guestAnswersBlock() {
         });
         label.appendChild(tick); label.appendChild(document.createTextNode(" " + guestCollectionName(collection))); ticks.appendChild(label);
       });
+      if (!mine.length) ticks.appendChild(el("span", "why", t("ui.next.guests.noCollection")));
       row.appendChild(ticks);
     }
     list.appendChild(row);

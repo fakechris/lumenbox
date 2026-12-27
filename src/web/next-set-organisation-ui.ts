@@ -147,7 +147,7 @@ function organisationTokenSummary(token) {
 }
 
 function organisationAuditSummary(row) {
-  var action = typeof auditActWords === "function" ? auditActWords(row.act) : t("ui.next.audit.act." + row.act);
+  var action = typeof auditActWords === "function" ? auditActWords(row.act, row.requestedMode) : t("ui.next.audit.act." + row.act);
   var line = el("div", "fact"), who = row.byName || row.by || t("ui.next.audit.nobody");
   var subject = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
     row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");

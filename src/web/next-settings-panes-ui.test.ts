@@ -13,6 +13,7 @@ import { tr } from "../i18n/messages.ts";
 import { NEXT_SET_TEAM_JS } from "./next-set-team-ui.ts";
 import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
+import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -297,6 +298,11 @@ test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages pas
 
   assert.deepEqual(view.all().filter(n => n.dataset.guestsTab).map(n => n.dataset.guestsTab), ["policy", "knowledge", "review"]);
   assert.match(view.text(), /1\s*个智能体接待访客/);
+
+  assert.doesNotMatch(view.text(), /无法检索任何知识集/);
+  vm.runInContext("guests.data.ticks.ada = []", ctx);
+  ctx.render();
+  assert.match(view.text(), /仍接待访客，但无法检索任何知识集/);
 
   // Failed audit fetch renders explicit error instead of hiding the block
   view.all().find(n => n.dataset.guestsTab === "review")!.click();
@@ -597,4 +603,34 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   vaultCtx.render();
   await settle();
   assert.ok(vaultView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("vault offline")));
+});
+
+test("only a deliberate scope selection changes the binding, even if the admin read fails", async () => {
+  let refused = true;
+  const ctx = vm.createContext(baseCtx({
+    field: (_name: string, value: string) => ({ input: { value }, label: el("label") }),
+    modelPicker: () => ({ row: el("label"), fill() {} }),
+    getJson: async () => {
+      if (refused) throw new Error("admin only");
+      return { scopes: [{ id: "maps", tools: ["read_file", "list_dir"] }] };
+    },
+  }));
+  vm.runInContext(NEXT_AGENT_CONFIG_JS, ctx);
+  ctx.agentConfig.presets = [];
+  const agent = { scopeId: "maps" };
+  const unavailable = ctx.modelFields(agent);
+  assert.ok(!("scopeId" in unavailable.value()));
+  await settle();
+  assert.match(unavailable.scopeHint.text(), /无法读取/);
+  assert.ok(!("scopeId" in unavailable.value()));
+  refused = false;
+  const form = ctx.modelFields(agent);
+  await settle();
+  assert.match(form.scopeHint.text(), /read_file, list_dir/);
+  assert.ok(!("scopeId" in form.value()));
+  const select = form.teams[1].children[0];
+  select.value = "";
+  select.handlers.get("change")();
+  assert.equal(form.value().scopeId, "");
+  assert.equal(form.scopeHint.hidden, true);
 });

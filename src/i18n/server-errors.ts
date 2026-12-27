@@ -200,7 +200,7 @@ export const SERVER_ERRORS = {
   "err.guests-entry-unknown": ["没有对访客公开的知识{id}", "No entry public to guests with id {id}"],
   "err.guests-collection-invalid": ["知识集需要一个名字。", "A knowledge collection needs a name."],
   "err.guests-collection-unknown": ["没有知识集{id}", "No knowledge collection {id}"],
-  "err.guests-collection-default": ["「组织通用」不能删除：旧的知识都在这里，没勾选知识集的智能体也用它。", "The default collection cannot be removed: the older knowledge is in it, and an agent with nothing ticked uses it."],
+  "err.guests-collection-default": ["「组织通用」不能删除：旧的知识都在这里，从未设置过知识集的智能体默认使用它。", "The default collection cannot be removed: the older knowledge is in it, and agents use it until their first selection."],
   "err.guests-window-invalid": ["短窗口：轮数为 0–{exchanges}（0 为关闭），分钟数为 1–{minutes}。", "The short window is 0–{exchanges} exchanges (0 turns it off) and 1–{minutes} minutes."],
   "err.guests-group-invalid": ["需要群的渠道和群标识。", "A group chat needs its channel and its chat key."],
   "err.guests-held-unknown": ["没有等待批准的访客回答{id}", "No guest answer waiting for approval with id {id}"],

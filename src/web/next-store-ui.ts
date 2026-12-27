@@ -32,6 +32,28 @@ function readAgain(lists, taskId) {
   if (taskId) { storeTaskAsk(store, taskId); taskRowsSoon(); }
   (lists || []).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
 }
+/** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
+function findWork(text) {
+  if (text !== next.search && panel.taskId) closePanel();
+  if (text !== next.search) next.found = null;
+  next.search = text;
+  refreshWorkSearch(250);
+}
+function refreshWorkSearch(delay) {
+  var text = next.search, request = next.searchRequest = (next.searchRequest || 0) + 1;
+  next.searchFailed = false;
+  clearTimeout(next.searchTimer);
+  if (!text) { next.found = null; render(); return; }
+  next.searchTimer = setTimeout(function () {
+    function current() { return next.search === text && next.searchRequest === request; }
+    getJson("/api/tasks/list?limit=50&search=" + encodeURIComponent(text)).then(function (got) {
+      if (current()) { next.found = got.tasks || []; render(); }
+    }, function (error) {
+      if (current()) { next.found = null; next.searchFailed = true; render(); failed(error); }
+    });
+  }, delay);
+}
+
 /** The work, in the list's order: what the store holds (page-store.ts, INV-2853). Views read this and keep no list of their own. */
 function taskRows() { return storeTaskRows(store); }
 /**
@@ -51,6 +73,7 @@ function taskRowsSoon() {
     getJson("/api/tasks/list?records=user&limit=100&ids=" + encodeURIComponent(ids.join(","))).then(function (got) {
       if (storeInstallTaskRows(store, got, ids) !== "installed") return; // of another life of the host, or from before a gap: the read of everything that follows settles it
       more = true; comeBackWhenDue(); render();
+      if (next.search) refreshWorkSearch(0);
       if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
     }, failed).finally(function () { slice.loading = false; if (slice.again || more) { slice.again = false; taskRowsSoon(); } });
   }, 400);

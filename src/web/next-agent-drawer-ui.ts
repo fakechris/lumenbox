@@ -168,7 +168,12 @@ function renderAgentDrawerIdentity(inner, agent) {
   var toolsCount = Array.isArray(agent.tools) ? agent.tools.length : (member.allTools || []).length;
   var toolLine = el("div", "fact");
   toolLine.appendChild(el("span", "", t("ui.next.member.tools")));
-  toolLine.appendChild(el("span", "why", String(toolsCount)));
+  var count = el("span", "why", agent.scopeId ? t("ui.next.auto.reading") : String(toolsCount));
+  toolLine.appendChild(count);
+  if (agent.scopeId) getJson("/api/scopes").then(function (got) {
+    var row = (got.scopes || []).find(function (item) { return item.id === agent.scopeId; });
+    count.textContent = !row ? t("ui.next.team.scopeUnknown") : row.tools ? scopeToolsText(row.tools) : String(toolsCount);
+  }, function () { count.textContent = t("ui.next.team.scopeUnknown"); });
   cap.appendChild(toolLine);
 
   var acts = el("div", "acts");

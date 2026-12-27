@@ -159,16 +159,6 @@ function workCard(row, notMine) {
 
 var WORK_GROUPS = ["running", "you", "unassigned", "waitingElse", "shelved", "done"];
 
-/** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
-function findWork(text) {
-  if (text !== next.search && panel.taskId) closePanel();
-  next.search = text; clearTimeout(next.searchTimer);
-  if (!text) { next.found = null; render(); return; }
-  next.searchTimer = setTimeout(function () {
-    getJson("/api/tasks/list?limit=50&search=" + encodeURIComponent(text)).then(function (got) { if (next.search === text) { next.found = got.tasks || []; render(); } }, failed);
-  }, 250);
-}
-
 /* What LumenBox and the agents opened themselves (INV-2676): unfinished by default, so one holding a conversation can be stopped. */
 function loadSystemWork() {
   var ended = next.systemEnded;
@@ -199,7 +189,11 @@ function renderWork(view) {
   if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
   if (next.search) {
     var hits = el("div", "list");
-    hits.appendChild(el("h2", "group", next.found ? t("ui.next.work.found", { n: next.found.length }) : t("ui.next.work.searching")));
+    if (next.searchFailed) {
+      var retry = el("button", "act", t("ui.next.system.retry"));
+      retry.addEventListener("click", function () { refreshWorkSearch(0); render(); });
+      hits.appendChild(retry);
+    } else hits.appendChild(el("h2", "group", next.found ? t("ui.next.work.found", { n: next.found.length }) : t("ui.next.work.searching")));
     (next.found || []).forEach(function (row) { hits.appendChild(workRow(row)); });
     view.appendChild(hits);
     return;
@@ -760,7 +754,7 @@ function installAttention(got) {
 function installTasks(got) {
   var how = storeInstallTasks(store, got);
   if (how === "again") sliceSoon("tasks");
-  if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
+  if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); if (next.search) refreshWorkSearch(0); }
 }
 function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1];
   boxes.personal = settings.setup?.edition === "organisation" ? got[2] : {};
