@@ -221,8 +221,8 @@ function organisationAppBlock(data, connected) {
 function organisationAddressBlock(data) {
   var section = el("section", "setting");
   var secure = /^https:/i.test(data.publicUrl || "");
-  var label = secure ? "ui.org.state.set" : data.publicUrl ? "ui.org.state.local" : "ui.org.state.notSet";
-  organisationHead(section, t("ui.org.publicAddress"), t(label), secure ? "done" : "need");
+  var label = t(secure ? "ui.org.state.set" : data.publicUrl ? "ui.org.state.local" : "ui.org.state.notSet");
+  organisationHead(section, t("ui.org.publicAddress"), label, secure ? "done" : "need");
   section.appendChild(publicUrlBlock(data));
   section.appendChild(organisationDiscoveryBlock(data));
   return section;
