@@ -130,6 +130,7 @@ export interface SpendLimitDeps {
 }
 
 type LedgerLine =
+  | {kind:"usage-gap"; day:string}
   | ({ kind:"org-budget"; at:string } & BudgetChange)
   | { kind: "alert"; at: string; scope: string; expires: number }
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
@@ -161,6 +162,28 @@ function tokens(count: number): string {
 export class SpendLimits {
   readonly organisation = new OrganisationBudgets();
 
+  private gapDay?: string;
+  private followsUsage = false;
+
+  trackUsage(log: import("./usage.ts").UsageLog, directory: NonNullable<OrganisationBudgets["directory"]>) {
+    this.organisation.directory = directory;
+    this.followsUsage = true;
+    log.onUsage = (row, persisted) => {
+      if (row.rejection !== undefined || !directory.enabled()) return;
+      const day = dayOf(new Date(row.at));
+      if (day !== dayOf(this.now())) return;
+      if (!persisted && this.gapDay !== day) {
+        this.gapDay = day;
+        this.write({kind:"usage-gap",day});
+      }
+      // The first daily read already includes a successful append. Later appends arrive exactly once.
+      const included = persisted && this.loadedDay !== day;
+      this.tallyFor("");
+      if (!included) this.organisation.count(row);
+      this.overBudget(row.principal);
+    };
+  }
+
   setOrganisationBudget(change: BudgetChange) {
     this.write({kind:"org-budget", at:this.now().toISOString(), ...change});
     this.organisation.apply(change);
@@ -177,7 +200,7 @@ export class SpendLimits {
     return this.organisation.check(person,(scope,level,used,rule) => {
       this.alertOnce(JSON.stringify(["daily",day,scope,level,rule.tokens,rule.mode]),24,
         "Daily budget " + scope + " reached " + level + "% (" + used + "/" + rule.tokens + " tokens, " + rule.mode + ").");
-    }, unavailable?.() !== undefined);
+    }, this.gapDay === day || unavailable?.() !== undefined);
   }
 
   private readonly limits = new Map<string, Partial<SpendLimitConfig>>();
@@ -349,7 +372,7 @@ export class SpendLimits {
     const tally = this.tallyFor(row.agentId);
     const price = reservation ? this.reservationPrice(row) : priceOf(row, this.deps.rates());
     const wake = this.wakeFor(row.agentId, row.turnId ?? "");
-    this.organisation.count(row);
+    if (reservation || !this.followsUsage) this.organisation.count(row);
     this.add(tally, row, price, reservation);
     this.add(wake, row, price, reservation);
     this.overBudget(row.principal);
@@ -500,7 +523,7 @@ export class SpendLimits {
 
   private write(line: LedgerLine): void {
     if (!this.path) return;
-    if (line.kind === "reservation" || line.kind === "org-budget") appendLineDurably(this.path, JSON.stringify(line));
+    if (line.kind === "usage-gap" || line.kind === "reservation" || line.kind === "org-budget") appendLineDurably(this.path, JSON.stringify(line));
     else appendLine(this.path, JSON.stringify(line));
   }
 
@@ -510,7 +533,8 @@ export class SpendLimits {
       if (text.trim() === "") continue;
       try {
         const line = JSON.parse(text) as LedgerLine;
-        if (line.kind === "org-budget") this.organisation.apply(line);
+        if (line.kind === "usage-gap") this.gapDay = line.day;
+        else if (line.kind === "org-budget") this.organisation.apply(line);
         else if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
         else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, Math.max(this.rolling.get(line.scope) ?? 0, line.expires));
         else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};

@@ -19,7 +19,7 @@ export class OrganisationBudgets {
     enabled: () => boolean;
     people: () => Target[];
     departments: () => {key:string;name:string;channelId?:string;vendorId?:string}[];
-    membership: (id:string) => {departmentKeys:readonly string[]};
+    membership: (id:string) => {eligible?:boolean; departmentKeys:readonly string[]};
   };
 
   reset() { this.total = 0; this.people.clear(); }
@@ -64,8 +64,12 @@ export class OrganisationBudgets {
     const scopes = ["org"];
     if (person) {
       scopes.push("person:"+person);
-      if ([...this.rules.keys()].some(s => s.startsWith("department:")))
-        for (const key of this.directory?.membership(person).departmentKeys ?? []) scopes.push("department:"+key);
+      const departments = [...this.rules].filter(([scope]) => scope.startsWith("department:"));
+      if (departments.length) {
+        const membership = this.directory?.membership(person);
+        if ((!membership || membership.eligible === false) && departments.some(([,rule]) => rule.mode === "stop")) return true;
+        for (const key of new Set(membership?.departmentKeys)) scopes.push("department:"+key);
+      }
     }
     const totals = this.totals(scopes.length > 2);
     let stop = false;

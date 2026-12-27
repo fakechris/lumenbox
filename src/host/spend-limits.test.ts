@@ -1,9 +1,10 @@
 /** An agent's spend lines (INV-1615): priced with the ledger's rates, reminded at 80%, the wake ends at its line, the day pauses and the next day resumes, an unpriced model counts in tokens and is named. */
 
 import { test } from "node:test";
+import { UsageLog } from "./usage.ts";
 import { PolicyGate, DEFAULT_LIMITS } from "./policy.ts";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SPEND_LIMITS, dayOf, OPEN_WAKES, SpendLimits, type SpendLimitDeps, type SpendRow, todaysRows } from "./spend-limits.ts";
 
@@ -401,4 +402,36 @@ test("organisation daily budgets share a department across agents, deduplicate w
   assert.equal(after.limits.overBudget(),true);
   clock.now.setDate(clock.now.getDate()+1);
   assert.equal(limits.overBudget("a"),false);
+});
+
+test("organisation budgets follow deduplicated usage, including helpers, and remember an unrecorded charge across restart", () => {
+  const home = tempDir("org-usage-"), path = join(home,"limits.jsonl"), file = join(home,"usage.jsonl");
+  const {clock,deps} = harness();
+  let eligible = true;
+  const directory = { enabled:()=>true, people:()=>[], departments:()=>[], membership:()=>({eligible,departmentKeys:eligible?["d"]:[]}) };
+  const setup = () => {
+    const log = new UsageLog(file);
+    const limits = new SpendLimits({...deps,ledger:()=>todaysRows(log.since(),clock.now)},path);
+    limits.trackUsage(log,directory);
+    return {log,limits};
+  };
+  const {limits,log} = setup();
+  limits.setOrganisationBudget({scope:"department:d",rule:{mode:"stop",tokens:50}});
+  const entry = {...row("agent","turn",10),principal:"a",round:0,provider:"local"};
+  log.record({...entry,kind:"summarize",call:"summary"},clock.now);
+  limits.note(entry);
+  log.record({...entry,kind:"review",call:"review"},clock.now);
+  log.record({...entry,kind:"review",call:"review"},clock.now);
+  assert.equal(limits.organisationView().find(x=>x.scope==="department:d")?.used,20);
+  assert.equal(limits.overBudget("a"),false);
+  eligible = false;
+  assert.equal(limits.overBudget("a"),true);
+  eligible = true;
+  rmSync(file);
+  mkdirSync(file);
+  log.record({...entry,kind:"turn"},clock.now);
+  rmSync(file,{recursive:true});
+  assert.equal(setup().limits.overBudget("a"),true);
+  clock.now = new Date(clock.now.getTime()+86400000);
+  assert.equal(setup().limits.overBudget("a"),false);
 });
