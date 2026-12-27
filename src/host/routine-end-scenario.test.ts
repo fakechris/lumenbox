@@ -58,7 +58,7 @@ test("confirmed organisation Skill schedule registers separately and stays pause
       };
       const scheduler = new Scheduler({ path: join(home, "schedules.jsonl"), due,
         defaultAgent: () => frontId, resolveAgent: () => frontId, run: async () => assert.fail("paused routine ran") });
-      provenance.pausedSchedule = async slug => (await scheduler.status()).some(row => row.slug === slug && row.boxId === "personal" && row.paused);
+      provenance.syncSchedule = async slug => (await scheduler.status()).some(row => row.slug === slug && row.boxId === "personal" && row.paused);
       await say("Set up weekly notes for manual use only.");
       assert.equal(files.has(path), false);
       assert.equal(receipts.length, 0);
@@ -99,7 +99,7 @@ test("repairing an invalid paused schedule gives a new registration receipt", as
       return { say: "Done." };
     },
     drive: async ({ say, files }) => {
-      provenance.pausedSchedule = async slug => {
+      provenance.syncSchedule = async slug => {
         const loaded = skillFrom(slug, parseSkillFile(files.get(path)!));
         return "skill" in loaded && !!loaded.skill.schedule && loaded.skill.paused === true;
       };

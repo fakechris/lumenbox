@@ -122,7 +122,7 @@ import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { scheduleReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -402,10 +402,11 @@ export interface ToolContext extends TellContext, CommentsContext {
   /** Records which agent wrote into a skill, for the scheduler (skill-provenance.ts). */
   skillProvenance?: {
     noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean; content?: string }): string | undefined;
-    routineSaved?: ((input: { slug: string; agentId: string; agentName: string; content: string; born: boolean }) => void) | undefined;
+    routineSaved?: import("./skill-provenance.ts").SkillProvenance["routineSaved"];
+    boxOf?: ((id: string) => string | undefined) | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
     routineBorn?: ((slug: string, agentId: string) => void) | undefined;
-    pausedSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+    syncSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
     indexedRoots?: (() => readonly string[]) | undefined;
   };
   /**
@@ -3237,12 +3238,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (editCap !== undefined) return { text: editCap, isError: true };
       await box.writeFile(path, updated, gated.request.reportPath);
       if (standingEdited !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingEdited, updated);
-      // Recorded like any other write, so the next writer still sees a conflict rather
-      // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
       const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born, content: updated });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
-      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
+      return scheduleReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, path, updated,
         `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
     }
 
@@ -3333,7 +3332,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
       const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born, content: written });
-      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
+      return scheduleReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, path, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 
     case "list_dir": {

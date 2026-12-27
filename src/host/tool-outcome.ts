@@ -28,7 +28,7 @@ export interface ToolOutcome {
   processStatus?: number | "timeout" | "running" | "unknown";
   text: string;
   skillPreview?: string;
-  routineReceipt?: { slug: string; registered: boolean; destination?: string };
+  routineReceipt?: { slug: string; boxId?: string; registered?: boolean; destination?: string };
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;
   /** Structured execution outcome, separate from business verification. */

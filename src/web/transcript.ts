@@ -152,6 +152,7 @@ export type DisplayEntry = (
       /** The person's words on a card, which answered or sent back this piece of work (person-word.ts, INV-2379). */
       answers?: { task: string; title: string; what: "answered" | "returned" };
       /** Told to the person in the middle of the turn (Tell, INV-1853): a message in its own right, with the files it carried. */
+      routine?: SaidRow["routine"];
       told?: true; files?: (NonNullable<SaidRow["files"]>[number] & { copyGone?: "space-limit" | "removed" })[]; // copyGone: its copy as sent let go or removed (host/kept-limit.ts)
       /** When it was said, from the transcript; absent on entries written before it was kept. */
       at?: string;

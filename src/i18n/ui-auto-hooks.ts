@@ -3,6 +3,21 @@
  * routine's mode (Observe, Let it run). The classic page's words, kept. No space beside a {blank} in the Chinese.
  */
 export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
+  "ui.rc.edit": ["编辑定时任务", "Edit routine"],
+  "ui.rc.history": ["查看运行记录", "Run history"],
+  "ui.rc.more": ["高级设置", "Advanced"],
+  "ui.rc.repeat": ["重复", "Repeat"],
+  "ui.rc.auto": ["自动运行", "Run automatically"],
+  "ui.rc.mode": ["到点后", "When due"],
+  "ui.rc.notify": ["汇报", "Reports"],
+  "ui.rc.default": ["沿用默认设置", "Use default"],
+  "ui.rc.changed": ["有变化时", "When changed"],
+  "ui.rc.always": ["每次运行", "Every run"],
+  "ui.rc.ended": ["已结束", "Ended"],
+  "ui.rc.disabled": ["调度器已关闭", "Scheduler disabled"],
+  "ui.rc.recordNext": ["下次记录{when}", "Next record {when}"],
+  "ui.rc.unavailable": ["暂时无法读取任务", "Routine unavailable"],
+  "ui.rc.busy": ["暂停只影响后续触发，本轮继续运行。", "Pausing stops future starts. This run continues."],
   "ui.next.auto.hook.postHere": ["用 POST 调用这个地址，并带上 Authorization: Bearer <密钥>", "POST to this address, with Authorization: Bearer <secret>"],
   "ui.next.auto.hook.unreachable": ["这个地址指向本机。要让手机或其他系统访问，请把 AGENTBOX_PUBLIC_URL 设为外部可解析的地址（隧道，或你网络中的一台主机）。", "This address points at this machine. For a phone or another system to reach it, set AGENTBOX_PUBLIC_URL to an address that resolves from outside (a tunnel, or a host on your network)."],
   "ui.next.auto.hook.show": ["显示密钥", "Show"],

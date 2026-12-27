@@ -25,6 +25,7 @@ export function withTold(display: DisplayEntry[], raw: readonly unknown[], saidO
       const chronological = Number.isFinite(Date.parse(row.at)) && (legacyAt === undefined || Number.isFinite(Date.parse(legacyAt)));
       const atValue = chronological ? row.at : legacyAt ?? row.at;
       const entry: DisplayEntry = { kind: "text", role: "assistant", told: true, turnId: turn, text: row.text, at: atValue, messageAt: row.at,
+        ...(row.routine ? { routine: row.routine } : {}),
         ...(row.files?.length ? { files: row.files } : {}), ...(background ? { background: true } : {}) };
       const at = chronological ? display.findIndex(item => "at" in item && typeof item.at === "string" && item.at >= atValue) : -1;
       const anchor = row.callId ? display.findIndex(item => item.kind === "tools" && item.tools.some(tool => tool.turnId === turn && tool.toolUseId === row.callId)) : -1;
