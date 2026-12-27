@@ -1,4 +1,3 @@
-import { controlText, orgStream, appendOrg } from "./org-db.ts";
 import type { WorkReturn } from "../agents/work-attention.ts";
 /**
  * One place that answers "may this happen?".
@@ -34,8 +33,8 @@ import type { WorkReturn } from "../agents/work-attention.ts";
 import { PRIVATE_WORKSPACE } from "./box-authority.ts"; import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
 import { envNumber } from "../config.ts";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
+import { mkdirSync } from "node:fs";
+import { ledgerLines, maintainLedger, appendLine, appendLineDurably, type LedgerKind } from "./ledger-store.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -896,7 +895,7 @@ export class PolicyGate {
       mkdirSync(dirname(this.path), { recursive: true });
       // Commit consent before the permitted effect so a restart cannot reuse it.
       const line = JSON.stringify(event);
-      if (appendOrg(this.path,line)) return true;
+
       if (event.kind === "approval-used" || event.kind === "approval-requested") appendLineDurably(this.path,line);
       else appendLine(this.path,line);
       return true;
@@ -911,16 +910,10 @@ export class PolicyGate {
   }
 
   private replay(): void {
-    const stored = controlText(this.path);
-    if (stored === undefined && !existsSync(this.path)) return;
-    let lines: string[];
-    try {
-      lines = (stored ?? readFileSync(this.path, "utf8")).split("\n").filter(line => line.trim() !== "");
-    } catch (error) {
+    const lines = Array.from(ledgerLines(this.path, error => {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`policy: cannot read ${this.path} (${detail}); starting with no remembered state`);
-      return;
-    }
+    })).filter(line => line.trim() !== "");
 
     const byId = new Map<string, PendingApproval>();
     for (const line of lines) {
@@ -991,7 +984,7 @@ export class PolicyGate {
           `${this.stops.size} agent(s) stopped`
       );
     }
-    if (!orgStream(this.path) && lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated());
+    if (lines.length > COMPACT_AT) maintainLedger(this.path, () => compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated()));
   }
 }
 

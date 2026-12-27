@@ -1,4 +1,3 @@
-import { appendOrg } from "../host/org-db.ts";
 /**
  * How often a credential may be tried, off local (docs/106 §5 R4, INV-2204).
  *
@@ -25,7 +24,7 @@ import { appendOrg } from "../host/org-db.ts";
  */
 import { BlockList, isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
-import { appendLine } from "../host/jsonl.ts";
+import { appendLine } from "../host/ledger-store.ts";
 import { isLoopbackPeer } from "../egress/loopback.ts";
 
 export interface Backoff {
@@ -199,7 +198,7 @@ export function signInLedger(path: string, log: (line: string) => void): (record
   return record => {
     try {
       const line = JSON.stringify(record);
-      if (!appendOrg(path, line)) appendLine(path, line);
+      appendLine(path, line);
     } catch (error) { log(`sign-ins: could not record a ${record.outcome} attempt: ${error instanceof Error ? error.message : String(error)}`); }
   };
 }

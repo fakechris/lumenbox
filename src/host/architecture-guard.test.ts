@@ -1002,3 +1002,10 @@ test("who asked for an execution is read off the usage record in usage-report.ts
   assert.equal(report.match(/\bup\.set\(/g)?.length, 1, "one place links an execution to its parent");
 });
 
+
+test("business ledgers cannot choose between a legacy file and a selected database", () => {
+  const adapters = new Set(["host/org-db.ts","host/ledger-store.ts","host/audit-package.ts"]);
+  const violations = sources().filter(file => !adapters.has(file.path) &&
+    /\b(?:appendOrg|orgStream|controlText|auditLines)\s*\(/.test(file.text));
+  assert.deepEqual(violations.map(file=>file.path),[], "route shared ledger access through ledger-store.ts");
+});

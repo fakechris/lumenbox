@@ -41,8 +41,7 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
 /**
@@ -540,15 +539,7 @@ export class Principals {
   }
 
   private persist(file: PrincipalsFile): void {
-    if (writeOrg(this.path, file)) { this.reload(); return; }
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temp = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(file, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    renameSync(temp, this.path);
-    chmodSync(this.path, 0o600);
+    writeOrg(this.path, file);
     this.reload();
   }
 

@@ -13,10 +13,11 @@ export function organisationStorage(home: string) {
     (SELECT COUNT(*) FROM org_sessions) AS epochs,
     (SELECT COUNT(*) FROM org_provision) AS provisions`)[0]!;
   const ledgers: Record<string,number> = {};
-  const selected = controls.filter(c=>c.version <= db.activeVersion);
+  const selected = controls.filter(c=>c.version <= db.activeVersion).map(c=>String(c.table));
+  if (db.activeVersion>=9) selected.push("org_channels","org_model_settings","org_box_quotas");
   if (selected.length) {
-    const counts = db.query("SELECT "+selected.map(c=>"(SELECT COUNT(*) FROM "+c.table+") AS "+c.table).join(","))[0]!;
-    for (const c of selected) ledgers[c.table] = Number(counts[c.table]);
+    const counts = db.query("SELECT "+selected.map(c=>"(SELECT COUNT(*) FROM "+c+") AS "+c).join(","))[0]!;
+    for (const c of selected) ledgers[c] = Number(counts[c]);
   }
   return {
     backend: db.config.backend, schema: db.document("schema"),

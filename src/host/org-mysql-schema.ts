@@ -3,7 +3,7 @@
 const widths: Record<string,number> = {
   id:256, member_id:256, principal:700, owner:256, request:500, stream:64,
   identity:700, duty:64, source_id:256, subject:256, department_id:256,
-  event_id:256, occurred_at:64,
+  event_id:256, occurred_at:64, scope_kind:64,
 };
 export function mysqlStatement(sql: string) {
   if (!sql.startsWith("CREATE TABLE")) return sql;

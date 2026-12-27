@@ -1,10 +1,11 @@
+import { guardRoster, installationOf } from "./installation.ts";
 import { control, controlLines, insertControl, catalogs } from "./org-control.ts";
 import { relationalMembers, storeMembers, indexDirectory } from "./org-relations.ts";
 import { initializeBaseline, initializeMysql, prepareMysql, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
 import { openAdapter } from "./org-adapters.ts";
 import { basename, dirname, join, resolve } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Backend } from "./org-dialects.ts";
 export type { Backend } from "./org-dialects.ts";
 export interface OrgConfig { backend: Backend; installation: string; uriPath?: string }
@@ -25,6 +26,9 @@ export function databaseAt(home: string): OrgDatabase | undefined {
   const db = new OrgDatabase(home, config);
   try {
     db.activeVersion = schemaPlan(db).current;
+    if (db.document("personalOwner") !== undefined) {
+      db.validateEdition(JSON.parse(db.document("principals.json") ?? "null"));
+    }
   } catch (error) { db.close(); throw error; }
   stores.set(home, db);
   return db;
@@ -84,12 +88,28 @@ export class OrgDatabase {
     if (name === "session-epochs.json") return JSON.stringify(Object.fromEntries(this.query("SELECT principal,epoch FROM org_sessions").map(row => [row.principal, Number(row.epoch)])));
     return raw;
   }
+  // Personal and organisation installations share tables, never authority.
+  // Pin the existing Owner independently of any subsequent roster writes.
+  validateEdition(file: {installation?:{mode?:string}; principals?:{id:string;role:string}[]} | null): void {
+    if (!file || !Array.isArray(file.principals)) throw new Error("Expected members");
+    const owner = this.document("personalOwner");
+    if (owner === undefined) {
+      if (file.installation?.mode === "single-machine") throw new Error("Expected organisation members");
+      return;
+    }
+    const installation = installationOf(file);
+    if (this.config.backend !== "sqlite" || installation.mode !== "single-machine" || installation.ownerId !== owner || file.principals.length !== 1) {
+      throw new Error("Personal SQLite must preserve the original Owner");
+    }
+    guardRoster(installation,file.principals);
+  }
   put(name: string, data: string, mode: "write" | "baseline" = "write"): void {
     this.transaction(() => {
       let document = data;
       if (name === "principals.json") {
-        const { principals, ...installation } = JSON.parse(data);
-        if (!Array.isArray(principals) || installation.installation?.mode === "single-machine") throw new Error("Expected organisation members");
+        const file = JSON.parse(data);
+        this.validateEdition(file);
+        const { principals, ...installation } = file;
         if (this.usesRelations()) storeMembers(this, principals, mode === "baseline");
         else {
           const held = new Map(this.query("SELECT * FROM org_members").map(row => [row.id, row]));
@@ -153,17 +173,29 @@ export class OrgDatabase {
   }
 }
 
-export function readOrg(path: string): string | undefined {
+function documentStore(path:string) {
   const db = databaseAt(dirname(path));
+  return catalogs.includes(basename(path)) && !db?.adopted(6) ? undefined : db;
+}
+
+export function readOrg(path: string): string | undefined {
+  const db = documentStore(path);
   if (db) return db.document(basename(path));
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
-export function writeOrg(path: string, value: unknown): boolean {
-  const db = databaseAt(dirname(path));
-  if (!db) return false;
-  db.put(basename(path), JSON.stringify(value));
-  return true;
+/** The same atomic replacement for every legacy control document. */
+export function writeOrg(path: string, value: unknown, beforeFile?:()=>void): void {
+  const db = documentStore(path);
+  if (db) { db.put(basename(path), JSON.stringify(value)); return; }
+  mkdirSync(dirname(path), { recursive: true });
+  beforeFile?.();
+  // Preserve the legacy roster replacement path under the roster writer lock.
+  const suffix = basename(path) === "principals.json" ? process.pid : crypto.randomUUID();
+  const temp = path+"."+suffix+".tmp";
+  writeFileSync(temp, JSON.stringify(value,null,2)+"\n", {mode:0o600,flag:"wx"});
+  chmodSync(temp,0o600);
+  renameSync(temp,path);
 }
 
 export const streams = ["activations.jsonl", "administration.jsonl", "tokens.jsonl"];
@@ -187,21 +219,4 @@ export function streamName(path: string) {
     return "agents/" + basename(dirname(path)) + "/config-versions.jsonl";
   }
   return basename(path);
-}
-
-export function auditLines(path: string) {
-  const db = orgStream(path);
-  if (!db) return undefined;
-  const name = streamName(path);
-  return control(name) ? [...controlLines(db,name,true), ...db.iterate(name)] : db.lines(name);
-}
-
-export function controlText(path: string): string | undefined {
-  return orgStream(path)?.lines(streamName(path)).join("\n");
-}
-
-export function catalogStore(path: string) {
-  if (!catalogs.includes(basename(path))) return undefined;
-  const db = databaseAt(dirname(path));
-  return db && db.adopted(6) ? db : undefined;
 }

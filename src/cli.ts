@@ -1297,6 +1297,7 @@ State:
   org-db plan               Show pending schema migrations.
   org-db validate           Check the schema and migration history.
   org-db upgrade            Apply pending migrations offline.
+  org-db migrate personal-sqlite  Adopt local SQLite offline, preserving the existing desktop Owner.
   org-db migrate sqlite     Move organisation records offline to a new SQLite database.
   org-db migrate postgres|mysql <uri-file>
                             Move offline to an empty external database. Supply a file path.
@@ -1449,9 +1450,14 @@ async function main(): Promise<number> {
       try { (await import("./host/org-migrate.ts")).assertFreshHome(agentboxHome()); }
       catch { err("Existing home. Use org-db status and the offline migration procedure."); return 1; }
     }
+    if (["migrate","upgrade","setup"].includes(rest[0] ?? "") && process.env.AGENTBOX_CONFIG !== undefined &&
+        resolve(process.env.AGENTBOX_CONFIG) !== resolve(agentboxHome(),"config.json")) {
+      err("Database adoption requires the standard config.json path. Check AGENTBOX_CONFIG.");
+      return 1;
+    }
     // Match web's shell-over-config precedence before even a home format upgrade.
     // Applying the whole environment here would also migrate unrelated provider settings.
-    const saved = loadConfig(() => { throw new Error("Check the installation configuration before inspecting or migrating organisation storage."); });
+    const saved = loadConfig(() => { throw new Error("Check the installation configuration before inspecting or migrating organisation storage."); }, true);
     const roster = process.env.AGENTBOX_PRINCIPALS ?? saved.env?.AGENTBOX_PRINCIPALS;
     if (roster !== undefined && !(await import("./host/org-storage.ts")).standardRoster(agentboxHome(), roster)) {
       err("Organisation storage requires the standard roster path. Check AGENTBOX_PRINCIPALS.");

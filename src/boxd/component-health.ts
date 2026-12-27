@@ -25,7 +25,7 @@
  * being retried on every single one.
  */
 
-import { envNumber } from "../config.ts";
+import { envNumber } from "./desktop-resources.ts";
 
 const MINUTE_MS = 60_000;
 

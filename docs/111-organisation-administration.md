@@ -449,8 +449,23 @@ members receive a baseline event. Existing audit ledgers retain actor and action
 Installing a release, signing in, editing members and restarting the server leave existing
 storage and schema versions unchanged. Versions 1 and 2 retain their document representation.
 The operator explicitly selects a new database with `org-db migrate` or upgrades an existing
-one with `org-db upgrade`. Both actions target version 8. A duplicate sign-in blocks
+one with `org-db upgrade`. Both actions target version 9. A duplicate sign-in blocks
 the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
+
+### Shared storage and personal installations
+
+The same storage code handles the roster, session revocations, usage, policy, audit and
+catalog records across editions. Existing homes keep their original storage on startup.
+To adopt the same SQLite schema on an existing personal desktop, close the app and all
+writers, take a complete home backup and run `lumenbox org-db migrate personal-sqlite`
+against that home. Check `org-db validate` and `org-db status` before reopening the app.
+This command requires an existing single-machine roster with its one Owner. It preserves
+that identity and edition. It cannot move a personal home to an external database.
+The `org-db` command name and database filenames are shared across editions.
+
+Once adopted, use a compatible application version. Files left over from before adoption
+stop receiving updates. To roll back, restore the complete pre-adoption backup after
+reconciling any newer writes. Never remove selection files to force a fallback.
 
 ### Organisation control data
 
@@ -464,12 +479,22 @@ is authoritative even for an empty ledger. Custom paths outside the home remain 
 | 6 | Skill releases and setup, knowledge events, connector records and shared catalog settings. |
 | 7 | Agent configuration versions, memory audit records and network events. |
 | 8 | Time index for usage reports and budget checks. The original usage records stay intact. |
+| 9 | Channel identities and routing, model preferences and budgets, and sandbox quotas by default, department and person. |
 
 Live usage sequence numbers must be positive and strictly increasing. Gaps are allowed.
 Negative token counters block adoption. For existing databases the v8 upgrade checks the
 live cursor and normalises the time index. Unreadable dates still count towards budgets.
 
-A database upgrade imports only the newly adopted streams. The importer compares the
+Version 9 uses the same settings store for an explicitly migrated personal SQLite home
+and for organisations on SQLite, PostgreSQL or MySQL. Before adoption, consolidate any
+external `AGENTBOX_CONFIG` into the home's standard `config.json` and remove the override.
+After adoption, edit managed fields through the app or Admin. Old values in that file and
+`channels.json` no longer apply, even if all corresponding database rows are removed.
+Keep local settings, environment variables, endpoint URLs and custom model credentials
+with the home. Protect the complete backup, including any `config.json.pending` file
+needed to finish an interrupted save. Upgrading the app alone does not select a database.
+
+A database upgrade imports only the newly adopted data. The importer compares the
 ordered payloads and archive flags before commit. Archived decisions remain available
 for export and are excluded from live permission replay. Malformed records block import.
 Repair the source on a copy and verify the repair before retrying. Keep the original backup.

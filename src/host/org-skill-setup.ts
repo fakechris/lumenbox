@@ -1,4 +1,3 @@
-import { controlText, appendOrg } from "./org-db.ts";
 /**
  * What a skill asks of a box before it works (INV-2222, docs/109 §5, docs/93 §2a): a tool to
  * install, and a sign-in only the member can do. An organisation's required skills, and every skill
@@ -60,10 +59,10 @@ import { controlText, appendOrg } from "./org-db.ts";
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import { messagePerson } from "../agents/admitted-message.ts";
-import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { ledgerLines, appendLineDurably, type LedgerKind } from "./ledger-store.ts";
 import type { SkillFiles } from "./org-skills.ts";
 import { NOT_PERMITTED_EXIT, owedSentence } from "./skill-setup-due.ts";
 import { parseSkillFile, SKILL_FILENAME, type Skill, type SkillSetup, skillSetupFrom } from "./skills.ts";
@@ -246,9 +245,7 @@ export class OrgSkillSetup {
 
   constructor(private readonly path: string | undefined, private readonly deps: OrgSkillSetupDeps) {
     if (path === undefined) return;
-    const stored = controlText(path);
-    if (stored === undefined && !existsSync(path)) return;
-    for (const raw of (stored ?? readFileSync(path, "utf8")).split("\n")) {
+    for (const raw of ledgerLines(path)) {
       try {
         const line = JSON.parse(raw) as SetupLine;
         if (typeof line.box === "string" && typeof line.slug === "string") this.remember(line);
@@ -303,7 +300,7 @@ export class OrgSkillSetup {
     this.remember(line);
     if (this.path !== undefined) {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-      if (!appendOrg(this.path, JSON.stringify(line))) appendLineDurably(this.path, JSON.stringify(line));
+      appendLineDurably(this.path, JSON.stringify(line));
     }
   }
 

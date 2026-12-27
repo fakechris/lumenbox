@@ -3,6 +3,13 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { Desktop } from "./displays.ts";
 
+import { environmentNumber } from "../config-number.ts";
+
+/** Daemon limits must work without the host configuration or its database. */
+export function envNumber(name: string, fallback: number) {
+  return environmentNumber(process.env, name, fallback);
+}
+
 export interface DesktopProcessSnapshot {
   processes: { pid: number; start: string; name: string; owned?: boolean }[];
   reason?: string;

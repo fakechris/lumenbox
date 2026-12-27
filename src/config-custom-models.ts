@@ -1,4 +1,4 @@
-import { readJsonObject, writeSnapshot } from "./snapshot-file.ts";
+import { readSettings, saveSettings } from "./host/settings-store.ts";
 import type { AgentboxConfig } from "./config.ts";
 
 export const DEFAULT_CUSTOM_MODEL_SLOT = "default";
@@ -127,7 +127,7 @@ export function customSlotCredential(ref: string): string | undefined {
 export function pinLegacyCustom(config: AgentboxConfig, configPath: () => string) {
   if (!config.customModelSlots?.length || config.customModelSlots.some(slot => slot.legacyAgents)) return;
   const slots: CustomModelSlot[] = bindLegacyAgents(customModelSlots(config), config);
-  const path = configPath(), raw = readJsonObject(path);
+  const path = configPath(), raw = readSettings(path);
   if (typeof raw !== "string" && Array.isArray(raw.customModelSlots) &&
       raw.customModelSlot === config.customModelSlot && raw.provider === config.provider &&
       JSON.stringify(savedCustomSlots(raw.customModelSlots)) === JSON.stringify(config.customModelSlots)) {
@@ -138,7 +138,7 @@ export function pinLegacyCustom(config: AgentboxConfig, configPath: () => string
       if (slot?.name === pinned.name) { slot.legacyAgents = true; found = true; break; }
     }
     if (!found) raw.customModelSlots.unshift(pinned);
-    writeSnapshot(path, JSON.stringify(raw, null, 2) + "\n", 0o600);
+    saveSettings(path,raw);
   }
   config.customModelSlots = slots;
 }

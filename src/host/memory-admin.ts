@@ -1,4 +1,3 @@
-import { appendOrg } from "./org-db.ts";
 /**
  * Memory as a person sees and corrects it (INV-426): what each agent in each box has
  * kept, whether a line is live or withdrawn, and two acts — withdraw, and edit — that are
@@ -19,7 +18,7 @@ import { appendOrg } from "./org-db.ts";
 
 import { createHash } from "node:crypto";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
-import { appendLine } from "./jsonl.ts";
+import { appendLine } from "./ledger-store.ts";
 import { dedupeKey, type MemoryRecord, recordHasRevokedSource, revokedMemorySources, sourceCovers, validateRecord } from "./memory.ts";
 import { describeMaintenanceSource } from "./memory-maintenance.ts";
 
@@ -289,7 +288,7 @@ export class MemoryAdmin {
 
   private audit(entry: Record<string, unknown>): void {
     try {
-      if (!appendOrg(this.auditPath, JSON.stringify(entry))) appendLine(this.auditPath, JSON.stringify(entry));
+      appendLine(this.auditPath, JSON.stringify(entry));
     } catch {
       // The change is made; an unwritable audit log is logged by the caller's own failure
       // to read it later, and must not undo a correction a person just made.

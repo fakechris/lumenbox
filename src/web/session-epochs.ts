@@ -14,8 +14,7 @@ import { readOrg, writeOrg } from "../host/org-db.ts";
  * does not belong in it. Same directory, same 0600, its own concern.
  */
 
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
 export class SessionEpochs {
@@ -59,15 +58,6 @@ export class SessionEpochs {
   }
 
   private save(): void {
-    if (writeOrg(this.path, Object.fromEntries(this.epochs))) return;
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(Object.fromEntries(this.epochs), null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, this.path);
-    try {
-      chmodSync(this.path, 0o600);
-    } catch {
-      // Best effort, as with the roster beside it.
-    }
+    writeOrg(this.path, Object.fromEntries(this.epochs));
   }
 }

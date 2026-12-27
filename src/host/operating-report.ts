@@ -1,21 +1,18 @@
-import { controlText } from "./org-db.ts";
+import { ledgerLines } from "./ledger-store.ts";
 /**
  * The `agentbox doctor` lines on how this installation treats its lines (INV-3001): which only
  * alert and which stop work. Read only, from the roster's mode, the policy's emergency ceiling and
  * the Admin's per-agent choices in the spend ledger.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { effectiveBudget } from "./spend-limits.ts";
 import type { PolicyLimits } from "./policy-limits.ts";
 
 type Line = { kind?: string; agentId?: string; mode?: string | null; ceiling?: { budgetTokens?: number; perAgentBudgetTokens?: number } };
 
-function ledgerLines(ledgerPath: string): Line[] {
-  const stored = controlText(ledgerPath);
-  if (stored === undefined && !existsSync(ledgerPath)) return [];
+function spendLines(ledgerPath: string): Line[] {
   const lines: Line[] = [];
-  for (const text of (stored ?? readFileSync(ledgerPath, "utf8")).split("\n")) {
+  for (const text of ledgerLines(ledgerPath)) {
     try { lines.push(JSON.parse(text) as Line); } catch { /* a torn or empty line says nothing */ }
   }
   return lines;
@@ -24,7 +21,7 @@ function ledgerLines(ledgerPath: string): Line[] {
 /** The agents an Admin put back on stopping lines, as the spend ledger last says. */
 export function stoppingAgents(ledgerPath: string): string[] {
   const modes = new Map<string, string | null>(), budgets = new Map<string, string | null>();
-  for (const line of ledgerLines(ledgerPath)) {
+  for (const line of spendLines(ledgerPath)) {
     if (!line.agentId) continue;
     if (line.kind === "operating") modes.set(line.agentId, line.mode ?? null);
     if (line.kind === "budget") budgets.set(line.agentId, line.mode ?? null);
@@ -35,7 +32,7 @@ export function stoppingAgents(ledgerPath: string): string[] {
 
 /** The emergency ceiling an Admin set in Settings (INV-3002), as the spend ledger last says. */
 export function adminCeiling(ledgerPath: string): { budgetTokens?: number; perAgentBudgetTokens?: number } {
-  return ledgerLines(ledgerPath).filter(line => line.kind === "ceiling").at(-1)?.ceiling ?? {};
+  return spendLines(ledgerPath).filter(line => line.kind === "ceiling").at(-1)?.ceiling ?? {};
 }
 
 function ceiling(limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">): string {

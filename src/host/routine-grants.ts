@@ -1,4 +1,3 @@
-import { controlText, appendOrg } from "./org-db.ts";
 /**
  * Host-side hash-bound outbound authorization for routines (INV-2961).
  *
@@ -11,10 +10,10 @@ import { controlText, appendOrg } from "./org-db.ts";
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
-import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { ledgerText, appendLineDurably, type LedgerKind } from "./ledger-store.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
 
@@ -420,7 +419,7 @@ export class RoutineGrantLedger {
   private append(event: RoutineGrantEvent): void {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      if (!appendOrg(this.path, JSON.stringify(event))) appendLineDurably(this.path, JSON.stringify(event));
+      appendLineDurably(this.path, JSON.stringify(event));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`routine-grants: cannot write ${this.path} (${detail})`);
@@ -428,11 +427,9 @@ export class RoutineGrantLedger {
   }
 
   private replay(): void {
-    const stored = controlText(this.path);
-    if (stored === undefined && !existsSync(this.path)) return;
     let raw = "";
     try {
-      raw = (stored ?? readFileSync(this.path, "utf8"));
+      raw = ledgerText(this.path);
     } catch (error) {
       this.unreadable = `${this.path} could not be read (${error instanceof Error ? error.message : String(error)})`;
       this.log(`routine-grants: ${this.unreadable}`);

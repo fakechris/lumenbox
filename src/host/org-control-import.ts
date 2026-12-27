@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { importSettings } from "./settings-store.ts";
 import { archivePaths } from "./jsonl.ts";
 import { catalogs, controls, insertBatch, validateUsage, type ControlEntry as Entry } from "./org-control.ts";
 import type { OrgDatabase } from "./org-db.ts";
@@ -84,6 +85,7 @@ export function importControls(home:string, source:OrgDatabase|undefined, dest:O
     for (const entry of rows(dest,table)) actual.update(JSON.stringify(entry));
     if (actual.digest("hex") !== expected.digest("hex")) throw new Error("Control ledger verification failed");
   }
+  importSettings(home,source,dest,previous,target);
   if (target < 6 || (source === dest && previous >= 6)) return;
   for (const name of catalogs) {
     const path = join(home,name);

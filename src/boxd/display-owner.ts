@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { envNumber } from "../config.ts";
+import { envNumber } from "./desktop-resources.ts";
 
 /**
  * Where a desktop's owner is remembered, so a boxd restart does not orphan it.

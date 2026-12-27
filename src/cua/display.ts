@@ -7,11 +7,14 @@
  * silently lands at the wrong place.
  */
 
+import { environmentNumber } from "../config-number.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { API_WIDTH, type ResolutionConfig } from "../protocol/index.ts";
 
 const execFileAsync = promisify(execFile);
+
+export const screenshotDelay = () => environmentNumber(process.env, "AGENTBOX_SETTLE_MS", 2000);
 
 export const DEFAULT_DISPLAY = ":1";
 

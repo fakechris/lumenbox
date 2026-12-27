@@ -1,4 +1,3 @@
-import { controlText, appendOrg } from "../host/org-db.ts";
 /**
  * The network event log (INV-432, docs/50 J3): what the relay decided, on disk, queryable
  * by box and by time.
@@ -13,10 +12,10 @@ import { controlText, appendOrg } from "../host/org-db.ts";
  * an operator's setting (INV-462 did the same for xwatchdog) and belongs beside it.
  */
 
-import { existsSync, readFileSync, renameSync, statSync } from "node:fs";
+import { existsSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
-import { appendLine } from "../host/jsonl.ts";
+import { ledgerText, appendLine } from "../host/ledger-store.ts";
 import type { NetworkEvent } from "./relay.ts";
 
 /** When the event file rotates: twenty megabytes is weeks of a busy box, and two of them are kept. */
@@ -57,24 +56,20 @@ export class NetworkEventLog {
    * and the last two windows still readable by hand.
    */
   append(event: NetworkEvent): void {
-    if (appendOrg(this.path, JSON.stringify(event))) return;
-    try {
-      if (existsSync(this.path) && statSync(this.path).size >= this.maxBytes) renameSync(this.path, `${this.path}.1`);
-    } catch {
-      // Rotation that fails leaves the file growing, which is the lesser harm than losing the line.
-    }
-    appendLine(this.path, JSON.stringify(event));
+    appendLine(this.path, JSON.stringify(event), () => {
+      try {
+        if (existsSync(this.path) && statSync(this.path).size >= this.maxBytes) renameSync(this.path, `${this.path}.1`);
+      } catch { /* A rotation failure must not lose the new event. */ }
+    });
   }
 
   /** Every event, oldest first. A torn line costs one event, never the query. */
   readAll(): NetworkEvent[] {
     const path = this.path;
-    const stored = controlText(path);
-    if (stored === undefined && !existsSync(path)) return [];
     const out: NetworkEvent[] = [];
     let text: string;
     try {
-      text = (stored ?? readFileSync(path, "utf8"));
+      text = ledgerText(path);
     } catch {
       return [];
     }

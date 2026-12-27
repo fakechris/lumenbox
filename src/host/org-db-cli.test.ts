@@ -42,7 +42,8 @@ async function migrate(t: Parameters<typeof cli>[0]) {
   assert.equal(current.status, 0, current.stderr);
   assert.deepEqual(JSON.parse(current.stdout), {
     backend: "sqlite", schema: String(migrations.length), counts: { members: 1, boxes: 0, epochs: 0, provisions: 0,
-      org_usage:0, org_usage_history:0, org_budget_events:0, org_security_events:0, org_asset_events:0, org_config_events:0 },
+      org_usage:0, org_usage_history:0, org_budget_events:0, org_security_events:0, org_asset_events:0, org_config_events:0,
+      org_channels:0, org_model_settings:0, org_box_quotas:0 },
   });
 }
 

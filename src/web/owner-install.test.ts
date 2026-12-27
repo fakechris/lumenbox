@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
+import { databaseAt } from "../host/org-db.ts";
+import { migratePersonal } from "../host/org-migrate.ts";
 import { OWNER_ID } from "../host/installation.ts";
 import { installWatchdog } from "../watchdog/install.ts";
 
@@ -84,8 +86,25 @@ test("desktop first start: one Owner, tokens and the watchdog are theirs, and ev
     assert.equal(((await call("/api/channels")).body.principals as unknown[]).length, 1);
     assert.deepEqual((await call("/api/channels")).body.contacts, []);
     assert.deepEqual(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).channelAllow, ["feishu:bob"]);
+
+    // The same installation and credentials after the offline SQLite cutover.
+    stop();
+    stop = undefined;
+    assert.equal(databaseAt(home),undefined);
+    const original = readFileSync(join(home,"principals.json"),"utf8");
+    migratePersonal(home);
+    stop = await startWebServer({ port:0, host:"127.0.0.1", token:"t0k", useBox:false, desktop:true, onLog:line=>logs.push(line), onReady:url=>{ base=url; } });
+    assert.equal((await call("/api/me")).body.label,"owner");
+    assert.equal((await call("/api/channels/invite",{role:"driver"})).status,409);
+    assert.equal((await fetch(base+"/bootstrap")).status,404);
+    assert.equal((await call("/api/mcp/tokens",{label:"after adoption"})).status,200);
+    const after = (await call("/api/mcp")).body.tokens as {principalId:string}[];
+    assert.ok(after.length > tokens.length);
+    assert.ok(after.every(t=>t.principalId===OWNER_ID));
+    assert.equal(readFileSync(join(home,"principals.json"),"utf8"),original);
   } finally {
     stop?.();
+    databaseAt(home)?.close();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;
     else process.env.AGENTBOX_HOME = previous;
     rmSync(home, { recursive: true, force: true });

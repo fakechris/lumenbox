@@ -1,3 +1,4 @@
+import { readOrg } from "./org-db.ts";
 /**
  * "These are all me": folding an older roster's people into one Owner (INV-1698, docs/22 §1a).
  *
@@ -46,7 +47,7 @@ import { withRosterLock } from "./roster-lock.ts";
 import { rulesDir } from "./rules.ts";
 import { tasksPath } from "./tasks.ts";
 import { usageLogPath } from "./usage.ts";
-import { orgStream, type OrgDatabase } from "./org-db.ts";
+import { lastSpendByPrincipal } from "./ledger-store.ts";
 import { newestByKey } from "./newest-by-key.ts";
 import { vaultPath } from "./vault.ts";
 
@@ -142,8 +143,9 @@ export interface MergeJournal {
 }
 
 function readRoster(path: string): RosterFile | undefined {
-  if (!existsSync(path)) return undefined;
-  const value = JSON.parse(readFileSync(path, "utf8")) as RosterFile;
+  const raw = readOrg(path);
+  if (raw === undefined) return undefined;
+  const value = JSON.parse(raw) as RosterFile;
   if (!value || typeof value !== "object" || !Array.isArray(value.principals)) throw new Error("Repair the roster before merging");
   return value;
 }
@@ -346,23 +348,6 @@ function writeJournal(home: string, journal: MergeJournal): void {
 const lastSeenByIdentity = (home: string) => newestByKey(join(home, "messages.jsonl"), "identity", "receivedAt");
 
 /** The newest spend row on each person's behalf. */
-const activity = new WeakMap<OrgDatabase,{cursor:string; newest:Map<string,string>}>();
-function lastSpendByPrincipal(path: string) {
-  const db = orgStream(path);
-  if (!db) return newestByKey(path,"principal","at");
-  const state = activity.get(db) ?? {cursor:"0",newest:new Map<string,string>()};
-  // Keep the same incremental read contract as the file cursor. A reconnect
-  // that replaces the database object starts with an empty cache.
-  const rows = db.query("SELECT subject_key,MAX(occurred_at) AS latest,MAX(seq) AS newest_seq FROM org_usage WHERE archived=0 AND seq>? GROUP BY subject_key",state.cursor);
-  for (const row of rows) {
-    const id = row.subject_key!;
-    if (id && row.latest! > (state.newest.get(id) ?? "")) state.newest.set(id,row.latest!);
-    if (BigInt(row.newest_seq!) > BigInt(state.cursor)) state.cursor = String(row.newest_seq);
-  }
-  activity.set(db,state);
-  return state.newest;
-}
-
 /** When each person last did something: their newest spend, or the newest message from any of their identities (INV-2054). */
 export function lastActiveByPrincipal(paths: Pick<MergePaths, "home" | "usage">, people: readonly { id: string; identities: readonly string[] }[]): Map<string, string> {
   const seen = lastSeenByIdentity(paths.home), spent = lastSpendByPrincipal(paths.usage), active = new Map<string, string>();

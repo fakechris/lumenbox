@@ -1,4 +1,3 @@
-import { appendOrg, orgStream } from "./org-db.ts";
 /**
  * Admission to an organisation by an Admin's activation (INV-2202, INV-2220, docs/109 §2–§3).
  *
@@ -20,11 +19,11 @@ import { appendOrg, orgStream } from "./org-db.ts";
  * decides): it is recorded as a hold, changes nothing, and waits for an Admin.
  */
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import type { DirectorySnapshot, DirectorySource } from "./directory.ts";
-import { appendLineDurably } from "./jsonl.ts";
+import { ledgerLines, appendLineDurably } from "./ledger-store.ts";
 import type { Role } from "./principals.ts";
 
 /** docs/107 §3. `asked` is "asked to join": signed in through the door, not activated. */
@@ -236,7 +235,7 @@ export class Activations {
     const stamped = { ...event, at: this.now().toISOString() } as ActivationEvent;
     mkdirSync(dirname(this.path), { recursive: true });
     const line = JSON.stringify(stamped);
-    if (!appendOrg(this.path, line)) appendLineDurably(this.path, line);
+    appendLineDurably(this.path, line);
     this.apply(stamped);
   }
 
@@ -377,7 +376,7 @@ export class Activations {
 
   /** The acts as written, newest last: the audit an Admin reads. */
   private lines(): string[] {
-    return orgStream(this.path)?.lines("activations.jsonl") ?? (existsSync(this.path) ? readFileSync(this.path, "utf8").split("\n") : []);
+    return Array.from(ledgerLines(this.path));
   }
   audit(limit = 200): ActivationEvent[] {
     const lines = this.lines().filter(line => line.trim() !== "").slice(-limit);

@@ -1,7 +1,6 @@
 import { readOrg, writeOrg } from "./org-db.ts";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
 export interface DirectoryDepartment { vendorId: string; name: string; parentVendorId: string | null }
@@ -56,11 +55,7 @@ export class Directories {
   private save(record: DirectoryRecord): void {
     const records = this.read();
     Object.defineProperty(records, record.source.channelId, { value: record, enumerable: true, writable: true, configurable: true });
-    if (writeOrg(this.path, records)) return;
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temp = `${this.path}.${randomUUID()}.tmp`;
-    writeFileSync(temp, JSON.stringify(records), { mode: 0o600 });
-    renameSync(temp, this.path);
+    writeOrg(this.path, records);
   }
   async sync(source: DirectorySource, fetchSnapshot: () => Promise<DirectorySnapshot>, current: () => DirectorySource | undefined = () => source): Promise<DirectoryRecord> {
     if (this.syncing.has(source.channelId)) throw new Error("Directory sync already running");

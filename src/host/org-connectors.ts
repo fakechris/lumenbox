@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 /**
  * Organisation connections (INV-2781, INV-2810): what an admin records once for the organisation.
  *
@@ -7,9 +8,7 @@
  * Vault grants stay empty: commands, sandboxes and browser fills never receive the secret.
  */
 
-import { catalogStore, readOrg, writeOrg } from "./org-db.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
 import type { WriteAdminAct } from "./admin-ledger.ts";
@@ -114,12 +113,11 @@ export class OrgConnectorStore {
   reload(): void {
     this.failures.clear();
     this.snapshot = [];
-    const db = catalogStore(this.filePath);
-    const content = db ? readOrg(this.filePath) : undefined;
+    const content = readOrg(this.filePath);
     this.stale = false;
-    if (content === undefined && (db || !existsSync(this.filePath))) return;
+    if (content === undefined) return;
     try {
-      const parsed = JSON.parse(content ?? readFileSync(this.filePath, "utf8")) as Partial<OrgConnectorsFile>;
+      const parsed = JSON.parse(content) as Partial<OrgConnectorsFile>;
       if (Array.isArray(parsed?.items)) this.snapshot = parsed.items;
     } catch {
       this.failures.clear();
@@ -128,16 +126,8 @@ export class OrgConnectorStore {
   }
 
   private save(items: OrgConnectorRecord[]): void {
-    try {
-      if (catalogStore(this.filePath) && writeOrg(this.filePath, { items })) {
-        this.snapshot = items;
-        return;
-      }
-    } catch (error) { this.stale = true; throw error; }
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(tmp, `${JSON.stringify({ items }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, this.filePath);
+    try { writeOrg(this.filePath, { items }); }
+    catch (error) { this.stale = true; throw error; }
     this.snapshot = items;
   }
 
