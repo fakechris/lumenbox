@@ -8,7 +8,9 @@
  * What is not known is said where the figure stands: unlinked use, calls with no count, tokens with no rate, and where
  * the record starts. The page's nodes are its own and survive a redraw of the view, so an event never moves the reader.
  */
+import { CACHE_INSIGHTS_JS, CACHE_INSIGHTS_CSS } from "./next-cache-insights-ui.ts";
 export const NEXT_SPEND_CSS = `
+${CACHE_INSIGHTS_CSS}
 .usage-page { --u-request: #257de0; --u-routine: #f47230; --u-event: #00b894; --u-proactive: #f2a600; --u-shared: #ee7fac; --u-unlinked: #9a9ca3;
   max-width: 1440px; margin-inline: auto; display: grid; grid-template-columns: minmax(0,1fr); gap: 24px; align-items: start; font-variant-numeric: tabular-nums; }
 html[data-theme="dark"] .usage-page { --u-request: #338ced; --u-routine: #e76624; --u-event: #00a888; --u-proactive: #d28e05; --u-shared: #e24d8b; --u-unlinked: #7d8089; }
@@ -62,6 +64,7 @@ button.usage-name { cursor: pointer; } button.usage-name:hover { text-decoration
 `;
 
 export const NEXT_SPEND_JS = `
+${CACHE_INSIGHTS_JS}
 var spend = { range: "week", by: "when", group: "agent", filters: {}, more: false, table: false, data: null, error: "", asked: 0, path: [], folded: {}, node: null, top: 0 };
 
 /** The system view says what was used today; this opens the page from there. */
@@ -424,6 +427,7 @@ function usagePaint(focus) {
   if (spend.error) main.appendChild(el("p", "", t("ui.usage.failed", { why: spend.error })));
   else if (!data) main.appendChild(el("p", "", t("ui.usage.reading")));
   else {
+    if (typeof canOperateInstallation === "function" && canOperateInstallation()) main.appendChild(cacheInsights());
     main.appendChild(usageTiles(data)); main.appendChild(usageCoverage(data));
     if (data.totals.calls + data.totals.outside === 0) main.appendChild(el("p", "", t("ui.usage.none")));
     else [usageTrend, usageGroups, usageRanking].forEach(function (part) { main.appendChild(part(data)); });

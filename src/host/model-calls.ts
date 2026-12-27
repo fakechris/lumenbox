@@ -1,3 +1,4 @@
+import { observation } from "./cache-stamp.ts";
 import { PrefixHistory, type PrefixReport } from "./cache-prefix.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyFailure } from "./transient.ts";
@@ -150,12 +151,13 @@ export class ModelCalls {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start, start);
     const probe = "purpose" in identity || "engine" in identity ? undefined : this.prefixes.start(identity);
-    let closed = false;
-    return { id: start.id, observe: probe?.observe, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
+    let closed = false, prefix: PrefixReport | undefined;
+    return { id: start.id, get cacheObservation() { return observation(prefix, "context" in start ? start.context?.reductions : undefined); },
+      observe: probe?.observe, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
       tool: (tool: ToolCall) => this.write({ id: start.id, tool }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
-      const prefix = result.status === "completed" ? probe?.complete() : undefined;
+      prefix = result.status === "completed" ? probe?.complete() : undefined;
       this.write({ id: start.id, result: { ...result, ...(prefix && { prefix }), durationMs: Math.max(0, Date.now() - start.at),
         ...(textAt ? { firstTextMs: Math.max(0, Date.parse(textAt) - start.at) } : {}) } }, start);
     } };

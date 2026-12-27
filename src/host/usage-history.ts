@@ -22,9 +22,15 @@ const LIMIT_BYTES = 32 * 1024 * 1024;
 /** One or more calls that agree on everything but when, within a quarter of an hour. */
 export type UsageSum = Omit<UsageRecord, "seq" | "round" | "call" | "reported" | "cacheShare" | "reason"> & {
   calls: number;
+  inputBand?: string;
   known: { read: boolean; write: boolean };
 };
 interface Batch { from: number; to: number; at: string; rows: UsageSum[] }
+
+export function inputBand(row: Pick<UsageRecord, "inputTokens" | "cacheReadTokens" | "cacheWriteTokens">) {
+  const n = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+  return n < 8000 ? "<8k" : n < 32000 ? "8–32k" : n < 128000 ? "32–128k" : "≥128k";
+}
 
 export function sumUsage(records: readonly UsageRecord[]): UsageSum[] {
   const sums = new Map<string, UsageSum>();
@@ -33,7 +39,7 @@ export function sumUsage(records: readonly UsageRecord[]): UsageSum[] {
     const { seq: _seq, at, round: _round, call: _call, reported: _reported, cacheShare: _share, reason: _reason,
       inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, ...same } = record;
     const time = Date.parse(at);
-    const cut = { ...same, at: Number.isNaN(time) ? at : new Date(Math.floor(time / BUCKET_MS) * BUCKET_MS).toISOString(),
+    const cut = { ...same, inputBand: inputBand(record), at: Number.isNaN(time) ? at : new Date(Math.floor(time / BUCKET_MS) * BUCKET_MS).toISOString(),
       known: { read: cacheKnown(record, "cacheRead"), write: cacheKnown(record, "cacheWrite") } };
     const key = JSON.stringify(Object.entries(cut).sort(([a], [b]) => (a < b ? -1 : 1)));
     const sum = sums.get(key);
