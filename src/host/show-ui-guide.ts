@@ -25,7 +25,10 @@ type Notes = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 /** The examples, as the data they are: the text prints them and the tests draw them, so neither can be right alone. */
 export const SHOW_UI_EXAMPLES = {
-  card: [{ id: SHOW_UI_ROOT, component: "Progress", steps: { path: "/steps" } }],
+  card: {
+    surface: "p", components: [{ id: SHOW_UI_ROOT, component: "Progress", steps: { path: "/steps" } }],
+    data: { steps: [{ label: "Build", status: "doing" }] },
+  },
   field: { path: "/field" },
   picked: { path: "/picked" },
   action: { event: { name: "pick", context: { choice: "a" } } },

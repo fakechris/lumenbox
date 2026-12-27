@@ -147,9 +147,10 @@ test("a list that may be bound is described by the definition the page draws fro
 
 test("the examples in the text draw, on the processor the page uses", () => {
   for (const example of Object.values(SHOW_UI_EXAMPLES)) assert.ok(JSON.stringify(showUiTool()).includes(JSON.stringify(JSON.stringify(example)).slice(1, -1)), "an example nobody is shown");
-  const complete = JSON.parse(text.slice(text.indexOf("[{\"id\""), text.indexOf("\n\nA press comes back"))) as unknown[];
-  const card = compileSurface({ surface: "ready", components: complete }, undefined);
+  const complete = JSON.parse(text.slice(text.indexOf('{"surface":"p"'), text.indexOf("\n\nA press comes back")));
+  const card = compileSurface(complete, undefined);
   assert.ok(card.ok, card.ok ? "" : card.reason);
+  assert.match(surfaceCard({ surfaceId: complete.surface, agentName: "Ada", messages: card.full }).lines.join(" "), /Build/);
   // The board card it describes in words.
   const board = compileSurface({ surface: "board", components: [
     { id: "root", component: "Column", children: ["row", "t", "c", "a"] }, { id: "row", component: "Row", children: ["s1", "s2", "s3"] },
