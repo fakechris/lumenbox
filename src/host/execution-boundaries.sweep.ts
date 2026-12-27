@@ -6,6 +6,10 @@
  */
 import assert from "node:assert/strict";
 import { appendFileSync, readdirSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { startPostgres } from "./org-managed-postgres.ts";
 import { join } from "node:path";
 import { test } from "node:test";
 import { reviewStep, evidenceDigest, type Review } from "./review-evidence.ts";
@@ -166,12 +170,31 @@ test("every persistent execution writer has a restart witness", async t => {
     const image = tempDir("execution-image-");
     cpSync(root, image, { recursive: true });
     cuts.set(site, { image, ...progress });
-  }, async () => { checkOwners = await episode(root, progress); });
+  }, async () => {
+    checkOwners = await episode(root, progress);
+    const docker = t.mock.method(childProcess, "spawnSync", () => ({ status: 0 }));
+    try {
+      syncBuiltinESMExports();
+      startPostgres(join(root, "setup.postgres"), 55432);
+      assert.equal(docker.mock.callCount(), 2);
+    } finally {
+      docker.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
   assert.deepEqual(sites.filter(s => !cuts.has(s.id)).map(s => s.id), [], "untested production writes need crash scenarios");
 
   assert.ok([...cuts.values()].some(c => c.dispatched && c.attempted));
   for (const [site, { image, dispatched, attempted }] of cuts) {
     process.env.AGENTBOX_HOME = image;
+    if (site.startsWith("host/org-managed-postgres.ts:")) {
+      const directory = join(image, "setup.postgres");
+      const saved = () => readdirSync(directory).sort().map(file => createHash("sha256").update(readFileSync(join(directory, file))).digest("hex"));
+      const before = saved();
+      assert.ok(readdirSync(directory).includes("compose.yaml"));
+      assert.throws(() => startPostgres(directory, 55432), { code: "EEXIST" });
+      assert.deepEqual(saved(), before, site);
+    }
     if (site.startsWith("host/routine-default.ts:")) {
       const registry = new AgentRegistry(join(image, "agents"));
       const expected = JSON.parse(readFileSync(join(image, "schedules.jsonl"), "utf8")).agent;
