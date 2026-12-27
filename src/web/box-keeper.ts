@@ -122,7 +122,7 @@ export class BoxKeeper {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.deps.log(`box start failed: ${detail}`);
-      if (this.starts >= MAX_STARTS) this.deps.notify(`The box ${this.deps.container.name} is stopped and could not be started (${detail}). Start it in Settings → Boxes, or run agentbox box up.`);
+      if (this.starts >= MAX_STARTS) this.deps.notify(`The box ${this.deps.container.name} is stopped and could not be started (${detail}). Start it in Settings → Boxes, or run lumenbox box up.`);
       return attempt;
     }
     const after = await this.deps.connect();

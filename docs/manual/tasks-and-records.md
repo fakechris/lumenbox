@@ -101,11 +101,11 @@ nobody takes it until a person presses *Commit*.
 ### From the command line
 
 ```
-agentbox usage --task t12        # what one task cost, across its turns
-agentbox usage --day 2026-11-06  # what one day cost
-agentbox audit export --box <name> --from <date> --out <dir>   # one box's record, secrets redacted
-agentbox scan-records            # what in the record looks like a credential
-agentbox backup                  # copy ~/.agentbox without stopping anything
+lumenbox usage --task t12        # what one task cost, across its turns
+lumenbox usage --day 2026-11-06  # what one day cost
+lumenbox audit export --box <name> --from <date> --out <dir>   # one box's record, secrets redacted
+lumenbox scan-records            # what in the record looks like a credential
+lumenbox backup                  # copy ~/.agentbox without stopping anything
 ```
 
 From another tool over MCP, `fetch_deliverable` reads a task's deliverable.
@@ -116,7 +116,7 @@ From another tool over MCP, `fetch_deliverable` reads a task's deliverable.
   is shown as an empty conversation view; use the agent’s other conversations or Team tasks
   to find older work.
 - The task detail: its deliverables, the configuration version and the division of work.
-- The work panel's *Technical detail* fold and `agentbox usage`: what was done
+- The work panel's *Technical detail* fold and `lumenbox usage`: what was done
   and what it cost.
 
 ## Limits

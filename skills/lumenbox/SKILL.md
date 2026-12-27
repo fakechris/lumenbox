@@ -7,8 +7,8 @@ description: "Use when the user asks to hand work to LumenBox or its agents (\"l
 
 LumenBox is the user's own team of AI agents. Each agent has a persistent Linux box with a
 desktop, a browser and files that stay. This skill drives LumenBox from here through its MCP
-endpoint: the `lumenbox` server, which is `agentbox mcp` talking to the user's running
-`agentbox web`. Everything you do through it is done as the person whose token configured
+endpoint: the `lumenbox` server, which is `lumenbox mcp` talking to the user's running
+`lumenbox web`. Everything you do through it is done as the person whose token configured
 the server. Every task you start is on their Tasks tab.
 
 ## When to hand work to LumenBox, and when not
@@ -25,12 +25,12 @@ has. Never send LumenBox a secret the user did not ask you to send.
 
 ## Install
 
-1. Run `agentbox skill install` (Claude Code) or `agentbox skill install --codex`. It copies
+1. Run `lumenbox skill install` (Claude Code) or `lumenbox skill install --codex`. It copies
    this file and prints the MCP entry to add, with a placeholder where the token goes.
 2. The user issues a token in the LumenBox app: Settings → Mine → Your MCP tokens → Issue.
    The app shows it once. The user pastes it in place of the placeholder. You never need to
    see it; never print, echo or commit it.
-3. `agentbox web` must be running. The default address is `http://127.0.0.1:7777`; another
+3. `lumenbox web` must be running. The default address is `http://127.0.0.1:7777`; another
    address goes in `AGENTBOX_MCP_URL`. Restart the client so it loads the server and the skill.
 
 ## The tools
@@ -140,7 +140,7 @@ The names below are the server's. Your client may prefix them, for example
 
 ## When it does not work
 
-1. **The `lumenbox` tools are missing, or every call fails to connect:** `agentbox web` is
+1. **The `lumenbox` tools are missing, or every call fails to connect:** `lumenbox web` is
    not running, or `AGENTBOX_MCP_URL` points somewhere else. Ask the user to start it, then
    restart the client.
 2. **"This endpoint needs an access token issued to a person" (HTTP 401), or the server
@@ -149,4 +149,4 @@ The names below are the server's. Your client may prefix them, for example
    ask the user to paste it to you.
 3. **"No box is running" from `run_on_box` or `box_screenshot`:** the installation runs
    without a box (`--no-box`), or the box is down. Tasks still work; the box tools do not.
-   `agentbox box up` starts the box.
+   `lumenbox box up` starts the box.

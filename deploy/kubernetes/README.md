@@ -6,7 +6,7 @@ drifts), three PVCs (work / config / hostd, the same three volumes Docker gives 
 Secret holding the box's tokens — credentials travel by `envFrom` reference, never as plaintext in
 the Pod spec.
 
-For a standalone organization server running `agentbox web` instead of this control-plane
+For a standalone organization server running `lumenbox web` instead of this control-plane
 gateway, use `organisation.yaml`: it mounts the `agentbox-organisation-state` PVC at the
 directory named in `AGENTBOX_HOME` (`/state`). The generated installation token is stored in
 `$AGENTBOX_HOME/ui-token`, not printed in the pod logs; it is the CLI's credential inside the pod

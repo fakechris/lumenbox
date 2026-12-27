@@ -229,7 +229,7 @@ function storageView(data){
   }else add(panel,"p","{{ui.org.console.legacy-note}}");
   add(panel,"h2","{{ui.org.console.maintenance}}");
   add(panel,"p","{{ui.org.console.storage-note}}");
-  add(panel,"code","agentbox org-db status");
+  add(panel,"code","lumenbox org-db status");
 }
 let filter="";
 function filterRows(){

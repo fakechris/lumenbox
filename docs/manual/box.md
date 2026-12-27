@@ -55,18 +55,18 @@ the sidebar, where the footer shows the sandbox and each agent's row shows what 
 ### From the command line
 
 ```
-agentbox box up            # start the box and wait for its desktop
-agentbox box status        # container state, ports and health
-agentbox box list          # every box, and which agents live in it
-agentbox box attach <name> <url> --token-file <file>
-agentbox box down          # stop it; it stays stopped until you start it
-agentbox box rebuild       # a new container on the same image; work and logins kept
-agentbox box shot out.webp # save a screenshot of the desktop
+lumenbox box up            # start the box and wait for its desktop
+lumenbox box status        # container state, ports and health
+lumenbox box list          # every box, and which agents live in it
+lumenbox box attach <name> <url> --token-file <file>
+lumenbox box down          # stop it; it stays stopped until you start it
+lumenbox box rebuild       # a new container on the same image; work and logins kept
+lumenbox box shot out.webp # save a screenshot of the desktop
 ```
 
 **Rebuild the sandbox** when an agent broke its system — a failed `apt install`, a removed library —
-or it misbehaves in a way a restart does not fix. `agentbox box rebuild` first says what it keeps and
-what it loses, and what it found that would be lost, then stops; run `agentbox box rebuild --yes` to go
+or it misbehaves in a way a restart does not fix. `lumenbox box rebuild` first says what it keeps and
+what it loses, and what it found that would be lost, then stops; run `lumenbox box rebuild --yes` to go
 ahead. It makes a new container from the image the sandbox runs now and keeps its two volumes: the work
 folder (`/home/box/work`) and `/home/box/.config`, where the browser logins are. Everything else is back
 to the image. It refuses while a background job is running in the sandbox. There is no button for it
@@ -98,7 +98,7 @@ in the app; *Apply update* only appears when a new image is available.
   had. If an earlier task named an engine the updated sandbox does not have yet, the task stays in
   the record and is not rerun on another engine; ask the agent to install that engine and continue.
 - If something outside LumenBox stops the local sandbox, LumenBox starts it again. A sandbox you stopped with
-  `agentbox box down` stays stopped.
+  `lumenbox box down` stays stopped.
 
 ## Next
 

@@ -7,7 +7,7 @@ export function imagePlatformProblem(image: string, imagePlatform: string, serve
   return `Cannot start image ${image}: its platform is ${actual}, but the Docker server platform is ${host}. ` +
     `If the registry publishes ${host} for it, \`docker pull --platform ${host} ${image}\` fetches the matching image. ` +
     "From a checkout, build a local image with `npm run build:image` (requires the Go toolchain), " +
-    "then run `agentbox box up --recreate`; or use a release image that publishes this platform.";
+    "then run `lumenbox box up --recreate`; or use a release image that publishes this platform.";
 }
 
 /** The platform of a local image and of the Docker server as `os/arch`; an empty string for whichever could not be read. */

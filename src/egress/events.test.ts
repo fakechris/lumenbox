@@ -94,7 +94,7 @@ test("the refusal block names each host:port once with its rule, oldest first, c
   assert.equal(lines[1], "a.test:443 — hard-denied: cloud metadata address");
   assert.equal(lines[2], "b.test:443 — not allowed (outside this box's allow list)");
   assert.equal(lines[3], "</egress_denied>");
-  assert.match(lines[4]!, /agentbox egress --allow/, "the next step is named");
+  assert.match(lines[4]!, /lumenbox egress --allow/, "the next step is named");
   assert.doesNotMatch(block, /token/i);
   const many = ["h1", "h2", "h3"].map(host => event(host, false, { reason: "not allowed" }));
   assert.deepEqual(egressDeniedBlock(many, 2)!.split("\n").slice(1, 4), ["h1:443 — not allowed (outside this box's allow list)", "h2:443 — not allowed (outside this box's allow list)", "+1 more"]);

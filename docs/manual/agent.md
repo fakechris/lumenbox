@@ -47,9 +47,9 @@ Configure.
 ### From the command line
 
 ```
-agentbox agents                      # list the agents
-agentbox agent new <name> [description]
-agentbox chat <agent> "<message>"    # talk to one agent from the terminal
+lumenbox agents                      # list the agents
+lumenbox agent new <name> [description]
+lumenbox chat <agent> "<message>"    # talk to one agent from the terminal
 ```
 
 ## Where to see the result

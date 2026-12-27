@@ -27,7 +27,7 @@ function findPackage(start: string): { dir: string; version: string; buildCommit
   for (let i = 0; i < 6; i++) {
     try {
       const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-      if (pkg?.name === "agentbox" && typeof pkg.version === "string" && pkg.version !== "") {
+      if ((pkg?.name === "agentbox" || pkg?.name === "@lumenopen/lumenbox") && typeof pkg.version === "string" && pkg.version !== "") {
         const buildCommit = typeof pkg.buildCommit === "string" && /^[a-f0-9]{7,40}$/i.test(pkg.buildCommit)
           ? pkg.buildCommit : undefined;
         return { dir, version: pkg.version, buildCommit, boxImage: pkg.boxImage };

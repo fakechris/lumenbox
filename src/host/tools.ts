@@ -2208,7 +2208,7 @@ function requireBox(context: ToolContext): BoxClient {
   if (!context.box) {
     throw new Error(
       "The box is not running, so this tool is unavailable. Tell the user to start it " +
-        "with `agentbox box up`."
+        "with `lumenbox box up`."
     );
   }
   return context.box;

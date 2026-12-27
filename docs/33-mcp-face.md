@@ -295,8 +295,8 @@ and `watch: true` since INV-1506–1508). `box_screenshot` was reported missing 
 served since the door was built, 2026-08-24) — the divergence was the other way, this section
 naming five tools while the door served nine, so the list here was brought up to the code.
 `skills/lumenbox/SKILL.md` teaches the same ten to Claude Code and Codex, and
-`agentbox skill install [--claude] [--codex]` puts it where each client reads it and prints the
-`agentbox mcp` entry with a token placeholder; a test holds SKILL.md's list to the door's.
+`lumenbox skill install [--claude] [--codex]` puts it where each client reads it and prints the
+`lumenbox mcp` entry with a token placeholder; a test holds SKILL.md's list to the door's.
 
 **The reply is on the task (INV-1676, 2026-11-06).** A task the door assigned closed with its
 status and whatever notes the agent wrote; an agent that answered in prose, wrote no note and

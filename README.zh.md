@@ -64,6 +64,12 @@ LumenBox 让你在本机或自己的服务器上运行一支 AI 团队。你可�
 
 **哪些数据会离开你的机器？** 你可以选择在哪里运行 LumenBox 和沙盒。调用模型时，配置的模型服务商会收到这次请求所需的上下文，其中可能包含对话、调取的[记忆](docs/manual/memory.zh.md)和工具返回的内容。接入工作账号前，请先核对智能体能访问什么。
 
+## 命令行
+
+安装命令行工具后，运行 `lumenbox --help` 查看可用命令。
+如果从源码运行，装好依赖后可以使用 `npm run lumenbox -- --help`。
+安装和兼容性说明见[运维手册](docs/38-operators-guide.md)。
+
 ## 从这里继续
 
 | 想做什么 | 去哪里看 |
@@ -82,6 +88,6 @@ LumenBox 仍在持续开发，支持中文和英文。桌面安装包面向 Appl
 
 ## 许可证
 
-GPL-3.0。命令行工具和部分内部名称仍沿用 `agentbox`。
+GPL-3.0。
 
 随应用分发的依赖保留各自的许可证，包括 markdown-it（MIT）、@a2ui/web_core 和 @a2ui/lit（Apache-2.0），以及 lit（BSD-3-Clause）。

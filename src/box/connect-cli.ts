@@ -52,7 +52,7 @@ export async function cmdBoxConnect(argv: string[], io: ConnectIo): Promise<numb
     }
   }
   if (control === "" || baseUrl === "" || tokenFile === "" || (code === "" && runner === "")) {
-    io.err("Usage: agentbox box connect --control http://host:7777 --url http://this-machine:13370 --token-file F --code lbx-… [--name N] [--kind host]\n       agentbox box connect --control … --url … --token-file F --name N   (reconnect with the saved runner credential)");
+    io.err("Usage: lumenbox box connect --control http://host:7777 --url http://this-machine:13370 --token-file F --code lbx-… [--name N] [--kind host]\n       lumenbox box connect --control … --url … --token-file F --name N   (reconnect with the saved runner credential)");
     return 1;
   }
   let ways: { installation?: string } | undefined;

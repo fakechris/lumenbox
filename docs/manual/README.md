@@ -41,35 +41,35 @@ chat. A dash means there is no entry there yet.
 
 | Concept | In the app | In a chat | Command line | State words | Page |
 |---|---|---|---|---|---|
-| sandbox | Sidebar → Sandboxes | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
-| agent | sidebar `+`; Configure; Settings → Team → Agents | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | Running · Waiting for you · paused | [agent](agent.md) |
+| sandbox | Sidebar → Sandboxes | `桌面`, `屏幕` | `lumenbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
+| agent | sidebar `+`; Configure; Settings → Team → Agents | `@name`, `团队` | `lumenbox agents`, `lumenbox agent new` | Running · Waiting for you · paused | [agent](agent.md) |
 | team | Configure → Teams; `teams` in the sidebar | `团队` | — | on or off an agent | [agent](agent.md) |
 | team template | New agent → From a template | — | — | on offer · made | [templates](templates.md) |
-| template | sidebar Templates → Stamp | — | `agentbox template import`, `share`, `download` | staged · stamped | [templates](templates.md) |
+| template | sidebar Templates → Stamp | — | `lumenbox template import`, `share`, `download` | staged · stamped | [templates](templates.md) |
 | configuration version | Configure → History; the `config vN` chip | — | — | in effect · applies from the next turn | [agent](agent.md) |
 | tool permission | Configure → Tools chips | — | — | allowed · ask me · off | [approvals](approvals.md) |
 | channel | Settings → Channels → Add channel | the chat itself; `bind <code>` | — | connected · not connected | [channels](channels.md) |
 | group chat | Settings → Channels, group rule | the group | — | only when addressed · answer all | [channels](channels.md) |
 | connector | Settings → Channels → Connectors | — | — | connected · not connected | [channels](channels.md) |
-| skill | type `/` in the chat input | — | `agentbox skills import`, `skills improve` | present in a sandbox or not | [skills](skills.md) |
-| LumenBox skill for Claude Code and Codex | Settings → Mine → Your MCP tokens | — | `agentbox skill install` | — | [skills](skills.md) |
-| memory | Settings → Memory | — | `agentbox backup` copies it | live · withdrawn | [memory](memory.md) |
+| skill | type `/` in the chat input | — | `lumenbox skills import`, `skills improve` | present in a sandbox or not | [skills](skills.md) |
+| LumenBox skill for Claude Code and Codex | Settings → Mine → Your MCP tokens | — | `lumenbox skill install` | — | [skills](skills.md) |
+| memory | Settings → Memory | — | `lumenbox backup` copies it | live · withdrawn | [memory](memory.md) |
 | team memory review | Settings → Team → Team memory | — | — | waiting · approved · rejected | [memory](memory.md) |
-| task | Work; the work's panel | `看板`, `可以`, `停`, `/continue`, `/recover` | `agentbox usage --task tN` | open · doing · blocked · review · done · dropped | [tasks and records](tasks-and-records.md) |
-| usage | Settings → System → Usage | — | `agentbox usage` | — | [usage](usage.md) |
+| task | Work; the work's panel | `看板`, `可以`, `停`, `/continue`, `/recover` | `lumenbox usage --task tN` | open · doing · blocked · review · done · dropped | [tasks and records](tasks-and-records.md) |
+| usage | Settings → System → Usage | — | `lumenbox usage` | — | [usage](usage.md) |
 | health | Settings → System → Health | — | — | — | [health](health.md) |
 | deliverable | task detail → Deliverables | the file arrives in the chat | MCP `fetch_deliverable` | delivered | [tasks and records](tasks-and-records.md) |
 | division of work | task detail → Division of work; forks under their thread | — | — | sent · started · fenced · reported · merged · dropped | [tasks and records](tasks-and-records.md) |
-| record | the work panel's Technical detail fold | — | `agentbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
+| record | the work panel's Technical detail fold | — | `lumenbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
 | approval | the consent card in the chat; Settings → Mine | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | waiting · allowed · refused · expired | [approvals](approvals.md) |
-| connected folder (this computer) | Settings → This computer (本机), in the app on that Mac | — | `agentbox host up --repo` (a native environment of its own) | read-only · can change; online · not online | [this computer](this-computer.md) |
+| connected folder (this computer) | Settings → This computer (本机), in the app on that Mac | — | `lumenbox host up --repo` (a native environment of its own) | read-only · can change; online · not online | [this computer](this-computer.md) |
 | secret / setting asked for | the agent's one card above the message field; Settings → Team → Secrets | a message pointing to the app | — | saved for this computer · also its sandbox · not now | [secrets](secrets.md) |
 | credential check | the "Before … can start" card | `… 开始前需要：` | — | missing · expiring · in place | [approvals](approvals.md) |
-| routine | Automation; Settings → Team → Routines | `定时` | `agentbox routines runs <slug>` | off · observe · auto; paused | [automations](automations.md) |
+| routine | Automation; Settings → Team → Routines | `定时` | `lumenbox routines runs <slug>` | off · observe · auto; paused | [automations](automations.md) |
 | goal | Settings → Supervision | `/goal <text>` | MCP `goal_start` | active · verifying · paused · complete · cleared | [supervision](supervision.md) |
-| watchdog | Settings → Supervision → Watchdog | a notice in the task's chat | `agentbox watchdog` | on · off | [supervision](supervision.md) |
-| supervisor | Settings → Supervision → Start a supervised goal | — | `agentbox supervise` | queued · running | [supervision](supervision.md) |
-| MCP endpoint | Settings → Mine → Your MCP tokens | — | `agentbox mcp` | token valid · revoked | [skills](skills.md) |
+| watchdog | Settings → Supervision → Watchdog | a notice in the task's chat | `lumenbox watchdog` | on · off | [supervision](supervision.md) |
+| supervisor | Settings → Supervision → Start a supervised goal | — | `lumenbox supervise` | queued · running | [supervision](supervision.md) |
+| MCP endpoint | Settings → Mine → Your MCP tokens | — | `lumenbox mcp` | token valid · revoked | [skills](skills.md) |
 | personal token (`/api/v1`) | Settings → Mine → Personal tokens for your scripts; shown once when issued | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
 | service token (`/api/v1`) | Settings → Team → Service tokens (Admin): read scopes and a view of which agents and work | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
 | Owner (机主) | Settings → Team → People: Owner · 机主 | — | — | Owner, the only person | [channels](channels.md) |

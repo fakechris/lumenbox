@@ -45,21 +45,21 @@ export async function ensureLocalImage(
       throw new DockerError(
         `Could not pull ${image}: the registry has this tag, but no image for this Docker server's platform. ` +
           "Update the app to a release that publishes it, or check the image override in Settings → Boxes. " +
-          `From a checkout, \`agentbox box build\` builds the same image locally. ${detail}`,
+          `From a checkout, \`lumenbox box build\` builds the same image locally. ${detail}`,
       );
     }
     if (/manifest unknown|not found|no such|denied|unauthorized/i.test(detail)) {
       throw new DockerError(
         `Could not pull ${image}: the registry answered, but has no such image or tag. ` +
           "If this app was just released, its image may not be published yet — update the app, " +
-          "or check the image override in Settings → Boxes. From a checkout, `agentbox box build` " +
+          "or check the image override in Settings → Boxes. From a checkout, `lumenbox box build` " +
           `builds the same image locally. ${detail}`,
       );
     }
     throw new DockerError(
       `Could not pull ${image}: the registry did not answer. Check the network, and if Docker ` +
         "Hub is unreachable from your network, point Settings → Boxes at a mirror (or configure " +
-        "docker's registry-mirrors). From a checkout, `agentbox box build` builds the same image " +
+        "docker's registry-mirrors). From a checkout, `lumenbox box build` builds the same image " +
         `locally. ${detail}`,
     );
   }

@@ -63,17 +63,17 @@ export function mcpSnippet(client: SkillClient, mcpUrl: string | undefined): str
     const env: Record<string, string> = { AGENTBOX_MCP_TOKEN: TOKEN_PLACEHOLDER, ...(url === DEFAULT_MCP_URL ? {} : { AGENTBOX_MCP_URL: url }) };
     return [
       "Add the LumenBox MCP endpoint to Claude Code — either run:",
-      `  claude mcp add lumenbox --scope user --env AGENTBOX_MCP_TOKEN='${TOKEN_PLACEHOLDER}'${urlEnv} -- agentbox mcp`,
+      `  claude mcp add lumenbox --scope user --env AGENTBOX_MCP_TOKEN='${TOKEN_PLACEHOLDER}'${urlEnv} -- lumenbox mcp`,
       "or put this in .mcp.json (or ~/.claude.json) under mcpServers:",
-      ...JSON.stringify({ mcpServers: { lumenbox: { command: "agentbox", args: ["mcp"], env } } }, null, 2).split("\n").map(line => `  ${line}`),
+      ...JSON.stringify({ mcpServers: { lumenbox: { command: "lumenbox", args: ["mcp"], env } } }, null, 2).split("\n").map(line => `  ${line}`),
     ];
   }
   return [
     "Add the LumenBox MCP endpoint to Codex — either run:",
-    `  codex mcp add lumenbox --env AGENTBOX_MCP_TOKEN='${TOKEN_PLACEHOLDER}'${urlEnv} -- agentbox mcp`,
+    `  codex mcp add lumenbox --env AGENTBOX_MCP_TOKEN='${TOKEN_PLACEHOLDER}'${urlEnv} -- lumenbox mcp`,
     "or put this in config.toml in your Codex home (~/.codex, or CODEX_HOME):",
     "  [mcp_servers.lumenbox]",
-    '  command = "agentbox"',
+    '  command = "lumenbox"',
     '  args = ["mcp"]',
     `  env = { AGENTBOX_MCP_TOKEN = "${TOKEN_PLACEHOLDER}"${url === DEFAULT_MCP_URL ? "" : `, AGENTBOX_MCP_URL = "${url}"`} }`,
   ];
@@ -83,7 +83,7 @@ export function cmdSkill(args: readonly string[], deps: SkillDeps): number {
   const [sub, ...flags] = args;
   const unknown = flags.filter(flag => flag !== "--claude" && flag !== "--codex");
   if (sub !== "install" || unknown.length > 0) {
-    deps.err("Usage: agentbox skill install [--claude] [--codex]   (Claude Code when neither is given)");
+    deps.err("Usage: lumenbox skill install [--claude] [--codex]   (Claude Code when neither is given)");
     return 1;
   }
   const clients: SkillClient[] = [...(flags.includes("--claude") || !flags.includes("--codex") ? (["claude"] as const) : []), ...(flags.includes("--codex") ? (["codex"] as const) : [])];
@@ -97,6 +97,6 @@ export function cmdSkill(args: readonly string[], deps: SkillDeps): number {
     deps.out("");
   }
   deps.out("Issue the token in the LumenBox app: Settings → Mine → Your MCP tokens. It is shown once; paste it in place of the placeholder.");
-  deps.out("`agentbox web` must be running for the tools to answer. Restart the client to load the skill.");
+  deps.out("`lumenbox web` must be running for the tools to answer. Restart the client to load the skill.");
   return 0;
 }

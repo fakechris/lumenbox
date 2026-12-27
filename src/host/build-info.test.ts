@@ -14,6 +14,12 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
+test("the published LumenBox CLI reads its own version from the scoped npm package", () => {
+  const dir = tempDir("lumenbox-buildinfo-");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@lumenopen/lumenbox", version: "0.5.23" }));
+  assert.equal(readBuildInfo(join(dir, "dist"), {}).version, "0.5.23");
+});
+
 test("the packaged buildCommit stamps the answer on a machine with no git", () => {
   const dir = tempDir("agentbox-buildinfo-");
   try {

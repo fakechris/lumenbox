@@ -70,7 +70,7 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   // A file already there is not written over, by the same work or another.
   writeFileSync(to, "kept\n");
   assert.deepEqual([await cmdUsageExport(["ask-1", "--out", to], deps), readFileSync(to, "utf8")], [1, "kept\n"]);
-  assert.match(said.join("\n"), /2 execution\(s\), 0 model call\(s\)[^\n]*0 of 42 tokens[\s\S]*no starting tool call on record[\s\S]*No piece of work ask-none that is yours to read\. Nothing was written\.[\s\S]*Usage: agentbox usage export[\s\S]*is already there\. Nothing was written\./);
+  assert.match(said.join("\n"), /2 execution\(s\), 0 model call\(s\)[^\n]*0 of 42 tokens[\s\S]*no starting tool call on record[\s\S]*No piece of work ask-none that is yours to read\. Nothing was written\.[\s\S]*Usage: lumenbox usage export[\s\S]*is already there\. Nothing was written\./);
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
   assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });

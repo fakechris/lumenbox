@@ -71,7 +71,7 @@ const MARK: Record<GoldenRow["status"], string> = { pass: "·", fail: "x", error
  * against the one before it. Runs of a different task set are shown but not compared.
  */
 export function renderGoldenTrend(records: readonly GoldenRecord[], last = 10): string[] {
-  if (records.length === 0) return ["No golden runs recorded yet. `agentbox golden <provider>` writes one each time it runs."];
+  if (records.length === 0) return ["No golden runs recorded yet. `lumenbox golden <provider>` writes one each time it runs."];
   const lines: string[] = [];
   for (const model of [...new Set(records.map(record => `${record.provider} ${record.model}`))]) {
     const runs = records.filter(record => `${record.provider} ${record.model}` === model).slice(-last);

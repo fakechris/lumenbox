@@ -21,10 +21,10 @@ with a set of starter skills. A skill with a `schedule:` or a `trigger:` is a ro
 In an organisation, an Admin can publish a skill to everybody: an **organisation skill** is
 available in every sandbox, the same everywhere, and read-only there.
 
-An imported skill is not an installed one: `agentbox skills import` makes each skill a teaching
+An imported skill is not an installed one: `lumenbox skills import` makes each skill a teaching
 draft, and a person publishes it. Check *Teaching drafts* at the top of the app.
 
-LumenBox also ships a skill for *other* coding agents: `agentbox skill install` gives Claude
+LumenBox also ships a skill for *other* coding agents: `lumenbox skill install` gives Claude
 Code or Codex a skill that drives LumenBox through its MCP endpoint.
 
 ## How to do it
@@ -61,9 +61,9 @@ and `daemon:`.
 ### From the command line
 
 ```
-agentbox skills import <dir> [--agent <name>]           # each skill becomes a teaching draft
-agentbox skills improve <skill-dir> --material <dir>    # propose a better version from examples
-agentbox skill install [--claude] [--codex]             # the LumenBox skill for Claude Code / Codex
+lumenbox skills import <dir> [--agent <name>]           # each skill becomes a teaching draft
+lumenbox skills improve <skill-dir> --material <dir>    # propose a better version from examples
+lumenbox skill install [--claude] [--codex]             # the LumenBox skill for Claude Code / Codex
 ```
 
 `skill install` copies the skill into `~/.claude/skills/lumenbox/` (Claude Code, the default)

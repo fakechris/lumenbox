@@ -214,7 +214,7 @@ test("a deprecated synonym is reported by file and line, in the listed files and
       "",
       "Open Settings → Channels and add a channel.",
       "Then message the bot in the group chat.",
-      "Run `agentbox door list` or read [the spec](docs/22-door.md); Grok Bot is a product.",
+      "Run `lumenbox door list` or `agentbox door list` or read [the spec](docs/22-door.md); Grok Bot is a product.",
       "```",
       "a door inside a code block",
       "```",

@@ -90,7 +90,7 @@ export class Watchdog {
     } catch (error) {
       if (error instanceof DoorRefused) {
         if (!this.refused) {
-          this.deps.log("watchdog: the door does not accept this token any more (revoked, or issued before tokens were kept across restarts). Run agentbox watchdog uninstall, then install.");
+          this.deps.log("watchdog: the door does not accept this token any more (revoked, or issued before tokens were kept across restarts). Run lumenbox watchdog uninstall, then install.");
           this.deps.alert?.("LumenBox supervision", "The door no longer accepts the supervision token.");
         }
         this.refused = true;
@@ -204,7 +204,7 @@ export async function cmdWatchdog(argv: string[], env: { token?: string; process
   const { readFileSync } = await import("node:fs");
   const token = value("--token") ?? (tokenFile !== undefined ? readFileSync(tokenFile, "utf8").trim() : env.token);
   if (token === undefined || token === "") {
-    out("Usage: agentbox watchdog --token <side-door token> | --token-file <path> [--url http://127.0.0.1:7777] [--wait 25] [--on-down '<command>'] [--stall-minutes 60] [--paused-minutes 30] [--judge]\n       agentbox watchdog install [--principal <name>] [--no-judge] [--stall-minutes N] [--paused-minutes N] [--on-down '<command>'] | uninstall | status\n(or AGENTBOX_WATCHDOG_TOKEN). The token is a person's, and every flag is in their name.");
+    out("Usage: lumenbox watchdog --token <side-door token> | --token-file <path> [--url http://127.0.0.1:7777] [--wait 25] [--on-down '<command>'] [--stall-minutes 60] [--paused-minutes 30] [--judge]\n       lumenbox watchdog install [--principal <name>] [--no-judge] [--stall-minutes N] [--paused-minutes N] [--on-down '<command>'] | uninstall | status\n(or AGENTBOX_WATCHDOG_TOKEN). The token is a person's, and every flag is in their name.");
     return 1;
   }
   const number = (name: string, fallback: number) => { const raw = value(name); const parsed = raw === undefined ? NaN : Number(raw); return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback; };

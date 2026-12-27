@@ -412,7 +412,7 @@ function usageDetail() {
   // The command that writes this piece of work as a file names it by an id nothing else on the page shows (INV-3593).
   if (!empty && level.kind === "tree" && level.query.root) {
     var asFile = el("p", "usage-as-file", t("ui.usage.asFile") + " ");
-    asFile.appendChild(el("code", "", "agentbox usage export " + level.query.root));
+    asFile.appendChild(el("code", "", "lumenbox usage export " + level.query.root));
     box.appendChild(asFile);
   }
   return box;

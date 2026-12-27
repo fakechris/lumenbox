@@ -102,7 +102,7 @@ export function nativeBox(input: { name: string; bundle: string; advertise: stri
 export async function cmdNode(argv: string[], deps: NodeCliDeps): Promise<number> {
   const [sub, ...rest] = argv;
   if (sub !== "run") {
-    deps.err("Usage: agentbox node run --control URL --name N [--advertise HOST] [--work D] [--repo P[:ro]]... [--port N] [--no-docker] [--no-native] [--screen]\n       --screen opens this Mac's own screen to the computer tool (Screen Recording and Accessibility for the app that starts the node).\n       The node credential is read from AGENTBOX_NODE_CREDENTIAL; the LumenBox app sets it after an Admin signs in.");
+    deps.err("Usage: lumenbox node run --control URL --name N [--advertise HOST] [--work D] [--repo P[:ro]]... [--port N] [--no-docker] [--no-native] [--screen]\n       --screen opens this Mac's own screen to the computer tool (Screen Recording and Accessibility for the app that starts the node).\n       The node credential is read from AGENTBOX_NODE_CREDENTIAL; the LumenBox app sets it after an Admin signs in.");
     return 1;
   }
   const { values } = parseArgs({ args: rest, options: { control: { type: "string" }, name: { type: "string" }, advertise: { type: "string" }, work: { type: "string" }, repo: { type: "string", multiple: true }, port: { type: "string" }, "no-docker": { type: "boolean" }, "no-native": { type: "boolean" }, screen: { type: "boolean" } }, strict: true });

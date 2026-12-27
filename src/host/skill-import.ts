@@ -179,7 +179,7 @@ export function importProposal(
 export async function cmdSkillsImport(argv: string[], out: (line: string) => void = line => console.log(line)): Promise<number> {
   const dir = argv.find(arg => !arg.startsWith("--") && argv[argv.indexOf(arg) - 1] !== "--agent");
   if (dir === undefined) {
-    out("Usage: agentbox skills import <dir> [--agent <name>]   (a folder with SKILL.md, or a folder of them)");
+    out("Usage: lumenbox skills import <dir> [--agent <name>]   (a folder with SKILL.md, or a folder of them)");
     return 1;
   }
   const { resolve } = await import("node:path");

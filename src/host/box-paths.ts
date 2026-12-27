@@ -119,7 +119,7 @@ export function boxPaths(box: { kind: "docker" | "attached" | "host"; workDir?: 
     return {
       error:
         `This host box's work directory (${box.workDir ?? "not recorded"}) cannot hold an engine's files: it must be an absolute path of letters, digits and . _ - / @ +. ` +
-        "Start the box again with agentbox host up --work <such a directory>.",
+        "Start the box again with lumenbox host up --work <such a directory>.",
     };
   }
   const state = posix.join(work, ".state", stateName(`agent:${agentId}`));

@@ -107,9 +107,9 @@ exactly what makes way and what does not.
 ### From the command line
 
 ```
-agentbox routines runs <name> [--limit N]   # a routine's last runs, and whether it was paused
-agentbox routines runs <name> --box <box>   # the same for another box's routine of that name
-agentbox events [--agent A] [--source S] [--open|--closed] [--limit N]
+lumenbox routines runs <name> [--limit N]   # a routine's last runs, and whether it was paused
+lumenbox routines runs <name> --box <box>   # the same for another box's routine of that name
+lumenbox events [--agent A] [--source S] [--open|--closed] [--limit N]
                                             # what happened and how each was handled
 ```
 

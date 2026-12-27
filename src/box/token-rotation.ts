@@ -82,7 +82,7 @@ async function rotateNow(input: RotationInput): Promise<RotationResult> {
   } catch (error) {
     rmSync(pending, { force: true });
     if (error instanceof BoxError && error.status === 404) {
-      throw new BoxTokenRotationRefused(`${input.label} runs a box daemon from before token rotation. Re-create it from the current image (\`agentbox box up --recreate\` for this machine's box), then rotate.`);
+      throw new BoxTokenRotationRefused(`${input.label} runs a box daemon from before token rotation. Re-create it from the current image (\`lumenbox box up --recreate\` for this machine's box), then rotate.`);
     }
     throw new BoxTokenRotationRefused(`${input.label}: the box did not take a new token, so nothing changed. ${error instanceof Error ? error.message : String(error)}`);
   }

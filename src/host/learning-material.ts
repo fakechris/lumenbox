@@ -130,7 +130,7 @@ export async function cmdSkillsImprove(argv: string[], out: (line: string) => vo
   const slug = argv.find((arg, index) => !arg.startsWith("--") && !["--material", "--from", "--agent"].includes(argv[index - 1] ?? ""));
   const dir = value("--material");
   if (slug === undefined || dir === undefined) {
-    out("Usage: agentbox skills improve <skill-dir> --material <dir> [--from <SKILL.md>] [--agent <name>]");
+    out("Usage: lumenbox skills improve <skill-dir> --material <dir> [--from <SKILL.md>] [--agent <name>]");
     return 1;
   }
   const from = value("--from");

@@ -261,6 +261,6 @@ export function describeOrganisationExport(manifest: OrganisationManifest, out: 
   for (const gap of manifest.gaps ?? []) lines.push(`  ${gap.file}: ${gap.lost > 0 ? `${gap.lost} line(s) lost` : `${gap.late} line(s) written late`}, ${gap.from} .. ${gap.to}`);
   lines.push(`  redacted: ${manifest.redactions.exact} held value(s), ${manifest.redactions.pattern} credential-shaped string(s)`);
   lines.push(`  not included: ${Object.keys(manifest.omits).join(", ")}`);
-  lines.push(`  check it: agentbox audit verify ${out}`);
+  lines.push(`  check it: lumenbox audit verify ${out}`);
   return lines;
 }

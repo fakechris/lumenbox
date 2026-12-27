@@ -82,7 +82,7 @@ source is on record, so this page gives no figure.
 
 To measure it: make the team on a sandbox with a model key, set `AGENTBOX_USAGE_RETAIN_HOURS`
 longer than the run, and give Jian one source with "article, then note and script". Record
-`agentbox usage --task tN` for the task, the wall-clock time from its history, and the model and
+`lumenbox usage --task tN` for the task, the wall-clock time from its history, and the model and
 rates in effect that day. A cost per *accepted* piece also needs your verdict on each of the
 three files ([docs/75](../../75-cost-per-accepted-task.md)).
 
@@ -105,9 +105,9 @@ three files ([docs/75](../../75-cost-per-accepted-task.md)).
 ### From the command line
 
 ```
-agentbox agents                              # Jian, He and Jing after the install
-agentbox chat Jian "把这篇链接写成一篇公众号长文：……"
-agentbox usage --task t12                    # what the piece cost, once it has turns
+lumenbox agents                              # Jian, He and Jing after the install
+lumenbox chat Jian "把这篇链接写成一篇公众号长文：……"
+lumenbox usage --task t12                    # what the piece cost, once it has turns
 ```
 
 ## Run monitoring

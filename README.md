@@ -98,6 +98,12 @@ Your configured model provider receives the context sent for inference, which ca
 include messages, recalled [memory](docs/manual/memory.md) and tool results.
 Check what an agent can access before connecting a work account.
 
+## Command line
+
+With the CLI installed, run `lumenbox --help` to see the available commands.
+From a source checkout with dependencies installed, use `npm run lumenbox -- --help`.
+See the [operator's guide](docs/38-operators-guide.md) for setup and compatibility.
+
 ## Ways to use LumenBox
 
 | I want to… | Start here |
@@ -120,7 +126,7 @@ for the decisions behind the code.
 
 ## License
 
-GPL-3.0. The CLI and some internal names still use `agentbox`.
+GPL-3.0.
 
 Bundled dependencies retain their own licenses, including markdown-it (MIT),
 @a2ui/web_core and @a2ui/lit (Apache-2.0), and lit (BSD-3-Clause).

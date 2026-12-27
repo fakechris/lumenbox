@@ -374,7 +374,7 @@ export function keyWarning(resolved: ResolvedKey): string | undefined {
   if (resolved.source === "env") return undefined;
   return (
     `the token key is on disk at ${resolved.path}: a copy of that directory is a copy of every stored token. ` +
-    "Set AGENTBOX_CONTROL_KEY instead (`agentbox control key --new` prints one and the kubectl line)."
+    "Set AGENTBOX_CONTROL_KEY instead (`lumenbox control key --new` prints one and the kubectl line)."
   );
 }
 

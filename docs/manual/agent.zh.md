@@ -42,9 +42,9 @@
 ### 在命令行里
 
 ```
-agentbox agents                      # 列出所有 agent
-agentbox agent new <name> [description]
-agentbox chat <agent> "<message>"    # 在终端里和一个 agent 对话
+lumenbox agents                      # 列出所有 agent
+lumenbox agent new <name> [description]
+lumenbox chat <agent> "<message>"    # 在终端里和一个 agent 对话
 ```
 
 ## 在哪里看结果

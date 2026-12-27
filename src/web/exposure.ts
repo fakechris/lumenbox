@@ -160,9 +160,9 @@ function publicMissing(input: ExposureInput, behindGateway: boolean): string[] {
   }
   const passwords = input.passwords;
   if (passwords !== undefined && passwords.generated) {
-    missing.push("AGENTBOX_CONTROL_USERS: a password generated for this start is printed in the log; set the list, each password hashed with `agentbox control hash-password`");
+    missing.push("AGENTBOX_CONTROL_USERS: a password generated for this start is printed in the log; set the list, each password hashed with `lumenbox control hash-password`");
   } else if (passwords !== undefined && passwords.plain > 0) {
-    missing.push(`AGENTBOX_CONTROL_USERS has ${passwords.plain} password(s) in clear (docs/10 S-3): replace each with what \`agentbox control hash-password\` prints`);
+    missing.push(`AGENTBOX_CONTROL_USERS has ${passwords.plain} password(s) in clear (docs/10 S-3): replace each with what \`lumenbox control hash-password\` prints`);
   }
   return missing;
 }

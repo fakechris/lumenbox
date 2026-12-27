@@ -66,7 +66,7 @@ Jian 读 `khazix-writer`、`humanizer` 和 `wechat-longform`。He 读 `xiaohongs
 
 **依据：**尚未测量。这个安装的记录里只有团队的设置回合。2026-09-08（模型 MiniMax-M3），Jian 的设置回合用了 4.0 s，Jing 的用了 3.7 s；He 从未安装。它们的用量记录在 48 小时后被压缩，所以没有留下任何 token 数。记录里没有这个团队处理一份素材的运行，所以本页不给数字。
 
-测量方法：在有模型密钥的沙盒上用这个团队模板新建团队，把 `AGENTBOX_USAGE_RETAIN_HOURS` 设得比这次运行更长，然后给 Jian 一份素材，并说“先写文章，再写笔记和脚本”。记下这个任务的 `agentbox usage --task tN`、任务历史里的实际耗时，以及当天使用的模型和价格。要算出每篇*被采纳*作品的成本，还需要你对三份文件各自给出判断（[docs/75](../../75-cost-per-accepted-task.md)）。
+测量方法：在有模型密钥的沙盒上用这个团队模板新建团队，把 `AGENTBOX_USAGE_RETAIN_HOURS` 设得比这次运行更长，然后给 Jian 一份素材，并说“先写文章，再写笔记和脚本”。记下这个任务的 `lumenbox usage --task tN`、任务历史里的实际耗时，以及当天使用的模型和价格。要算出每篇*被采纳*作品的成本，还需要你对三份文件各自给出判断（[docs/75](../../75-cost-per-accepted-task.md)）。
 
 ## 搭一个最小版本
 
@@ -86,9 +86,9 @@ Jian 读 `khazix-writer`、`humanizer` 和 `wechat-longform`。He 读 `xiaohongs
 ### 在命令行里
 
 ```
-agentbox agents                              # 安装后会看到 Jian、He 和 Jing
-agentbox chat Jian "把这篇链接写成一篇公众号长文：……"
-agentbox usage --task t12                    # 这篇稿子花了多少，有回合之后才有
+lumenbox agents                              # 安装后会看到 Jian、He 和 Jing
+lumenbox chat Jian "把这篇链接写成一篇公众号长文：……"
+lumenbox usage --task t12                    # 这篇稿子花了多少，有回合之后才有
 ```
 
 ## 运行监控

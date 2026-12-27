@@ -111,7 +111,7 @@ export function readRecord(deps: Pick<InstallDeps, "home">): InstallRecord | und
 export async function installWatchdog(options: InstallOptions, deps: InstallDeps): Promise<string[]> {
   const label = options.label ?? DEFAULT_LABEL;
   const already = readRecord(deps);
-  if (already !== undefined) return [`The watchdog is already installed (${already.label}, watching ${already.url}). agentbox watchdog uninstall first to change it.`];
+  if (already !== undefined) return [`The watchdog is already installed (${already.label}, watching ${already.url}). lumenbox watchdog uninstall first to change it.`];
   const principalId = principalFor(deps, options.principal);
   const response = await deps.fetch(`${options.url.replace(/\/+$/, "")}/api/mcp/tokens`, {
     method: "POST",

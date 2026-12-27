@@ -187,10 +187,10 @@ fi
 # moved to this transport's address, keeping its id and its agents.
 log "Registering the box with this installation ..."
 cd "$ROOT_DIR"
-if npm run --silent agentbox -- box list 2>/dev/null | grep -q "^.*grok"; then
-  npm run --silent agentbox -- box attach grok "$ENDPOINT" --token-file "$LOCAL_HOME/box-token" --display-floor "$DISPLAY_NUM" --replace
+if npm run --silent lumenbox -- box list 2>/dev/null | grep -q "^.*grok"; then
+  npm run --silent lumenbox -- box attach grok "$ENDPOINT" --token-file "$LOCAL_HOME/box-token" --display-floor "$DISPLAY_NUM" --replace
 else
-  npm run --silent agentbox -- box attach grok "$ENDPOINT" --token-file "$LOCAL_HOME/box-token" --display-floor "$DISPLAY_NUM"
+  npm run --silent lumenbox -- box attach grok "$ENDPOINT" --token-file "$LOCAL_HOME/box-token" --display-floor "$DISPLAY_NUM"
 fi
 
 success "Attached over $VIA. Grok's displays :1..:5 and ports 1337..1340 / 9222+ untouched."
@@ -199,5 +199,5 @@ if [ "$VIA" = "ssh" ]; then
   success "  noVNC:  http://127.0.0.1:$VNC_PORT/vnc.html   (display :$DISPLAY_NUM; the web UI reaches it through boxd anyway)"
 fi
 echo ""
-echo "If 'agentbox web' was already running it picked the box up; otherwise it does on the next start."
-echo "Create an agent into it from the New agent dialog (Box: grok), or check with: agentbox box list"
+echo "If 'lumenbox web' was already running it picked the box up; otherwise it does on the next start."
+echo "Create an agent into it from the New agent dialog (Box: grok), or check with: lumenbox box list"

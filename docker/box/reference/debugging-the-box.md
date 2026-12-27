@@ -9,7 +9,7 @@ below is a real path or command in this box; nothing else exists, so do not inve
 
 - If `bash` returns output, the box is running and its daemon (boxd, port 1337) is healthy.
 - If `bash` and `computer` are not offered to you at all, the box is down. The person starts
-  it from the web app ("Start the box") or with `agentbox box up`; you cannot.
+  it from the web app ("Start the box") or with `lumenbox box up`; you cannot.
 
 ## Run the self-check first
 
@@ -106,5 +106,5 @@ mirrors; otherwise they use upstream registries.
 
 You cannot rebuild or recreate the box. If it is wedged — or you broke its system while
 installing something — say so plainly with the failing check, and tell the person the
-recovery is `agentbox box rebuild` on their side: a new container on the same image, with
+recovery is `lumenbox box rebuild` on their side: a new container on the same image, with
 `/home/box/work` and `~/.config` kept and everything else back to the image.

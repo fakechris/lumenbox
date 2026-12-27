@@ -56,7 +56,7 @@ export function backupsReport(home: string, root: string, keep: number): string[
   const lines = [
     `backups: ${amount(total(all))} in ${root}`,
     `  before a format upgrade: ${listed(plan.kept)} kept, the newest ${keep} and the latest upgrade's`,
-    `  agentbox backup snapshots: ${listed(plan.snapshots)}, the newest ${KEEP_BACKUPS} kept by agentbox backup`,
+    `  lumenbox backup snapshots: ${listed(plan.snapshots)}, the newest ${KEEP_BACKUPS} kept by lumenbox backup`,
     `  other (releases, by hand, other homes): ${listed(plan.other)}, never removed by LumenBox`,
   ];
   if (plan.remove.length > 0) lines.push(`  the next format upgrade removes ${listed(plan.remove)}: ${plan.remove.map(entry => entry.name).join(", ")}`);

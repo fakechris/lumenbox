@@ -21,7 +21,7 @@ export async function cmdSupervise(argv: string[], env: { openaiToken?: string; 
   const tokenFile = value("--token-file");
   const doorToken = value("--token") ?? (tokenFile !== undefined ? readFileSync(tokenFile, "utf8").trim() : env.doorToken);
   if (objective === undefined || objective.trim() === "" || doorToken === undefined || doorToken === "") {
-    out("Usage: agentbox supervise --objective \"<what done looks like>\" --token-file <side-door token file> [--url http://127.0.0.1:7777] [--agent <name>] [--budget N] [--model gpt-6.1-sol] [--max-minutes 120] [--max-model-calls 60]\nThe model key is OPENAI_TOKEN (or OPENAI_API_KEY); the door token may also be AGENTBOX_SUPERVISOR_TOKEN.");
+    out("Usage: lumenbox supervise --objective \"<what done looks like>\" --token-file <side-door token file> [--url http://127.0.0.1:7777] [--agent <name>] [--budget N] [--model gpt-6.1-sol] [--max-minutes 120] [--max-model-calls 60]\nThe model key is OPENAI_TOKEN (or OPENAI_API_KEY); the door token may also be AGENTBOX_SUPERVISOR_TOKEN.");
     return 1;
   }
   if (env.openaiToken === undefined || env.openaiToken === "") {

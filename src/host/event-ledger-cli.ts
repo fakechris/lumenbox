@@ -17,7 +17,7 @@ import { eventsFor, formatEvents } from "./event-ledger.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
 
 const SOURCES: readonly string[] = ["channel", "webhook", "listener", "routine"] satisfies readonly EventSource[];
-const USAGE = "Usage: agentbox events [--agent <name or id>] [--source channel|webhook|listener|routine] [--open | --closed] [--limit N]";
+const USAGE = "Usage: lumenbox events [--agent <name or id>] [--source channel|webhook|listener|routine] [--open | --closed] [--limit N]";
 
 export function cmdEvents(args: readonly string[], out: (line: string) => void, err: (line: string) => void, home = agentboxHome()): number {
   const given: Record<string, string> = {}, said = new Set<string>();

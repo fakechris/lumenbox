@@ -8,8 +8,8 @@
 
 The technical reference: how the pieces fit, every command, every environment variable, the
 provider matrix, where the orchestrator and the sandbox can each run, testing. Moved here on
-2026-09-04 when the README became the product's front page; nothing was cut. The CLI and
-internal names still use the working name `agentbox`.
+2026-09-04 when the README became the product's front page; nothing was cut. Use `lumenbox` for new commands.
+The `agentbox` alias uses the same configuration, data directory and `AGENTBOX_*` variables.
 
 > Your own team of AI agents, each with a real sandbox to work in — reached from your desktop and your chat apps, taken over at any moment, and believed on the record, not on its word.
 
@@ -70,19 +70,19 @@ Requires Node 22.18+ and a Docker engine.
 ```bash
 npm install
 npm run build          # builds the CLI and the daemon bundle the image needs
-npm run agentbox -- box build
-npm run agentbox -- box up
+npm run lumenbox -- box build
+npm run lumenbox -- box up
 ```
 
 `box up` prints the daemon's URL (`daemon: http://127.0.0.1:…`), which is the API the
-orchestrator drives, not a page to open. To watch the agents work, run `npm run agentbox -- web`
+orchestrator drives, not a page to open. To watch the agents work, run `npm run lumenbox -- web`
 and open the address it prints: each agent's desktop is on its page. (`box up --with-host`
 prints a `web UI:` address instead, served from inside the sandbox.)
 
 Credentials come from `ANTHROPIC_API_KEY`, or from an `ant auth login` profile.
 
 ```bash
-npm run agentbox -- chat
+npm run lumenbox -- chat
 ```
 
 That drops you into a REPL with a coordinator agent. Ask it to do something that
@@ -95,18 +95,18 @@ you: I need someone to own our release notes. Set them up and brief them.
 
 ## Other model providers
 
-The Messages API is implemented by several vendors, so pointing agentbox elsewhere
+The Messages API is implemented by several vendors, so pointing LumenBox elsewhere
 is mostly a base URL and a key:
 
 ```bash
-npm run agentbox -- providers                 # what is configured
-npm run agentbox -- chat --provider minimax   # MiniMax-M3
+npm run lumenbox -- providers                 # what is configured
+npm run lumenbox -- chat --provider minimax   # MiniMax-M3
 ```
 
 What is *not* interchangeable is capability, and it does not fail loudly. A
 compatible endpoint will accept a request containing something it does not
 implement and return 200. MiniMax accepts `thinking`, `output_config.effort`, and
-`cache_control` without complaint and implements none of them, so agentbox omits
+`cache_control` without complaint and implements none of them, so LumenBox omits
 them rather than leaving the behaviour to chance.
 
 Vision is the sharp edge, and it varies **by model on the same endpoint**:
@@ -138,7 +138,7 @@ export AGENTBOX_BASE_URL=https://your-endpoint/anthropic
 export AGENTBOX_MODEL=your-model
 export AGENTBOX_KEY_ENV=YOUR_KEY_VAR      # which env var holds the key
 export AGENTBOX_AUTH=bearer               # or x-api-key
-npm run agentbox -- chat --provider custom
+npm run lumenbox -- chat --provider custom
 ```
 
 Every optional capability defaults **off**, because a wrong "yes" fails silently
@@ -158,7 +158,7 @@ while a wrong "no" only costs a feature and says so. Opt in once you have checke
   write it or as the default agent, never as someone else.
 - **Routine runs and the failure pause.** Automations → **Runs** under a routine lists its last
   20 runs (done, partial, failed, skipped with why, observed) and its next five times;
-  `agentbox routines runs <slug>` prints the same list from `~/.agentbox/schedules.jsonl`.
+  `lumenbox routines runs <slug>` prints the same list from `~/.agentbox/schedules.jsonl`.
   **Done means the run ended, not that its work was accepted.** A routine that fails 3 times in a
   row (Settings → Team → Routines; 0 never pauses) is paused by the host with the last failure
   as the reason, shows on the attention list, and stays paused until someone resumes it — which
@@ -179,11 +179,11 @@ while a wrong "no" only costs a feature and says so. Opt in once you have checke
 
 Two topologies, one image.
 
-**Driven from outside** (`agentbox box up`) is the developer's shape: the sandbox runs the
+**Driven from outside** (`lumenbox box up`) is the developer's shape: the sandbox runs the
 desktop and the daemon, and the orchestrator runs wherever your editor is. The turn loop
 reaches the sandbox over its published port.
 
-**Self-contained** (`agentbox box up --with-host`) is the production shape: the
+**Self-contained** (`lumenbox box up --with-host`) is the production shape: the
 orchestrator runs inside the sandbox too, reaching the daemon over loopback, and the only thing
 outside the container is a browser. The web UI is published to `127.0.0.1:7777`, the
 orchestrator's own state lives on its own volume, and nothing on the host machine runs any
@@ -213,13 +213,13 @@ means the CLI is a tool for the developer topology.
 
 A sandbox browses from its own address, which in a cluster is a datacentre one. Real sites treat
 those differently — blocked, geofenced, or served a different page — and anything on the
-user's own network is unreachable from a sandbox entirely. `agentbox egress` runs a relay on this
+user's own network is unreachable from a sandbox entirely. `lumenbox egress` runs a relay on this
 machine, the sandbox's browser goes through it, and the agent then appears on the network the user
 actually has.
 
 ```
-agentbox egress --allow example.com,*.internal.example.com
-AGENTBOX_EGRESS_RELAY=host.docker.internal:8790 agentbox box up --recreate
+lumenbox egress --allow example.com,*.internal.example.com
+AGENTBOX_EGRESS_RELAY=host.docker.internal:8790 lumenbox box up --recreate
 ```
 
 The relay refuses to start without a token, because a relay without one is an open proxy on
@@ -458,10 +458,10 @@ works with no extra configuration:
 
 ```bash
 export DOCKER_HOST=ssh://you@build-server
-npm run agentbox -- box up
+npm run lumenbox -- box up
 ```
 
-`agentbox` reads `DOCKER_HOST` to work out where published ports actually live, so
+`lumenbox` reads `DOCKER_HOST` to work out where published ports actually live, so
 the daemon URL points at the remote host rather than your loopback. `docker context
 use <name>` works the same way. Override the address explicitly with
 `AGENTBOX_BOX_HOST` if your engine is reachable at a different name than its Docker
@@ -516,7 +516,7 @@ re-exporting a variable in every shell to hold a preference is the wrong shape f
 | --- | --- | --- |
 | `activityLimit` | 400 | How many recent events the web UI keeps, so a page opened later still shows what the agents did. Not a record of the run — the transcripts on disk are that — so it is bounded, and older events are dropped first. |
 | `tellGapMinutes` | 2 | The least time between two things a member tells you in the middle of one turn (it may tell you at most three). `0` lifts the wait and keeps the limit of three. |
-| `keptFilesLimitMB` | 2048 | How much the kept files may take: what tasks delivered and the copy of every file an agent sent in a conversation (docs/05 §2.7a). Past it the copies only conversations hold go, sent longest ago first; what a task delivered is never let go. Settings → Sandboxes → What the host process is using, and `agentbox doctor`, show how much is used. |
+| `keptFilesLimitMB` | 2048 | How much the kept files may take: what tasks delivered and the copy of every file an agent sent in a conversation (docs/05 §2.7a). Past it the copies only conversations hold go, sent longest ago first; what a task delivered is never let go. Settings → Sandboxes → What the host process is using, and `lumenbox doctor`, show how much is used. |
 | `quiet` | `{ "minutes": 3, "capMinutes": 30 }` | When a message nobody asked for may go into a conversation: it waits until no person has written there for `minutes` (`0` turns the waiting off) and at most `capMinutes`, then goes anyway. `urgent` lists kinds of notice that never wait, by the leading words of what they are about (`["rescued"]`). See docs/101. |
 
 The events themselves are in `~/.agentbox/activity.jsonl`, one per line with the time
@@ -842,7 +842,7 @@ really wakes the other agent.
 
 ```bash
 npm run build
-npm run agentbox -- box build     # first time only, ~10 min
+npm run lumenbox -- box build     # first time only, ~10 min
 npm run smoke
 ```
 
@@ -869,8 +869,8 @@ are the paths that fail quietly.
 ### 3. The web UI — for hand acceptance testing
 
 ```bash
-npm run agentbox -- box up
-npm run agentbox -- web --provider minimax     # or omit --provider for Claude
+npm run lumenbox -- box up
+npm run lumenbox -- web --provider minimax     # or omit --provider for Claude
 ```
 
 Then open http://127.0.0.1:7777. Three panes, deliberately: the CLI can show one
@@ -941,7 +941,7 @@ an agent claiming success is exactly the failure mode worth testing for.
 
 ```bash
 export ANTHROPIC_API_KEY=...      # or run `ant auth login`, or use --provider minimax
-npm run agentbox -- chat
+npm run lumenbox -- chat
 ```
 
 Open the desktop URL that `box up` printed in a browser first, so you can watch
