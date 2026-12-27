@@ -85,14 +85,26 @@ function loadAgentDrawerSoul(agentId) {
   });
 }
 
+function agentDrawerMeta(agent, sandboxes) {
+  var box = agent.boxId && boxById(agent.boxId);
+  var sandbox = box && sandboxes.find(function (item) { return item.id === agent.boxId; });
+  var activity = member.paused[agent.id] ? t("ui.next.agent.paused") : agentRunning(agent) ? t("ui.next.drawer.running") : "";
+  var state = sandbox && box.connected != null ? t("ui.first.state." + sandbox.state) : "";
+  return [agent.title, box && sandboxTitle(sandbox || box), state, activity].filter(Boolean).join(" · ");
+}
+
+// Refresh only the heading. Rebuilding the drawer here would discard edits.
+function refreshAgentDrawerMeta(sandboxes) {
+  if (!member.id || member.creating || $("member").hidden) return;
+  var meta = $("member-inner").querySelector(".drawer-hero-meta"), agent = next.agents[member.id];
+  if (meta && agent) meta.textContent = agentDrawerMeta(agent, sandboxes);
+}
+
 function renderAgentDrawerHeader(inner, agent, approvalsCount) {
   var hero = el("div", "drawer-hero"), copy = el("div", "drawer-hero-copy");
-  var box = typeof boxById === "function" && agent.boxId ? boxById(agent.boxId) : null;
-  var boxLabel = box ? (typeof sandboxTitle === "function" ? sandboxTitle(box) : box.name) : "";
-  var statusKey = member.paused[agent.id] ? "ui.next.agent.paused" : agentRunning(agent) ? "ui.next.drawer.running" : "ui.next.drawer.online";
   hero.appendChild(el("span", "who", initial(agent.name)));
   copy.appendChild(el("div", "drawer-hero-name", agent.name));
-  copy.appendChild(el("div", "drawer-hero-meta", [agent.title || "", boxLabel, t(statusKey)].filter(Boolean).join(" · ")));
+  copy.appendChild(el("div", "drawer-hero-meta", agentDrawerMeta(agent, mySandboxes(boxesKnown()))));
   hero.appendChild(copy);
   inner.appendChild(hero);
 

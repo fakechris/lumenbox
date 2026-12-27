@@ -223,6 +223,31 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
   assert.match(sections[1]!.text(), /已加载 1 条（还有更早记录）/);
   assert.ok(sections[1]!.all().some(n => n.className.includes("event-row")));
 
+  const originalGet = ctx.getJson;
+  let late!: (answer: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { late = resolve; });
+  ctx.loadAudit(true);
+  let exports = 0;
+  ctx.postJson = async () => { exports++; return { url: "/download" }; };
+  ctx.toast = () => {};
+  ctx.getJson = async () => ({ rows: [{ act: "audit.export", ledger: "admin", at: new Date().toISOString() }] });
+  view.all().find(n => n.textContent === t("ui.next.audit.export.window"))!.click();
+  await settle();
+  late({ rows: [{ act: "older" }] });
+  await settle();
+  assert.equal(ctx.auditView.rows.length, 1);
+  assert.equal(ctx.auditView.rows[0].act, "audit.export");
+  ctx.auditFilter("to", "2000-01-01");
+  assert.ok(view.text().includes(t("ui.next.audit.export.badRange")));
+  ctx.auditFilter("to", "");
+  assert.ok(view.text().includes(t("ui.next.audit.export.badRange")));
+  ctx.exportAudit(ctx.auditView.from, "");
+  ctx.auditFilter("to", ctx.auditDay(0));
+  await settle();
+  assert.equal(ctx.auditView.rows[0].act, "audit.export");
+  assert.equal(exports, 1);
+  ctx.getJson = originalGet;
+
   view.all().find(n => n.dataset.auditTab === "sandbox")!.click();
   await settle();
   assert.ok(view.all().some(n => n.className === "audit-cmd-row"));

@@ -3970,6 +3970,8 @@ export const STEPS = [
       await c.page.locator("#chat-agent-avatar").click();
       await c.page.locator("#member .drawer-tabs").waitFor({ state: "visible", timeout: 10000 });
       c.drawerTabs = await c.page.locator("#member [data-drawer-tab]").evaluateAll(nodes => nodes.map(n => n.dataset.drawerTab));
+      const state = c.page.locator('.sandbox-head[aria-pressed="true"] .sandbox-state');
+      c.drawerState = (await c.page.locator("#member .drawer-hero-meta").innerText()).includes(await state.innerText({ timeout: 5000 }));
       c.drawerCards = await c.page.locator("#member .drawer-card").count();
       await c.page.keyboard.press("Escape");
       c.drawerClosed = await until(c.page, async () => await c.page.locator("#member").isHidden(), 5000, 50);
@@ -3980,6 +3982,7 @@ export const STEPS = [
       ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),
       ...want(JSON.stringify(c.drawerTabs) === JSON.stringify(["activity", "approvals", "identity", "config"]) && c.drawerCards === 2, `agent drawer did not render expected tabs/cards: ${JSON.stringify([c.drawerTabs, c.drawerCards])}`),
+      ...want(c.drawerState, "agent drawer disagrees with the sidebar sandbox state"),
       ...want(c.drawerClosed, "pressing Escape did not close the agent drawer"),
     ],
     needs: 0,
@@ -4108,6 +4111,16 @@ export const STEPS = [
       await c.page.locator("[data-skills-workspace]").waitFor({ state: "visible", timeout: 10000 });
       c.hasSkillsSearch = await c.page.locator("[data-skills-search]").isVisible();
       c.hasCreateBtn = await c.page.locator("[data-skills-create]").isVisible();
+      const composer = c.page.locator("#composer-text");
+      await c.page.locator("[data-skills-create]").click();
+      c.skillPrompt = await composer.inputValue();
+      await composer.fill("Keep these terms");
+      await c.page.evaluate(() => openSettingsPane("skills"));
+      await c.page.locator("[data-skills-create]").click();
+      await c.page.reload();
+      await composer.waitFor({ state: "visible", timeout: 5000 });
+      c.skillPreserved = await composer.inputValue();
+      await composer.fill("");
       await c.open();
       await c.page.locator("#composer-plus").waitFor({ state: "visible", timeout: 10000 });
       await c.page.locator("#composer-plus").click();
@@ -4124,6 +4137,8 @@ export const STEPS = [
     expect: async c => [
       ...want(c.hasSkillsSearch && c.hasCreateBtn, `skills workspace missing search or create button: ${JSON.stringify([c.hasSkillsSearch, c.hasCreateBtn])}`),
       ...want(c.hasPlusApps, "composer '+' menu did not offer Connect apps / MCP"),
+      ...want(c.skillPrompt === c.t("ui.next.skills.createPrompt"), "create skill did not fill an empty chat"),
+      ...want(c.skillPreserved === "Keep these terms", "skill prompt overwrote an existing draft"),
       ...want(c.controlDraft === "[offline]\ndraft", "a constraint must preserve the draft"),
       ...want(c.composerSlash === "/", `clicking Use a skill in '+' menu did not insert '/': ${JSON.stringify(c.composerSlash)}`),
     ],

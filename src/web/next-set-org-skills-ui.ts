@@ -301,7 +301,8 @@ function offerReviewBlock(offer) {
     state.request = true; state.error = "";
     orgSkills.reviews.set(key, state); update();
     function here() {
-      return next.view === "settings" && settings.pane === "team" && location.search === address && canOperateInstallation();
+      var library = settings.pane === "team" || (settings.pane === "skills" && skillsUi.tab === "org");
+      return next.view === "settings" && library && location.search === address && canOperateInstallation();
     }
     getJson("/api/org-skills/offers", AbortSignal.timeout(15000)).then(function (got) {
       state.request = false;
@@ -314,8 +315,7 @@ function offerReviewBlock(offer) {
       var file = new File([data], "skill-review.json", { type: "application/json" });
       openChat(id);
       var conversation = chatTarget();
-      if (chat.agentId !== id || chatComposer.key !== conversation || watchOnly() || chatDraft(conversation) || attachCount() ||
-          chatComposer.quotes.has(conversation) || chatComposer.pending.has(conversation)) {
+      if (chat.agentId !== id || chatComposer.key !== conversation || watchOnly() || composerHolds(conversation)) {
         toast(t("ui.next.orgSkills.busyDraft")); return;
       }
       attachFiles([file]);
@@ -512,7 +512,7 @@ function prepareSharedSkill(data, pick, button) {
     }
     openChat(id);
     var key = chatTarget();
-    if (chatDraft(key)) { toast(t("ui.next.orgSkills.existingDraft")); return; }
+    if (chat.agentId !== id || chatComposer.key !== key || watchOnly() || composerHolds(key)) { toast(t("ui.next.orgSkills.existingDraft")); return; }
     setChatDraft(key, t("ui.next.orgSkills.setupDraft", { slug: current.slug, version: current.version }) + " " + t("ui.next.orgSkills.setupSchedule"));
   }, function (error) { if (finish()) failed(error); });
 }
