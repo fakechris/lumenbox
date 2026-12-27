@@ -59,8 +59,17 @@ try {
     await page.locator(".agent").first().click();
     // Waiting work collapses to a single-line floating pill at the top; clicking it opens the centered focus dialog (INV-2546).
     await page.waitForSelector("#need-pill .need-pill"); await fits("the conversation");
+    const menus = page.locator("#thread-menu:visible, #plus-menu:visible, #acct-menu:visible");
+    for (const [trigger, menu] of [["#thread-more", "thread-menu"], ["#composer-plus", "plus-menu"], ...(width > 720 ? [["#acct-btn", "acct-menu"]] : [])]) {
+      await page.locator(trigger).click();
+      assert.deepEqual(await menus.evaluateAll(nodes => nodes.map(node => node.id)), [menu], where + ": menus must not stack");
+    }
+    await page.keyboard.press("Escape");
+    assert.equal(await menus.count(), 0);
     assert.equal(await page.locator("#dock").isHidden(), true, `${where}: permanent bottom dock stays hidden`);
     const view = await box("#view"), composer = await box("#composer-text");
+    const pending = await box("#need-pill .need-pill");
+    assert.ok(pending.y + pending.height + 6 <= view.y, where + ": pending work crowds the transcript");
     inside(composer, { x: 0, width }, "the composer");
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
     // A long model name must not move the toolbar outside the writing surface or cover the draft.
@@ -248,11 +257,24 @@ try {
     assert.equal(await page.locator("#view details.box-members").count(), 0);
     await backToBoxes.click();
     await checkMembershipRedraw("Boxes from settings");
-    // The way to the other language and theme: on screen, side by side.
-    if (width < 1000) { await page.goto(`${meta.base}/?ui=next&lang=${lang}`); await page.waitForSelector(".agent"); }
-    const foot = [await box("#theme"), await box("#lang"), await box("#manuallink")];
-    assert.ok(foot[1].height < 40, `${where}: the language switch wraps onto two lines`);
-    assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= foot[2].x + 1 && foot[2].x + foot[2].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
+    await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
+    await page.waitForSelector(".agent");
+    const preferences = page.locator('[data-nav="settings"]');
+    assert.equal(await preferences.evaluate(node => !node.nextElementSibling), true, where + ": Settings anchors the sidebar");
+    assert.equal(await page.locator(".side :is(#theme,#lang,#manuallink)").count(), 0);
+    await preferences.click();
+    if (width <= 860) await page.selectOption(".settings-compact", "appearance");
+    else await page.locator('[data-settings-pane="appearance"]').click();
+    const appearance = await box("#theme");
+    assert.ok(appearance.y >= 0 && appearance.y + appearance.height < 900, where + ": selection leaves Appearance offscreen");
+    for (const selector of ["#lang", "#theme", "#manuallink"]) inside(await box(selector), { x: 0, width }, selector);
+    assert.equal(await page.locator("#lang").inputValue(), lang);
+    await page.selectOption("#theme", "dark");
+    await Promise.all([page.waitForEvent("load"), page.selectOption("#lang", lang === "en" ? "zh" : "en")]);
+    await page.waitForSelector("#theme");
+    assert.equal(await page.locator("#theme").inputValue(), "dark");
+    assert.equal(await page.locator(".settings-nav").evaluate(node => getComputedStyle(node).colorScheme), "dark");
+    assert.equal(await page.locator("#lang").inputValue(), lang === "en" ? "zh" : "en");
     assert.equal(await page.locator("#classic").count(), 0);
     // An old link still opens the named work in place.
     await page.goto(`${meta.base}/?ui=classic&once=1&lang=${lang}&task=${meta.task}`);
@@ -531,8 +553,10 @@ try {
     await jumpPage.evaluate(() => { document.getElementById("view").scrollTop = 260; });
     await jumpPage.locator("#chat-jump").waitFor({ state: "visible" });
     assert.equal(await jumpPage.locator("#chat-jump").textContent(), lang === "zh" ? "↓ 最新消息" : "↓ Latest");
+    const thread = await jumpPage.locator("#view").boundingBox();
     const pill = await jumpPage.locator("#chat-jump").boundingBox();
     const below = await jumpPage.locator((await jumpPage.locator("#dock").isVisible()) ? "#dock" : "#composer-form").boundingBox();
+    assert.ok(pill.y >= thread.y + thread.height - 1, where + ": Latest covers the transcript");
     assert.ok(pill.x >= 0 && pill.x + pill.width <= width, `${where}: the jump pill leaves the window`);
     assert.ok(pill.y + pill.height <= below.y + 2, `${where}: the jump pill overlaps what sits below the conversation`);
     await jumpPage.locator("#chat-jump").click();

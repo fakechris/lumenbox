@@ -86,6 +86,7 @@ test("Settings → System renders in two-column shell, reads same-source Usage &
   let view = new FakeNode("section");
   const ctx = vm.createContext({
     el, t, MSG: {}, URLSearchParams, location: { search: "" }, Intl, Date, Math, Object, String, Number, Array, Set,
+    $: () => ({ content: { cloneNode: () => new FakeNode("section") } }),
     encodeURIComponent, setTimeout: () => 1, clearTimeout: () => {},
     document: { createTextNode: (s: string) => new FakeNode("#text", "", s), activeElement: null, addEventListener() {} },
     next: { view: "system", agents: { ada: { name: "Ada" } } },

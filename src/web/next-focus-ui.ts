@@ -13,14 +13,15 @@ import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
  * "Addressed") with per-item strikethrough as each decision is settled.
  */
 export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
-.need-pill-bar { display: flex; justify-content: center; padding: 6px 24px 0; flex: none; }
+.need-pill-bar { display: flex; justify-content: center; padding: 6px 14px 9px; border-bottom: 1px solid var(--border); flex: none; min-width: 0; }
 .need-pill-bar[hidden] { display: none; }
 .need-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 8px; border-radius: 999px; }
 .need-pill { background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 4px 14px rgba(0,0,0,.08); font-size: 13px; }
 .need-pill:hover { border-color: var(--warn); background: var(--warn-soft); }
 .need-pill .who { width: 22px; height: 22px; font-size: 11px; }
-.need-pill .pill-name { font-weight: 600; color: var(--text); }
-.need-pill .pill-count { color: var(--warn); font-weight: 500; }
+.need-pill { max-width: 100%; }
+.need-pill .pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.need-pill .pill-count { flex: none; color: var(--warn); font-weight: 500; }
 .need-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(15,18,24,.36); backdrop-filter: blur(2px); }
 .need-scrim[hidden] { display: none; }
 .need-focus { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 45; width: min(560px, calc(100vw - 32px)); }

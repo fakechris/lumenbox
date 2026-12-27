@@ -1,5 +1,5 @@
 /**
- * The Manual link (INV-1683): the sidebar points at the manual's one URL, and the desktop
+ * The Manual link (INV-1683): the Settings → Help points at the manual's one URL, and the desktop
  * shell hands that page to the system browser instead of opening it inside the app.
  */
 
@@ -19,9 +19,9 @@ const { windowOpenAction } = createRequire(import.meta.url)("../../electron/exte
   windowOpenAction(url: string, appOrigin: string, openExternal: (url: string) => unknown): OpenAction;
 };
 
-test("the sidebar's Manual link opens the manual on GitHub in a new window", () => {
+test("the Help section's Manual link opens the manual on GitHub in a new window", () => {
   const anchor = PAGE.match(/<a id="manuallink"[^>]*>/)?.[0];
-  assert.ok(anchor, "the sidebar has a Manual link");
+  assert.ok(anchor, "Help has a Manual link");
   assert.equal(anchor.match(/href="([^"]*)"/)?.[1], MANUAL_URL);
   assert.equal(NEXT_PAGE("zh").match(/<a id="manuallink"[^>]*href="([^"]*)"/)?.[1], MANUAL_URL_ZH, "a Chinese reader is sent to the Chinese manual (INV-1684)");
   assert.ok(existsSync(join(import.meta.dirname, "..", "..", "docs", "manual", "README.zh.md")), "which exists");

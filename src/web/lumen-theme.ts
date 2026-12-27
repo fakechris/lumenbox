@@ -6,6 +6,7 @@ export const LUMEN_BASE = `:root {
   --ok: #2f7d52; --ok-soft: #e4f0e8; --warn: #88510b; --warn-soft: #fff4e1; --bad: #b04545; --bad-soft: #fbe9e7;
 }
 html[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #17181b; --rail: #131417; --surface: #202125; --border: #303136; --border-strong: #45474e;
   --text: #e6edf5; --soft: #c2cfde; --muted: #aaadb7;
   --accent: #cbccef; --accent-soft: #333447; --blue: #6aa5f8; --blue-soft: rgba(59,130,246,.18);

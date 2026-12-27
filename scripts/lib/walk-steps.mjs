@@ -2989,7 +2989,12 @@ export const STEPS = [
           list.open = true; [...list.querySelectorAll("button")].at(-1).click();
         }, await c.page.evaluate(() => t("ui.next.chat.yours", { n: chat.entries.filter(entry => entry.kind === "text" && entry.role === "user").length })));
         await c.page.waitForTimeout(200);
-        const went = await at(); letGo();
+        const went = await at();
+        c.jumpClear = await c.page.evaluate(() => {
+          const jump = document.getElementById("chat-jump").getBoundingClientRect();
+          return jump.height > 0 && jump.top >= document.getElementById("view").getBoundingClientRect().bottom - 1;
+        });
+        letGo();
         await until(c.page, () => c.page.evaluate(() => !chatComposer.pending.size), 10000, 25); await c.idle();
         c.wentTo = [went, await at(went.key)];
       } finally { letGo(); await c.page.unroute("**/api/prompt", hold); }
@@ -3008,6 +3013,7 @@ export const STEPS = [
     // The same message, found both times: a missing one has no place to compare.
     expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
       ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
+      ...want(c.jumpClear, "Latest is missing or covers the message being read"),
       ...want(c.readNew === false, "the older messages read in are announced as new"),
       ...want(c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && stayed(c.readBack), `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
     ]; },

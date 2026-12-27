@@ -426,6 +426,12 @@ function localCard(approval, agent) {
 }
 
 function localStart() {
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || !localUi.plus) return;
+    localUi.plus = false;
+    $("plus-menu").hidden = true;
+    $("composer-plus").focus();
+  });
   document.addEventListener("click", function () {
     if (localUi.open || localUi.plus) { localUi.open = ""; localUi.plus = false; localUi.confirm = ""; var agent = next.agents[chat.agentId]; renderLocalBand(agent); renderPlusMenu(agent); }
   });

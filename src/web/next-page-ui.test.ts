@@ -1588,13 +1588,13 @@ test("member Settings opens connectors, skills, security and org topology in gro
   });
   assert.deepEqual(
     [...(settingPanes() as string[])],
-    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision", "topology"],
+    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision", "appearance", "topology"],
     "driver in an organisation sees general, connectors, security and topology panes",
   );
   org = false;
   assert.deepEqual(
     [...(settingPanes() as string[])],
-    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision"],
+    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision", "appearance"],
     "personal driver omits organisation topology",
   );
   org = true;
@@ -1608,13 +1608,14 @@ test("member Settings opens connectors, skills, security and org topology in gro
   vm.runInContext(NEXT_SETTINGS_WORKSPACE_JS, wsCtx);
   const settingsGroupsFor = wsCtx.settingsGroupsFor as (panes: string[]) => { key: string; panes: string[] }[];
   const renderSettingsPaneContent = pageFunction("renderSettingsPaneContent", {
-    NATIVE_PANES: { model: fail, mine: () => rendered.push("mine"), doors: () => rendered.push("doors"), boxes: () => rendered.push("boxes"), skills: () => rendered.push("skills"), vault: () => rendered.push("vault"), topology: () => rendered.push("topology") },
+    NATIVE_PANES: { appearance: () => rendered.push("appearance"), model: fail, mine: () => rendered.push("mine"), doors: () => rendered.push("doors"), boxes: () => rendered.push("boxes"), skills: () => rendered.push("skills"), vault: () => rendered.push("vault"), topology: () => rendered.push("topology") },
     renderMemberDoorsSummary: () => rendered.push("member-doors"),
     renderMemberBoxesSummary: () => rendered.push("member-boxes"),
     renderMemberPermissionsSummary: () => rendered.push("member-permissions"),
   });
   const renderSettings = pageFunction("renderSettings", {
     settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
+    $: () => ({ content: { cloneNode: () => fakeEl("div") } }),
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
     returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },
   });
@@ -1627,7 +1628,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
     panes: group.kids.slice(1).map(item => item.dataset.settingsPane),
   }));
   assert.deepEqual(navGroups, [
-    { key: "general", panes: ["mine", "memory"] },
+    { key: "general", panes: ["mine", "appearance", "memory"] },
     { key: "connectors", panes: ["doors", "boxes", "skills"] },
     { key: "security", panes: ["vault", "supervision"] },
     { key: "org", panes: ["topology"] },
@@ -1641,10 +1642,11 @@ test("member Settings opens connectors, skills, security and org topology in gro
   renderSettings(doorsView);
   assert.deepEqual(rendered, ["mine", "doors"]);
   settings.me.role = "viewer";
-  openSettingsPane("");
+  openSettingsPane("model");
+  assert.deepEqual([...(settingPanes() as string[])], ["appearance"]);
   const viewer = fakeEl("div");
   renderSettings(viewer);
-  assert.equal(viewer.kids.length, 0);
+  assert.equal(rendered.at(-1), "appearance", "a viewer only gets device preferences, even after losing access to Channels");
 });
 
 test("collapsible left sidebar persists manual toggle and auto-collapses in Settings (INV-2776)", () => {

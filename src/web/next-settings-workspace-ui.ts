@@ -35,6 +35,7 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 }
 .settings-shell { display: grid; grid-template-columns: var(--set-nav-w) minmax(0, 1fr); gap: var(--set-shell-gap); max-width: var(--set-shell-max); align-items: start; }
 .settings-nav { position: sticky; top: 0; max-height: calc(100dvh - 128px); overflow: auto; padding-right: 10px; border-right: var(--set-border-card); display: flex; flex-direction: column; gap: var(--set-card-gap); }
+.settings-compact { display: none; }
 .settings-nav-search { width: 100%; padding: 6px 10px; border-radius: var(--set-radius-control); border: var(--set-border-card); background: var(--set-surface-inset); color: var(--text); font: inherit; font-size: var(--set-fs-meta); }
 .settings-nav-search:focus { outline: none; border-color: var(--accent); }
 .settings-nav-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px;
@@ -43,6 +44,8 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
 .settings-group { display: flex; flex-direction: column; gap: 2px; }
 .settings-group-title { font-size: var(--set-fs-label); font-weight: 600; color: var(--muted); letter-spacing: .04em; padding: 4px 10px 2px; }
 .settings-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--set-radius-control); font-size: var(--set-fs-nav); color: var(--soft); }
+a.settings-item { text-decoration: none; }
+a.settings-item::after { content: "↗"; }
 .settings-item:hover { background: var(--set-surface-track); color: var(--text); }
 .settings-item[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .settings-stage { min-width: 0; display: flex; flex-direction: column; gap: var(--set-stage-gap); }
@@ -181,8 +184,11 @@ body[data-view="auto"] #view > .empty { text-align: left; max-width: 560px; padd
 @media (max-width: 860px) {
   .settings-shell { grid-template-columns: minmax(0, 1fr); gap: var(--set-stage-gap); }
   .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: var(--set-border-card); gap: 4px; }
-  .settings-group { flex-flow: row wrap; }
-  .settings-group-title { width: 100%; }
+  .settings-nav { flex-flow: row wrap; align-items: center; gap: 6px; }
+  .settings-nav > :not(.settings-compact, .settings-help) { display: none; }
+  .settings-compact { display: block; flex: 1 1 160px; min-width: 0; padding: 8px; border-radius: 8px; border: var(--set-border-card); background: var(--surface); color: var(--text); font: inherit; }
+  .settings-nav .settings-help { flex-direction: row; align-items: center; margin: 0; }
+  .settings-help .settings-group-title { padding: 0 4px; }
   .settings-item { width: auto; padding: 6px 10px; }
   .settings-stage-head { flex-wrap: wrap; }
   .settings-stage > .setting > .list > button.row { flex-wrap: nowrap; }
@@ -194,7 +200,7 @@ body[data-view="auto"] #view > .empty { text-align: left; max-width: 560px; padd
 
 export const NEXT_SETTINGS_WORKSPACE_JS = `
 var SETTINGS_GROUPS = [
-  { key: "general", panes: ["mine", "model", "memory", "organisations"] },
+  { key: "general", panes: ["mine", "appearance", "model", "memory", "organisations"] },
   { key: "connectors", panes: ["doors", "boxes", "skills", "machine"] },
   { key: "security", panes: ["vault", "supervision"] },
   { key: "org", panes: ["organisation", "topology", "team", "audit", "guests"] },
@@ -283,7 +289,6 @@ function settingsShortcutStart() {
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key === ",") {
-      if (!canDriveAgents()) return;
       event.preventDefault();
       if (next.view === "settings" || next.view === "system") { returnFromSettings(); return; }
       settings.returnView = next.view || "chat";
@@ -292,7 +297,7 @@ function settingsShortcutStart() {
     }
     if ((event.metaKey || event.ctrlKey) && (event.key === "f" || event.key === "F") && (next.view === "settings" || next.view === "system")) {
       var filter = document.querySelector('[data-settings-filter="1"]');
-      if (filter) { event.preventDefault(); filter.focus(); filter.select(); }
+      if (filter && filter.offsetWidth) { event.preventDefault(); filter.focus(); filter.select(); }
       return;
     }
     if (event.key === "Escape" && (next.view === "settings" || next.view === "system")) {

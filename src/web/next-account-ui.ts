@@ -20,6 +20,7 @@ html[data-theme="dark"] .acct-av { color: #0f1218; }
 .acct-role { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acct-chev { font-size: 11px; color: var(--muted); flex: none; }
 .acct-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 224px;
+  max-height: calc(100dvh - 160px); overflow-y: auto;
   padding: 8px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .14); display: flex; flex-direction: column; gap: 4px; }
 .acct-menu[hidden] { display: none; }
@@ -39,9 +40,11 @@ html[data-theme="dark"] .acct-av { color: #0f1218; }
 .acct-act:hover { background: var(--rail); }
 .acct-act.danger { color: var(--bad); }
 .acct-act.danger:hover { background: var(--bad-soft); }
+@media (min-width: 721px) {
 body[data-side-collapsed="1"] .acct-btn { justify-content: center; padding: 6px; }
 body[data-side-collapsed="1"] .acct-btn .acct-meta, body[data-side-collapsed="1"] .acct-btn .acct-chev { display: none; }
 body[data-side-collapsed="1"] .acct-menu { left: 0; right: auto; width: 236px; }
+}
 `;
 
 export const NEXT_ACCOUNT_HTML = `
@@ -215,8 +218,7 @@ function renderAccount() {
   }
   var btn = $("acct-btn"), menu = $("acct-menu");
   if (!btn || !menu) return;
-  btn.addEventListener("click", function (event) {
-    event.stopPropagation();
+  btn.addEventListener("click", function () {
     var open = menu.hidden;
     if (open) renderAccount();
     menu.hidden = !open;
@@ -224,10 +226,14 @@ function renderAccount() {
   });
   document.addEventListener("click", function (event) {
     if (!menu.hidden && !$("acct").contains(event.target)) closeAccountMenu();
-  });
+  }, true);
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !menu.hidden) closeAccountMenu();
-  });
+    if (event.key === "Escape" && !menu.hidden) {
+      event.stopPropagation();
+      closeAccountMenu();
+      btn.focus();
+    }
+  }, true);
   window.addEventListener("storage", function (event) {
     if (event.key === "lumenbox_acct_change") location.reload();
   });

@@ -117,9 +117,6 @@ ${LUMEN_BRAND}
 .count { min-width: 18px; height: 18px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; text-align: center; padding: 0 5px; flex: none; }
 .side-links { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: 8px; }
 .side-links button, .side-links a { padding: 8px 10px; border-radius: 8px; font-size: 14px; color: var(--soft); text-align: left; text-decoration: none; }
-.side-foot { display: flex; align-items: center; gap: 2px; }
-.side-foot a { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
-.side-foot button { white-space: nowrap; flex: none; }
 .side-links [aria-current="true"] { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
 main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 header.bar { min-height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--border); flex: none; }
@@ -455,9 +452,9 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .card-plain .why, .panel .why { white-space: normal; }
 /* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
    Its height and what it folds: NEXT_DOCK_CSS in next-dock-ui.ts. */
-.jumpbar { height: 0; position: relative; z-index: 3; flex: none; padding: 0 24px; pointer-events: none; } .jumpbar[hidden] { display: none; }
-.jumpbar .inner { max-width: 780px; margin: 0 auto; position: relative; }
-.jump-btn { position: absolute; bottom: 8px; left: 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; }
+.jumpbar { flex: none; padding: 4px 24px; } .jumpbar[hidden] { display: none; }
+.jumpbar .inner { display: flex; justify-content: center; }
+.jump-btn { display: inline-flex; align-items: center; gap: 5px; }
 .jump-btn { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
 .jump-btn { font-size: 12.5px; font-weight: 500; box-shadow: 0 4px 14px rgba(0, 0, 0, .1); }
 .jump-btn:hover { background: var(--rail); border-color: var(--soft); }
@@ -656,7 +653,7 @@ ${NEXT_BESIDE_SAY_CSS}
   .row { flex-wrap: wrap; } .when { display: none; }
   .board { grid-template-columns: 1fr; }
   .panel { inset: 0; width: auto; border-radius: 0; }
-  .jumpbar { padding: 0 14px; } .dockbar { padding: 8px 14px 0; }
+  .jumpbar { padding: 4px 14px; } .dockbar { padding: 8px 14px 0; }
   .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
@@ -704,22 +701,33 @@ ${LUMEN_THEME}</script>
     <button data-nav="files">{{ui.next.nav.files}}</button>
     <button data-nav="auto">{{ui.next.side.auto}}</button>
     <button data-nav="boxes">{{ui.next.side.boxes2}}</button>
-    <button data-nav="settings" hidden>{{ui.next.side.settings}}</button>
 ${NEXT_ACCOUNT_HTML}
-    <div class="side-foot">
-      <button id="theme" aria-label="{{ui.next.theme}}" title="{{ui.next.theme}}">◐</button>
-      <button id="lang">{{ui.next.lang}}</button>
-      <a id="manuallink" href="{{ui.manualUrl}}" target="_blank" rel="noopener noreferrer">{{ui.manual}}</a>
-    </div>
+    <button data-nav="settings">{{ui.next.side.settings}}</button>
   </div>
 </nav>
+<template id="preferences">
+  <section class="setting">
+    <label>{{ui.next.lang}}
+      <select id="lang"><option value="en">{{ui.next.lang.en}}</option><option value="zh">{{ui.next.lang.zh}}</option></select>
+    </label>
+    <label>{{ui.next.theme}}
+      <select id="theme"><option value="light">{{ui.next.light}}</option><option value="dark">{{ui.next.dark}}</option></select>
+    </label>
+  </section>
+</template>
+<template id="settings-help">
+  <section class="settings-group settings-help">
+    <div class="settings-group-title">{{ui.next.help}}</div>
+    <a id="manuallink" class="settings-item" href="{{ui.manualUrl}}" target="_blank" rel="noopener noreferrer">{{ui.manual}}</a>
+  </section>
+</template>
 <main>
   <header class="bar">
     <button class="back" id="back" aria-label="{{ui.next.side.label}}">‹</button>
     <button type="button" class="chat-avatar" id="chat-agent-avatar" aria-label="{{ui.next.member.label}}" title="{{ui.next.member.label}}" hidden></button>
     <h1 id="view-title"></h1><span class="hint" id="view-hint"></span><span class="session-crumb" id="session-crumb" hidden></span>
     <button class="act" id="screen-toggle" aria-pressed="false" hidden>{{ui.next.screen.toggle}}</button>
-    <button class="act" id="thread-more" aria-label="{{ui.next.thread.more}}" title="{{ui.next.thread.more}}" hidden>⋯</button>
+    <button class="act" id="thread-more" aria-expanded="false" aria-controls="thread-menu" aria-label="{{ui.next.thread.more}}" title="{{ui.next.thread.more}}" hidden>⋯</button>
     <div class="menu" id="thread-menu" hidden>
       <button id="thread-agent">{{ui.next.thread.agent}}</button>
       <button id="thread-find">{{ui.next.thread.find}}</button>
