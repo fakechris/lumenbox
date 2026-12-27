@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
+import { pageFunctions } from "./testing/first-screen-page.ts";
+import { NEXT_SET_TOPOLOGY_JS } from "./next-set-topology-ui.ts";
 import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
@@ -9,7 +11,9 @@ import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
 
 class Node {
+  dataset: Record<string, string> = {};
   children: Node[] = [];
+  get childNodes() { return this.children; }
   handlers = new Map<string, () => void>();
   attributes = new Map<string, string>();
   classes = new Set<string>();
@@ -66,7 +70,15 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     publicUrlBlock: () => new Node("div"),
     render() {},
   });
-  vm.runInContext(NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
+  vm.runInContext(NEXT_SET_TOPOLOGY_JS + "\n" + NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
+  const { renderSettings } = pageFunctions(["renderSettings"], {
+    ...context, settingsPanes: () => ["boxes", "audit", "topology"],
+    $: () => ({ content: { cloneNode: () => new Node("div") } }),
+    renderSettingsPaneContent: (stage: Node, key: string) => {
+      const panes = { boxes: context.renderBoxesPane, audit: context.renderAuditPane, topology: context.renderTopologyPane };
+      panes[key as keyof typeof panes](stage);
+    },
+  });
   const draw = () => {
     const view = new Node("main");
     context.view = view;
@@ -74,7 +86,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     return view;
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { reads, opened, draw, settle, context, document, documentListeners };
+  return { reads, opened, draw, renderSettings: renderSettings!, settle, context, document, documentListeners };
 }
 
 test("a device list needing a person directs the operator to setup and recovers after sign-in", async () => {
@@ -150,9 +162,9 @@ test("organisation shortcuts restore focus after async Team, Boxes, and Audit re
   vm.runInContext("focusOrganisationTarget(view)", admin.context);
   assert.equal(activeElement, loadedTarget, "async Team redraw restores focus from BODY");
 
-  for (const [pane, targetId, renderPane] of [
-    ["boxes", "org-admin-boxes", "renderBoxesPane"],
-    ["audit", "org-admin-audit", "renderAuditPane"],
+  for (const [pane, targetId] of [
+    ["boxes", "org-admin-boxes"],
+    ["audit", "org-admin-audit"],
   ] as const) {
     vm.runInContext(`openOrganisationTarget("${pane}", "${targetId}")`, admin.context);
     const pendingView = new Node("main"); admin.context.view = pendingView;
@@ -162,7 +174,8 @@ test("organisation shortcuts restore focus after async Team, Boxes, and Audit re
     } else {
       admin.context.auditView.rows = [];
     }
-    vm.runInContext(`${renderPane}(view)`, admin.context);
+    admin.context.settings.pane = pane;
+    admin.renderSettings(pendingView);
     const pendingTarget = pendingView.querySelector("#" + targetId);
     assert.ok(pendingTarget);
     assert.equal(activeElement, pendingTarget, `${pane} shortcut focuses its destination`);
@@ -176,7 +189,7 @@ test("organisation shortcuts restore focus after async Team, Boxes, and Audit re
         admin.context[name] = () => new Node("section");
       }
     }
-    vm.runInContext(`${renderPane}(view)`, admin.context);
+    admin.renderSettings(loadedView);
     const loadedTarget = loadedView.querySelector("#" + targetId);
     assert.ok(loadedTarget);
     assert.equal(activeElement, loadedTarget, `async ${pane} redraw restores focus from BODY`);
@@ -270,4 +283,31 @@ test("the new organisation labels have Chinese and English wording", () => {
   assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact \{[^}]*flex-direction: column/);
   assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact > \.title, \.org-security \.fact > \.why \{[^}]*overflow-wrap: anywhere/);
   assert.match(NEXT_SET_ORGANISATION_CSS, /@media \(max-width: 560px\)/);
+});
+
+test("the access shortcut starts at all sandboxes once and leaves subsequent filters and pivots alone", () => {
+  const admin = page("admin", emptyTokens, emptyAudit);
+  const ctx = admin.context;
+  ctx.settings.pane = "topology";
+  ctx.topoUi.sandboxFilter = "team";
+  ctx.topoUi.loading = true;
+  ctx.openOrganisationTarget("topology", "org-access");
+  admin.renderSettings(new Node("main"));
+  ctx.topoUi.loading = false;
+  ctx.topoUi.data = { sandboxes: [{ id: "studio", kind: "team" }] };
+  const draw = () => { const view = new Node("main"); admin.renderSettings(view); return view; };
+  const view = draw();
+  assert.equal(activeElement, view.querySelector("#org-access"));
+  assert.match(view.text(), /studio/);
+  assert.equal(ctx.topoUi.sandboxFilter, "all");
+  const select = view.button(t("ui.next.topo.filter.personal"));
+  for (const handler of admin.documentListeners.get("click") || []) handler({ target: select });
+  select.handlers.get("click")!();
+  assert.equal(ctx.organisationPendingTarget, "");
+  const filtered = draw();
+  assert.doesNotMatch(filtered.text(), /studio/);
+  filtered.button(t("ui.next.topo.pivot.machines")).handlers.get("click")!();
+  assert.equal(draw().button(t("ui.next.topo.pivot.machines")).attributes.get("aria-pressed"), "true");
+  ctx.openOrganisationTarget("topology", "org-access");
+  assert.match(draw().text(), /studio/);
 });

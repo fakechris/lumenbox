@@ -15,6 +15,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.work.assignee": ["执行智能体", "Agent"],
   "ui.next.work.unassigned": ["暂不分配", "Unassigned"],
   "ui.next.work.recordHint": ["可先记录工作。指定智能体后，能访问其沙盒的成员也能查看这项工作。", "You can record work without assigning it. When assigned, members with access to the agent’s sandbox can also see the work."],
+  "ui.next.diag.noSteps": ["没有可核实的执行步骤。工作可能还未执行，也可能没有保留完整记录。", "No verified execution steps. Work may not have started, or some history may be unavailable."],
   "ui.next.work.recorded": ["已记录工作{id}", "Recorded work {id}"],
   "ui.next.msg.busyDraft": ["请先处理输入框里的草稿、引用、附件或回复，再编辑这条消息。", "Finish your draft, quote, attachment or reply before editing this message."],
   "ui.next.msg.editHint": ["已复制原文。修改后点发送，会新增一条消息，原消息保留。", "Text copied. Edit and send as a new message. The original stays in the conversation."],

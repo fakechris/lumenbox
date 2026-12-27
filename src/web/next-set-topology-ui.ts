@@ -208,9 +208,6 @@ function renderTopologyPane(view) {
     loadTopoUi();
     return;
   }
-  if (typeof organisationPendingTarget !== "undefined" && organisationPendingTarget === "org-access") {
-    topoUi.pivot = "sandboxes"; topoUi.sandboxFilter = "all";
-  }
   var admin = canOperateInstallation() && topoUi.data?.viewMode === "admin";
   if (topoUi.error) {
     view.appendChild(el("p", "setting-error", t("ui.next.topo.readFailed", { error: topoUi.error })));

@@ -264,7 +264,6 @@ function renderBoxesPane(view) {
     var loading = el("p", "empty", t("ui.next.auto.reading"));
     loading.id = "org-admin-boxes"; loading.setAttribute("tabindex", "-1");
     view.appendChild(loading);
-    if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
     loadBoxSet(); return;
   }
   // Configuration may have arrived before the installation type on a direct link.
@@ -309,6 +308,5 @@ function renderBoxesPane(view) {
     [isOrganisation() ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
   }
   view.appendChild(anchor);
-  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 `;

@@ -217,6 +217,5 @@ function renderAuditPane(view) {
   var timeline = auditTimelineBlock();
   timeline.id = "org-admin-audit"; timeline.setAttribute("tabindex", "-1");
   view.appendChild(auditExportBlock()); view.appendChild(timeline);
-  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 `;

@@ -291,7 +291,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.diag.ids": ["标识", "Identifiers"],
   "ui.next.diag.export": ["导出记录", "Export the record"],
   "ui.next.diag.exported": ["已生成{n}个文件", "{n} files prepared"],
-  "ui.next.diag.partial": ["记录不完整：部分步骤的来源已缺失。", "The record is partial: the source of some steps is missing."],
+  "ui.next.diag.partial": ["无法确认记录是否完整，部分步骤可能缺少来源。", "Some steps may lack source data. The full history could not be verified."],
   "ui.next.screen.toggle": ["工作区", "Workspace"],
   "ui.next.screen.desktop": ["桌面", "Desktop"],
   "ui.next.screen.files": ["文件", "Files"],
