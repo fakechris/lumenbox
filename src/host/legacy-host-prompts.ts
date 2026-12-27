@@ -28,7 +28,7 @@ export const LEGACY_HOST_PROMPTS: readonly RegExp[] = [
  * task", and a routine's prompt is what starts the work its person set up (`model-text.ts` entryChannel).
  */
 export const ROUTINE_TRIGGERS: readonly RegExp[] = [
-  /^\[scheduled\] This turn was started by a timer, not by a person\./,
+  /^\[scheduled\] This turn was (?:started by a timer, not by a person|started manually|retried automatically)\./,
   /^\[listener\] This turn was started because a message matched the \*\*/,
   /^\[webhook\] This turn was started by something calling this routine's URL, not by a person\./,
 ];
