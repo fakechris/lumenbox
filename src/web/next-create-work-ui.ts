@@ -26,6 +26,8 @@ function createWorkDialog() {
     postJson("/api/tasks", body).then(function (got) {
       dialog.close();
       $("work-find").value = ""; next.search = ""; next.found = null;
+      // An open panel carries actions for its task. Never leave those beside the new receipt.
+      if (panel.taskId) { closePanel(); openPanel(got.task.id); }
       readAgain(["tasks"], got.task.id);
       toast(t("ui.next.work.recorded", { id: got.task.id }));
     }, function (err) {

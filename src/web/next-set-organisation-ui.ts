@@ -21,16 +21,17 @@ var organisationFocusGuardInstalled = false, organisationFocusingTarget = false;
 function openOrganisationTarget(pane, target) {
   if (!canOperateInstallation() || !isOrganisation()) return;
   organisationPendingTarget = target || "";
+  if (target === "org-access") {
+    topoUi.pivot = "sandboxes"; topoUi.sandboxFilter = "all";
+  }
   openSettingsPane(pane);
 }
 
 function focusOrganisationTarget(view) {
   if (!organisationPendingTarget || !view || typeof view.querySelector !== "function") return;
-  var target = view.querySelector("#" + organisationPendingTarget);
-  if (!target) return;
-  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   if (!organisationFocusGuardInstalled && typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("pointerdown", function () { organisationPendingTarget = ""; }, true);
+    document.addEventListener("click", function () { organisationPendingTarget = ""; }, true);
     document.addEventListener("keydown", function () { organisationPendingTarget = ""; }, true);
     document.addEventListener("focusin", function (event) {
       if (organisationFocusingTarget || event.target === document.body) return;
@@ -38,8 +39,12 @@ function focusOrganisationTarget(view) {
     }, true);
     organisationFocusGuardInstalled = true;
   }
+  var target = view.querySelector("#" + organisationPendingTarget);
+  if (!target) return;
+  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
   if (typeof target.focus === "function") {
-    organisationFocusingTarget = true; target.focus({ preventScroll: true }); organisationFocusingTarget = false;
+    organisationFocusingTarget = true;
+    try { target.focus({ preventScroll: true }); } finally { organisationFocusingTarget = false; }
   }
 }
 

@@ -74,7 +74,7 @@ function exportBlock(task) {
 function renderDiagnostics(inner, task) {
   inner.appendChild(el("div", "diag-note", t("ui.next.diag.note")));
   var steps = section(t("ui.next.diag.steps", { shown: panel.steps.length, total: panel.total }));
-  if (panel.coverage === "partial") steps.appendChild(el("div", "why", t("ui.next.diag.partial")));
+  if (panel.coverage === "partial") steps.appendChild(el("div", "why", t(panel.total ? "ui.next.diag.partial" : "ui.next.diag.noSteps")));
   var table = el("table", "diag");
   panel.steps.forEach(function (step) {
     var row = el("tr", "step");

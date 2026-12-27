@@ -166,6 +166,8 @@ function renderSettings(view, sysStage) {
   shell.appendChild(nav);
   shell.appendChild(stage);
   view.appendChild(shell);
+  // All shortcut destinations, including asynchronously loaded ones, must be mounted before focus.
+  if (!isSys && typeof focusOrganisationTarget === "function") focusOrganisationTarget(stage);
 }
 
 function renderLongWork(view) {

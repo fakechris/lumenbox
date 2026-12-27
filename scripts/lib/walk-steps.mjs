@@ -4419,9 +4419,19 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await row.waitFor({ state: "visible", timeout: 5000 });
       c.unassigned = await row.getByText(c.t("ui.next.state.unassigned"), { exact: true }).isVisible();
+      await row.getByText(title, { exact: true }).first().click();
+      await panel.getByText(c.t("ui.next.panel.technical"), { exact: true }).click();
+      await panel.getByText(c.t("ui.next.diag.noSteps"), { exact: true }).waitFor({ timeout: 5000 });
+      const second = c.lang === "zh" ? "联系下一期作者" : "Contact the next contributors";
+      await c.page.locator("#work-create").click({ timeout: 5000 });
+      await form.locator("input").fill(second);
+      await form.locator('button[type="submit"]').click();
+      await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
+      c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
       await c.open();
     },
     expect: async c => [
+      ...want(c.newRecordSelected, "the previous task is still actionable after creating another"),
       ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),
       ...want(c.panelClosed, "work actions remain over an unrelated view"),

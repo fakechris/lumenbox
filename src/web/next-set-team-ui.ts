@@ -542,6 +542,5 @@ function renderTeamPane(view) {
     ];
   }
   blocks.forEach(function (block) { if (block) view.appendChild(block); });
-  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 ${NEXT_SET_SIGN_INS_JS}`;
