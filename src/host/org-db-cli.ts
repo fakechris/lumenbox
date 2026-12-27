@@ -1,3 +1,4 @@
+import { MysqlLoginRequired } from "./org-adapters.ts";
 import { resolve } from "node:path";
 import { databaseAt } from "./org-db.ts";
 import { schemaPlan } from "./org-schema.ts";
@@ -32,7 +33,8 @@ export function cmdOrgDatabase(home: string, args: string[], out: (line: string)
     }
     out(JSON.stringify(organisationStorage(home)));
     return 0;
-  } catch {
+  } catch (error) {
+    if (error instanceof MysqlLoginRequired) err(error.message);
     // Connection errors may include user names, filenames or details of the imported records.
     err(schema ? "Schema check or upgrade failed. Check version, migration history, access and installation. Stop writers before upgrade."
       : selected ? "Database selected but verification failed. Keep writers stopped and check the target."

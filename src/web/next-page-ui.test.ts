@@ -125,7 +125,12 @@ test("Files opens in the main view and downloads from the selected box", async (
   vm.runInContext(NEXT_FILES_JS, context);
   vm.runInContext("render()", context);
   assert.equal(pending[0]!.path, "/api/files?boxId=private");
+  Object.assign(boxes[1]!, { status: "stopped", connected: false });
   vm.runInContext("readWorkFiles('shared', ''); render()", context);
+  assert.equal(pending.length, 1);
+  Object.assign(boxes[1]!, { status: "ready", connected: true });
+  vm.runInContext("render(); render()", context);
+  assert.equal(pending.length, 2, "one read on becoming ready without a manual refresh");
   assert.equal(pending[1]!.path, "/api/files?boxId=shared");
   pending[0]!.resolve({ root: "/work", path: "/work", entries: [{ name: "private.md", type: "file", size: 1 }] });
   pending[1]!.resolve({ root: "/work", path: "/work", entries: [

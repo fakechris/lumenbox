@@ -5,11 +5,24 @@
  * those words as a `TurnOutcome`: the turn writes it on its end line with the work and the task it was for, and the
  * runner hands the same reading to the bus. It imports no turn code, so the turn itself can use it.
  */
-import { stepInterrupt, SEND_NOW } from "../agents/step-interrupt.ts";
+import { stepInterrupt, SEND_NOW, PERSON_STOP } from "../agents/step-interrupt.ts";
 import { interrupted, notStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 
 /** How the turn loop closed itself: the `how` and category of its ledger line, and what it was for. Absent when it never opened. */
 export interface TurnEnd { how: string; category?: string; workId?: string; taskId?: string }
+
+export class TurnAborted extends Error {
+  constructor() {
+    super("Turn aborted");
+    this.name = "TurnAborted";
+  }
+}
+
+// throwIfAborted() throws the signal's reason verbatim, including during work preparation.
+// A provider failure with the same words, or a deadline on another signal, is still a failure.
+export function turnError(error: unknown, signal: AbortSignal): unknown {
+  return signal.aborted && signal.reason === PERSON_STOP && error === signal.reason ? new TurnAborted() : error;
+}
 
 const AS_COMPLETED = new Set(["done", "silent", "waiting_confirmation", "empty_output"] as const);
 const BUDGETS = new Set(["turn_budget", "goal_budget", "spend_limit", "rounds"] as const);

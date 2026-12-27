@@ -20,7 +20,7 @@ import { tellToolReceipt } from "./skill-share.ts";
 /** A manual loop lets priority messages interrupt background work between tool calls. */
 
 import type { TurnEvent, TurnSink } from "./turn-events.ts";
-import { abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { answeredAndRun } from "./task-meaning.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
+import { TurnAborted, turnError, abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { answeredAndRun } from "./task-meaning.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
@@ -1198,12 +1198,7 @@ function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void
   else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
 
-export class TurnAborted extends Error {
-  constructor() {
-    super("Turn aborted");
-    this.name = "TurnAborted";
-  }
-}
+export { TurnAborted };
 
 /** Thrown when a turn hits the round cap, so a stall is visible rather than silent. */
 export class TurnRoundLimitExceeded extends Error {
@@ -2095,7 +2090,8 @@ ${outcome.text}`;
       emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite, at: openingAt });
     } // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
-  } catch (error) {
+  } catch (caught) {
+    const error = turnError(caught, signal);
     const at = new Date().toISOString();
     if (error instanceof TurnAborted) emit({ type: "aborted", agentId: agent.id }); // every abort exit (INV-2850)
     const person = error instanceof TurnAborted && personStopped();

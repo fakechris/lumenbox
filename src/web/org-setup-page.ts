@@ -28,7 +28,7 @@ ${item("managed",t("PostgreSQL · 在本机部署","PostgreSQL · Local containe
 ${item("postgres",t("PostgreSQL · 连接已有实例","PostgreSQL · Existing instance"),
   t("请准备专用空数据库，在终端提供连接文件路径。无需 Docker。","Prepare a dedicated empty database. Enter the URI file path in the terminal. No Docker required."))}
 ${item("mysql",t("MySQL 8 · 连接已有实例","MySQL 8 · Existing instance"),
-  t("使用独立空库，远程连接需要 TLS。请在终端提供连接文件路径。","Use an empty dedicated database. Remote connections require TLS. Enter the URI file path in the terminal."))}
+  t("使用专用空库和校验证书的 TLS，本机也可用 Unix 套接字。请在终端提供连接文件路径。","Use an empty dedicated database with verified TLS or a local Unix socket. Supply the URI file in the terminal."))}
 <footer><p>${t("仅用于空目录。已有组织请使用离线迁移。","Empty home only. Use offline migration for an existing organisation.")}</p>
 <button class="act-primary" disabled>${t("继续","Continue")}</button></footer></form>
 <p id="result" role="status" aria-live="polite"></p></main>
@@ -42,7 +42,14 @@ form.onsubmit=async event=>{
   result.textContent="${t("请在启动向导的终端确认选项，初始化期间请勿关闭。","Confirm your selection in the terminal. Keep this page open during setup.")}";
   try{
     const response=await fetch("/setup/"+mode,{method:"POST",headers:{"X-Setup":"1"}});
-    if(!response.ok)throw Error();
+    if(!response.ok){
+      if(mode==="mysql" && await response.text()==="mysql-secure-login"){
+        result.setAttribute("role","alert");
+        result.textContent="${t("MySQL 需要安全认证。请用校验证书的 TLS 或本机 Unix 套接字连接，核对存储状态后重新启动向导。","MySQL requires verified TLS or a local Unix socket. Check storage status before restarting setup.")}";
+        return;
+      }
+      throw Error();
+    }
     const data=await response.json();
     form.hidden=true;document.querySelector("h1").textContent="${t("组织数据库已就绪","Organisation database ready")}";
     result.textContent=data.backend+" · Schema v"+data.current+" · ${t("校验通过。启动组织服务后，先在 /bootstrap 创建首位管理员，再进入 /admin。","Verified. Start Server, create the first administrator at /bootstrap, then open /admin.")}";
