@@ -347,3 +347,29 @@ test("an independent transport receipt repairs a lost return, but discarding a p
     if (proof === "sent") assert.ok((await after.action.send("chat", "alert", "report", async () => assert.fail("duplicate"))).delivered);
   }
 });
+
+test("own history keeps an earlier refusal visible after later successful sends and restart", async () => {
+  const path = join(tempDir("receipt-history-"), "runs.jsonl");
+  const hook = { slug: "watch", name: "Watch", path: "/p", webhook: true };
+  let calls = 0;
+  const make = () => new Scheduler({
+    path, due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada", log: () => {},
+    runAndSay: async (_agent, _prompt, _scope, _slug, run) => {
+      assert.ok(run?.incident);
+      for (let i = 0; i < 5; i++) {
+        await run.incident.send("private-target-" + i, "post", "private-body", async () => {
+          calls++;
+          return i === 0 ? { delivered: false, notSent: true } : { delivered: true };
+        });
+      }
+      return { result: "done", said: "processed" };
+    }, run: async () => {},
+  });
+  await make().fireWebhook(hook, JSON.stringify({ alertId: "A" }), undefined, { wait: true });
+  const history = make().turnReads("ada", undefined as never, {} as never).ownRuns("watch");
+  assert.doesNotMatch(history, /private-/);
+  const [run] = JSON.parse(history.split("\n")[1]!);
+  assert.deepEqual(run.earlierReceipts, [["send", "pending", 1], ["send", "not-delivered", 1]]);
+  assert.equal(run.receipts.length, 8);
+  assert.equal(calls, 5);
+});

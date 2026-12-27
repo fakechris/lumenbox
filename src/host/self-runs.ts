@@ -8,8 +8,8 @@ export function selfRuns(records: readonly RunRecord[], keyFor: (slug: string) =
   const keys = new Set<string>();
   for (let i = records.length - 1; i >= 0 && keys.size < 20; i--) {
     const r = records[i]!;
-    // `observed`, `held` and `ended` too (INV-3471): the three ways a routine shows nothing ran. Each line names its agent, written when it was made; one without it is nobody's here.
-    if (r.agent !== agent || !["started", "finished", "skipped", "observed", "held", "ended"].includes(r.event)) continue;
+    // Include windows without a turn. Only a line naming this agent can establish ownership.
+    if (r.agent !== agent || !["started", "finished", "skipped", "unchanged", "observed", "held", "ended"].includes(r.event)) continue;
     const { slug } = routineOfKey(r.slug);
     if ((requested === "*" || requested === slug) && r.slug === keyFor(slug)) keys.add(r.slug);
   }
@@ -30,14 +30,33 @@ export function selfRuns(records: readonly RunRecord[], keyFor: (slug: string) =
       if (!/^fork\/routine\/[a-zA-Z0-9_-]+$/.test(id) || !id.startsWith("fork/routine/" + slug + "-")) continue;
       try { childToolErrors[id] = inspect(id); } catch { /* The ledger remains useful without a transcript. */ }
     }
+    if (r.outcome === "unchanged") return { slug, at: r.at, outcome: r.outcome };
     if (r.outcome === "observed" || r.outcome === "ended") return { slug, at: r.at, outcome: r.outcome, ...(r.code !== undefined ? { code: r.code } : {}) };
     if (r.outcome === "held") return { slug, at: r.at, outcome: r.outcome, code: r.code, by: r.by, ...(r.resumedAt !== undefined ? { resumedAt: r.resumedAt } : {}) };
     return { childToolErrors, slug, at: r.at, ms: r.ms, outcome: r.outcome, code: r.code, conversation: r.conversation ?? "routine/" + slug,
       children: [...children].slice(0, 6), refused: [...rejected].slice(0, 8),
-      receipts: r.receipts?.slice(-8).map(x => [x.kind, x.status]) ?? [] };
+      effect: r.effect, retry: r.retry, retrying: r.retrying, ...receiptHistory(r.receipts) };
   });
   return "Own recorded runs (newest first). Empty receipts do not prove no send. Read the named conversations for details. " +
+    "unchanged: check found nothing new, no turn started. earlierReceipts counts older events by kind and status, not outstanding deliveries. " +
     "observed: it came due in `mode: observe` and nothing ran. held: paused until a person resumes it (resumedAt when one did). ended: it is over and will not run again.\n" + JSON.stringify(rows);
+}
+
+/** A retry or a human review can add another event for the same delivery. Keep the tail in order. */
+function receiptHistory(events: RoutineRun["receipts"] = []) {
+  const receipts = events.slice(-8).map(x => [x.kind, x.status]);
+  if (events.length <= 8) return { receipts };
+  const counts = new Map<string, [string, string, number]>();
+  let other = 0;
+  for (let i = 0; i < events.length - 8; i++) {
+    const { kind, status } = events[i]!;
+    const key = kind + ":" + status;
+    const entry = counts.get(key);
+    if (entry) entry[2]++;
+    else if (counts.size < 8) counts.set(key, [kind, status, 1]);
+    else other++;
+  }
+  return { receipts, earlierReceipts: [...counts.values()], omittedReceiptEvents: other || undefined };
 }
 
 type Held = { at: string; outcome: "held"; code: string; by: "host" | "person"; resumedAt?: string } & Partial<Pick<RoutineRun, "ms" | "run" | "conversation" | "receipts">>;
