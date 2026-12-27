@@ -248,13 +248,14 @@ try {
     assert.equal(await page.locator("#view details.box-members").count(), 0);
     await backToBoxes.click();
     await checkMembershipRedraw("Boxes from settings");
-    // The way to the other language and the other page: on screen, side by side.
+    // The way to the other language and theme: on screen, side by side.
     if (width < 1000) { await page.goto(`${meta.base}/?ui=next&lang=${lang}`); await page.waitForSelector(".agent"); }
-    const foot = [await box("#theme"), await box("#lang"), await box("#classic")];
+    const foot = [await box("#theme"), await box("#lang")];
     assert.ok(foot[1].height < 40, `${where}: the language switch wraps onto two lines`);
-    assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= foot[2].x + 1 && foot[2].x + foot[2].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
-    // A link to one piece of work opens it.
-    await page.goto(`${meta.base}/?ui=next&lang=${lang}&task=${meta.task}`);
+    assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
+    assert.equal(await page.locator("#classic").count(), 0);
+    // An old link still opens the named work in place.
+    await page.goto(`${meta.base}/?ui=classic&once=1&lang=${lang}&task=${meta.task}`);
     await page.waitForSelector("#panel-inner h3"); inside(await box("#panel"), { x: 0, width }, "the linked work");
     assert.deepEqual(errors, [], `${where}: the page reported errors`);
     await page.unrouteAll({ behavior: "wait" }); // The linked page may still be fetching boxes through the fixture.

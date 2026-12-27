@@ -529,20 +529,18 @@ test("relative message age refreshes immediately when a hidden document becomes 
   assert.deepEqual(refreshed, [456], "returning to the page refreshes relative age immediately");
 });
 
-test("with no choice the page is the rebuilt one; the page somebody switched to is the one they come back to", async () => {
-  const { pageChoice, APP_PAGE } = await import("./page-locale.ts");
-  const ask = (path: string, cookie?: string) => pageChoice({ headers: cookie ? { cookie } : {} } as never, new URL(path, "http://127.0.0.1"));
-  assert.equal(ask("/").page, NEXT_PAGE, "no choice: the rebuilt page");
-  assert.equal(ask("/").remember, undefined);
-  assert.equal(ask("/?ui=classic").page, APP_PAGE);
-  assert.match(ask("/?ui=classic").remember!, /^lumen-ui=classic; /);
-  assert.equal(ask("/", "agentbox_ui=x; lumen-ui=classic").page, APP_PAGE, "remembered across a plain reload");
-  assert.equal(ask("/?ui=next", "lumen-ui=classic").page, NEXT_PAGE, "and switching back is one link");
-  assert.match(ask("/?ui=next", "lumen-ui=classic").remember!, /^lumen-ui=next; /);
-  assert.equal(ask("/?ui=sideways").page, NEXT_PAGE, "an unknown choice is no choice");
-  assert.equal(ask("/?ui=classic", "lumen-ui=classic").remember, undefined, "nothing to remember twice");
-  assert.deepEqual([ask("/?ui=classic&once=1&task=t1", "lumen-ui=next").page, ask("/?ui=classic&once=1&task=t1", "lumen-ui=next").remember], [APP_PAGE, undefined], "one look at the other page changes nothing");
-  assert.equal(ask("/?import=abc").page, NEXT_PAGE, "a template link is the rebuilt page's to open");
+test("old preferences expire and every bookmark opens the current UI in place", async () => {
+  const { pageChoice } = await import("./page-locale.ts");
+  for (const path of ["/", "/?ui=classic", "/?ui=classic&once=1&task=t1", "/?ui=next", "/?import=abc"]) {
+    const url = new URL(path, "http://127.0.0.1");
+    for (const cookie of ["", "other=x; lumen-ui=classic", "lumen-ui=next"]) {
+      const choice = pageChoice({ headers: { cookie } } as never, url);
+      assert.equal(choice.page, NEXT_PAGE);
+      assert.equal(choice.remember, cookie ? "lumen-ui=; Path=/; Max-Age=0; SameSite=Lax" : undefined);
+      assert.equal(url.pathname + url.search, path);
+    }
+  }
+  assert.doesNotMatch(NEXT_PAGE("en"), /href="[^"]*ui=classic/);
 });
 
 /** A stand-in for a page element: what was put in it, what it was told, and what a press on it runs. */

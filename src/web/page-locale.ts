@@ -126,21 +126,11 @@ const loginWithSetup = localized(LOGIN_HTML, "page");
 const loginWithoutSetup = localized(LOGIN_HTML.replace(/<!--bootstrap-setup-->.*?<!--\/bootstrap-setup-->/s, ""), "page");
 export const LOGIN_PAGE = (locale: Locale, setup: boolean): string => (setup ? loginWithSetup : loginWithoutSetup)(locale);
 
-/**
- * Which page a request for `/` gets (INV-1825): the rebuilt one, unless the person chose the classic
- * one. `?ui=next|classic` chooses and is remembered in a cookie, so the page somebody switched to is
- * the one its own reloads and links come back to (`&once=1` serves the other page for one look
- * without changing that). Both read the same data, so switching changes nothing but the page.
- */
-export const UI_COOKIE = "lumen-ui";
-export function pageChoice(req: IncomingMessage, url: URL): { page: (locale: Locale) => string; remember?: string } {
-  const asked = url.searchParams.get("ui");
-  const kept = new RegExp(`(?:^|;\\s*)${UI_COOKIE}=(next|classic)`).exec(req.headers.cookie ?? "")?.[1];
-  const choice = asked === "next" || asked === "classic" ? asked : kept ?? "next";
-  return {
-    page: choice === "next" ? NEXT_PAGE : APP_PAGE,
-    ...(asked === choice && asked !== kept && !url.searchParams.has("once") ? { remember: `${UI_COOKIE}=${choice}; Path=/; Max-Age=31536000; SameSite=Lax` } : {}),
-  };
+/** Serve the current page in place, preserving deep links and clearing the retired preference. */
+export function pageChoice(req: IncomingMessage, _url: URL): { page: (locale: Locale) => string; remember?: string } {
+  return /(?:^|;\s*)lumen-ui=/.test(req.headers.cookie ?? "")
+    ? { page: NEXT_PAGE, remember: "lumen-ui=; Path=/; Max-Age=0; SameSite=Lax" }
+    : { page: NEXT_PAGE };
 }
 
 /** The language of one request to the web server. */

@@ -5,10 +5,6 @@ import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
  * which computer, they talked to. So it opens on the agents and the conversation with one of them;
  * that agent's work sits pinned in its conversation. What cuts across agents — everything that needs
  * the person, all work — is one click away and never the landing.
- *
- * It reads the endpoints the classic page reads and writes nothing new: no storage changed for it,
- * so the two pages can be switched between at will. It is the page a person gets; the classic one
- * is a link away at the foot of the side column.
  */
 import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { ROW_ORDER_JS } from "./row-order.ts";
@@ -711,7 +707,6 @@ ${NEXT_ACCOUNT_HTML}
     <div class="side-foot">
       <button id="theme" aria-label="{{ui.next.theme}}" title="{{ui.next.theme}}">◐</button>
       <button id="lang">{{ui.next.lang}}</button>
-      <a id="classic" href="/?ui=classic">{{ui.next.classic}}</a>
     </div>
   </div>
 </nav>
