@@ -27,7 +27,7 @@ import { cacheStamp, type CacheStamp } from "./cache-stamp.ts";
 import { envNumber } from "../config.ts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { ModelCalls } from "./model-calls.ts";
-import { ledgerLines, usageSince, maintainLedger, appendLine, readRecords, type LedgerKind } from "./ledger-store.ts";
+import { ledgerLines, usageSince, usageWindow, maintainLedger, appendLine, readRecords, type LedgerKind } from "./ledger-store.ts";
 import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
 import { UsageHistory, type UsageSum } from "./usage-history.ts";
 import { TurnSources, usageLabels, type UsageLabels, type UsageSource } from "./usage-source.ts";
@@ -426,6 +426,15 @@ export class UsageLog {
     return this.unavailableReason;
   }
 
+  /** Candidates only. Callers retain their own handling of missing timestamps. */
+  windowRows(sinceMs: number, principal?: string): UsageRecord[] {
+    return usageWindow<UsageRecord>(this.path,sinceMs,principal) ?? this.since(0, Number.MAX_SAFE_INTEGER);
+  }
+
+  today(now: Date): UsageRecord[] {
+    return this.windowRows(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime());
+  }
+
   /**
    * Totals over a time window, which is what a rolling budget is actually about.
    *
@@ -436,7 +445,7 @@ export class UsageLog {
    */
   totalsSince(sinceMs: number): UsageTotals {
     return this.sum(
-      this.since(0, Number.MAX_SAFE_INTEGER).filter(record => {
+      this.windowRows(sinceMs).filter(record => {
         const at = Date.parse(record.at ?? "");
         return Number.isNaN(at) || at >= sinceMs;
       })
@@ -446,7 +455,7 @@ export class UsageLog {
   /** One person's total billed tokens since a moment — for the per-principal cap. */
   spentSincePrincipal(sinceMs: number, principalId: string): number {
     let total = 0;
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs, principalId)) {
       if ((record.principal ?? "") !== principalId) continue;
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;
@@ -466,7 +475,7 @@ export class UsageLog {
    */
   spentSinceAgent(sinceMs: number, agentId: string): number {
     let total = 0;
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs)) {
       if (record.agentId !== agentId) continue;
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;
@@ -490,7 +499,7 @@ export class UsageLog {
   /** What an agent was billed in these conversations since a moment (INV-2641): the forks a routine's run sent, each a conversation of its own. */
   spentInConversations(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number {
     let total = 0;
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs)) {
       if (record.agentId !== agentId || record.conversation === undefined || !conversations.has(record.conversation)) continue;
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;
@@ -525,7 +534,7 @@ export class UsageLog {
    */
   byPrincipalSince(sinceMs: number): { principal: string; totals: UsageTotals }[] {
     const groups = new Map<string, UsageRecord[]>();
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs)) {
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;
       const key = record.principal ?? "";
@@ -545,7 +554,7 @@ export class UsageLog {
    */
   byKind(sinceMs = 0): { kind: string; totals: UsageTotals }[] {
     const groups = new Map<string, UsageRecord[]>();
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs)) {
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;
       const key = record.kind ?? UNATTRIBUTED;
@@ -694,7 +703,7 @@ export class UsageLog {
   /** How many times each anomaly happened since a timestamp, most frequent first. */
   anomaliesSince(sinceMs = 0): { anomaly: UsageAnomaly; count: number }[] {
     const counts = new Map<UsageAnomaly, number>();
-    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+    for (const record of this.windowRows(sinceMs)) {
       if (record.anomaly === undefined) continue;
       const at = Date.parse(record.at ?? "");
       if (!Number.isNaN(at) && at < sinceMs) continue;

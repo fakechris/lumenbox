@@ -11,12 +11,13 @@
  */
 export const PARTS = 2;
 export const LANGS = ["zh", "en"];
-const own = step => step.budgetFixture || step.replyFixture || step.memberFixture || step.closeWaitFixture;
+const own = step => step.sidechatFixture || step.budgetFixture || step.replyFixture || step.memberFixture || step.closeWaitFixture;
 
 /** The groups to walk, in order: [steps, the fixture's environment]. No part: all of them. */
 export function walkGroups(steps, part) {
   const main = steps.filter(step => !own(step));
   const others = [
+    [steps.filter(step => step.sidechatFixture)],
     [steps.filter(step => step.budgetFixture)], [steps.filter(step => step.replyFixture), { WALK_REPLY_FIXTURE: "1" }],
     [steps.filter(step => step.memberFixture)], [steps.filter(step => step.closeWaitFixture), { WALK_CLOSE_WAIT_FIXTURE: "1" }],
   ];

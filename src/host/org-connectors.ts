@@ -90,7 +90,12 @@ export function orgSecretId(kind: "oauth" | "managed"): string {
 }
 
 export class OrgConnectorStore {
-  private items: OrgConnectorRecord[] = [];
+  private stale = false;
+  private snapshot: OrgConnectorRecord[] = [];
+  private get items() {
+    if (this.stale) this.reload();
+    return this.snapshot;
+  }
   /** Live diagnostics only. Permissions always come from the record. */
   private readonly failures = new Set<string>();
   readFailed(id: string): boolean { return this.failures.has(id); }
@@ -107,20 +112,23 @@ export class OrgConnectorStore {
 
   reload(): void {
     this.failures.clear();
-    this.items = [];
+    this.snapshot = [];
     const content = readOrg(this.filePath);
+    this.stale = false;
     if (content === undefined) return;
     try {
       const parsed = JSON.parse(content) as Partial<OrgConnectorsFile>;
-      if (Array.isArray(parsed?.items)) this.items = parsed.items;
+      if (Array.isArray(parsed?.items)) this.snapshot = parsed.items;
     } catch {
       this.failures.clear();
-    this.items = [];
+      this.snapshot = [];
     }
   }
 
-  private save(): void {
-    writeOrg(this.filePath, { items: this.items });
+  private save(items: OrgConnectorRecord[]): void {
+    try { writeOrg(this.filePath, { items }); }
+    catch (error) { this.stale = true; throw error; }
+    this.snapshot = items;
   }
 
   listAll(): OrgConnectorRecord[] {
@@ -153,8 +161,7 @@ export class OrgConnectorStore {
         updatedAt: now,
       };
       this.failures.delete(existing.id);
-      this.items = this.items.map(item => (item.id === existing.id ? updated : item));
-      this.save();
+      this.save(this.items.map(item => item.id === existing.id ? updated : item));
       return { ...updated, memberBindings: { ...updated.memberBindings } };
     }
     const created: OrgConnectorRecord = {
@@ -165,29 +172,27 @@ export class OrgConnectorStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.items.push(created);
-    this.save();
+    this.save([...this.items, created]);
     return { ...created, memberBindings: {} };
   }
 
   remove(id: string): OrgConnectorRecord | undefined {
-    const existing = this.items.find(item => item.id === id);
+    const existing = this.byId(id);
     if (!existing) return undefined;
     this.failures.delete(id);
-    this.items = this.items.filter(item => item.id !== id);
-    this.save();
+    this.save(this.items.filter(item => item.id !== id));
     return existing;
   }
 
   /** A personal key a member saved before INV-2810, when binding still pretended to work: they may remove it. No new binding is made. */
   unbindMember(id: string, principalId: string): MemberConnectorBinding | undefined {
-    const existing = this.items.find(item => item.id === id);
+    const existing = this.byId(id);
     if (!existing) return undefined;
     const removed = existing.memberBindings[principalId];
     if (!removed) return undefined;
     delete existing.memberBindings[principalId];
     existing.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(this.items.map(item => item.id === id ? existing : item));
     return removed;
   }
 
@@ -195,14 +200,12 @@ export class OrgConnectorStore {
   delegate(id: string, revision: string, grant?: OrgConnectorRecord["routineGrant"]) {
     const record = this.items.find(row => row.id === id && row.readRevision === revision);
     if (!record) return false;
-    const before = this.items;
-    this.items = before.map(row => row === record ? { ...row, routineGrant: grant, readRevision: randomUUID(), updatedAt: new Date().toISOString() } : row);
-    try { this.save(); } catch (error) { this.items = before; throw error; }
+    this.save(this.items.map(row => row === record ? { ...row, routineGrant: grant, readRevision: randomUUID(), updatedAt: new Date().toISOString() } : row));
     return true;
   }
 
   patch(id: string, change: Partial<Pick<OrgConnectorRecord, "clientSecretId" | "managedSecretId" | "secretNeeded">>): void {
-    const existing = this.items.find(item => item.id === id);
+    const existing = this.byId(id);
     if (!existing) return;
     this.failures.delete(id);
     if (existing.readerId) { existing.readRevision = randomUUID(); delete existing.routineGrant; }
@@ -210,7 +213,7 @@ export class OrgConnectorStore {
       if (value === undefined) delete existing[key];
       else (existing as unknown as Record<string, unknown>)[key] = value;
     }
-    this.save();
+    this.save(this.items.map(item => item.id === id ? existing : item));
   }
 }
 

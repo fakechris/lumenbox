@@ -419,6 +419,7 @@ import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
+import { conversationsForPage, markSidechats, sideReference } from "./sidechat.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
 import { reactionRoute } from "./reaction-routes.ts";
@@ -2313,7 +2314,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: reportToAdmins }); // INV-1553
   providerRests.on(event => { const text = restNotice(event); log(text); reportToAdmins(text); }); // once when a plan runs out, once when it is back (INV-1577)
   const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, {
-              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string, agentId?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => { adminAlerts.publish(text, agentId, detail); broadcast({ type: "error", adminOnly: true, boxId: registry.box.id, message: text }); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisation, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => principals.byId(id)?.name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
+              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string, agentId?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => { adminAlerts.publish(text, agentId, detail); broadcast({ type: "error", adminOnly: true, boxId: registry.box.id, message: text }); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisation, ledger: () => todaysRows(orchestrator.usage.today(new Date()), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => principals.byId(id)?.name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
   spendLimits.trackUsage(orchestrator.usage, { enabled:organisation, people:() => principals.list(), departments:directoryDepartments, membership:directoryQuotaContext });
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.byId(id)?.role === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
@@ -2892,14 +2893,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string, layout: "bubbles" | "v1" = "bubbles") => {
     const transcript = registry.readTranscript(id, conversation);
-    return withKeptState(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
+    const rows = withKeptState(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
       questionIdForCall(transcript, questions, id, conversation), layout,
       (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.path, id, conversation);
+    if (conversation === MAIN_CONVERSATION && layout === "bubbles") markSidechats(registry,id,rows);
+    return rows;
   };
   const recaps = recapDeskOf({ registry, orchestrator, display: displayOf, windowMinutes: unprompted.windowMinutes, log }); // where things stand, for whoever comes back (docs/137)
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
+    sideSource: (id, conversation) => !!sideReference(registry,orchestrator.bus,id,conversation),
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.submit(...args),
@@ -5371,7 +5375,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
             build, protocols: { box: BOXD_PROTOCOL, boxMin: BOXD_PROTOCOL_MIN },
-            usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
+            usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.windowRows(+midnight).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage
               .byPrincipalSince(midnight.getTime())
@@ -5503,11 +5507,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 200, { conversations: row?.speaker.by === "teammate" ? [{ id: row.conversation }] : [], total: row?.speaker.by === "teammate" ? 1 : 0 });
             return;
           }
-          const sorted = registry.listConversations(id).sort((a, b) => {
-            if (a.id === MAIN_CONVERSATION) return -1;
-            if (b.id === MAIN_CONVERSATION) return 1;
-            return String(b.lastAt ?? "").localeCompare(String(a.lastAt ?? ""));
-          });
+          const sorted = conversationsForPage(registry,id,url.searchParams.get("ids"));
           // Paged, because the label below costs a file-head read per conversation and
           // a room's worth of topics would pay it for entries nobody scrolled to.
           const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 50, 1), 200);

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createInterface } from "node:readline/promises";
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { assertFreshHome, setupOrganisation } from "./org-migrate.ts";
 import { startPostgres } from "./org-managed-postgres.ts";
 import { setupPage } from "../web/org-setup-page.ts";
@@ -14,10 +14,7 @@ export function installStorage(home: string, args: string[]) {
   return setupOrganisation(home,()=>{
     if (mode === "sqlite" && args.length === 1) return {backend:"sqlite"};
     if ((mode === "postgres" || mode === "mysql") && args.length === 2 && value && !value.includes("://")) {
-      const uriPath = resolve(value);
-      const file = statSync(uriPath);
-      if (!file.isFile() || file.size > 16384 || realpathSync(uriPath).startsWith(realpathSync(home)+sep)) throw new Error("Expected a separate URI file");
-      return {backend:mode,uriPath};
+      return {backend:mode,uriPath:resolve(value)};
     }
     if (mode === "managed" && (args.length === 1 || (args.length === 2 && /^\d{4,5}$/.test(value!)))) {
       return {backend:"postgres",uriPath:startPostgres(realpathSync(home)+".postgres",Number(value ?? "55432"))};

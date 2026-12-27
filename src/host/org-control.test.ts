@@ -1,3 +1,4 @@
+import { OrgSharedCatalogStore } from "./org-shared-catalog.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { auditRecords } from "./ledger-store.ts";
 import { appendOrg, orgStream, databaseAt, marker, OrgDatabase } from "./org-db.ts";
-import { snapshotOrganisation, upgradeOrganisation } from "./org-migrate.ts";
+import { migrateOrganisation, snapshotOrganisation, upgradeOrganisation } from "./org-migrate.ts";
 import { schemaPlan } from "./org-schema.ts";
 import { controls } from "./org-control.ts";
 import { ledgerSources, streamLines } from "./audit-package.ts";
@@ -81,5 +82,53 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
       assert.equal(restored.document("org-connectors.json"),'{"items":[]}');
       assert.equal(new ConfigVersions(id=>join(copy,"agents",id)).latest("a")?.n,3);
     } finally { restored.close(); }
+  } finally { db.close(); }
+});
+
+test("a failed admin write cannot publish a member submission, even after a later successful write", () => {
+  const home = tempDir("org-policy-");
+  migrateOrganisation(home,{backend:"sqlite"});
+  const db = databaseAt(home)!;
+  try {
+    const store = new OrgSharedCatalogStore(home);
+    const submit = () => {
+      const result = store.submit({kind:"skill",name:"sample"},{principalId:"member",name:"Member",admin:false});
+      assert.ok(result.ok);
+      return result.item.status;
+    };
+    assert.equal(submit(),"pending_review");
+    db.query("PRAGMA query_only=ON");
+    assert.throws(()=>store.setAllowDirectMemberShare(true));
+    const connectors = new OrgConnectorStore(home);
+    assert.throws(()=>connectors.upsert({name:"sample",enabled:true,mode:"shared_template",visibility:{kind:"all_members"}}));
+    db.query("PRAGMA query_only=OFF");
+    assert.deepEqual(connectors.listAll(),[]);
+    assert.equal(submit(),"pending_review");
+    assert.equal(new OrgSharedCatalogStore(home).policy().allowDirectMemberShare,false);
+    store.setAllowDirectMemberShare(true);
+    assert.equal(submit(),"published");
+  } finally { db.close(); }
+});
+
+test("usage adoption rejects broken cursors, allows gaps and keeps unknown dates in budgets", () => {
+  const home = tempDir("org-usage-"), file = join(home,"usage.jsonl");
+  for (const rows of [[{seq:0}],[{seq:11},{seq:11}],[{seq:11},{seq:4}],[{seq:1,cacheWriteTokens:-1}]]) {
+    writeFileSync(file,rows.map(row=>JSON.stringify(row)).join("\n"));
+    assert.throws(()=>migrateOrganisation(home,{backend:"sqlite"}),/org_usage/);
+    assert.equal(databaseAt(home),undefined);
+  }
+  const rows = ["2020-01-01T00:00:00Z","2026-01-01T08:00:00+08:00","invalid","2026-01-01T00:00:01Z"].map((at,i)=>({
+    at,seq:i*2+1,principal:i===3?"other":"one",agentId:"a",inputTokens:1,outputTokens:2,cacheReadTokens:3,cacheWriteTokens:4,
+  }));
+  writeFileSync(file,rows.map(row=>JSON.stringify(row)).join("\n"));
+  migrateOrganisation(home,{backend:"sqlite"});
+  const db = databaseAt(home)!;
+  try {
+    const log = new UsageLog(file);
+    const since = Date.parse("2026-01-01T00:00:00Z");
+    assert.equal(log.spentSincePrincipal(since,"one"),20);
+    assert.equal(log.spentSincePrincipal(since+1,"one"),10);
+    assert.equal(log.spentSinceAgent(since,"a"),30);
+    assert.deepEqual(log.windowRows(since,"one").map(r=>r.seq),[3,5]);
   } finally { db.close(); }
 });

@@ -29,6 +29,7 @@ export function mysqlOptions(value: string) {
 export function serveMysql({channel,uriPath,installation,create}: {
   channel: MessagePort; uriPath:string; installation:string; create:boolean;
 }) {
+  let versionPin: string | undefined;
   let client: Connection | undefined;
   let retryAt = 0, delay = 250;
   function discard(connection: Connection) {
@@ -38,7 +39,7 @@ export function serveMysql({channel,uriPath,installation,create}: {
     delay = Math.min(5000,delay * 2);
     connection.destroy();
   }
-  async function connect() {
+  async function connect(expected?: string) {
     const connection = await createConnection(mysqlOptions(readFileSync(uriPath,"utf8")));
     client = connection;
     connection.on("error", () => discard(connection));
@@ -50,15 +51,15 @@ export function serveMysql({channel,uriPath,installation,create}: {
     await connection.query("SET SESSION autocommit=1, sql_mode='STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION', innodb_lock_wait_timeout=4, lock_wait_timeout=4");
     if (!create) {
       const [rows] = await connection.query<RowDataPacket[]>(identityQuery);
-      checkIdentity(rows,installation);
+      versionPin = checkIdentity(rows, installation, expected ?? versionPin);
     }
     delay = 250;
     return connection;
   }
-  channel.on("message", async ({sql,values,signal,inside}) => {
+  channel.on("message", async ({sql,values,signal, inside, expected }) => {
     try {
       if (!client && (inside || Date.now() < retryAt)) throw new Error();
-      const connection = client ?? await connect();
+      const connection = client ?? await connect(expected);
       const [result] = values.length ? await connection.execute(sql,values) : await connection.query(sql);
       channel.postMessage({rows:Array.isArray(result) ? result : []});
     } catch {

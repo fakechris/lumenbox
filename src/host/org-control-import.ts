@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { importSettings } from "./settings-store.ts";
 import { archivePaths } from "./jsonl.ts";
-import { catalogs, controls, insertBatch, type ControlEntry as Entry } from "./org-control.ts";
+import { catalogs, controls, insertBatch, validateUsage, type ControlEntry as Entry } from "./org-control.ts";
 import type { OrgDatabase } from "./org-db.ts";
 
 // A large usage log need not fit in one JS string. Decode across chunk
@@ -70,7 +70,12 @@ export function importControls(home:string, source:OrgDatabase|undefined, dest:O
       batch = [];
       size = 0;
     };
+    let previousSeq = 0;
     for (const entry of input) {
+      if (entry[0] === "usage.jsonl" && !entry[2]) {
+        try { previousSeq = validateUsage(JSON.parse(entry[1]), previousSeq); }
+        catch { throw new Error("Cannot import org_usage after sequence " + previousSeq); }
+      }
       if (batch.length >= 100 || size + entry[1].length > 256 * 1024) flush();
       batch.push(entry);
       size += entry[1].length;

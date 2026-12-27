@@ -13,11 +13,11 @@ import { loadConfig, saveConfig } from "../config.ts";
 useTempDirCleanup();
 const door = {id:"team",type:"dingtalk",incarnation:1,boxId:"default",name:"Team"};
 
-test("v7 remains on files until a complete offline upgrade, including validated channel identities",()=>{
+for (const version of [7,8]) test(`v${version} remains on files until a complete offline upgrade, including validated channel identities`,()=>{
   const home = tempDir("settings-upgrade-");
   const config = {backend:"sqlite" as const,installation:"fixture"};
   const old = new OrgDatabase(home,config,true);
-  old.initialize(7);
+  old.initialize(version);
   old.close();
   writeFileSync(join(home,marker),JSON.stringify(config));
   writeFileSync(join(home,"organisation-db.required"),config.installation);
@@ -29,7 +29,7 @@ test("v7 remains on files until a complete offline upgrade, including validated 
     for (const rows of [[door,door],[{...door,type:"invalid"}],[{...door,incarnation:2}],[{...door,secret:"fixture"}]]) {
       saveChannels(channels,rows);
       assert.throws(()=>upgradeOrganisation(home));
-      assert.equal(db.document("schema"),"7");
+      assert.equal(db.document("schema"),String(version));
       assert.equal(readFileSync(file,"utf8"),before);
       assert.deepEqual(JSON.parse(readChannels(channels)!).channels,rows);
     }

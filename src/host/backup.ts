@@ -24,8 +24,8 @@ import { databaseAt, marker } from "./org-db.ts";
  * month and "delete older than a week" does not.
  */
 
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { agentboxHome, envNumber } from "../config.ts";
 import { TRANSCRIPT_INDEX_FILENAME } from "./transcript-index.ts";
@@ -111,7 +111,17 @@ export function backupNow(options: { stamp: string; from?: string; to?: string }
   // shared blobs likewise: a copy follows no hard link, every entry carries its whole bytes, and the blob
   // would be them a second time (kept-files.ts).
   const org = databaseAt(from);
+  // Older PostgreSQL migrations allowed a connection file under the home.
+  const uri = org?.config.uriPath;
+  const realHome = realpathSync(from);
+  const excluded = new Set<string>();
+  if (uri) {
+    excluded.add(resolve(uri));
+    const file = realpathSync(uri);
+    if (file.startsWith(realHome + sep)) excluded.add(resolve(from, file.slice(realHome.length + 1)));
+  }
   cpSync(from, partial, { recursive: true, dereference: false, filter: source => {
+    if (uri && excluded.has(resolve(source))) return false;
     if (org && dirname(source) === from && (basename(source).startsWith("organisation.sqlite") || basename(source) === marker)) return false;
     return !basename(source).startsWith(TRANSCRIPT_INDEX_FILENAME) && !isKeptBlobs(source);
   } });

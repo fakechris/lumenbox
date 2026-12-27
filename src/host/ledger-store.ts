@@ -94,3 +94,18 @@ export function* auditRecords(path:string, history:"current"|"monthly"|"rotated"
     }
   }
 }
+
+export function usageWindow<T>(path:string, sinceMs:number, principal?:string):T[]|undefined {
+    const db = orgStream(path);
+    const date = new Date(sinceMs);
+    if (!db || db.activeVersion < 8 || !Number.isFinite(date.getTime()) || date.toISOString().length !== 24) {
+      return undefined;
+    }
+    const filter = principal === undefined ? "" : " AND subject_key=?";
+    const args = principal === undefined ? [] : [principal];
+    // Two index ranges, even on SQLite. Check the boundary second exactly in JS.
+    const select = "SELECT seq,data FROM org_usage WHERE archived=0" + filter;
+    const rows = db.query(select + " AND occurred_at='' UNION ALL " + select + " AND occurred_at>=? ORDER BY seq",
+      ...args, ...args, date.toISOString().slice(0,19));
+    return rows.map(row => JSON.parse(row.data!) as T);
+}

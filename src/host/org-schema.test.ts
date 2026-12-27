@@ -23,7 +23,8 @@ test("released migration checksums and the MySQL v3 baseline remain immutable", 
     "a7cd001f6385123bb964dc54bce4d23ff5d4f46101940df00bc5cae6ad8ed330",
     "f1d0c9424c9851f0fd1b8d09324c22a3f3d6cf68490bd2fa8a45beb247bc32cb",
     "936cf1ac3a5928dc5947a3d31db55dbf0a5309186637628efd354bea47cf37cf",
-    "5a83a05bec089599bb03f33de4aaa94dd5d839cbd8d5eebecf9a5f87108942ba",
+    "a2d0b9afacdda45e96be6d8907d5c16ee3ed34e4f13c152f04f5885a0b01cbfc",
+    "a9af5b60ba0a90c1c3f44d49157900122097d2ccd3bdf5949af08f60b5868a10",
   ]);
 });
 
@@ -90,5 +91,22 @@ test("v2 backfill preserves tenant boundaries, ordered identities and duty revoc
     db.put("principals.json",JSON.stringify({principals:[owner]}));
     assert.equal(db.query("SELECT * FROM org_identities WHERE member_id='one'").length,0);
     assert.deepEqual(db.query("SELECT event_kind FROM org_member_history WHERE member_id='one'").map(row=>row.event_kind).sort(),["baseline","duties","removed","role"]);
+  } finally { db.close(); }
+});
+
+test("v7 usage backfill rolls back an inconsistent cursor and preserves original payloads on retry", () => {
+  const home = tempDir("org-window-");
+  const db = new OrgDatabase(home,{backend:"sqlite",installation:"fixture"},true);
+  try {
+    db.initialize(7);
+    const payload = JSON.stringify({seq:2,at:"2026-01-01T08:00:00+08:00"});
+    db.append("usage.jsonl",payload);
+    db.query("UPDATE org_usage SET occurred_at=?, usage_seq=1","2026-01-01T08:00:00+08:00");
+    assert.throws(()=>upgradeSchema(db), /cursor mismatch/);
+    assert.equal(schemaPlan(db).current,7);
+    db.query("UPDATE org_usage SET usage_seq=2");
+    upgradeSchema(db);
+    assert.equal(db.query("SELECT occurred_at FROM org_usage")[0]?.occurred_at,"2026-01-01T00:00:00.000Z");
+    assert.deepEqual(db.lines("usage.jsonl"),[payload]);
   } finally { db.close(); }
 });

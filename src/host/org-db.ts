@@ -42,12 +42,22 @@ export class OrgDatabase {
   readonly sql;
   constructor(readonly home: string, readonly config: OrgConfig, create = false) {
     if (!config.installation) throw new Error("Missing installation id");
-    this.adapter = openAdapter(home,config,create,() => this.close());
+    this.adapter = openAdapter(home, config, create, () => this.close(), () => this.activeVersion);
     this.query = this.adapter.query;
     this.transaction = this.adapter.transaction;
     this.sql = this.adapter.sql;
   }
-  checkReady(): void { checkIdentity(this.query(identityQuery), this.config.installation); }
+  // A file fallback is itself a routing decision. Check the live connection
+  // before using files on a pre-adoption installation, including after failover.
+  adopted(version: number): boolean {
+    if (this.activeVersion >= version) return true;
+    checkIdentity(this.query(identityQuery), this.config.installation, String(this.activeVersion));
+    return false;
+  }
+  checkReady(): void {
+    const plan = schemaPlan(this);
+    if (this.activeVersion && plan.current !== this.activeVersion) throw new Error("Organisation schema changed. Restart the server");
+  }
   close(): void {
     if (stores.get(this.home) === this) stores.delete(this.home);
     this.adapter.close();
@@ -165,7 +175,7 @@ export class OrgDatabase {
 
 function documentStore(path:string) {
   const db = databaseAt(dirname(path));
-  return catalogs.includes(basename(path)) && (db?.activeVersion ?? 0) < 6 ? undefined : db;
+  return catalogs.includes(basename(path)) && !db?.adopted(6) ? undefined : db;
 }
 
 export function readOrg(path: string): string | undefined {
@@ -195,7 +205,7 @@ export function orgStream(path: string): OrgDatabase | undefined {
   const spec = control(name);
   if (!spec) return undefined;
   const db = databaseAt(name.startsWith("agents/") ? dirname(dirname(dirname(path))) : dirname(path));
-  return db && db.activeVersion >= spec.version ? db : undefined;
+  return db && db.adopted(spec.version) ? db : undefined;
 }
 export function appendOrg(path: string, line: string): boolean {
   const db = orgStream(path);

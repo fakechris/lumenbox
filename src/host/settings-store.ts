@@ -16,7 +16,7 @@ const revisionKey = "settingsRevision";
 function selected(path:string) {
   if (basename(path)!=="config.json" && basename(path)!=="channels.json") return;
   const db = databaseAt(dirname(path));
-  if (db && db.activeVersion >= 8) return db;
+  if (db && db.adopted(9)) return db;
 }
 
 export function hasDatabaseSettings(home:string) {
@@ -195,8 +195,8 @@ function legacy(path:string):Fields {
 }
 
 export function importSettings(home:string,source:OrgDatabase|undefined,dest:OrgDatabase,previous:number,target:number) {
-  if (target<8 || (previous>=8 && source===dest)) return;
-  const adopted = previous>=8 ? source : undefined;
+  if (target<9 || (previous>=9 && source===dest)) return;
+  const adopted = previous>=9 ? source : undefined;
   const file = join(home,"config.json");
   if (adopted) recover(adopted,file);
   else if (existsSync(file+".pending")) throw new Error("Resolve pending configuration before adoption");

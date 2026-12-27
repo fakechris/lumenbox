@@ -251,7 +251,12 @@ export function orgSharedCatalogPath(home: string = agentboxHome()): string {
 }
 
 export class OrgSharedCatalogStore {
-  private data: SharedCatalogFile = { allowDirectMemberShare: false, items: [] };
+  private stale = false;
+  private get data(): SharedCatalogFile {
+    if (this.stale) this.reload();
+    return this.snapshot;
+  }
+  private snapshot: SharedCatalogFile = { allowDirectMemberShare: false, items: [] };
   private readonly filePath: string;
 
   constructor(home: string = agentboxHome()) {
@@ -260,9 +265,10 @@ export class OrgSharedCatalogStore {
   }
 
   reload(): void {
-    this.data = { allowDirectMemberShare: false, items: [] };
+    this.snapshot = { allowDirectMemberShare: false, items: [] };
     this.unreadable = false;
     const content = readOrg(this.filePath);
+    this.stale = false;
     if (content === undefined) return;
     let raw: Partial<SharedCatalogFile>;
     try { raw = JSON.parse(content) as Partial<SharedCatalogFile>; } catch (error) {
@@ -283,7 +289,7 @@ export class OrgSharedCatalogStore {
         return item;
       }
     });
-    this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items };
+    this.snapshot = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items };
     if (failed.length > 0) console.error(`organisation catalog: ${failed.length} item(s) could not be cleaned and were left as stored: ${failed.join("; ")}`);
     else if (JSON.stringify(items) !== JSON.stringify(stored)) this.save();
   }
@@ -295,10 +301,13 @@ export class OrgSharedCatalogStore {
   private readonly notCleaned = new Map<string, string>();
   /** Why an item could not be cleaned, or undefined when it was. */
   cleanFailure(id: string): string | undefined { return this.notCleaned.get(id); }
-  private save(): void {
-    writeOrg(this.filePath, this.data, () => {
-      if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
-    });
+  private save(next = this.data): void {
+    try {
+      writeOrg(this.filePath, next, () => {
+        if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
+      });
+      this.snapshot = next;
+    } catch (error) { this.stale = true; throw error; }
   }
 
   policy(): { allowDirectMemberShare: boolean } {
@@ -306,8 +315,7 @@ export class OrgSharedCatalogStore {
   }
 
   setAllowDirectMemberShare(allow: boolean): { allowDirectMemberShare: boolean } {
-    this.data.allowDirectMemberShare = allow;
-    this.save();
+    this.save({ ...this.data, allowDirectMemberShare: allow });
     return this.policy();
   }
 
@@ -349,8 +357,7 @@ export class OrgSharedCatalogStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.data.items.push(item);
-    this.save();
+    this.save({ ...this.data, items: [...this.data.items, item] });
     return { ok: true, item: { ...item, enabledBy: {} }, strippedSlots, redactedCount };
   }
 
@@ -358,7 +365,7 @@ export class OrgSharedCatalogStore {
     id: string,
     decision: { action: "approve_shared" | "reject"; note?: string },
   ): SharedCatalogItem | undefined {
-    const existing = this.data.items.find(item => item.id === id);
+    const existing = this.byId(id);
     if (!existing) return undefined;
     if (decision.action === "reject") {
       existing.status = "rejected";
@@ -368,12 +375,12 @@ export class OrgSharedCatalogStore {
     }
     if (decision.note !== undefined) existing.reviewNote = decision.note;
     existing.updatedAt = new Date().toISOString();
-    this.save();
+    this.save({ ...this.data, items: this.data.items.map(item => item.id === id ? existing : item) });
     return { ...existing, enabledBy: { ...existing.enabledBy } };
   }
 
   toggleForMember(id: string, principalId: string, boxId: string, enabled: boolean): SharedCatalogItem | undefined {
-    const existing = this.data.items.find(item => item.id === id);
+    const existing = this.byId(id);
     if (!existing || existing.status !== "published") return undefined;
     if (enabled) {
       existing.enabledBy[principalId] = { boxId, enabledAt: new Date().toISOString() };
@@ -381,15 +388,15 @@ export class OrgSharedCatalogStore {
       delete existing.enabledBy[principalId];
     }
     existing.updatedAt = new Date().toISOString();
-    this.save();
+    this.save({ ...this.data, items: this.data.items.map(item => item.id === id ? existing : item) });
     return { ...existing, enabledBy: { ...existing.enabledBy } };
   }
 
   remove(id: string): boolean {
     const before = this.data.items.length;
-    this.data.items = this.data.items.filter(item => item.id !== id);
-    if (this.data.items.length === before) return false;
-    this.save();
+    const items = this.data.items.filter(item => item.id !== id);
+    if (items.length === before) return false;
+    this.save({ ...this.data, items });
     return true;
   }
 }

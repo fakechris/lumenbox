@@ -80,3 +80,40 @@ test("a failed import never selects the target or silently converts a personal i
     assert.equal(databaseAt(home), undefined);
   }
 });
+
+test("only the matching verified pending selection can resume, without reimporting stale files", () => {
+  const home = tempDir("org-resume-");
+  const roster = join(home,"principals.json");
+  writeFileSync(roster,JSON.stringify({principals:[{id:"one",name:"One",role:"admin"}]}));
+  migrateOrganisation(home,{backend:"sqlite"});
+  const first = databaseAt(home)!;
+  const installation = first.config.installation;
+  first.close();
+  const selected = join(home,marker);
+  const pending = selected + "." + crypto.randomUUID();
+  renameSync(selected,pending);
+  writeFileSync(roster,"stale");
+  assert.throws(()=>databaseAt(home),/Missing organisation database/);
+  writeFileSync(join(home,"organisation-db.required"),"wrong");
+  assert.throws(()=>migrateOrganisation(home,{backend:"sqlite"}),/pending/);
+  assert.equal(existsSync(selected),false);
+  writeFileSync(join(home,"organisation-db.required"),installation);
+  migrateOrganisation(home,{backend:"sqlite"});
+  const resumed = databaseAt(home)!;
+  try {
+    assert.equal(resumed.config.installation,installation);
+    assert.equal(resumed.query("SELECT id FROM org_members")[0]?.id,"one");
+    resumed.checkReady();
+    resumed.query("DROP TABLE org_usage");
+    assert.throws(()=>resumed.checkReady(),/schema drift/);
+  } finally { resumed.close(); }
+});
+
+test("both external migration modes refuse connection files inside the home before connecting", () => {
+  const home = tempDir("org-local-uri-"), uriPath = join(home,"local");
+  writeFileSync(uriPath,"fixture");
+  for (const backend of ["postgres","mysql"] as const) {
+    assert.throws(()=>migrateOrganisation(home,{backend,uriPath}),/outside the home/);
+    assert.equal(databaseAt(home),undefined);
+  }
+});

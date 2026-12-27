@@ -36,7 +36,7 @@ export function cmdOrgDatabase(home: string, args: string[], out: (line: string)
     // Connection errors may include user names, filenames or details of the imported records.
     err(schema ? "Schema check or upgrade failed. Check version, migration history, access and installation. Stop writers before upgrade."
       : selected ? "Database selected but verification failed. Keep writers stopped and check the target."
-      : status ? "Cannot verify organisation storage. Check the selected database and its installation identity."
+      : status ? "Cannot verify organisation storage. Check the installation identity. If initial selection was interrupted, stop writers and repeat org-db migrate with the original target."
         : "Migration failed. Stop writers and check the source, database access and empty destination before retrying.");
     return 1;
   }

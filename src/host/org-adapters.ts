@@ -8,7 +8,7 @@ import { dialects } from "./org-dialects.ts";
 declare const ORG_PG_WORKER: string;
 type Row = Record<string,string>;
 interface Connection {
-  query(sql: string, values: string[], inside: boolean): Row[];
+  query(sql: string, values: string[], inside: boolean, expected?: string): Row[];
   close(): void;
 }
 
@@ -50,11 +50,11 @@ class RemoteDatabase implements Connection {
     this.port.close();
     void this.worker.terminate();
   }
-  query(sql: string, values: string[], inside: boolean): Row[] {
+  query(sql: string, values: string[], inside: boolean, expected?: string): Row[] {
     if (this.stopped) throw new Error("Organisation database unavailable");
     let index = 0;
     const signal = new Int32Array(new SharedArrayBuffer(4));
-    this.port.postMessage({ sql: this.mysql ? sql : sql.replaceAll("?", () => "$" + ++index), values, signal, inside });
+    this.port.postMessage({ sql: this.mysql ? sql : sql.replaceAll("?", () => "$" + ++index), values, signal, inside, expected });
     if (Atomics.wait(signal, 0, 0, 9000) === "timed-out") {
       this.invalidate();
       throw new Error("Organisation database timed out");
@@ -69,12 +69,12 @@ type Open = (home: string, config: OrgConfig, create: boolean, invalidate: () =>
 const remote: Open = (_, config, create, invalidate) => new RemoteDatabase(config,create,invalidate);
 const drivers: Record<Backend, Open> = { sqlite, postgres:remote, mysql:remote };
 
-export function openAdapter(home: string, config: OrgConfig, create: boolean, invalidate: () => void) {
+export function openAdapter(home: string, config: OrgConfig, create: boolean, invalidate: () => void, version: () => number) {
   if (!Object.hasOwn(drivers,config.backend)) throw new Error("Invalid organisation database configuration");
   const connection = drivers[config.backend](home,config,create,invalidate);
   const sql = dialects[config.backend];
   let inside = false;
-  const query = (statement: string, ...values: string[]) => connection.query(statement,values,inside);
+  const query = (statement: string, ...values: string[]) => connection.query(statement, values, inside, version() ? String(version()) : undefined);
   function transaction<T>(action: () => T): T {
     if (inside) return action();
     query(sql.begin);
