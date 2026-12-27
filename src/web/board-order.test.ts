@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardOrder, BOARD_ORDER_JS, looseItems } from "./board-order.ts";
+import { boardOrder, looseItems } from "./board-order.ts";
 
 const tasks = [
   { id: "t1", status: "doing", updatedAt: "2026-11-06T08:00:00Z" },
@@ -36,10 +36,4 @@ test("every task once; the owed ones first — a decision, then reviews by neare
 test("items that are not tasks are the only ones left for the panel above the board", () => {
   assert.deepEqual(looseItems(mine).map(item => item.ref), ["apr-9", "ada/main"]);
   assert.deepEqual(looseItems(theirs), []);
-});
-
-test("the page's copy is the same functions and runs without the module", () => {
-  const page = new Function(`${BOARD_ORDER_JS}; return { boardOrder: boardOrder, looseItems: looseItems };`)() as { boardOrder: typeof boardOrder; looseItems: typeof looseItems };
-  assert.deepEqual(page.boardOrder(tasks, mine, theirs).map(row => row.task.id), ["t5", "t2", "t4", "t3", "t1"]);
-  assert.equal(page.looseItems(mine).length, 2);
 });

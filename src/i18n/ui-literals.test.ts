@@ -14,11 +14,6 @@ import { literalsIn, templatesIn, uiCssClasses, uiLiteralsOf, uiSources } from "
  * heuristic cannot tell from a word. A new entry here needs the same kind of reason.
  */
 const KEPT_AS_WRITTEN: Record<string, string[]> = {
-  // A card press reaches the agent as a line of its conversation, in the words its prompt expects;
-  // a note goes into the task's record, which agents read; a command and a header are copied as typed.
-  "src/web/app-html.ts": ['[Action "', '" on card', "kept open from the board", "dismissed: not worth doing now", "Authorization: Bearer", "curl -X POST", "agentbox box up", "agentbox agent new"],
-  // Class names in a class list built by concatenation.
-  "src/web/tool-permissions-ui.ts": ["ask", "floor", "denied"],
   "src/web/next-context-view-ui.ts": ["few", "ctx-readout why", "turn", "blank"],
   "src/web/next-work-timeline-ui.ts": ["most", "wtl-row axis"],
   "src/web/next-spend-ui.ts": ["agentbox usage export"], // a command, typed as it is in either language

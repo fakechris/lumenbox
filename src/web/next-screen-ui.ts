@@ -551,7 +551,25 @@ function deskControls(agent) {
   var hands = el("div", "acts"), clip2 = el("div", "acts");
   hands.appendChild(hold); hands.appendChild(record); hands.appendChild(pin);
   clip2.appendChild(text); clip2.appendChild(paste); clip2.appendChild(copy);
-  box.appendChild(hands); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
+  var recordings = el("button", "act", t("ui.next.archive.recordings")), list = el("div", "fold-body");
+  list.hidden = true;
+  recordings.addEventListener("click", function () {
+    if (!list.hidden) { list.hidden = true; return; }
+    recordings.disabled = true;
+    getJson("/api/recordings?agent=" + encodeURIComponent(id)).then(function (got) {
+      recordings.disabled = false; list.hidden = false; list.replaceChildren();
+      (got.recordings || []).forEach(function (item) {
+        var link = el("a", "act", item.file);
+        link.href = "/recording?agent=" + encodeURIComponent(id) + "&name=" + encodeURIComponent(item.file);
+        link.target = "_blank"; link.rel = "noopener";
+        var row = el("div", "acts"), save = el("a", "act", t("ui.next.need.download"));
+        save.href = link.href; save.download = item.file; save.setAttribute("aria-label", t("ui.next.files.download", { name: item.file }));
+        row.appendChild(link); row.appendChild(save); list.appendChild(row);
+      });
+      if (!list.children.length) list.appendChild(el("p", "why", t("ui.next.archive.empty")));
+    }, function (error) { recordings.disabled = false; failed(error); });
+  });
+  hands.appendChild(recordings); box.appendChild(hands); box.appendChild(list); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
   var clipHint = el("p", "why", t("ui.next.desk.clipboardHint"));
   clipHint.append(el("br"), t("ui.next.desk.terminalCopyHint")); box.appendChild(clipHint); box.appendChild(clip2);
   return box;
@@ -578,6 +596,7 @@ function screenStart() {
 }
 /** A tab pressed: what was open in it is still there. The one already shown, pressed again, goes back to its own list. */
 function screenTab(tab) {
+  if (tab === "routines" && screen2.sideRead && screen2.sideRead.failed) screen2.sideRead = null;
   if (tab === screen2.tab && screen2.open) {
     besideStack(chat.agentId, tab).length = 0;
     if (tab === "files" && screen2.preview) { screen2.via = null; closeScreenFile(); return; }

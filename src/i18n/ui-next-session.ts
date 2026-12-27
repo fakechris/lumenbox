@@ -1,5 +1,16 @@
 /** One session in the middle of the page (INV-3299): what its pages and the tabs beside them say. */
 export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
+  "ui.next.screen.schedulesFailed": ["未能读取定时任务，请重试。", "Could not load timed tasks. Try again."],
+  "ui.next.archive.recordings": ["历史录像", "Recordings"],
+  "ui.next.archive.missing": ["这条消息已不在当前记录中", "This message is no longer in the record"],
+  "ui.next.archive.bill": ["历史链接统计", "Linked usage summary"],
+  "ui.next.archive.empty": ["暂无记录", "No records yet"],
+  "ui.next.archive.compare": ["与当前版本比较", "Compare with current"],
+  "ui.next.archive.same": ["配置相同", "No differences"],
+  "ui.next.archive.receipts": ["知识回执", "Knowledge receipts"],
+  "ui.next.archive.drop": ["仅关闭任务，不暂停智能体", "Close task without pausing agents"],
+  "ui.next.archive.unlinked": ["无法确认哪些工作属于此任务。关闭任务不会停止正在运行的工作。", "Work cannot be reliably linked to this task. Closing it will not stop running work."],
+  "ui.next.archive.closed": ["已关闭任务，未停止其他工作", "Task closed. Other work was left running."],
   "ui.next.session.backgroundNote": ["这是一件后台工作的记录。要它改方向，在主对话里说。", "This is the record of a background run. To change its direction, say so in the main conversation."],
   "ui.next.screen.routines": ["定时任务", "Timed tasks"],
   "ui.next.screen.backTo": ["返回{where}", "Back to {where}"],

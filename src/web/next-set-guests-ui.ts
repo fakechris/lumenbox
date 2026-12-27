@@ -24,6 +24,9 @@ function loadGuestAudit() {
 /** Every write answers with the whole state, which replaces what is shown. */
 function guestWrite(path, body) { return postJson(path, body).then(function (got) { guests.data = got; render(); }, function (error) { failed(error); loadGuests(); }); }
 
+function guestCollectionName(collection) {
+  return collection.id === "general" && !collection.name ? t("ui.guests.general-collection") : collection.name;
+}
 function guestAnswersBlock() {
   var data = guests.data, box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   var list = el("div", "setting-list"), cap = el("input"), exchanges = el("input"), minutes = el("input");
@@ -48,7 +51,7 @@ function guestAnswersBlock() {
           var chosen = (data.collections || []).filter(function (col) { return col.id === collection.id ? tick.checked : mine.indexOf(col.id) >= 0; }).map(function (col) { return col.id; });
           guestWrite("/api/guests/ticks", { id: agent.id, collections: chosen });
         });
-        label.appendChild(tick); label.appendChild(document.createTextNode(" " + collection.name)); ticks.appendChild(label);
+        label.appendChild(tick); label.appendChild(document.createTextNode(" " + guestCollectionName(collection))); ticks.appendChild(label);
       });
       row.appendChild(ticks);
     }
@@ -87,7 +90,7 @@ function guestKnowledgeBlock() {
   head.appendChild(left); box.appendChild(head);
   collections.forEach(function (collection) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), entries = (data.knowledge || []).filter(function (entry) { return (entry.collection || "general") === collection.id; });
-    fold.appendChild(el("summary", "", collection.name + " · " + entries.length));
+    fold.appendChild(el("summary", "", guestCollectionName(collection) + " · " + entries.length));
     entries.forEach(function (entry) {
       var line = el("div", "fact"), text = el("span", ""), gone = el("button", "act", t("ui.next.doors.remove"));
       text.appendChild(el("b", "", entry.title)); text.appendChild(el("div", "why", clip(entry.text, 160)));
@@ -103,6 +106,13 @@ function guestKnowledgeBlock() {
     body.appendChild(labelled(t("ui.next.guests.entryTitle"), title));
     body.appendChild(labelled(t("ui.next.guests.entryText"), words));
     acts.appendChild(add);
+    var edited = el("input"), rename = el("button", "act", t("ui.next.team.rename"));
+    edited.value = guestCollectionName(collection);
+    rename.addEventListener("click", function () {
+      var value = edited.value.trim();
+      if (value && value !== guestCollectionName(collection)) guestWrite("/api/guests/collections/rename", { id: collection.id, name: value });
+    });
+    body.appendChild(labelled(t("ui.next.team.rename"), edited)); acts.appendChild(rename);
     if (collection.id !== "general") {
       var away = el("button", "act", t("ui.next.guests.removeCollection"));
       away.addEventListener("click", function () {

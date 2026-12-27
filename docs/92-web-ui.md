@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: web-ui
-     updated: 2026-12-25
+     updated: 2026-12-26
 -->
 # The web UI's visual rules: type, spacing, components
+
+For current implementation and verification, start with [the rebuilt page](#the-rebuilt-page).
+Sections 1–6 and the following two sections record the retired interface.
 
 The page is one stylesheet's worth of decisions. Colours, fonts, radii and motion were already
 tokens at the top of `src/web/app-html.ts`. Type size and spacing were not: by 2026-11-03 the web
@@ -171,11 +174,9 @@ Read/search/preview cannot execute a model, resend a reply, or mutate real work.
 
 ## The rebuilt page
 
-2026-11-12 (INV-1825). Two pages serve one installation. The rebuilt one is what a person gets, since
-every surface of the classic one was rebuilt on it; `/?ui=classic` and `/?ui=next` choose, the choice
-is remembered, and both read the same data.
-Everything above this section describes the classic page; this section is the rule for the rebuilt
-one. [docs/99](99-user-work.md) §6 owns *what* a person is shown; this owns how the page is laid out.
+The server serves one Web page at `/`. Old UI bookmarks open in place and the
+`lumen-ui` preference expires on the next visit. The earlier sections describe
+the retired interface. [docs/99](99-user-work.md) §6 owns *what* a person is shown; this owns how the page is laid out.
 
 **The main line is a person's conversation with a named agent.** People remember whom they asked.
 The page opens on the computers, the agents on the one selected, and the conversation with one of
@@ -187,9 +188,10 @@ be wrong on real data within the day.
 
 **Nothing is lost by using it.** A link to one piece of work (`?task=`), to an agent's conversation
 (`?agent=&conversation=`) or to a shared template (`?import=`, shown for the person to read before
-they import it) opens here. The foot of the side column switches language and goes back to the
-classic page; the work panel's full record is the classic task view for one look (`&once=1`), which
-does not change the page the person chose. Under the desktop app the header drags the window, and
+they import it) opens here. The sidebar offers language, theme and the manual.
+Message links with `m` count the original transcript before grouping. Legacy
+`#spend` links open Usage, with a scoped summary for a named task, work or day.
+Under the desktop app the header drags the window, and
 on a Mac the side column leaves room for the window's buttons.
 
 **Automations are made and read here.** One row each: its name, what it does, when it next runs.
@@ -279,8 +281,7 @@ know about them, their tokens, their standing approvals); memory (each agent's l
 withdrawn, what waits to become the organisation's knowledge and what it already holds);
 supervision (the watchdog, the supervising model, its runs); and guests. In the desktop app two more
 are listed, asked of the app's shell rather than of a server: what this machine is for, and the
-organisations it is connected to; the column of installations at the window's edge is the same
-module the classic page uses. A key or a secret is typed, saved and never shown again; a token or
+organisations it is connected to; the column of installations at the window's edge is shared across installations. A key or a secret is typed, saved and never shown again; a token or
 an invitation is shown once.
 
 **What a person typed survives a redraw.** The view is rebuilt whenever something changes. A field

@@ -1,0 +1,2 @@
+section: Upgrading
+The Web app now uses one interface. Older bookmarks open there automatically. Conversation shortcuts line up with the composer, and the desktop, configuration history and task panel now include recording history, configuration comparisons and knowledge receipts. Message reactions and the separate supervision setup wizard are no longer shown. Existing data and service APIs are retained.

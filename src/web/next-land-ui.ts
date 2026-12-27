@@ -77,6 +77,7 @@ function landOn(item) {
 function anchorQuery() {
   var anchor = chat.anchor;
   if (!anchor) return "";
+  if (anchor.originalIndex !== undefined) return "&originalIndex=" + encodeURIComponent(anchor.originalIndex);
   return anchor.question ? "&questionId=" + encodeURIComponent(anchor.question) : anchor.turn ? "&turn=" + encodeURIComponent(anchor.turn) : "&message=" + encodeURIComponent(anchor.message);
 }
 
@@ -116,6 +117,9 @@ function focusAnchor(view) {
     return !anchor.question || node.dataset.questionId === anchor.question;
   })[0];
   if (!target) {
+    if (anchor.originalIndex !== undefined && (chat.focus ? chat.topics[chat.focus] && chat.topics[chat.focus].entries : chat.anchorRead === anchor)) {
+      chat.anchor = null; toast(t("ui.next.archive.missing")); return false;
+    }
     if (anchor.question || chat.focus) return false;
     // The read drawn was asked before the press: the one asked with it has not landed, and only that one can say the message is not there (04-F13).
     if (chat.anchorRead !== anchor) return false;

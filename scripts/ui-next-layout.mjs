@@ -1,4 +1,4 @@
-/** Real browser geometry for the rebuilt page (INV-1825), beside ui-layout.mjs which checks the classic one. See docs/92. */
+/** Real browser geometry, alongside the bookmark and control checks in ui-layout.mjs. See docs/92. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -70,6 +70,8 @@ try {
       drawChatModel();
     });
     const form = await box("#composer-form"), model = await box("#chat-model"), send = await box("#composer-send"), plus = await box("#composer-plus");
+    const shortcuts = await box("#side-chips"), first = await box(".side-chip:first-child");
+    assert.ok(Math.abs(first.x - form.x) <= 1 && shortcuts.y + shortcuts.height <= form.y, where + ": shortcuts must line up above the composer");
     for (const control of [plus, model, send]) {
       inside(control, form, "composer control");
       assert.ok(control.y >= composer.y + composer.height - 1 && control.y + control.height <= form.y + form.height + 1, where + ": toolbar overlaps draft or leaves form");
@@ -246,13 +248,14 @@ try {
     assert.equal(await page.locator("#view details.box-members").count(), 0);
     await backToBoxes.click();
     await checkMembershipRedraw("Boxes from settings");
-    // The way to the other language and the other page: on screen, side by side.
+    // The way to the other language and theme: on screen, side by side.
     if (width < 1000) { await page.goto(`${meta.base}/?ui=next&lang=${lang}`); await page.waitForSelector(".agent"); }
-    const foot = [await box("#theme"), await box("#lang"), await box("#classic")];
+    const foot = [await box("#theme"), await box("#lang"), await box("#manuallink")];
     assert.ok(foot[1].height < 40, `${where}: the language switch wraps onto two lines`);
     assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= foot[2].x + 1 && foot[2].x + foot[2].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
-    // A link to one piece of work opens it.
-    await page.goto(`${meta.base}/?ui=next&lang=${lang}&task=${meta.task}`);
+    assert.equal(await page.locator("#classic").count(), 0);
+    // An old link still opens the named work in place.
+    await page.goto(`${meta.base}/?ui=classic&once=1&lang=${lang}&task=${meta.task}`);
     await page.waitForSelector("#panel-inner h3"); inside(await box("#panel"), { x: 0, width }, "the linked work");
     assert.deepEqual(errors, [], `${where}: the page reported errors`);
     await page.unrouteAll({ behavior: "wait" }); // The linked page may still be fetching boxes through the fixture.

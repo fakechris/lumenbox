@@ -85,7 +85,7 @@ function manageBody(body) {
   (data.unknown || []).forEach(function (line) { body.appendChild(el("p", "why", manageWord(line))); });
   if (!(data.rows || []).length) body.appendChild(el("p", "why", t("ui.next.manage.none")));
   (data.rows || []).forEach(function (row) {
-    var line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts");
+    var line = el("div", "fact governance-row"), text = el("span", "body"), acts = el("span", "acts");
     var title = row.taskId ? el("button", "link", row.title) : el("b", "", row.title);
     if (row.taskId) title.addEventListener("click", function () { openPanel(row.taskId); });
     text.appendChild(title); text.appendChild(el("div", "why", (row.agentId ? agentName(row.agentId) + " · " : "") + manageNote(row)));

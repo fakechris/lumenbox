@@ -11,10 +11,6 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
-import { DIVISION_JS as DIVISION_JS_TEMPLATE } from "../web/division-ui.ts";
-import { localizeScript } from "../web/page-locale.ts";
-const DIVISION_JS = localizeScript(DIVISION_JS_TEMPLATE, "en");
 import { taskRecord } from "../web/mcp-record.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
@@ -80,15 +76,6 @@ test("two forks of one task, one done and one fenced: the task's division of wor
     const record = taskRecord(tasks.get("t1")!, { nameOf: id => id, forksOf: id => pendingWork.forks!.ofTask(id) });
     assert.deepEqual(record.forks?.map(fork => fork.status), ["done", "fenced"]);
 
-    // And the task card's section, as the page renders it.
-    const window: Record<string, unknown> = {};
-    runInNewContext(DIVISION_JS, { window, document: { addEventListener: () => {} }, esc: (text: unknown) => String(text), fmtAgo: () => "now" });
-    const html = (window.divisionHtml as (task: unknown) => string)({ ...tasks.get("t1")!, forks });
-    assert.match(html, /Division of work/);
-    assert.equal(html.match(/data-fork="/g)?.length, 2, "two rows");
-    assert.deepEqual([...html.matchAll(/data-fork-status="(\w+)"/g)].map(match => match[1]), ["done", "fenced"]);
-    assert.match(html, /data-openconv="fork\/main-[^"]+" data-agent=/, "each row opens the child's thread");
-    assert.match(html, /fenced \(SendToAgent\)/);
   } finally {
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });

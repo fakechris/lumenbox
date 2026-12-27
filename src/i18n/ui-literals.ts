@@ -1,7 +1,7 @@
 /**
  * Finds the words a person would read that the web UI still writes into its source (INV-1684).
  *
- * The page is one template literal of markup and inline script (`web/app-html.ts`), and each
+ * The page is one template literal of markup and inline script (`web/next-page-ui.ts`), and each
  * section beside it is a template of script (`web/*-ui.ts`). Their words go through the bundle:
  * `{{ui.key}}` in the template, filled per language when the page is served (`web/page-locale.ts`),
  * or `t("ui.key", vars)` in the script when a sentence has blanks. What this file finds is
@@ -473,16 +473,18 @@ export function cssClassesIn(...sheets: string[]): Set<string> {
 /** Every source file of the web UI the guard reads: the page, the Settings dialog, the sections beside it. */
 export function uiSources(webDir = join(import.meta.dirname, "..", "web")): { path: string; text: string }[] {
   return readdirSync(webDir)
-    .filter(name => /^(app-html|login-html|settings-dialog-html|supervision-wizard|jev-settings|inline-ask)\.ts$|-ui\.ts$/.test(name))
+    .filter(name => /^(login-html)\.ts$|-ui\.ts$/.test(name))
     .sort()
     .map(name => ({ path: `src/web/${name}`, text: readFileSync(join(webDir, name), "utf8") }));
 }
 
 /** The class names the page's stylesheets define, so a class list is not taken for words. */
 export function uiCssClasses(webDir = join(import.meta.dirname, "..", "web")): Set<string> {
-  const sheets = (text: string) => [...text.matchAll(/<style>([\s\S]*?)<\/style>|export const UI_CSS = `([\s\S]*?)`;/g)].map(match => match[1] ?? match[2] ?? "");
-  const read = (name: string) => sheets(readFileSync(join(webDir, name), "utf8"));
-  return cssClassesIn(...read("app-html.ts"), ...read("login-html.ts"), ...read("ui-style.ts"));
+  const main = readFileSync(join(webDir, "next-page-ui.ts"), "utf8");
+  const style = /const STYLE = `([\s\S]*?)`;/g.exec(main)?.[1] ?? "";
+  return cssClassesIn(style, ...uiSources(webDir).flatMap(source => templatesIn(source.text).flatMap(template =>
+    template.kind === "page" ? [...template.raw.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]!) :
+      template.name.endsWith("_CSS") ? [template.raw] : [])));
 }
 
 /** The literals in one source file, with their line numbers, for a report. */

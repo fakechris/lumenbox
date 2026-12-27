@@ -61,6 +61,18 @@ export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string
 export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => []) {
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
   if (span) { const { entries, more } = spanOf(shown, Number(span[1]), Number(span[2])); return { entries: withSurfaceCalls(entries, shown), more }; }
+  // Old permalinks counted the ungrouped transcript before sent items and background folds.
+  const original = params.get("originalIndex");
+  if (original !== null && /^(0|[1-9][0-9]*)$/.test(original)) {
+    const index = Number(original);
+    if (shown[index]?.kind === "text") {
+      const limit = Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000);
+      const start = Math.max(0, Math.min(index - Math.floor(limit / 3), shown.length - limit));
+      const slice = shown.slice(start, start + limit).map((entry, offset) =>
+        offset + start === index && entry.kind === "text" ? { ...entry, anchored: true as const } : entry);
+      return withSurfaceCalls(slice, shown).map(entry => entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry);
+    }
+  }
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
   const anchor = anchorAt(drawn, params);
   const limit = Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000);

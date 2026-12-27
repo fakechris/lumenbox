@@ -835,20 +835,21 @@ function comeBackWhenDue() {
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
   ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
+  if (view !== "usage" && /^#spend(?:[?]|$)/.test(url.hash)) url.hash = "";
   sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
   if (wasSettings || view === "settings") history.pushState(null, "", url);
   else history.replaceState(history.state, "", url);
 }
-
 function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
-  selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : "chat", params.get("pane"));
+  if (view === "usage" && typeof readSpendBookmark === "function") readSpendBookmark();
+  selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : (typeof readSpendBookmark === "function" && readSpendBookmark()) || "chat", params.get("pane"));
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }
-
 function selectView(view, pane) {
+  if (view !== "usage" && typeof spend !== "undefined") { spend.linked = null; spend.summary = null; }
   if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
@@ -862,7 +863,6 @@ function navigateView(view, pane, href) {
   selectView(view, pane);
   document.body.dataset.open = "1"; writeViewAddress(view, settings.pane, ...(href ? [href] : [])); renderOpenedView();
 }
-
 function renderOpenedView() {
   if (next.view === "boxes" && typeof boxSet !== "undefined") boxSet.request = null;
   render();

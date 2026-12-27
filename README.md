@@ -150,8 +150,8 @@ topics in place, and what it owes you pinned where you asked for it. Around it:
 - **Automation** — routines and reminders: what starts by itself, and when next.
 - **Settings** — model, sandboxes, channels, team and people, memory, supervision.
 
-Raw steps, usage and identifiers are in the work panel's *Diagnostics* tab. The earlier page is still
-there: *Back to the classic view* at the foot of the side column.
+Raw steps, usage and identifiers are in the work panel's *Diagnostics* tab. Bookmarks to the earlier
+page open in this interface. The sidebar links to the manual.
 
 ## On your own or as an organisation
 

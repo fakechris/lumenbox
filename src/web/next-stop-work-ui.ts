@@ -69,7 +69,7 @@ function stopWorkMenu(task, acts) {
 function stopWorkStart(task, acts) {
   getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
     var cuts = preview.cancelled ? [] : stopWorkCuts(preview, task.id); // already cancelled: nothing left to cut off
-    if (!cuts.length) { stopWorkSend(task, preview, cuts); return; }
+    if (!preview.legacy && !cuts.length) { stopWorkSend(task, preview, cuts); return; }
     store.ui.forms["stopWork:" + task.id] = { preview: preview, cuts: cuts };
     acts.replaceChildren(stopWorkConfirm(task, preview, cuts));
   }, failed);
@@ -80,7 +80,47 @@ function stopWorkHeld(task, acts) {
   if (held) acts.replaceChildren(stopWorkConfirm(task, held.preview, held.cuts));
 }
 
+function stopUnlinked(task) {
+  var box = el("div", "needbox"), row = el("div", "acts"), back = el("button", "act", t("ui.wc.back"));
+  box.appendChild(el("p", "", t("ui.next.archive.unlinked")));
+  function close() { delete store.ui.forms["stopWork:" + task.id]; }
+  back.addEventListener("click", function () { close(); renderPanel(); }); row.appendChild(back);
+  if (task.requester !== "host") {
+    var drop = el("button", "act", t("ui.next.archive.drop"));
+    drop.addEventListener("click", function () { close(); updateTask(task.id, { status: "dropped" }, t("ui.next.archive.closed")); });
+    row.appendChild(drop);
+  }
+  box.appendChild(row);
+  if (!canOperateInstallation()) return box;
+  var pause = el("button", "act-danger", t("ui.wc.pauseSelected")), selected = new Set();
+  pause.disabled = true;
+  box.appendChild(el("p", "why", t("ui.wc.legacy")));
+  Object.keys(next.agents).forEach(function (id) {
+    var label = el("label", "acts"), check = el("input"); check.type = "checkbox";
+    check.addEventListener("change", function () {
+      if (check.checked) selected.add(id); else selected.delete(id);
+      pause.disabled = !selected.size || selected.size > 100;
+    });
+    label.appendChild(check); label.appendChild(el("span", "", next.agents[id].name + " (" + id + ")")); box.appendChild(label);
+  });
+  box.appendChild(el("p", "why", t("ui.wc.queueWarning"))); box.appendChild(pause);
+  pause.addEventListener("click", function () {
+    if (pause.disabled || !selected.size) return;
+    box.querySelectorAll("button,input").forEach(function (control) { control.disabled = true; });
+    postJson("/api/work-control/pause-members", { agents: Array.from(selected) }).then(function (got) {
+      var problems = (got.failures || []).map(function (f) { return f.agentId; });
+      (got.results || []).forEach(function (r) { if ((r.result.errors || []).length) problems.push(r.agentId); });
+      (got.nativeStops || []).forEach(function (r) { if (r.state !== "confirmed") problems.push(r.id); });
+      close(); toast(t("ui.wc.paused") + got.paused.join(", ") + (problems.length ? " · " + t("ui.wc.unconfirmed") + " " + problems.join(", ") : ""));
+      if (panel.task && panel.taskId === task.id) renderPanel();
+      refresh();
+    }, function (error) { if (panel.task && panel.taskId === task.id) renderPanel(); failed(error); });
+  });
+  return box;
+}
+
 function stopWorkConfirm(task, preview, cuts) {
+  if (preview.legacy) return stopUnlinked(task);
   var box = el("div", "needbox"), list = el("ul"), keeps = el("ul"), row = el("div", "acts");
   box.setAttribute("data-stop-work", task.id);
   box.appendChild(el("b", "", t("ui.next.stopWork.ask", { title: task.title })));

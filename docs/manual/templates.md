@@ -45,16 +45,6 @@ three ways to make an agent: *A blank agent*, *From a template* and *Import a te
   settings. Open *Make a template of it* and press *Ask … to draft one*. The agent writes the
   draft in its chat; when it is staged, the same section shows it with a *Download* link.
 
-The classic view still has the template dialog. Press *Back to the classic view* at the bottom
-of the sidebar to reach it (and *Back to the new view* to return):
-
-- **Stamp one:** press *Templates* at the bottom of the sidebar. Choose the sandbox under *Stamp
-  into*, find a template under *Templates* (type in *filter* to narrow the list), and
-  press *Preview* to read it or *Stamp* to make the agent. To stamp a shared one, press
-  *Paste or link…* in the same dialog and paste the template or its link into the form it
-  opens.
-- **Share an agent:** open Configure on the agent and press *Ask it to draft a template*.
-
 ### In a chat
 
 There is no template command in a chat. A template's agent answers in a chat like any other
@@ -74,8 +64,7 @@ agentbox template download <agent> [-o <path>] [--dir] [--zip]  # save the lates
 
 - The sidebar: the new agent appears in the list, in the sandbox you chose.
 - The new agent's chat: its first turn installs the recipe and asks its questions.
-- The agent's settings → *Make a template of it* (Configure → *Share as template* in the classic
-  view): the latest staged template and its download link.
+- The agent's settings → *Make a template of it*: the latest staged template and its download link.
 
 ## Limits
 

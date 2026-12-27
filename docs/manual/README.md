@@ -36,8 +36,7 @@ where each row is held to account.
 ## Everything you meet
 
 One row per concept. **In the app** names the page's own places — Chat, Inbox, Work, Files,
-Automation, Settings, and the work panel with its Technical detail fold; the classic view is under
-*Back to the classic view*. **In a chat** is what you type in a Feishu, DingTalk or Telegram
+Automation, Settings, and the work panel with its Technical detail fold. **In a chat** is what you type in a Feishu, DingTalk or Telegram
 chat. A dash means there is no entry there yet.
 
 | Concept | In the app | In a chat | Command line | State words | Page |

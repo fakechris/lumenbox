@@ -438,9 +438,33 @@ function usagePaint(focus) {
   if (now) now.scrollTop = read;
   if (to) to.focus({ preventScroll: !focus });
 }
+function readSpendBookmark() {
+  if (!/^#spend(?:[?]|$)/.test(location.hash || "")) return null;
+  var linkedBill = new URLSearchParams(location.hash.slice(6));
+  spend.linked = null; spend.summary = null;
+  ["task", "work", "day"].some(function (key) {
+    if (!linkedBill.get(key)) return false;
+    spend.linked = key + "=" + encodeURIComponent(linkedBill.get(key)); return true;
+  });
+  var address = new URL(location.href); address.hash = spend.linked ? "#spend?" + spend.linked : ""; address.searchParams.set("view", "usage");
+  history.replaceState(history.state, "", address.href);
+  return "usage";
+}
 function renderUsagePage(view) {
   if (!spend.node) usagePaint();
   if (!spend.asked) loadUsage();
+  if (spend.linked) {
+    if (!spend.summary) {
+      var summary = spend.summary = el("section", "needbox", t("ui.next.archive.bill"));
+      getJson("/api/spend?" + spend.linked).then(function (got) {
+        var totals = got.report.totals;
+        summary.appendChild(el("b", "", got.task ? got.task.title : got.report.scope));
+        summary.appendChild(el("div", "why", t("ui.usage.input") + " " + totals.inputTokens + " · " +
+          t("ui.usage.output") + " " + totals.outputTokens + " · " + t("ui.usage.cacheRead") + " " + totals.cacheReadTokens));
+      }, function (error) { summary.textContent = error.message; });
+    }
+    view.appendChild(spend.summary);
+  }
   view.appendChild(spend.node); view.scrollTop = spend.top;
   if (spend.watching) return;
   spend.watching = true;

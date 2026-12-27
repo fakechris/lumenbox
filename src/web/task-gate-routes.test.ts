@@ -6,13 +6,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runInNewContext } from "node:vm";
 import type { GateVerdict } from "../host/gate-verdict.ts";
 import type { Task } from "../host/tasks.ts";
 import { doingSpans, type TaskGate, taskGateOf, taskGateRoute } from "./task-gate-routes.ts";
-import { TASK_GATE_JS as TASK_GATE_JS_TEMPLATE } from "./task-gate-ui.ts";
-import { localizeScript } from "./page-locale.ts";
-const TASK_GATE_JS = localizeScript(TASK_GATE_JS_TEMPLATE, "en");
 
 const call = (turnId: string, at: string, ...uses: [id: string, name: string, input: Record<string, unknown>][]) => [
   { role: "assistant", kind: "blocks", at, turnId, blocks: uses.map(([id, name, input]) => ({ type: "tool_use", id, name, input })) },
@@ -96,37 +92,4 @@ test("the route answers whoever sees the task on the board, and nobody else", ()
   ask("/api/tasks/gate?task=t1", () => false);
   ask("/api/tasks/gate?task=t9", () => true);
   assert.deepEqual(sent.slice(1).map(([status]) => status), [404, 404], "unreadable and unknown answer alike");
-});
-
-test("the task card draws the line, and opened, each step with the chat's mark and its reason", async () => {
-  const gate = taskGateOf(task, transcript, [], id => verdicts[id]);
-  const window: Record<string, unknown> = {
-    gateMark: (g: GateVerdict) => `<span class="gatemark g-${g.verdict}">${g.verdict}</span>`,
-  };
-  const slot = { innerHTML: "", style: { display: "none" } };
-  let click: ((event: unknown) => void) | undefined;
-  const asked: string[] = [];
-  runInNewContext(TASK_GATE_JS, {
-    window, setTimeout, Date,
-    esc: (text: unknown) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
-    fetch: async (url: string) => { asked.push(url); return { ok: true, json: async () => gate }; },
-    document: { addEventListener: (_: string, handler: (event: unknown) => void) => { click = handler; }, querySelectorAll: () => [slot] },
-  });
-  const draw = window.taskGateHtml as (task: unknown) => string;
-  assert.equal(draw({ ...task, assigneeId: undefined }), "", "nobody assigned: nothing ran, no section");
-  assert.match(draw(task), /data-task-gate="t1"[^>]*display:none/, "hidden until the steps are in");
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.deepEqual(asked, ["/api/tasks/gate?task=t1"]);
-  assert.match(slot.innerHTML, /Gate<\/span> <span class="dim">6 steps<\/span>/);
-  assert.match(slot.innerHTML, /2 allowed<\/span> · <span data-gate-count="asked">1 asked you<\/span> · <span data-gate-count="waiting">1 waiting for you<\/span> · <span data-gate-count="refused">1 refused/);
-  assert.match(slot.innerHTML, /1 not checked/);
-  assert.doesNotMatch(slot.innerHTML, /data-gate-step/, "closed: the line only");
-
-  click!({ target: { closest: () => ({ getAttribute: () => "t1" }) }, preventDefault: () => {} });
-  assert.equal(slot.innerHTML.match(/data-gate-step/g)?.length, 6);
-  assert.equal(slot.innerHTML.match(/class="gatemark/g)?.length, 5, "the unchecked step carries no mark");
-  assert.match(slot.innerHTML, /rm -rf build<\/span><span class="gatemark g-refused">refused<\/span><\/div><div class="dim"[^>]*>operator rule no-delete refuses it/);
-  assert.match(draw(task), /data-gate-step/, "a re-render of the card keeps what was fetched and how it was left");
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(asked.length, 1, "and does not read the transcript again within seconds");
 });

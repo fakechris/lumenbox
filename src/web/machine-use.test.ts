@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { firstRunPage, MACHINE_JS } from "./machine-use-ui.ts";
-import { localizeScript } from "./page-locale.ts";
+import { firstRunPage } from "./machine-use-ui.ts";
+import { NEXT_PAGE } from "./page-locale.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -129,5 +129,5 @@ test("the first-run page and the Settings pane are in the bundle's words, in bot
     for (const value of ["personal", "personal-organisation", "organisation-node"]) assert.ok(page.includes(`value="${value}"`), value);
     assert.doesNotMatch(page, /\{\{/, "every word filled");
   }
-  assert.ok(localizeScript(MACHINE_JS, "zh").includes("改回 个人的机器"));
+  assert.ok(NEXT_PAGE("zh").includes("改回 个人的机器"));
 });

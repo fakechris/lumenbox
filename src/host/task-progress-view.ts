@@ -16,7 +16,3 @@ export function progressLines(progress: TaskProgressSummary, locale: "zh" | "en"
   lines.push(zh ? "各来源和阶段单独计数；这些报告不代表任务完成或人工接受。" : "Only readable sources are shown; sources/stages are counted separately; these reports do not mean task completion or human acceptance.");
   return lines;
 }
-export const TASK_PROGRESS_CLIENT_JS = `${progressLines.toString()}\nwindow.taskProgressHtml = function (task) {
-  var lines = progressLines(task.progress,typeof MSG_LOCALE === "string" && MSG_LOCALE === "en" ? "en" : "zh", typeof nameOf === "function" ? nameOf : undefined);
-  return lines.map(function (line,index) { return '<p' + (task.progress && index < task.progress.sources.length * 2 && index % 2 === 0 ? '' : ' class="tf-note"') + '>' + esc(line) + '</p>'; }).join("");
-};`;

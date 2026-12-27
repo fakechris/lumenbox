@@ -5,7 +5,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AUDIT_CURSOR_JS } from "./audit-cursor-ui.ts";
-import { APP_PAGE } from "./page-locale.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
 
 interface Cursor { next: number; epoch: string }
@@ -36,8 +35,8 @@ test("a box that names no epoch is read as before", () => {
   assert.equal(auditQuery(cursor, 500), "since=7&limit=500");
 });
 
-test("both pages that show the audit record ship the cursor and use it", () => {
-  for (const [name, page] of [["classic", APP_PAGE("en")], ["rebuilt", NEXT_HTML]] as const) {
+test("the pages that show the audit record ship the cursor and use it", () => {
+  for (const [name, page] of [["rebuilt", NEXT_HTML]] as const) {
     assert.ok(page.includes("function auditAdvance(cursor, answer)"), `${name} page ships the cursor`);
     assert.match(page, /auditQuery\(/, `${name} page asks with it`);
     assert.match(page, /auditAdvance\((activity|auditCursor), /, `${name} page moves its cursor with each answer`);

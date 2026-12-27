@@ -4,7 +4,6 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { startWebServer } from "./server.ts";
-import { APP_PAGE } from "./page-locale.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts";
 import { drawFirstScreen, texts } from "./testing/first-screen-page.ts";
 import { UsageLog } from "../host/usage.ts";
@@ -93,33 +92,6 @@ test("INV-2040/2041/2049: Kubernetes uses cluster status, never the shared Docke
     assert.ok(!data.boxes.some((row: { id: string }) => row.id === own), "the box that cannot run is not listed");
   }
 
-  const page = APP_PAGE("en"), bar = { innerHTML: "" };
-  const external = { id: "external", kind: "attached", name: "Remote VM", displayFloor: 1, agents: 0 };
-  const classic = page.slice(page.indexOf("function renderBoxBar()"), page.indexOf('$("boxbar").onclick'));
-  runInNewContext(classic + "renderBoxBar();", {
-    boxesSeen: [...computers.data.boxes, external], currentBox: personal.data.boxId, $: () => bar, esc: String,
-  });
-  assert.match(bar.innerHTML, /title="kubernetes"[^>]*>.*<span class="kind">kubernetes<\/span>/);
-  assert.doesNotMatch(bar.innerHTML, /docker|the box on this machine/i);
-  const footer = { textContent: "" };
-  const footerSource = page.slice(page.indexOf("function renderClusterBoxStatus()"), page.indexOf("function refresh()"));
-  runInNewContext(`${footerSource}; renderClusterBoxStatus();`, {
-    $: () => footer, boxesSeen: computers.data.boxes, boxState: state.data.box, currentBox: personal.data.boxId, t: String, personalBoxError: () => "unreachable",
-  });
-  assert.equal(footer.textContent, "unreachable", "the footer speaks of the person's own box, never of the one that cannot run");
-
-  const settings = { innerHTML: "" };
-  const listStart = page.indexOf("function renderBoxes()");
-  const listScript = page.slice(listStart, page.indexOf('\ndocument.addEventListener("click"', listStart));
-  await runInNewContext(listScript + "renderBoxes();", {
-    $: () => settings, esc: String, t: String, myRole: "admin", renderDesktopResources: () => "",
-    fetch: async (path: string) => {
-      assert.equal(path, "/api/boxes?lang=en");
-      return { json: async () => ({ ...computers.data, boxes: [...computers.data.boxes, external] }) };
-    },
-  });
-  assert.match(settings.innerHTML, /data-detach-box="Remote VM">/, "the first visible attached box can be detached");
-
   const subtitles: string[] = [];
   const buttons: string[] = [];
   const node = { appendChild() {}, dataset: {}, replaceChildren() {} };
@@ -151,21 +123,7 @@ test("INV-2040/2041/2049: Kubernetes uses cluster status, never the shared Docke
   assert.equal(retried.data.boxId, personal.data.boxId);
 
   const shelf = await request("/api/templates/shelf", "web:alice");
-  const shelfPage = page.slice(page.indexOf("function openShelf("), page.indexOf('$("shelfopen").onclick'));
-  const select = { innerHTML: "" };
-  const panel = { innerHTML: "", style: {}, textContent: "" };
-  runInNewContext(shelfPage + "openShelf(currentBox);", {
-    currentBox: personal.data.boxId, esc: String, $: (id: string) => id === "shelfbox" ? select : panel,
-    loadPersonalBoxes() {}, shelfCard: () => "", document: { getElementById: () => null },
-    fetch: async (path: string) => {
-      assert.equal(path, "/api/templates/shelf");
-      return { json: async () => shelf.data };
-    },
-  });
-  await new Promise(resolve => setImmediate(resolve));
   assert.ok(!shelf.data.boxes.some((row: { id: string }) => row.id === state.data.box.own), "the box picker offers no box that cannot run (INV-2310)");
-  assert.match(select.innerHTML, / selected>[^<]+<\/option>/, "the person's own box is the one chosen");
-  assert.doesNotMatch(select.innerHTML, /docker/i);
   assert.equal(sharedDials, 0);
   assert.ok(!logs.some(line => /Docker lookup|docker inspect|box update:/.test(line)));
 });
@@ -465,60 +423,13 @@ test("Computers inventories personal Kubernetes boxes and member removal keeps, 
     assert.equal(bypass.data.code, "principals-use-remove");
     const invitation = (await call("/api/channels/invite", { principalId: "bob" })).data.code;
     assert.ok(invitation);
-    const page = APP_PAGE("en");
-    const renderPeople = page.slice(page.indexOf("function hasOtherSignIn("), page.indexOf("// A role changed in place"));
-    const removeIdentity = /document\.getElementById\("setpeople"\)\.addEventListener\("click",[\s\S]*?\n}\);/.exec(page)?.[0];
-    assert.ok(removeIdentity);
-    const rows = people.flatMap(person => person.identities.map(identity => ({ ...person, identity })));
-    const adminRow = { ...rows.find(row => row.id === "admin")!, usableSignIn: true };
-    const classicRows = { innerHTML: "" };
-    const classic = { people: [adminRow], window: {}, esc: String, $: () => classicRows };
-    runInNewContext(renderPeople + "\nrenderPeople()", classic);
-    assert.doesNotMatch(classicRows.innerHTML, /data-remove=/, "the only admin’s last sign-in still cannot be removed");
-    const retiredRow = { ...adminRow, identity: "removed-feishu:ou_admin", usableSignIn: false, retiredSignIn: true };
-    classic.people.push(retiredRow);
-    runInNewContext(renderPeople + "\nrenderPeople()", classic);
-    assert.deepEqual([...classicRows.innerHTML.matchAll(/data-remove="(\d+)"/g)].map(match => match[1]), ["1"],
-      "the only admin can revoke the retired identity but not the remaining usable sign-in");
-    classic.people[1] = { ...adminRow, identity: "web:extra-admin" };
-    runInNewContext(renderPeople + "\nrenderPeople()", classic);
-    assert.deepEqual([...classicRows.innerHTML.matchAll(/data-remove="(\d+)"/g)].map(match => match[1]), ["0", "1"],
-      "the only admin can choose either sign-in to revoke without leaving the roster");
     const revokePath = "/api/principals/revoke-sign-in";
-    classic.people = [retiredRow];
-    runInNewContext(renderPeople + "\nrenderPeople()", classic);
-    assert.match(classicRows.innerHTML, /data-remove="0"/, "a retired identity can be revoked with no fallback");
-    const retiredRequests: [string, unknown][] = [];
-    runInNewContext(renderPeople + "\n" + removeIdentity, {
-      ...classic, window: { confirm: () => true }, t: String, renderChannels() {},
-      fetch: async (path: string, init: { body: string }) => {
-        retiredRequests.push([path, JSON.parse(init.body)]);
-        return { ok: true, json: async () => ({}) };
-      },
-      document: { getElementById: () => ({ addEventListener: (_type: string, click: (event: object) => void) => {
-        click({ target: { getAttribute: () => "0" }, preventDefault() {} });
-      } }) },
-    });
-    assert.deepEqual(retiredRequests, [[revokePath, { principalId: "admin", identity: retiredRow.identity }]]);
     assert.equal((await call(revokePath, { principalId: "bob", identity: "old:bob" })).status, 200);
-    const writes: ReturnType<typeof call>[] = [];
-    runInNewContext(renderPeople + "\n" + removeIdentity, {
-      people: rows, window: { confirm: () => true }, t: String, $: () => ({}), renderChannels() {},
-      fetch: (path: string, init?: { body?: string }) => {
-        assert.equal(path, revokePath);
-        assert.deepEqual(JSON.parse(init!.body!), { principalId: "bob", identity: "extra:bob" });
-        const result = call(path, JSON.parse(init!.body!));
-        writes.push(result);
-        return result.then(({ status, data }) => ({ ok: status === 200, json: async () => data }));
-      },
-      document: { getElementById: () => ({ addEventListener: (_type: string, click: (event: object) => void) => {
-        click({ target: { getAttribute: () => rows.findIndex(row => row.identity === "extra:bob") }, preventDefault() {} });
-      } }) },
-    });
+    const writes = [call(revokePath, { principalId: "bob", identity: "extra:bob" })];
     const saved = await Promise.all(writes);
     assert.deepEqual(saved.map(result => result.status), [200]);
     assert.deepEqual(saved[0]!.data.principals.find((person: { id: string }) => person.id === "bob")?.identities, ["web:bob"],
-      "a stale Classic People page does not restore old:bob while revoking extra:bob");
+      "a second revocation does not restore old:bob while revoking extra:bob");
     assert.ok(fake.pods.has(resource(bob)), "revoking one identity did not stop the member’s computer");
     assert.equal((await removeMember("bob")).status, 409);
     assert.equal((await removeMember("bob", { ...keepBob, action: ["keep"] })).status, 409);

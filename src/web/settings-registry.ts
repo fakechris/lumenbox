@@ -1,15 +1,5 @@
-/**
- * The Settings dialog's panes (INV-1660): one entry each — the key every field carries as
- * `data-settab`, the title on its tab, what it is for, and what it reads and writes (the
- * config.json keys and the API routes behind it).
- *
- * The tabs used to be literal anchors in settings-dialog-html.ts, and a script-mounted pane
- * (Supervision) wrote its own; a pane's name was whatever each place last typed. Now the dialog
- * renders its tab row from this list, a pane mounted by a script takes its title from here,
- * `docs/manual/reference-settings.md` is generated from it, and architecture-guard fails a
- * `data-settab` key that is not listed or a tab anchor written anywhere else.
- */
-
+/** Settings keys, titles, configuration and API references. The renderer table
+ * is checked against these keys and both manual references are generated here. */
 export interface SettingsPane {
   key: string;
   title: string;
@@ -22,8 +12,7 @@ export interface SettingsPane {
   config: readonly string[];
   /** The API routes the pane reads and writes. */
   apis: readonly string[];
-  /** `page`: the tab is in the dialog's markup. `script`: a script mounts it when it loads. `rebuilt`: only the rebuilt page has it (next-settings-ui.ts), the classic dialog has no tab. */
-  mounted: "page" | "script" | "rebuilt";
+
 }
 
 export const SETTINGS_PANES: readonly SettingsPane[] = [
@@ -35,7 +24,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "主模型供应商与密钥、联网搜索密钥、无人值守努力程度、备用供应商、决策模型，以及内置提示词规则。",
     config: ["provider", "model", "baseUrl", "fallbackProviders", "env"],
     apis: ["/api/config", "/api/config/test", "/api/config/models/minimax", "/api/prompt-parts", "/api/provider/fallbacks", "/api/provider/rests", "/api/jev", "/api/long-work"],
-    mounted: "page",
   },
   {
     key: "boxes",
@@ -45,7 +33,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "沙盒概览与设备入口、区域与浏览器内网白名单、启动与镜像设置；组织部署还包含配额与节点管理。",
     config: ["boxImage", "boxCpus", "boxes", "personalBoxQuota", "personBoxQuotas", "departmentBoxQuotas", "hostExec", "startupItem", "upgradeHour"],
     apis: ["/api/box/up", "/api/boxes", "/api/quotas", "/api/directories", "/api/box/image", "/api/nodes", "/api/browser-sites", "/api/browser-sessions"],
-    mounted: "page",
   },
   {
     key: "doors",
@@ -55,7 +42,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "已连接的应用与 MCP 服务器、即时通讯渠道、OAuth 连接器，以及等待准入的联系人。",
     config: ["channelAllow"],
     apis: ["/api/channels", "/api/connectors", "/api/apps"],
-    mounted: "page",
   },
   {
     key: "team",
@@ -66,7 +52,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     config: ["mcpServers", "teamMemoryReview"],
     apis: ["/api/scopes", "/api/vault", "/api/principals", "/api/mcp", "/api/extensions/reload", "/api/agents/pauses", "/api/agents/push-budget", "/api/agents/spend-limits", "/api/schedules/runs", "/api/memory/team-review",
       "/api/client-tokens"],
-    mounted: "page",
   },
   {
     key: "audit",
@@ -76,7 +61,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "给管理员：在同一处查看两类审计账本——跨账本的管理与权限操作时间线（支持按窗口导出可离线校验的审计包），以及沙盒内命令与焦点窗口的实时记录（xwatchdog）。",
     config: [],
     apis: ["/api/audit", "/api/audit/export", "/api/xwatchdog/events"],
-    mounted: "rebuilt",
   },
   {
     key: "mine",
@@ -86,7 +70,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "你的个人档案、已配对手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。",
     config: [],
     apis: ["/api/devices", "/api/devices/pairing", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens"],
-    mounted: "page",
   },
   {
     key: "memory",
@@ -96,7 +79,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "每个智能体记住了什么、每条记忆的来源与修改删除，以及组织知识提议审核与条目纠错。",
     config: [],
     apis: ["/api/memory", "/api/org-knowledge", "/api/memory/org/items"],
-    mounted: "page",
   },
   {
     key: "supervision",
@@ -106,7 +88,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "默认询问策略与已授权限总账；以及看门狗（停滞提醒）、目标监督者与模型评判校准。",
     config: [],
     apis: ["/api/supervision", "/api/calibration"],
-    mounted: "script",
   },
   {
     key: "machine",
@@ -119,7 +100,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
       + "从别的设备上能看到本机在不在线。在应用里还有这台机器的用途：个人的机器或个人 + 组织，靠加入或断开组织切换。",
     config: [],
     apis: ["/api/this-computer"],
-    mounted: "script",
   },
   {
     key: "guests",
@@ -129,7 +109,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "只在组织里有：决定哪些智能体接待群聊访客、使用哪些知识集与频次限制，维护访客知识库，并审查待放行回答与历史问答记录。",
     config: [],
     apis: ["/api/guests", "/api/guests/audit"],
-    mounted: "script",
   },
   {
     key: "organisation",
@@ -139,7 +118,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "只在组织里、给管理员：成员登录用的渠道应用、公开地址、激活成员，各带状态。其余设置在「渠道」和「团队」里。",
     config: [],
     apis: ["/api/channels", "/api/channels/public-url", "/api/activations"],
-    mounted: "rebuilt",
   },
   {
     key: "organisations",
@@ -149,7 +127,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "桌面应用在单机部署之外连接的组织：通过地址或邀请链接加入、打开或断开；令牌仅保存在系统钥匙串中。",
     config: [],
     apis: [],
-    mounted: "script",
   },
   {
     key: "skills",
@@ -159,7 +136,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "沙盒已安装技能、共享技能目录、桌面示范学习草稿，以及组织技能库管理。",
     config: [],
     apis: ["/api/skills/health", "/api/org-skills", "/api/teaching-drafts"],
-    mounted: "rebuilt",
   },
   {
     key: "vault",
@@ -169,7 +145,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "安全保存网站登录凭据与接口密钥，供智能体在授权范围内使用且不在对话中暴露明文。",
     config: [],
     apis: ["/api/secure-store", "/api/vault"],
-    mounted: "rebuilt",
   },
   {
     key: "topology",
@@ -179,7 +154,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图，管理员评估节点影响范围与交接。",
     config: [],
     apis: ["/api/org-topology", "/api/boxes"],
-    mounted: "rebuilt",
   },
   {
     key: "system",
@@ -189,7 +163,6 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     aboutZh: "运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本、全局治理与机器进程诊断。",
     config: [],
     apis: ["/api/state", "/api/exceptions", "/api/event-ledger", "/api/usage-report", "/api/health-report", "/api/work-management", "/api/tasks/archive", "/api/diagnostics/resources"],
-    mounted: "rebuilt",
   },
 ];
 
@@ -197,11 +170,4 @@ export function settingsPane(key: string): SettingsPane {
   const pane = SETTINGS_PANES.find(p => p.key === key);
   if (pane === undefined) throw new Error(`no settings pane ${key}`);
   return pane;
-}
-
-/** The dialog's tab row: the panes in the markup, the first one on, each title a bundle key (`ui.pane.<key>`). */
-export function renderSettingsTabs(): string {
-  return SETTINGS_PANES.filter(pane => pane.mounted === "page")
-    .map((pane, i) => `      <a href="#" class="tab${i === 0 ? " on" : ""}" data-settab="${pane.key}">{{ui.pane.${pane.key}}}</a>`)
-    .join("\n");
 }

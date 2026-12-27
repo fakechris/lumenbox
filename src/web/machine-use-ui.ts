@@ -10,7 +10,7 @@
  * organisation node choice goes on to its own step: the organisation's address, then an Admin
  * signs in to it and the organisation enrols the node (INV-1697, electron/organisation-node.cjs).
  *
- * The Settings pane is mounted by the bundle beside the page, only in the desktop app: in a browser
+ * The Settings pane lives in next-set-shell-ui.ts, only in the desktop app: in a browser
  * there is no bridge and no pane, because the use is the machine's, not the installation's.
  */
 import { resolveLocale } from "../i18n/locale.ts";
@@ -119,70 +119,3 @@ export function firstRunPage(languages: string | undefined): string {
   const locale = resolveLocale(languages ? { acceptLanguage: languages } : {});
   return localizePage(FIRST_RUN_HTML.replace("/*css*/", FIRST_RUN_CSS), locale);
 }
-
-/**
- * Settings → This machine: the use, one sentence of what it means, and the changes allowed —
- * personal machine → personal + organisation (join one, in Settings → Organisations), and back
- * (disconnect every organisation). The organisation node is not offered: it is a reinstall.
- */
-export const MACHINE_JS = `(function () {
-  var shell = window.lumenboxShell && window.lumenboxShell.machine;
-  if (!shell) return;
-  var NAME = { personal: "{{ui.machine.use.personal}}", "personal-organisation": "{{ui.machine.use.personal-organisation}}", "organisation-node": "{{ui.machine.use.organisation-node}}" };
-  var ABOUT = { personal: "{{ui.machine.use.personal-about}}", "personal-organisation": "{{ui.machine.use.personal-organisation-about}}", "organisation-node": "{{ui.machine.use.organisation-node-about}}" };
-  var HOW = { "first-run": "{{ui.machine.how-first-run}}", upgrade: "{{ui.machine.how-upgrade}}", settings: "{{ui.machine.how-settings}}" };
-  var WHY = { reinstall: "{{ui.machine.why-reinstall}}", unknown: "{{ui.machine.why-failed}}", refused: "{{ui.machine.why-failed}}", failed: "{{ui.machine.why-failed}}" };
-  function el(tag, attrs, text) { var n = document.createElement(tag); for (var k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; return n; }
-  var ui = {};
-  function joinNext() { if (typeof openSettings === "function") openSettings("organisations"); }
-  function render(a) {
-    ui.body.textContent = "";
-    ui.body.appendChild(el("div", { style: "font-weight:600", "data-machine-use": a.use }, NAME[a.use] || a.use));
-    ui.body.appendChild(el("div", { class: "fieldnote" }, ABOUT[a.use] || ""));
-    ui.body.appendChild(el("div", { class: "dim", style: "font-size:12px" }, (HOW[a.how] || "") + " · {{ui.machine.organisations-connected}} " + a.connections));
-    var row = el("div", { class: "ui-row ui-gap" });
-    if (a.use === "personal") {
-      var add = el("button", { class: "btn", type: "button", "data-machine-change": "personal-organisation" }, "{{ui.machine.add-organisation}}");
-      add.onclick = function () { shell.change("personal-organisation").then(function (r) { if (r.error) { ui.line.textContent = WHY[r.error] || WHY.failed; return; } load(); joinNext(); }); };
-      row.appendChild(add);
-    }
-    if (a.use === "personal-organisation") {
-      var back = el("button", { class: "btn ghost", type: "button", "data-machine-change": "personal" }, "{{ui.machine.back-to-personal}}");
-      back.onclick = function () {
-        if (a.connections > 0 && back.getAttribute("data-sure") !== "1") { back.setAttribute("data-sure", "1"); back.textContent = "{{ui.machine.back-to-personal-sure}}"; return; }
-        shell.change("personal").then(function (r) { ui.line.textContent = r.error ? (WHY[r.error] || WHY.failed) : "{{ui.machine.changed}}"; load(); });
-      };
-      row.appendChild(back);
-    }
-    ui.body.appendChild(row);
-  }
-  function load(first) {
-    shell.get().then(function (a) {
-      if (a.error) { ui.line.textContent = WHY[a.error] || WHY.failed; return; }
-      render(a);
-      if (first && a.joinNext) joinNext();
-    });
-  }
-  function mount() {
-    var modal = document.querySelector("#settingswrap .modal");
-    var tabs = document.getElementById("settabs");
-    if (!modal || !tabs || document.getElementById("machineuse")) return false;
-    tabs.appendChild(el("a", { href: "#", class: "tab", "data-settab": "machine" }, "{{ui.pane.machine}}"));
-    var wrap = el("div", { class: "field settab-off", "data-settab": "machine", id: "machineuse" });
-    wrap.appendChild(el("label", {}, "{{ui.machine.what-this-machine-is-for}}"));
-    ui.body = el("div", { class: "ui-gap", id: "machineusebody" });
-    ui.line = el("div", { class: "fieldnote", id: "machineuseline" });
-    wrap.appendChild(ui.body);
-    wrap.appendChild(el("div", { class: "fieldnote" }, "{{ui.machine.only-personal-changes}}"));
-    wrap.appendChild(ui.line);
-    modal.insertBefore(wrap, modal.querySelector(".actions"));
-    // Read again whenever the pane is shown — by its tab or by openSettings("machine") — since a join elsewhere changes it.
-    new MutationObserver(function () { if (!wrap.classList.contains("settab-off")) load(); }).observe(wrap, { attributes: true, attributeFilter: ["class"] });
-    return true;
-  }
-  var tries = 0, wait = setInterval(function () {
-    if (mount()) { clearInterval(wait); setTimeout(function () { load(true); }, 300); return; }
-    if (++tries > 40) clearInterval(wait);
-  }, 250);
-})();
-`;

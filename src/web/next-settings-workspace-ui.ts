@@ -105,7 +105,8 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
   margin-top: 14px; padding: var(--set-card-pad-lg); border: var(--set-border-card); border-radius: var(--set-radius-card);
   background: var(--set-surface-card); box-shadow: var(--set-shadow-card); display: flex; flex-direction: column; gap: 8px;
 }
-.gov-subcard .why, .settings-stage > .setting > .why, .settings-stage .fold-body > .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.governance-row .body { min-width: 0; overflow-wrap: anywhere; }
+.governance-row .why, .gov-subcard .why, .settings-stage > .setting > .why, .settings-stage .fold-body > .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .search-shell { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .search-shell > .setting { max-width: none; }
 .search-bar { display: flex; flex-wrap: wrap; gap: var(--set-card-gap); align-items: center; }

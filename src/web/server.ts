@@ -92,7 +92,7 @@ import { registerTemplateStagedNotification } from "./template-staged-notificati
 import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { gatewayTrust } from "./gateway-identity.ts";
 import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says a person is (S-4)
-import { JEV_SETTINGS_JS, jevSettings, jevSettingsChange } from "./jev-settings.ts";
+import { jevSettings, jevSettingsChange } from "./jev-settings.ts";
 import { defaultSupervisionLog, supervisionRoute } from "./supervision-routes.ts";
 import { calibrationRoute } from "./calibration-routes.ts"; // Settings → Supervision → calibration (INV-1773)
 import { stopTurnRoute } from "./stop-turn-route.ts";
@@ -114,7 +114,7 @@ import { agentModelSettings, refreshChinaModels, customSlotTest, fallbackPresets
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
-import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
+import { LOGIN_PAGE, pageChoice, localeOf, requestLocaleOf } from "./page-locale.ts";
 import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { installProductBrand, readProductBrand } from "./brand.ts";
@@ -258,7 +258,6 @@ import { installationHeld } from "../host/search-history-tool.ts";
 import { canReceiveDuty } from "./routine-duty.ts";
 import { exceptionRetryDeps, exceptionRoute, deliveryObserver } from "./exception-routes.ts";
 import { diagnosticsRoute } from "./diagnostics-routes.ts";
-import { SUPERVISION_SCRIPTS } from "./supervision-scripts.ts";
 import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts"; import { BrowserSitesStore } from "../host/browser-sites-store.ts"; import { feedBrowserSites } from "../box/browser-sites-feed.ts";
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
@@ -3403,15 +3402,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         // Settings → Supervision (INV-1528): its own script and routes, like the decision model's below.
-        if (route === "GET /app/supervision.js") { res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" }); res.end(localizeScript(SUPERVISION_SCRIPTS, localeOf(req, url))); return; } // + Apply update (INV-1538), askInline (INV-1540)
         const supervised = await supervisionRoute(route, { record: adminAct, home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: defaultSupervisionLog() }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
         if (supervised !== undefined) { if (supervised.status !== 0) send(res, supervised.status, supervised.body); return; }
         // Settings → Model → Decision model (INV-1412): its own script, its own two routes.
-        if (route === "GET /app/jev-settings.js") {
-          res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" });
-          res.end(localizeScript(JEV_SETTINGS_JS, localeOf(req, url)));
-          return;
-        }
         if (route === "GET /api/jev" || route === "POST /api/jev") {
           if (refusedRole("admin")) return;
           if (route === "POST /api/jev") {

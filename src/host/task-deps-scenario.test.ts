@@ -10,9 +10,6 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
-import { localizeScript } from "../web/page-locale.ts";
-import { TASK_DEPS_JS } from "../web/task-deps-ui.ts";
 import { runEpisode, type Script, type ScriptContext } from "./scenario.ts";
 import { dependencyView } from "./task-deps.ts";
 import { TaskStore } from "./tasks.ts";
@@ -98,17 +95,13 @@ test("A ← B ← C: taking follows the dependencies, each release wakes the nex
     assert.equal(tasks.get("t5")!.status, "open", "the sign-off itself is untouched");
     assert.ok(tasks.get("t6")!.history.some(change => change.note === "waits on nothing" && change.by === "p-chris"), "the person's edit is on the record");
 
-    // The card as the page renders it, from what /api/tasks sends.
-    const window: Record<string, unknown> = {};
-    runInNewContext(localizeScript(TASK_DEPS_JS, "en"), { window, document: { addEventListener: () => {} }, esc: (text: unknown) => String(text) });
-    const chip = window.taskDepsChip as (task: unknown) => string;
     const fresh = new TaskStore(null);
     fresh.create({ title: "A", requester: "p" });
     fresh.create({ title: "B", requester: "p" });
     fresh.create({ title: "C", requester: "p", blockedBy: ["t1", "t2"] });
     fresh.update("t1", { status: "done" }, "p");
-    assert.match(chip({ ...fresh.get("t3")!, ...dependencyView(fresh.get("t3")!, fresh) }), /waiting on 1 of 2 · after t1, t2/);
-    assert.match(chip({ ...fresh.get("t2")!, ...dependencyView(fresh.get("t2")!, fresh) }), /blocks t3/);
+    assert.deepEqual(dependencyView(fresh.get("t3")!, fresh).blockers, [{ id: "t1", status: "done" }, { id: "t2", status: "open" }]);
+    assert.deepEqual(dependencyView(fresh.get("t2")!, fresh).blocks, ["t3"]);
   } finally {
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });

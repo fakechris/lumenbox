@@ -14,12 +14,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { APP_PAGE, NEXT_PAGE } from "./page-locale.ts";
+import { NEXT_PAGE } from "./page-locale.ts";
 import { SIGN_IN_AGAIN_JS } from "./token-url-ui.ts";
 /** The page as an English reader receives it: its words filled from the bundle (INV-1684). */
-const APP_HTML = APP_PAGE("en");
+const PAGE = NEXT_PAGE("en");
 
-function stripFrom(href: string, html = APP_HTML): string | undefined {
+function stripFrom(href: string, html = PAGE): string | undefined {
   const start = html.indexOf("(function stripToken()");
   assert.ok(start > 0, "the page must still strip the token");
   const end = html.indexOf("})();", start) + 5;
@@ -60,9 +60,9 @@ test("a URL with no token is left alone", () => {
 test("the token is still accepted on the way in", () => {
   // The stripping must happen after the cookie is set, never instead of accepting the token —
   // otherwise the first load works and the next refresh locks the person out.
-  assert.match(APP_HTML, /stripToken/);
+  assert.match(PAGE, /stripToken/);
   assert.match(
-    APP_HTML,
+    PAGE,
     /Only if the page loaded, which means the cookie was set/,
     "the ordering is the load-bearing part and is written down next to the code"
   );
@@ -73,15 +73,13 @@ test("the whole inline page script parses — a syntax error breaks every featur
   // the page — a mismatched quote in a template string, say — shipped green while the
   // real page threw on load and rendered nothing. This parses the entire script the
   // browser runs, which is the cheapest thing that catches it.
-  const open = APP_HTML.indexOf('<script>\n"use strict"');
-  assert.ok(open > 0, "the inline script is still there");
-  const close = APP_HTML.indexOf("</script>", open);
-  const js = APP_HTML.slice(open + "<script>".length, close);
-  assert.doesNotThrow(() => new Function(js), "the page script must parse");
+  const scripts = [...PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(scripts.some(match => match[1]!.includes("nextStart();")));
+  for (const match of scripts) assert.doesNotThrow(() => new Function(match[1]!), "the page script must parse");
 });
 
-test("INV-2081: an API 401 reloads either page once into the server's sign-in recovery page", async () => {
-  for (const page of [NEXT_PAGE("en"), APP_HTML]) {
+test("INV-2081: an API 401 reloads the page once into the server's sign-in recovery page", async () => {
+  for (const page of [PAGE]) {
     const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!);
     const first = scripts.findIndex(script => script.includes("function watchSignIn("));
     assert.ok(first >= 0 && !scripts.slice(0, first).some(script => /\bfetch\(/.test(script)), "installed before the page's first request");

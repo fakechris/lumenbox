@@ -4,7 +4,7 @@ import { UI_TASK_FOCUS } from "./ui-task-focus.ts";
  * One bundle for everything a person reads from this installation (INV-544).
  *
  * The chat strings were Chinese in `channels/strings.ts`; the page was English in
- * `web/app-html.ts`. Same person, same installation, two languages — and the tests pinned
+ * `web/next-page-ui.ts`. Same person, same installation, two languages — and the tests pinned
  * the words, which is how it survived every UI pass.
  *
  * Flat dotted keys, not nested objects: a key is grep-able from either language's file
@@ -23,7 +23,6 @@ import { UI_TASK_FOCUS } from "./ui-task-focus.ts";
 
 import { DEFAULT_LOCALE, type Locale } from "./locale.ts";
 import { fillWords } from "./fill.ts";
-import { UI_APP } from "./ui-app.ts";
 import { UI_PAGE } from "./ui-page.ts";
 import { UI_SECTIONS } from "./ui-sections.ts";
 import { SERVER_ERRORS } from "./server-errors.ts";
@@ -67,7 +66,6 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...SERVER_WORDS, // its own pages and the usage forecast line (INV-1686)
   ...SHELL_WORDS, // the desktop shell's own notices (INV-1709)
   ...UI_PAGE,
-  ...UI_APP,
   ...UI_TASK_FOCUS, ...UI_WORK_MANAGEMENT,
   ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_STOP_WORK, ...UI_NEXT_STALL, ...UI_NEXT_AGEING, ...UI_NEXT_IGNORED, ...UI_NEXT_TITLE, ...UI_NEXT_EVENTS, ...UI_NEXT_SYSTEM_WORK, ...UI_NEXT_FILES, ...UI_NEXT_DELIVERED, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
   ...UI_NEXT_QUOTE,
