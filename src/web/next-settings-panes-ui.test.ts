@@ -455,7 +455,9 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
     isOrganisation: () => true,
     settingsPanes: () => ["boxes", "machine", "mine"],
     boxesKnown: () => [{ id: "b1", name: "Sandbox 1", connected: true }],
-    mySandboxes: (x: unknown[]) => x,
+    mySandboxes: (x: object[]) => x.map(box => ({ ...box, state: "ready" })),
+    boxById: () => ({ version: "1.2.3", updateAvailable: true }),
+    thisComputer: { view: { enabled: false, grants: [] } },
     loadBoxMore: () => {},
     browserSitesBlock: () => null,
     quotaBlock: () => el("section", "setting", "quotas-card"),
@@ -476,6 +478,18 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   assert.equal(view.all().some(n => n.dataset.deviceCard === "browser-bridge"), false, "removes dead unavailable Browser bridge card");
   assert.ok(view.all().some(n => n.tag === "section" && n.dataset.devicesCard === "sandboxes"), "renders Sandboxes gateway inside a .setting card");
   assert.ok(view.all().some(n => n.tag === "button" && n.dataset.devicesLayer === "sandboxes"), "keeps clickable sandboxes gateway button");
+
+  const summary = view.all().find(n => n.dataset.devicesCard === "sandboxes")!.text();
+  for (const word of ["Sandbox 1", "可用", "1.2.3", "有可用更新", "管理沙盒"]) assert.ok(summary.includes(word), word);
+  const folders = () => view.all().find(n => n.dataset.deviceCard === "this-computer")!.text();
+  assert.match(folders(), /未授权文件夹，不影响沙盒运行/);
+  assert.doesNotMatch(folders(), /未连接/);
+  vm.runInContext('thisComputer.view = { enabled: true, online: false, grants: [{ name: "Docs" }] }; render()', boxCtx);
+  assert.match(folders(), /本机文件夹暂不可用/);
+  assert.doesNotMatch(folders(), /未授权文件夹/);
+  vm.runInContext('thisComputer.view = { error: "offline" }; render()', boxCtx);
+  assert.match(folders(), /无法读取文件夹权限/);
+  assert.doesNotMatch(folders(), /未授权文件夹/);
 
   view.all().find(n => n.dataset.boxesTab === "environment")!.click();
   const legacyFold = view.all().find(n => n.tag === "details" && n.text().includes("旧版机器命令执行"));
