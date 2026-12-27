@@ -109,7 +109,6 @@ import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAge
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
-import { askForTemplate } from "./template-share.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { agentModelSettings, refreshChinaModels, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelTestError, parseWireSetting, prepareModelConfigSave, sameProviderRuntime, savedModelSettings, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
@@ -5898,7 +5897,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const ready = await sendDeps.modelReady(agent.id);
           if (refused(agent.id)) return;
           if (ready !== true) { send(res, 409, apiError("model-not-configured")); return; }
-          const sentence = askForTemplate(orchestrator, agent.id, caller, log);
+          const staged = orchestrator.stagedTemplates(agent.id);
+          const sentence = staged.length === 0
+            ? "Create a template of yourself that I can share with somebody else."
+            : "Update the shared template of yourself.";
+          void orchestrator
+            .prompt(agent.id, sentence, caller, {execution: personRoot(caller.userId)})
+            .catch(error => log(`template share for ${agent.profile.name} failed: ${error instanceof Error ? error.message : String(error)}`));
           send(res, 202, { sent: sentence });
           return;
         }
