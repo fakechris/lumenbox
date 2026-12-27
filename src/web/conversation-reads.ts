@@ -3,6 +3,9 @@
  * `GET /api/conversation-usage`, what it has used (INV-3555). The caller has checked who may read the agent.
  */
 
+import { exportMessages } from "./message-export.ts";
+import { conversationIdOf } from "./client-api/conversations.ts";
+import type { DisplayEntry } from "./transcript.ts";
 import { thresholdSetting } from "../host/compaction-policy.ts";
 import { contextView } from "../host/context-view.ts";
 import { conversationUsage } from "../host/conversation-usage.ts";
@@ -10,7 +13,13 @@ import type { Rates } from "../host/spend.ts";
 import type { UsageLog } from "../host/usage.ts";
 
 /** `rates` for a caller who may see money; undefined when the address asks for neither summary. */
-export function conversationRead(url: URL, usage: UsageLog, agentId: string, conversation: string, rates: Rates | undefined): unknown {
+export function conversationRead(url: URL, usage: UsageLog, agentId: string, conversation: string, rates: Rates | undefined,
+  display?: () => { epoch: number; entries: readonly DisplayEntry[] }): unknown {
+  if (url.pathname === "/api/transcript" && url.searchParams.has("image") && display) {
+    const ids = url.searchParams.getAll("message");
+    const { epoch, entries } = display();
+    return exportMessages(conversationIdOf(agentId, conversation), epoch, entries, ids.length ? ids : undefined) ?? { items: [] };
+  }
   if (url.pathname === "/api/transcript" && url.searchParams.get("context") === "1") {
     const { calls, partial } = usage.calls.read(agentId, conversation, undefined);
     return contextView(calls, partial, thresholdSetting());

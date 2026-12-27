@@ -39,7 +39,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 31;
+export const API_REVISION = 32;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -496,6 +496,14 @@ export const SCHEMAS = {
     options: list(text("A choice."), "The answers it offered."),
     fallback: text("What it does with no answer."),
   }, ["question"]),
+  MessageSelection: request("Only IDs, never text.", {
+    messageIds: list(text("Message.id"), "1–50 distinct person or agent messages, excluding asides."),
+  }, ["messageIds"]),
+  MessageExport: object("Selected text in transcript order.", {
+    items: list(object("Redacted speech.", {
+      id: text("Message.id"), kind: known("Speaker.", ["person", "agent"]), text: text("Review before sharing."),
+    }, ["id", "kind", "text"]), "All selected messages or an error."),
+  }, ["items"]),
   MessagePage: object("Messages, oldest first. Without `after`, the newest ones, and `nextCursor` goes back to older ones; with `after`, those after it, and `nextCursor` goes on.", {
     items: list(ref("Message"), "The messages on this page."),
     nextCursor: text("The next page's cursor; absent on the last page."),
@@ -649,6 +657,8 @@ export interface Operation {
   secret?: true;
   /** This POST refuses to act without an Idempotency-Key. */
   idempotencyRequired?: true;
+  /** A read with a JSON body, not a replayable mutation. */
+  freshRead?: true;
   /** A credential is tried in the body: tries that do not work count against the sign-in limiter (docs/106 §5 R4). */
   signIn?: true;
   /** Codes this operation answers beyond those every operation of its kind may (`commonErrors`). */
@@ -884,6 +894,12 @@ export const OPERATIONS = [
     errors: ["api-not-found", "api-cursor-invalid"],
     summary: "What was said in a conversation",
     description: "As the page draws it, in its current context. A message the person sent appears once the agent starts on it.",
+  },
+  {
+    operationId: "exportMessages", method: "POST", path: "/conversations/{id}/message-export", auth: "credential", scope: "chat:read", tier: "stable",
+    response: "MessageExport", freshRead: true, requestBody: "MessageSelection", pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed"],
+    summary: "Review selected messages for a local image",
+    description: "Signed-in device with files:read and current conversation access. Repeat on confirmation; only export the reviewed, locally masked image if items still match exactly. Never cached or replayed.",
   },
   {
     operationId: "sendMessage", method: "POST", path: "/conversations/{id}/messages", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "SendMessage",

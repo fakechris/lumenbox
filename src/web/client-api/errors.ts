@@ -79,6 +79,6 @@ export function commonErrors(operation: Operation): ApiErrorCode[] {
   if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST" || operation.requestBody !== undefined) codes.push("api-param-invalid");
   codes.push("api-param-unknown", "api-rate-limited", "api-internal");
   // A conflict is the same key on another body: an operation that takes no body cannot have one.
-  if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
+  if (operation.method === "POST" && !operation.freshRead) codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
   return [...codes, ...(operation.errors ?? [])];
 }

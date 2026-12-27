@@ -8,11 +8,12 @@ import { getAgent, listAgents, pauseAgent, resumeAgent } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
 import { messageTarget, sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
-import { listConversations, listMessages, markConversationRead } from "./conversations.ts";
+import { listConversations, listMessages, markConversationRead, readableMessages } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
-import type { Handlers } from "./frame.ts";
+import { exportMessages } from "../message-export.ts";
+import { refuse, type Handlers } from "./frame.ts";
 import { allowInboxItems, answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
 import { authorizeInboxReply, getInboxReply, recoverInboxReply } from "./inbox-replies.ts";
 import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
@@ -31,6 +32,19 @@ export const HANDLERS: Handlers = {
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),
+  async exportMessages(call) {
+    call.reauthorize();
+    const { credential } = call.caller!;
+    if (!credential.scopes.includes("files:read")) return refuse("api-scope-needed", { scope: "files:read" });
+    if (credential.kind !== "device") return refuse("api-role-needed");
+    const ids = call.body.messageIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length) {
+      return refuse("api-param-invalid", { name: "messageIds", why: "1–50 distinct IDs" });
+    }
+    const { id, epoch, entries } = await readableMessages(call, requireRunLink);
+    if (!call.stillValid()) return refuse("access-removed");
+    return exportMessages(id, epoch, entries, ids) ?? refuse("api-not-found");
+  },
   listConversations, listMessages: call => listMessages(call, requireRunLink), markConversationRead,
   sendMessage: Object.assign(sendMessage, { traceAccess: messageTarget }), sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation: Object.assign(startConversation, { traceAccess: startTarget }), listTemplates, listSkills, listRoutines, updateRoutine,

@@ -28,7 +28,7 @@ export function exportRedaction(home: string) {
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => !forbidden.test(normalize(key))).map(([key, item]) => [text(key), clean(item, depth + 1)]));
     return value;
   };
-  return { version, clean, get clipped() { return clipped; } };
+  return { version, text, clean, get clipped() { return clipped; } };
 }
 
 /** Only fields the task workspace already presents. No mandate, prompt, file path or raw history. */

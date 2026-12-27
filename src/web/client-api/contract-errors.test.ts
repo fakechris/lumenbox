@@ -135,6 +135,11 @@ test("every error the document lists for an operation is provoked on it, and an 
       "decision-refused": () => box.call(box.op("decideWork"), { token: dee, id: box.ids.t2, body: { decision: "keep-open" } }),
       "inbox-answer-invalid": () => box.call(box.op("decideWork"), { token: dee, id: box.ids.t2, body: { decision: "put-off" } }),
     },
+    exportMessages: {
+      "api-param-invalid": () => box.call(box.op("exportMessages"), { token: dee, body: { messageIds: false } }),
+      "api-role-needed": () => box.call(box.op("exportMessages"), { token: dee, body: WELL_FORMED.exportMessages }),
+      "api-not-found": async () => box.call(box.op("exportMessages"), { token: (await box.phone()).tokens.accessToken, body: WELL_FORMED.exportMessages }),
+    },
     sendMessage: {
       "api-role-needed": () => box.call(box.op("sendMessage"), { token: viewer, body: WELL_FORMED.sendMessage }),
       "console-context-command": () => box.call(box.op("sendMessage"), { token: dee, body: { clientMessageId: "contract-new-0001", text: "/new" } }),

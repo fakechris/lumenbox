@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.31.29",
-  "api": "1.31",
+  "version": "1.32.30",
+  "api": "1.32",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "d52f4cc12fc4cbcbfc61c96c1b865a07d4f2d6925f03cd628cdbe090d10a532c",
-      "bytes": 625463
+      "sha256": "eaf63dd7e2df7b6dd41cc58efe2740b27785d312a432aa0109b488129c7852bd",
+      "bytes": 633832
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -171,6 +171,24 @@
       "source": "examples/responses/exchangeOAuthCode.json, as a newer server",
       "sha256": "17119b10d0886c017473f8cde77d8588bbaf3ae0da4db73c31d9f39bc2f10421",
       "bytes": 1567
+    },
+    {
+      "path": "examples/responses/exportMessages.json",
+      "role": "response",
+      "operationId": "exportMessages",
+      "schema": "MessageExport",
+      "source": "contract test",
+      "sha256": "192e419408268d5e9b72106e4ebccb59f4558e5fbc8701731c158b3735dc4e71",
+      "bytes": 150
+    },
+    {
+      "path": "examples/forward-compat/exportMessages.json",
+      "role": "forward-compat",
+      "operationId": "exportMessages",
+      "schema": "MessageExport",
+      "source": "examples/responses/exportMessages.json, as a newer server",
+      "sha256": "ff7ed03fc43e2ad6fd8bb9678ff442948ceaf556b458f683b2b73a8683685ecf",
+      "bytes": 356
     },
     {
       "path": "examples/responses/getAgent.json",

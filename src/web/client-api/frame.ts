@@ -371,6 +371,11 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
         return true;
       }
 
+      // A fresh read with a body. Even a repeated key must recheck access and redaction, never persist a transcript.
+      if (operation.freshRead) {
+        write(res, 200, requestId, JSON.stringify(await handler(call)), { "cache-control": "no-store" });
+        return true;
+      }
       if (operation.method === "POST") {
         if (handler.traceAccess && deps.tracer && req.headers["x-lumenbox-send-trace"]) {
           // Check current reach even on a cached response. Diagnostic failure cannot change that response.

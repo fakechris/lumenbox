@@ -257,11 +257,16 @@ const isPlace = (value: unknown): value is Place => {
   return typeof value === "object" && value !== null && (place.d === "back" || place.d === "on") && Number.isSafeInteger(place.e) && Array.isArray(place.p) && place.p.length === 2 && place.p.every(Number.isSafeInteger);
 };
 
-export async function listMessages(call: Call, checkRun: (call: Call, agent: AgentFact, conversation: string) => Promise<void>) {
+export async function readableMessages(call: Call, checkRun: (call: Call, agent: AgentFact, conversation: string) => Promise<void>) {
   const found = visibleTarget(call, String(call.params.id));
   if (routineOfConversation(found.conversation) !== undefined) await checkRun(call, found.agent, found.conversation);
   else requireThread(call, found);
-  const { epoch, entries } = call.deps.chat.display(found.agent.id, found.conversation);
+  return { id: found.id, ...call.deps.chat.display(found.agent.id, found.conversation) };
+}
+
+export async function listMessages(call: Call, checkRun: Parameters<typeof readableMessages>[1]) {
+  const found = await readableMessages(call, checkRun);
+  const { epoch, entries } = found;
   const all = messagesOf(found.id, epoch, entries, call.locale);
   const limit = limitOf(call), filters = `messages:${found.id}:${typeof call.params.after === "string" ? call.params.after : ""}`;
   const cursor = decodeCursor(call.params.cursor, filters, isPlace);

@@ -307,6 +307,70 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "selected messages export the reviewed image only while still authorized",
+    act: async c => {
+      const page = c.page, panel = page.locator("dialog.message-image");
+      const press = key => panel.getByRole("button", { name: c.t("ui.next.image." + key), exact: true }).click({ timeout: 5000 });
+      const open = async () => { await page.click("#thread-more"); await page.click("#thread-image"); };
+      const choose = async () => {
+        await panel.locator("input").first().check({ timeout: 5000 });
+        await panel.locator("input").last().check();
+        await panel.locator(".image-main").click();
+        const area = panel.locator("textarea").last();
+        await area.selectText();
+        await panel.locator(".image-editor").last().getByText(c.t("ui.next.image.mask"), { exact: true }).click();
+        if (await area.inputValue() !== "•••") throw new Error("the selected text was not masked");
+        await press("preview");
+      };
+      let downloads = 0;
+      const count = () => { downloads++; };
+      page.on("download", count);
+      for (const [status, key] of [[401, "next.image.signedOut"], [404, "next.image.changed"], [503, "next.image.unavailable"]]) {
+        // A second 401 after the global sign-in reload stays on the page.
+        if (status === 401) await page.evaluate(() => sessionStorage.setItem("lumenbox.signInReload", String(Date.now())));
+        await page.route("**/api/transcript?image=1&*", route => route.fulfill({ status, json: {} }), { times: 1 });
+        await open();
+        await panel.getByText(c.t("ui." + key)).waitFor({ timeout: 5000 });
+        if (status === 401) await panel.locator('a[href="/login"]').waitFor({ timeout: 5000 });
+        if (status === 401) await page.evaluate(() => sessionStorage.removeItem("lumenbox.signInReload"));
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "detached" });
+      }
+      await open(); await choose(); await page.keyboard.press("Escape");
+      await panel.waitFor({ state: "detached" });
+      await open(); await choose();
+      const deny = "**/api/transcript?image=1&*message=*";
+      await page.route(deny, route => route.fulfill({ status: 403, json: {} }), { times: 1 });
+      await press("save");
+      await panel.getByText(c.t("ui.next.image.denied")).waitFor({ timeout: 5000 });
+      await panel.getByText(c.t("ui.next.image.reapply")).waitFor({ timeout: 5000 });
+      await panel.getByText(c.t("ui.next.system.retry"), { exact: true }).click();
+      await choose();
+      const wrapped = await page.evaluate(() => {
+        const lines = [], prototype = CanvasRenderingContext2D.prototype, draw = prototype.fillText;
+        const words = ["research", "interaction", "recovery", "export"];
+        const text = words.map(word => "A".repeat(33) + " " + word).join("\n") + "\n" + "X".repeat(200);
+        try {
+          prototype.fillText = function (value, ...args) { if (args.length === 3) lines.push(value); draw.call(this, value, ...args); };
+          messageCanvas([{ kind: "agent", label: "Agent", text }]);
+        } finally { prototype.fillText = draw; }
+        return words.every(word => lines.some(line => line.includes(word))) &&
+          lines.join("") === text.replaceAll("\n", "") && lines.filter(line => line.includes("X")).length > 1;
+      });
+      if (!wrapped) throw new Error("ordinary words split or long text failed to wrap intact");
+      const height = await page.evaluate(() => messageCanvas([{ kind: "agent", label: "Agent", text: "季度报告 Q4 👩‍💻\n".repeat(100) }]).height);
+      if (height < 5800) throw new Error("the long bilingual message was clipped");
+      const expected = await panel.locator("canvas").evaluate(node => node.toDataURL().split(",")[1]);
+      const saved = page.waitForEvent("download", { timeout: 5000 });
+      await press("save");
+      const png = await saved;
+      c.imageMatches = downloads === 1 && !!expected && readFileSync(await png.path()).toString("base64") === expected;
+      page.off("download", count);
+    },
+    expect: async c => want(c.imageMatches, "the download differed from the preview or cancel/refusal downloaded a file"),
+    needs: 0,
+  },
+  {
     // INV-3568. The request's state is served to the page as the host would answer it for a member's turn given up with
     // nobody told; what the host answers is covered where it is built (web/work-attention.test.ts). Here: the default page draws it.
     name: "an interrupted request with a reason on record: the thread says so in the page's words and shows the recorded reason",

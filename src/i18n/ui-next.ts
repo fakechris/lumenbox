@@ -1,3 +1,4 @@
+import { UI_MESSAGE_IMAGE } from "./ui-next-image.ts";
 import { UI_COMPONENT_VERSIONS } from "./ui-component-versions.ts"; import { UI_FAILURE } from "./ui-next-failure.ts";
 /** The words of the rebuilt page (INV-1825, docs/99 §6): what a person needs to know or decide, and nothing else by default. */
 export const UI_NEXT: Record<string, readonly [string, string]> = {
@@ -259,6 +260,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.thread.find": ["在对话里查找", "Find in this conversation"],
   "ui.next.thread.findPlaceholder": ["要找的话…", "Words to look for…"],
   "ui.next.thread.found": ["{n}条", "{n} found"],
+  ...UI_MESSAGE_IMAGE,
   "ui.next.thread.export": ["导出为 Markdown", "Export as Markdown"],
   "ui.next.thread.link": ["复制对话链接", "Copy a link to it"],
   "ui.next.thread.linkCopied": ["链接已复制", "Link copied"],

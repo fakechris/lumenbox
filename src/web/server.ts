@@ -5459,7 +5459,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const summary = conversationRead(url, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined);
+          const summary = conversationRead(url, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined,
+            () => ({ epoch: registry.contextStore(id, conversation).current().epoch, entries: displayOf(id, conversation) }));
           if (summary) {
             res.setHeader("Cache-Control", "no-store");
             send(res, 200, summary);
