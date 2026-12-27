@@ -24,7 +24,7 @@ function runHead(about) {
   var run = about.run, box = el("section", "run-head"), result = pageReadHas(about.delivered) ? about.delivered.value : null;
   var took = run.ms != null ? t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() }) : "";
   box.appendChild(el("p", "run-facts", [run.at ? runWhen(run.at) : "", run.at ? runStartedBy(run) : "", (run.models || []).join(" → "), took].filter(Boolean).join(" · ")));
-  if (run.outcome) box.appendChild(el("div", "run-words", [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ")));
+  if (run.outcome) box.appendChild(el("div", "run-words", [runOutcome(run), runReason(run), run.said].filter(Boolean).join(" · ")));
   if (run.check) box.appendChild(el("div", "why", t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" })));
 
   // What it produced: what it sent through the host, with the receipt, and what the results ledger holds.

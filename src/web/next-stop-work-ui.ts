@@ -82,7 +82,8 @@ function stopWorkHeld(task, acts) {
 
 function stopUnlinked(task) {
   var box = el("div", "needbox"), row = el("div", "acts"), back = el("button", "act", t("ui.wc.back"));
-  box.appendChild(el("p", "", t("ui.next.archive.unlinked")));
+  var unassigned = !task.workRoot && nextStateOf(task).key === "unassigned";
+  box.appendChild(el("p", "", t(unassigned ? "ui.next.archive.unassigned" : "ui.next.archive.unlinked")));
   function close() { delete store.ui.forms["stopWork:" + task.id]; }
   back.addEventListener("click", function () { close(); renderPanel(); }); row.appendChild(back);
   if (task.requester !== "host") {
@@ -91,7 +92,7 @@ function stopUnlinked(task) {
     row.appendChild(drop);
   }
   box.appendChild(row);
-  if (!canOperateInstallation()) return box;
+  if (unassigned || !canOperateInstallation()) return box;
   var pause = el("button", "act-danger", t("ui.wc.pauseSelected")), selected = new Set();
   pause.disabled = true;
   box.appendChild(el("p", "why", t("ui.wc.legacy")));

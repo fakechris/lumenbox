@@ -80,7 +80,10 @@ function routineRunNow(routine, button, then) {
   postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () { toast(t("ui.next.auto.started")); then(); }, function (error) { button.disabled = false; failed(error); });
 }
 function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
-function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function invalidateAuto() {
+  clearTimeout(auto.statusPoll); auto.statusPoll = null;
+  auto.read++; settings.routines = null; autoHooksForget();
+}
 function reloadAuto() { invalidateAuto(); render(); }
 function installAutomations(got) {
   auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
@@ -310,6 +313,11 @@ function runWhen(at) {
 }
 
 /** A run's outcome in words a person reads; a result with no words of its own is shown as recorded. */
+function runReason(run) {
+  if (run.outcome === "unreported") return "";
+  if (run.outcome === "failed" && /^(Could not resolve authentication method[.]|No credential for )/.test(run.reason || "")) return t("ui.next.auto.modelCredentials");
+  return run.reason;
+}
 function runOutcome(run) {
   var key = "ui.next.auto.outcome." + run.outcome;
   return MSG[key] ? t(key) : run.outcome;
@@ -365,7 +373,7 @@ function runLine(run, routine) {
   var needs = run.code === "needs-this-computer" && run.reason;
   // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
   // The outcome in the page's words; a run that reported nothing says only that, not the host's note about which call was missing.
-  var said = [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ");
+  var said = [runOutcome(run), runReason(run), run.said].filter(Boolean).join(" · ");
   // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
   if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
   line.appendChild(el("span", "run-summary", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
@@ -523,15 +531,16 @@ function autoSettingsFold(routine) {
   return fold;
 }
 
-// Runs and the push backlog change independently. Refresh only queue facts so
-// a background read cannot replace an open form or reset the run-history poll.
-function pollAutoQueues() {
-  if (auto.queuePoll || next.view !== "auto" || auto.draft || !settings.routines ||
-      !settings.routines.some(function (row) { return row.kind === "webhook" || row.kind === "message"; })) return;
-  auto.queuePoll = setTimeout(function () {
+// A completed history entry can coexist with a newer active run. Read liveness
+// from the scheduler itself, without replacing an open form or its history.
+function pollAutoStatus() {
+  if (auto.statusPoll || next.view !== "auto" || auto.draft || !settings.routines ||
+      !settings.routines.length) return;
+  var busy = settings.routines.some(function (row) { return row.running; });
+  var timer = auto.statusPoll = setTimeout(function () {
     var rows = settings.routines;
     function active() { return next.view === "auto" && !auto.draft && rows && rows === settings.routines; }
-    function again() { auto.queuePoll = null; pollAutoQueues(); }
+    function again() { if (timer !== auto.statusPoll) return; auto.statusPoll = null; pollAutoStatus(); }
     if (!active()) { again(); return; }
     getJson("/api/schedules").then(function (got) {
       if (!active()) return;
@@ -539,12 +548,15 @@ function pollAutoQueues() {
       (got.schedules || []).forEach(function (row) { latest.set(JSON.stringify([row.boxId, row.slug, row.kind]), row); });
       rows.forEach(function (row) {
         var fresh = latest.get(JSON.stringify([row.boxId, row.slug, row.kind]));
-        if (!fresh || (row.pendingPushes === fresh.pendingPushes && row.oldestPushMs === fresh.oldestPushMs)) return;
-        row.pendingPushes = fresh.pendingPushes; row.oldestPushMs = fresh.oldestPushMs; changed = true;
+        if (!fresh) return;
+        ["running", "lastRun", "lastResult", "nextRun", "pendingPushes", "oldestPushMs"].forEach(function (field) {
+          if (JSON.stringify(row[field]) === JSON.stringify(fresh[field])) return;
+          row[field] = fresh[field]; changed = true;
+        });
       });
       if (changed) render();
     }, function () {}).then(again, again);
-  }, 17000);
+  }, busy ? 3000 : 17000);
 }
 
 function renderAuto(view) {
@@ -558,7 +570,7 @@ function renderAuto(view) {
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
-  pollAutoQueues();
+  pollAutoStatus();
   if (auto.targetBox) {
     auto.open = autoKey({ slug: auto.open, boxId: auto.targetBox });
     auto.targetBox = "";

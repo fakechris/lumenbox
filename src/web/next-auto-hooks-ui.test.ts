@@ -44,6 +44,7 @@ const ROUTINES = [
 
 function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}, routines: readonly unknown[] = ROUTINES, waiting: unknown[] = [], accept = true) {
   const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
+  let offline = false;
   let poll: () => void = () => assert.fail("no poll");
   let view = new Node("main");
   const context = vm.createContext({
@@ -56,6 +57,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
     setTimeout: (fn: () => void) => { poll = fn; return 1; }, clearTimeout: () => {},
     getJson: (path: string) => {
       reads.push(path);
+      if (offline) return Promise.reject(new Error("offline"));
       if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(routines), runnerAgents: [] });
       if (path === "/api/hooks") return Promise.resolve({ hooks: [{ slug: "deploy-hook", url: URL_, secret: SECRET, previousUntil: null, fired: 2, ...hook }], reachable: true });
       return Promise.resolve({ runs: [], waiting });
@@ -70,7 +72,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
   const open = async (name: string) => { row(name).children[0]!.handlers.get("click")!(); await settle(); return view; };
   const historical = () => vm.runInContext('next.mine = [{receiptCheck: { count: 1 }, place: { routine: "daily", boxId: "east" }}]', context);
   const land = () => { vm.runInContext('auto.open = "daily"; auto.targetBox = "east"; render()', context); };
-  return { poll: () => poll(), reads, posts, toasts, copied, settle, draw, row, open, land, historical, get view() { return view; } };
+  return { setOffline: (down: boolean) => { offline = down; }, reason: vm.runInContext("runReason", context), poll: () => poll(), reads, posts, toasts, copied, settle, draw, row, open, land, historical, get view() { return view; } };
 }
 
 test("an Admin opens a webhook routine and sees its address; the secret only on Show, and New secret and Stop it now are asked first", async () => {
@@ -183,6 +185,27 @@ test("a removed routine still opens the exact Box's receipt history without synt
   at.historical(); at.land(); await at.settle();
   assert.ok(at.reads.includes("/api/schedules/runs?slug=daily&boxId=east&limit=10"));
   assert.equal(at.view.buttons(t("ui.next.auto.run")).length, 0);
+  assert.equal(at.posts.length, 0);
+});
+
+test("a rehearsal ending updates the matching row even without a webhook or a new scheduled time", async () => {
+  const daily = { ...ROUTINES[1], running: true, boxId: "east" };
+  const at = page("admin", {}, [daily, { ...daily, boxId: "west", name: "Western report" }]);
+  at.draw(); await at.settle();
+  assert.ok(at.row("Daily report").text().includes(t("ui.next.auto.outcome.running")));
+  daily.running = false;
+  at.setOffline(true);
+  at.poll(); await at.settle();
+  assert.ok(at.row("Daily report").text().includes(t("ui.next.auto.outcome.running")));
+  at.setOffline(false);
+  at.poll(); await at.settle();
+  assert.ok(!at.row("Daily report").text().includes(t("ui.next.auto.outcome.running")));
+  assert.ok(at.row("Western report").text().includes(t("ui.next.auto.outcome.running")));
+  daily.running = true;
+  at.poll(); await at.settle();
+  assert.ok(at.row("Daily report").text().includes(t("ui.next.auto.outcome.running")));
+  assert.equal(at.reason({ outcome: "failed", reason: "Could not resolve authentication method. Expected one of apiKey" }), t("ui.next.auto.modelCredentials"));
+  assert.equal(at.reason({ outcome: "failed", reason: "offline" }), "offline");
   assert.equal(at.posts.length, 0);
 });
 
