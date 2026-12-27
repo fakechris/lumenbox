@@ -304,7 +304,7 @@ try {
     await page.goto(meta.base + "/?lang=" + lang + "&view=usage");
     await page.locator(".cache-report summary").click();
     await page.selectOption("#cache-group", "cohort");
-    assert.match(await page.locator(".cache-report").innerText(), /90.00% vs 80.00% · Δ 10.00 pp/);
+    assert.match(await page.locator(".cache-report").innerText(), lang === "zh" ? /90\.00% 对比 80\.00% · Δ 10\.00 个百分点/ : /90\.00% vs 80\.00% · Δ 10\.00 pp/);
     await page.selectOption("#cache-group", "prefix");
     assert.match(await page.locator(".cache-report").innerText(), /across\/history/);
     await page.close();

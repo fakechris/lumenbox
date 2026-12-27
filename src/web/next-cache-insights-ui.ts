@@ -17,50 +17,72 @@ export const CACHE_INSIGHTS_JS = `
 function cacheInsights() {
   if (spend.cacheReport) return spend.cacheReport;
   var box = el("details","cache-report"), body = el("div"), controls = el("div","usage-line"), filters = el("div","usage-line");
-  var zh = "{{@locale}}" === "zh", say = function (a,b) { return zh ? a : b; };
   var na = "—", pct = function (n) { return n == null ? na : (100*n).toFixed(2)+"%"; };
   var fmt = function (n) { return n == null ? na : n.toLocaleString("{{@locale}}"); };
-  var names = { phase:say("请求阶段","Phase"), opening:say("首调可比性","Opening comparison"), scope:say("会话类型","Scope"), model:say("模型","Model"), provider:say("服务商","Provider"),
-    kind:say("用途","Purpose"), routine:say("定时任务","Routine"), prefix:say("前缀变化","Prefix changes"), cohort:say("同类调用","Matched calls"),
-    gap:say("请求间隔","Request gap"), reduction:say("上下文压缩","Context reduction"),
-    deployment:say("部署或启动","Deployment or boot"), policy:say("缓存策略","Cache policy"), experiment:say("实验组","Experiment arm") };
-  var terms = { comparable:"有跨回合对照", noPrior:"无前序样本", uncompared:"缺少可比明细", first:"首个请求", later:"后续请求", helper:"辅助调用", unknown:"未知", main:"主对话", routine:"定时任务", fork:"子任务",
-    delegate:"委派", colleague:"同事", other:"其他", turn:"回合推理", summarize:"压缩", select:"选择" };
+  var names = { phase:t("ui.cache.phase"),
+    opening:t("ui.cache.opening-comparison"),
+    scope:t("ui.cache.scope"),
+    model:t("ui.cache.model"),
+    provider:t("ui.cache.provider"),
+    kind:t("ui.cache.purpose"),
+    routine:t("ui.cache.routine"),
+    prefix:t("ui.cache.prefix-changes"),
+    cohort:t("ui.cache.matched-calls"),
+    gap:t("ui.cache.request-gap"),
+    reduction:t("ui.cache.context-reduction"),
+    deployment:t("ui.cache.deployment-or-boot"),
+    policy:t("ui.cache.cache-policy"),
+    experiment:t("ui.cache.experiment-arm") };
+  var terms = { comparable:t("ui.cache.term-comparable"),
+    noPrior:t("ui.cache.term-noPrior"),
+    uncompared:t("ui.cache.term-uncompared"),
+    first:t("ui.cache.term-first"),
+    later:t("ui.cache.term-later"),
+    helper:t("ui.cache.term-helper"),
+    unknown:t("ui.cache.term-unknown"),
+    main:t("ui.cache.term-main"),
+    routine:t("ui.cache.term-routine"),
+    fork:t("ui.cache.term-fork"),
+    delegate:t("ui.cache.term-delegate"),
+    colleague:t("ui.cache.term-colleague"),
+    other:t("ui.cache.term-other"),
+    turn:t("ui.cache.term-turn"),
+    summarize:t("ui.cache.term-summarize"),
+    select:t("ui.cache.term-select") };
   var data, current, previous, metric="hit", dimension = "phase", picked = {}, token = 0;
-  function label(x) {
-    if (zh && Object.hasOwn(terms,x)) return terms[x];
-    return x==="noPrior"?"No preceding sample":x==="uncompared"?"No comparable detail":x==="comparable"?"Across turns":x;
+  function cacheLabel(x) {
+    return Object.hasOwn(terms,x) ? terms[x] : x;
   }
-  function options(list) { return list.map(function (value) { return {value:value,label:label(value)}; }); }
-  function field(title) {
+  function cacheOptions(list) { return list.map(function (value) { return {value:value,label:cacheLabel(value)}; }); }
+  function cacheField(title) {
     var wrap = el("label","",title), node = el("input"); node.type="datetime-local"; node.step="1"; wrap.appendChild(node); controls.appendChild(wrap); return node;
   }
-  box.appendChild(el("summary","",say("开发者诊断 · 按版本比较缓存","Developer diagnostics · Compare cache by build")));
-  box.appendChild(el("p","why",say("独立于用量页筛选。留空使用全部留存数据，时间按本地时区，结束时刻不计入。","Independent of page filters. Blank dates use all retained data. Local time, end excluded.")));
-  var from=field(say("开始","From")), to=field(say("结束","Until"));
-  function setTime(node,ms) { node.value = new Date(ms-new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,19); }
-  function windowAt(hours) {
+  box.appendChild(el("summary","",t("ui.cache.developer-diagnostics-compare-cache-by")));
+  box.appendChild(el("p","why",t("ui.cache.independent-of-page-filters-blank")));
+  var from=cacheField(t("ui.cache.from")), to=cacheField(t("ui.cache.until"));
+  function cacheSetTime(node,ms) { node.value = new Date(ms-new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,19); }
+  function cacheWindowAt(hours) {
     if (!current) return;
     var mid=Math.floor(current.firstSeen/1000)*1000;
-    setTime(from,mid-hours*3600000); setTime(to,Math.min(Date.now(),mid+hours*3600000)); read();
+    cacheSetTime(from,mid-hours*3600000); cacheSetTime(to,Math.min(Date.now(),mid+hours*3600000)); cacheRead();
   }
-  controls.append(usageButton(say("查询","Apply"),read,"act"),usageButton(say("首条记录前后 24h","±24h from first record"),function(){windowAt(24);} ),
-    usageButton("±72h",function(){windowAt(72);}),usageButton(say("重置","Reset"),function(){picked={}; from.value=to.value=""; current=previous=null; read();}));
+  controls.append(usageButton(t("ui.cache.apply"),cacheRead,"act"),usageButton(t("ui.cache.24h-from-first-record"),function(){cacheWindowAt(24);} ),
+    usageButton("±72h",function(){cacheWindowAt(72);}),usageButton(t("ui.cache.reset"),function(){picked={}; from.value=to.value=""; current=previous=null; cacheRead();}));
   box.append(controls,filters,body);
-  function read() {
+  function cacheRead() {
     var request=++token, q=new URLSearchParams(picked); filters.replaceChildren();
     if (from.value) q.set("from",Date.parse(from.value));
     if (to.value) q.set("to",Date.parse(to.value));
-    body.textContent=say("正在汇总…","Reading usage…");
+    body.textContent=t("ui.cache.reading-usage");
     getJson("/api/cache-insights?"+q).then(function (got) {
       if (request!==token) return;
-      data=got; draw();
-    }).catch(function () { if (request===token) body.textContent=say("无法读取，请检查时间范围及管理员权限。","Check date range and administrator access."); });
+      data=got; cacheDraw();
+    }).catch(function () { if (request===token) body.textContent=t("ui.cache.check-date-range-and-administrator"); });
   }
-  function subset(build,key) { return build ? build.parts.filter(function(p){return p.key.startsWith(key+":");}) : []; }
-  function value(row) { return row.key.slice(row.key.indexOf(":")+1); }
-  function diff(a,b) { return !a || !b || a.hit==null || b.hit==null ? na : ((a.hit-b.hit)*100).toFixed(2)+" pp"; }
-  function table(head,rows) {
+  function cacheSubset(build,key) { return build ? build.parts.filter(function(p){return p.key.startsWith(key+":");}) : []; }
+  function cacheValue(row) { return row.key.slice(row.key.indexOf(":")+1); }
+  function cacheDiff(a,b) { return !a || !b || a.hit==null || b.hit==null ? na : ((a.hit-b.hit)*100).toFixed(2)+t("ui.cache.points"); }
+  function cacheTable(head,rows) {
     var scroll=el("div","cache-scroll"), grid=el("table"), title=el("tr");
     head.forEach(function(n){title.appendChild(el("th","",n));}); grid.appendChild(title);
     rows.forEach(function (cells) {
@@ -68,53 +90,53 @@ function cacheInsights() {
     });
     scroll.appendChild(grid); body.appendChild(scroll);
   }
-  function draw() {
+  function cacheDraw() {
     body.replaceChildren(); filters.replaceChildren();
     var builds=data.builds, keys=builds.map(function(b){return b.key;});
     var known=builds.filter(function(b){return b.key!=="unknown";});
     current=builds.find(function(b){return current && b.key===current.key;}) || known[0] || builds[0];
     previous=builds.find(function(b){return previous && b.key===previous.key && b!==current;}) || known.find(function(b){return b!==current;});
-    if (!current) { body.textContent=say("没有符合条件的调用，请重置筛选。","No calls. Reset filters to try again."); return; }
-    filters.appendChild(usageSelect("cache-current",say("版本","Build"),current.key,options(keys),function(k){current=builds.find(function(b){return b.key===k;});draw();}));
-    if (builds.length>1) filters.appendChild(usageSelect("cache-base",say("参照","Baseline"),
-      previous ? previous.key : "",options([""].concat(keys.filter(function(k){return k!==current.key;}))),function(k){previous=builds.find(function(b){return b.key===k;});draw();}));
+    if (!current) { body.textContent=t("ui.cache.no-calls-reset-filters-to"); return; }
+    filters.appendChild(usageSelect("cache-current",t("ui.cache.build"),current.key,cacheOptions(keys),function(k){current=builds.find(function(b){return b.key===k;});cacheDraw();}));
+    if (builds.length>1) filters.appendChild(usageSelect("cache-base",t("ui.cache.baseline"),
+      previous ? previous.key : "",cacheOptions([""].concat(keys.filter(function(k){return k!==current.key;}))),function(k){previous=builds.find(function(b){return b.key===k;});cacheDraw();}));
     ["provider","model","scope","phase","routine","deployment"].forEach(function(k){
-      var list=Array.from(new Set(builds.flatMap(function(b){return subset(b,k).map(value);})));
+      var list=Array.from(new Set(builds.flatMap(function(b){return cacheSubset(b,k).map(cacheValue);})));
       if (!list.length && !picked[k]) return;
-      filters.appendChild(usageSelect("cache-"+k,names[k],picked[k]||"",[{value:"",label:say("全部","All")}].concat(options(list)),function(v){if(v) picked[k]=v; else delete picked[k];read();}));
+      filters.appendChild(usageSelect("cache-"+k,names[k],picked[k]||"",[{value:"",label:t("ui.cache.all")}].concat(cacheOptions(list)),function(v){if(v) picked[k]=v; else delete picked[k];cacheRead();}));
     });
     if (data.cut || data.damaged || data.invalidDates || data.coarse) body.appendChild(el("p","why",
-      (data.cut?say("早期记录不完整。","Earlier history truncated. "):"")+(data.damaged?say("部分记录损坏。","Some records unreadable. "):"")+
-      say("按 15 分钟归档的调用 ","Calls in 15-minute buckets ")+fmt(data.coarse)+say("，无效时间记录 "," · Invalid dates ")+fmt(data.invalidDates)));
-    body.appendChild(el("p","why",say("时间为所选范围内首末记录。旧调用按回合起始版本推断，无法关联的单列。未命中包含写入，未知读数不补零。","Times show first and last records in range. Older calls use turn builds when available. Misses include writes. Unknown reads are excluded.")));
+      (data.cut?t("ui.cache.earlier-history-truncated"):"")+(data.damaged?t("ui.cache.some-records-unreadable"):"")+
+      t("ui.cache.calls-in-15-minute-buckets")+fmt(data.coarse)+t("ui.cache.invalid-dates")+fmt(data.invalidDates)));
+    body.appendChild(el("p","why",t("ui.cache.times-show-first-and-last")));
     if (data.builds.some(function(b){return b.key==="unknown";})) {
       var missing=data.builds.find(function(b){return b.key==="unknown";});
-      body.appendChild(el("p","why",say("版本未知，另计 ","Unknown build, counted separately · ")+fmt(missing.calls)+say(" 次调用"," calls")));
+      body.appendChild(el("p","why",t("ui.cache.unknown-build-counted-separately")+fmt(missing.calls)+t("ui.cache.calls")));
     }
-    var hit=say("命中率","Hit"), miss=say("未命中","Miss"), count=say("调用","Calls"), coverage=say("覆盖率","Coverage");
-    table([say("版本与记录时间","Build and records"),count,say("推断","Inferred"),hit,coverage,say("读命中","Reads"),say("已知输入","Known input"),say("总输入","All input"),say("写入","Writes"),miss,say("每回合未命中","Miss / turn"),say("每任务费用","Cost / work")],
+    var hit=t("ui.cache.hit"), miss=t("ui.cache.miss"), count=t("ui.cache.calls-label"), coverage=t("ui.cache.coverage");
+    cacheTable([t("ui.cache.build-and-records"),count,t("ui.cache.inferred"),hit,coverage,t("ui.cache.reads"),t("ui.cache.known-input"),t("ui.cache.all-input"),t("ui.cache.writes"),miss,t("ui.cache.miss-turn"),t("ui.cache.cost-work")],
       [current,previous].filter(Boolean).map(function(b){
-        var title=el("div","",label(b.key));title.appendChild(el("small","",new Date(b.start).toLocaleString()+" – "+new Date(b.end).toLocaleString()));
+        var title=el("div","",cacheLabel(b.key));title.appendChild(el("small","",new Date(b.start).toLocaleString()+" – "+new Date(b.end).toLocaleString()));
         return [title,fmt(b.calls),fmt(b.inferred),pct(b.hit),pct(b.coverage),fmt(b.read),fmt(b.known),fmt(b.input),fmt(b.writes),fmt(b.miss),
           b.turns && b.knownCalls===b.calls && !b.unlinkedTurns ? fmt(Math.round(b.miss/b.turns)) : na,b.roots && !b.unpriced && !b.unlinked ? b.cost.toFixed(4) : na];
       }));
-    body.appendChild(el("p","why",say("每任务费用按当前费率估算。计价或任务关联不完整时留空。","Cost per work uses current rates and requires complete pricing and task links.")));
-    var tracks=[current,previous].filter(Boolean), metrics={hit:hit,first:say("首调命中率","First call hit"),miss:miss,unit:say("每回合未命中","Miss / turn"),cost:say("每任务费用","Cost / work")};
+    body.appendChild(el("p","why",t("ui.cache.cost-per-work-uses-current")));
+    var tracks=[current,previous].filter(Boolean), metrics={hit:hit,first:t("ui.cache.first-call-hit"),miss:miss,unit:t("ui.cache.miss-turn"),cost:t("ui.cache.cost-work")};
     var timeline=el("div","usage-line");
-    timeline.appendChild(usageSelect("cache-metric",say("每小时","Hourly"),metric,Object.keys(metrics).map(function(k){return {value:k,label:metrics[k]};}),function(k){metric=k;draw();}));
+    timeline.appendChild(usageSelect("cache-metric",t("ui.cache.hourly"),metric,Object.keys(metrics).map(function(k){return {value:k,label:metrics[k]};}),function(k){metric=k;cacheDraw();}));
     tracks.forEach(function(b,i){
       var key=el("small","",b.key+" · "+new Date(b.firstSeen).toLocaleString());key.style.color=i?"var(--u-routine)":"var(--u-request)";timeline.appendChild(key);
     });
     body.appendChild(timeline);
     var series=tracks.flatMap(function(b,i){
-      return subset(b,metric==="first"?"openingHour":"hour").map(function(r){
+      return cacheSubset(b,metric==="first"?"openingHour":"hour").map(function(r){
         var score=metric==="unit" ? (r.turns && r.knownCalls===r.calls && !r.unlinkedTurns?r.miss/r.turns:null) :
           metric==="cost" ? (r.roots && !r.unpriced && !r.unlinked?r.cost/r.roots:null) : metric==="first"?r.hit:metric==="miss" && !r.known?null:r[metric];
         return {r:r,value:score,i:i,key:b.key};
       });
     }).sort(function(a,b){return a.r.start-b.r.start;});
     var ratio=metric==="hit" || metric==="first", max=ratio?1:series.reduce(function(m,p){return Math.max(m,p.value||0);},0)||1;
-    var note=el("p","why",say("仅显示有调用的时段，颜色对应版本。点柱查看明细。","Active hours only. Color indicates build. Select a bar for details."));
+    var note=el("p","why",t("ui.cache.active-hours-only-color-indicates"));
     var bars=el("div","cache-bars");
     series.forEach(function(p){
       var desc=p.key+" · "+new Date(p.r.start).toLocaleString()+" · "+metrics[metric]+" "+(ratio?pct(p.value):fmt(p.value))+" · "+coverage+" "+pct(p.r.coverage);
@@ -125,30 +147,30 @@ function cacheInsights() {
     });
     body.append(note,bars); bars.scrollLeft=bars.scrollWidth;
     var line=el("div","usage-line");
-    line.appendChild(usageSelect("cache-group",say("下钻","Break down by"),dimension,Object.keys(names).map(function(k){return {value:k,label:names[k]};}),function(k){dimension=k;draw();}));
+    line.appendChild(usageSelect("cache-group",t("ui.cache.break-down-by"),dimension,Object.keys(names).map(function(k){return {value:k,label:names[k]};}),function(k){dimension=k;cacheDraw();}));
     body.appendChild(line);
-    var rows=subset(current,dimension), base=new Map(subset(previous,dimension).map(function(p){return [p.key,p];}));
+    var rows=cacheSubset(current,dimension), base=new Map(cacheSubset(previous,dimension).map(function(p){return [p.key,p];}));
     if (dimension==="cohort") {
       rows=rows.filter(function(p){return base.has(p.key);});
       var n=0,a=0,b=0;
       rows.forEach(function(p){var old=base.get(p.key); if(old.hit!=null && p.hit!=null){n+=p.known;a+=p.read;b+=old.hit*p.known;}});
-      body.appendChild(el("p","why",say("匹配服务商、模型、会话、任务、阶段、用途和输入长度档。按所选版本输入加权，匹配覆盖 ","Matched provider, model, scope, routine, phase, purpose and input size. Current input weights. Matched share ")+
-        pct(current.known?n/current.known:null)+" · "+pct(n?a/n:null)+" vs "+pct(n?b/n:null)+(n?" · Δ "+(100*(a-b)/n).toFixed(2)+" pp":"")));
+      body.appendChild(el("p","why",t("ui.cache.matched-provider-model-scope-routine")+
+        pct(current.known?n/current.known:null)+" · "+pct(n?a/n:null)+t("ui.cache.versus")+pct(n?b/n:null)+(n?" · Δ "+(100*(a-b)/n).toFixed(2)+t("ui.cache.points"):"")));
     }
-    if(dimension==="opening") body.appendChild(el("p","why",say("只统计每个回合首个请求。没有前序样本时，无法判断前缀是否变化。","Opening calls only. Without a preceding sample a prefix change cannot be established.")));
-    if(dimension==="prefix") body.appendChild(el("p","why",say("同次变化组合计一次。前缀差异只是观测，不能证明上游失效原因。","Each combination counts once. Prefix changes do not prove provider eviction.")));
-    if(!rows.length) body.appendChild(el("p","why",say("没有可比较的数据","No comparable records")));
+    if(dimension==="opening") body.appendChild(el("p","why",t("ui.cache.opening-calls-only-without-a")));
+    if(dimension==="prefix") body.appendChild(el("p","why",t("ui.cache.each-combination-counts-once-prefix")));
+    if(!rows.length) body.appendChild(el("p","why",t("ui.cache.no-comparable-records")));
     var detail=el("div");
-    table([names[dimension],count,hit,say("参照命中","Baseline"),"Δ",coverage,miss,say("占未命中","Miss share"),say("示例","Example")],rows.map(function(r){
-      var old=base.get(r.key), e=r.example, open=e?usageButton(say("回合 ","Turn ")+e.turnId.slice(0,8),function(){
+    cacheTable([names[dimension],count,hit,t("ui.cache.baseline-label"),"Δ",coverage,miss,t("ui.cache.miss-share"),t("ui.cache.example")],rows.map(function(r){
+      var old=base.get(r.key), e=r.example, open=e?usageButton(t("ui.cache.turn")+e.turnId.slice(0,8),function(){
         var calls=el("button","act",t("ui.next.calls.open")), panel=el("div","call-records"); panel.hidden=true;
         calls.onclick=function(){showModelCalls(calls,e,e.agentId);};detail.replaceChildren(calls,panel);calls.click();detail.scrollIntoView({block:"nearest"});
       }):na;
-      return [dimension==="prefix" ? value(r) : label(value(r)),fmt(r.calls),pct(r.hit),pct(old && old.hit),diff(r,old),pct(r.coverage),fmt(r.miss),pct(current.miss?r.miss/current.miss:null),open];
+      return [dimension==="prefix" ? cacheValue(r) : cacheLabel(cacheValue(r)),fmt(r.calls),pct(r.hit),pct(old && old.hit),cacheDiff(r,old),pct(r.coverage),fmt(r.miss),pct(current.miss?r.miss/current.miss:null),open];
     }));
     body.appendChild(detail);
   }
-  box.ontoggle=function(){if(box.open)read();};
+  box.ontoggle=function(){if(box.open)cacheRead();};
   spend.cacheReport=box; return box;
 }
 `;
