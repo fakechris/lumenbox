@@ -206,6 +206,7 @@ export const SERVER_ERRORS = {
   "err.guests-held-unknown": ["没有等待批准的访客回答{id}", "No guest answer waiting for approval with id {id}"],
   "err.guests-send-failed": ["这条回答没有发出去：{why}", "The answer was not sent: {why}"],
   "err.agent-none": ["没有这个智能体。", "No such agent."],
+  "err.home-unavailable": ["无法设置私聊。请用成员账号登录，选择有权访问的智能体。", "Sign in as a member and choose an agent you can reach for direct messages."],
   "err.agent-named-unknown": ["没有叫{agent}的智能体。", "No agent named {agent}."],
   "err.agent-needs-name": ["智能体需要一个名字。", "The agent needs a name."],
   "err.agent-busy": ["这个智能体正在一个回合中。请先停下它，再删除。", "This agent is in the middle of a turn. Stop it first, then delete."],

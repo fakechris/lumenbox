@@ -2,7 +2,7 @@
 export const ORG_SETTINGS_JS = `
 function delegationView({people}){
   add(panel,"p","{{ui.org.console.duty-note}}");
-  if(!people.length)return add(panel,"p","{{ui.org.console.no-results}}");
+  if(!people.length)return add(panel,"p","{{ui.org.console.emptyPeople}}");
   const filter=filterRows();
   for(const p of people){
     const r=row(p.name,p.id);
@@ -23,7 +23,7 @@ function delegationView({people}){
   filter();
 }
 function sessionsView({people}){
-  if(!people.length)return add(panel,"p","{{ui.org.console.no-results}}");
+  if(!people.length)return add(panel,"p","{{ui.org.console.emptyPeople}}");
   const filter=filterRows();
   for(const p of people){
     const r=row(p.name,p.id);
@@ -33,7 +33,7 @@ function sessionsView({people}){
   filter();
 }
 function directoryView({directories}){
-  if(!directories.length)return add(panel,"p","{{ui.org.console.no-results}}");
+  if(!directories.length)return add(panel,"p","{{ui.org.console.emptyDirectory}}");
   for(const d of directories){
     const when=d.syncedAt?new Date(d.syncedAt).toLocaleString():"";
     const r=row(d.channelId,[when,"{{ui.org.console.member-count}} "+d.people,"{{ui.org.console.department-label}} "+d.departments].filter(Boolean).join(" · "));

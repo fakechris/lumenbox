@@ -354,6 +354,9 @@ test("INV-2221: a person chooses which agent answers their direct messages, amon
   // Another of her own: made in her box, then chosen.
   const box = new AgentRegistry(join(org.home, "agents")).boxOf(hers).id;
   const second = (await request("/api/agents", "ding:p01", { name: "Scribe", boxId: box })).data.id as string;
+  const choices = (await request("/api/state", "ding:p01")).data.agents as { id: string; canChooseHome: boolean }[];
+  assert.ok(choices.some(a => a.id === second && a.canChooseHome));
+  assert.ok(!choices.some(a => a.id === his && a.canChooseHome));
   assert.deepEqual((await request("/api/me/home-agent", "ding:p01", { agentId: second })).data, { homeAgentId: second });
   assert.equal((await request("/api/me", "ding:p01")).data.homeAgentId, second);
   assert.equal(new Principals().byId("ding:p01")?.homeAgentId, second, "written on the roster");

@@ -1096,6 +1096,15 @@ export const STEPS = [
     note: c => `ended ${c.endedIn} ms after the press; turn/execution IDs ${JSON.stringify(c.stopIds)}`,
   },
   {
+    name: "model authentication failure keeps recovery advice after reload",
+    act: async c => { await c.send(c.w.modelAuth); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.auth")), "missing model authentication guidance"),
+    ],
+    needs: 0,
+    reload: "stays",
+  },
+  {
     name: "a dropped model connection: the conversation says to send it again, with a mark, and the line stays",
     when: c => !String(c.t("ui.next.chat.ended.connection")).startsWith("«"),
     act: async c => { await c.send(c.w.modelConnect); await c.idle(); },

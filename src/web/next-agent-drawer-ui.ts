@@ -133,10 +133,11 @@ function renderAgentDrawerIdentity(inner, agent) {
 
   var soul = el("div", "drawer-card");
   soul.appendChild(el("div", "drawer-card-head", t("ui.next.drawer.soul")));
+  if (agent.description) soul.appendChild(el("div", "drawer-card-body", agent.description));
   var soulBody = agentDrawer.soulText === null
-    ? (agent.description || agent.title || t("ui.next.auto.reading"))
-    : (agentDrawer.soulText || agent.description || agent.title || t("ui.next.drawer.soulEmpty"));
-  soul.appendChild(el("div", "drawer-card-body", soulBody));
+    ? (t("ui.next.auto.reading"))
+    : (agentDrawer.soulText || t("ui.next.drawer.soulEmpty"));
+  soul.appendChild(el("div", "drawer-card-body", "SOUL.md · " + soulBody));
   var soulActs = el("div", "acts"), editSoul = el("button", "act", t("ui.next.drawer.editConfig"));
   editSoul.addEventListener("click", function () { agentDrawer.tab = "config"; renderMember(); });
   soulActs.appendChild(editSoul);

@@ -165,6 +165,7 @@ async function change(button,path,body,question){
   await draw(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
 }
 function peopleView(people,inventory){
+  if(!people.length)return add(panel,"p","{{ui.org.console.emptyPeople}}");
   const apply=filterRows();
   for(const p of people){
     const owned=inventory.boxes.filter(b=>b.owner===p.id&&!b.orphaned);
@@ -284,8 +285,9 @@ function quotasView(data){
     save.disabled=true;input.oninput=()=>{save.disabled=value()===old};
     return r;
   }
-  add(panel,"p","{{ui.org.console.quota-note}}");
+  add(panel,"p","{{ui.next.boxset.quotasNote}}");
   editor("{{ui.next.boxset.quotaAll}}","{{ui.org.console.default-note}}",data.personalBoxQuota,"personalBoxQuota");
+  if(!data.departments.length&&!data.people.length)return add(panel,"p","{{ui.org.console.emptyQuotas}}");
   const apply=filterRows();
   for(const d of data.departments){
     const detail=["{{ui.next.boxset.quota.department}}",d.channelId,d.vendorId].filter(Boolean).join(" · ");

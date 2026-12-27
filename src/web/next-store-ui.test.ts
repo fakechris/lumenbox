@@ -136,9 +136,12 @@ test("whoever is talked to changes in one place, and nothing of the last agent i
   p.run(`chat.live = { text: "Looking at…", doing: "Read", executionId: "x1" }; chat.plan = { steps: ["one"] }; chat.liveSurfaces = { form: {} }; chat.landed = "m1"; chat.unread = [{ text: "queued" }]`);
   p.run("loadThread()"); // a read for Ada is out
   const adas = p.reads.at(-1)!;
+  p.run('var member = { id: "ada" }, closed = false, closeMember = function () { closed = true; }, $ = function () { return { hidden: false }; }');
   assert.equal(p.run(`setChatTarget("ada")`), false, "the same agent again is no change");
   assert.equal(p.run("chat.live.text"), "Looking at…");
+  assert.equal(p.run("closed"), false);
   assert.equal(p.run(`setChatTarget("bob")`), true);
+  assert.equal(p.run("closed"), true, "Ada’s configuration must not stay actionable beside Bob");
   assert.deepEqual(JSON.parse(p.run("JSON.stringify([chat.agentId, chat.live, chat.plan, Object.keys(chat.liveSurfaces), chat.landed, chat.unread, chat.entries, chat.loading, chat.loadedFor])")),
     ["bob", null, null, [], "", [], [], "", ""], "Stop, the working line, the plan and the cards were Ada's");
   await p.answer(adas, { entries: [{ kind: "text", role: "assistant", text: "Ada's answer" }], cursor: "e1:1", live: { text: "", doing: "" } });
