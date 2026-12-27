@@ -62,6 +62,103 @@ const drawings = page => page.evaluate(() => [...document.querySelectorAll(".thr
 
 export const STEPS = [
   {
+    name: "side chat follows an earlier message, returns to it and reopens after reload",
+    sidechatFixture: true,
+    act: async c => {
+      const page = c.page, main = page.locator("#composer-text"), input = page.locator("#screen-say textarea");
+      await c.send("SC-ALPHA"); await c.idle();
+      await c.send("SC-BETA"); await c.idle();
+      const mainUsage = () => c.get("/api/conversation-usage?agent=" + c.meta.agent + "&conversation=main");
+      const totals = async () => (await c.get("/api/usage-report?f.kind=turn&f.kind=brief")).totals;
+      const before = await totals(), original = await mainUsage();
+      await main.fill("SC-DRAFT");
+      const source = page.locator("#view [data-side-point]").filter({ hasText: "SC-ALPHA" }).first();
+      await source.hover({ timeout: 5000 });
+      await source.getByRole("button", {name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      for (const [question, answer] of [["SC-ASK", "SC-FIRST"], ["SC-ASK again", "SC-SECOND"]]) {
+        // Simulate a second client submitting the identical admission while the first reply is outstanding.
+        const duplicate = page.waitForRequest(r => r.url().endsWith("/api/prompt") && r.method() === "POST")
+          .then(request => c.api("/api/prompt", request.postDataJSON()));
+        await input.fill(question, {timeout:5000}); await input.press("Enter");
+        await duplicate;
+        await page.locator("#screen-body").getByText(answer,{exact:true}).first().waitFor({timeout:10000});
+      }
+      const side = new URL(page.url()).searchParams.get("session");
+      const params = new URLSearchParams({agent:c.meta.agent,conversation:side});
+      await page.locator(".sidechat-usage").filter({hasText:"66.67%"}).waitFor({timeout:5000});
+      // Two actual replies (110 + 30) and their two request interpretations (20 each, cache unreported).
+      const used = await c.get("/api/conversation-usage?" + params);
+      if (used.calls !== 4 || used.tokens !== 180 || used.cache.of !== 2 || used.cache.unknownInput !== 20 || used.cache.share !== 80/120) throw new Error("side usage: " + JSON.stringify(used));
+      const {entries} = await c.get("/api/transcript?sync=1&"+params);
+      const replies = entries.filter(row=>row.role==="assistant");
+      if (replies.length !== 2) throw new Error("historical replies copied to side trace");
+      const callIds = async () => {
+        const ids = [];
+        for (const row of replies) {
+          const {calls} = await c.get("/api/transcript?"+params+"&calls="+row.turnId);
+          if (!calls.length || calls.some(call => !call.id || call.turnId !== row.turnId)) throw new Error("trace crossed turns");
+          ids.push(...calls.map(call => call.id));
+        }
+        if (new Set(ids).size !== ids.length) throw new Error("duplicate call in side trace");
+        return ids;
+      };
+      const trace = await callIds();
+      const again = {agent:c.meta.agent,conversation:side,text:"SC-ASK",messageId:entries.find(row=>row.role==="user").causedBy[0]};
+      // Even a receipt for an earlier admission cannot grant a viewer a write. Recheck before replay.
+      const rejected = await c.api("/api/prompt",again,{"x-agentbox-role":"viewer"}).then(()=>"",error=>error.message);
+      if (!rejected.includes("403")) throw new Error("viewer could submit to side chat");
+      const forged = {...again, conversation:"sidechat-"+"0".repeat(32)+"-badpoint",messageId:"wrong-sidechat-source"};
+      const invalid = await c.api("/api/prompt",forged).then(()=>"",error=>error.message);
+      if (!invalid.includes("409")) throw new Error("invalid source was not refused");
+      await c.api("/api/prompt",again);
+      if (await main.inputValue() !== "SC-DRAFT") throw new Error("main draft changed");
+      await page.locator("#screen-body [data-locate]").click();
+      await source.locator(".sidechat-link").first().waitFor({timeout:5000});
+      await main.fill("");
+      await page.reload();
+      await source.locator(".sidechat-link").first().click({timeout:10000});
+      await page.locator("#screen-body").getByText("SC-SECOND",{exact:true}).first().waitFor({timeout:5000});
+      await page.locator("#screen-body .beside-back").click();
+      if (JSON.stringify(await callIds()) !== JSON.stringify(trace)) throw new Error("trace changed across reopen");
+      const after = await totals(), kept = await mainUsage();
+      if (after.tokens - before.tokens !== used.tokens || after.calls - before.calls !== used.calls || after.hit !== used.cache.share ||
+        kept.tokens !== original.tokens || kept.calls !== original.calls) throw new Error("opening, retry or reload changed usage: " + JSON.stringify({before, after, original, kept}));
+      // The all-kinds report includes independently metered memory work as well.
+      const memory = (await c.get("/api/usage-report?f.kind=memory")).totals;
+      const all = (await c.get("/api/usage-report")).totals;
+      if (all.calls !== after.calls + memory.calls || all.tokens !== after.tokens + memory.tokens || all.hit !== used.cache.share)
+        throw new Error("usage does not reconcile with the independent memory calls");
+      const assistant = page.locator("#view .msg[data-side-point]").first();
+      await assistant.hover();
+      await assistant.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await input.fill("SC-ASK from answer");
+      await input.press("Enter");
+      await page.locator("#screen-body").getByText("SC-FIRST",{exact:true}).first().waitFor({timeout:8000});
+      const second = new URL(page.url()).searchParams.get("session");
+      if (second === side || !second || await page.locator("#screen-body").getByText("SC-SECOND",{exact:true}).count()) throw new Error("assistant branch shared the other thread");
+      await page.locator("#screen-body .beside-back").click();
+      await source.hover();
+      await source.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await input.fill("SC-SLOW");
+      await input.press("Enter");
+      const stop = page.locator("#screen-say").getByRole("button",{name:c.t("ui.next.chat.stop"),exact:true});
+      await stop.waitFor({timeout:8000});
+      const stopped = page.waitForResponse(r=>r.url().endsWith("/api/stop") && r.request().method()==="POST");
+      await stop.click();
+      const response = await stopped;
+      const target = response.request().postDataJSON().conversation;
+      if (!response.ok() || !target || target === side || target === second || target !== new URL(page.url()).searchParams.get("session"))
+        throw new Error("stop targeted a different conversation");
+      await source.locator(".sidechat-link").nth(1).waitFor({timeout:8000});
+      await page.setViewportSize({width:390,height:844});
+      await page.locator("#screen-body .beside-back").click({timeout:5000});
+      await main.waitFor({timeout:5000});
+      await page.setViewportSize({width:1440,height:900});
+      await c.send("SC-CONTINUE"); await c.idle();
+    },
+    expect: async (c, seen) => [...want(inc(seen.visible,"SC-CONTINUE") && !inc(seen.visible,"SC-SECOND"),"main chat was replaced or received a side reply")],
+  },
+  {
     name: "a member answers their own approval; Team shows only the operational wait to the admin",
     memberFixture: true,
     when: c => c.meta.memberWaits,

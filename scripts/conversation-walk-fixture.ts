@@ -230,6 +230,14 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes("SC-SLOW")) return [{ type:"text", text:"SC-LATE", wait:15000 }];
+  if (said.includes("SC-ALPHA") && !said.includes("SC-ASK")) return [{ type: "text", text: "SC-ANSWER-A" }];
+  if (said.includes("SC-ASK")) {
+    const wire = JSON.stringify(body);
+    const throughReply = wire.includes("SC-ANSWER-A");
+    const ok = throughReply === said.includes("from answer") && wire.includes("SC-ALPHA") && !wire.includes("SC-BETA") && (!said.includes("again") || wire.includes("SC-FIRST"));
+    return [{ type: "text", text: ok ? (said.includes("again") ? "SC-SECOND" : "SC-FIRST") : "SC-WRONG" }];
+  }
   if (said.includes("WALK-MAIN-EDITION") && Array.isArray(body.tools)) {
     return rounds === 0 ? [{ type: "tool_use", id: "walk-main-outcome", name: "ReportRoutineOutcome", input: { outcome: "done" } }]
       : [{ type: "text", text: "Edition 417" }];
@@ -289,7 +297,9 @@ const DELAY = Number(process.env.WALK_DELAY_MS ?? "300");
 function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[]) {
   const stop = blocks.some(b => b.type === "tool_use") ? "tool_use" : "end_turn";
   const msg = { id: "msg_" + Math.random().toString(36).slice(2), type: "message", role: "assistant", model: "walk", stop_reason: null, stop_sequence: null,
-    usage: { input_tokens: 10, output_tokens: 10 } };
+    usage: { input_tokens: 10, output_tokens: 10,
+      ...(blocks[0]?.text === "SC-FIRST" ? { cache_read_input_tokens: 70, cache_creation_input_tokens: 20 }
+        : blocks[0]?.text === "SC-SECOND" ? { cache_read_input_tokens: 10, cache_creation_input_tokens: 0 } : {}) } };
   if (body.stream !== true) {
     setTimeout(() => {
       if (res.destroyed) return;

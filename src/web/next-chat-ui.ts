@@ -226,7 +226,8 @@ function messageTools(entry, time) {
   var bar = el("div", "msg-tools");
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
-  if (!entry.agentId || entry.conversation.indexOf("routine/") !== 0) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); sideAway(); $("composer-text").focus(); });
+  if (entry.sidePoint && !watchOnly()) tool(t("ui.next.msg.branch"), function () { openSidechat(entry); });
+  if (!entry.agentId || !/^(routine\\/|sidechat-)/.test(entry.conversation)) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); sideAway(); $("composer-text").focus(); });
   if (entry.turnId && time) tool(t("ui.next.calls.details"), function () { toggleReplyCalls(time); });
   if (!entry.agentId && entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
   return bar;
@@ -354,6 +355,7 @@ function bubble(entry, bare) {
   var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
   if (at) node.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry, at));
+  if (!bare && entry.sidePoint) sidechatLinks(node, entry);
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
   if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }

@@ -419,6 +419,7 @@ import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
+import { conversationsForPage, markSidechats, sideReference } from "./sidechat.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
 import { reactionRoute } from "./reaction-routes.ts";
@@ -2892,14 +2893,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string, layout: "bubbles" | "v1" = "bubbles") => {
     const transcript = registry.readTranscript(id, conversation);
-    return withKeptState(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
+    const rows = withKeptState(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
       questionIdForCall(transcript, questions, id, conversation), layout,
       (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.path, id, conversation);
+    if (conversation === MAIN_CONVERSATION && layout === "bubbles") markSidechats(registry,id,rows);
+    return rows;
   };
   const recaps = recapDeskOf({ registry, orchestrator, display: displayOf, windowMinutes: unprompted.windowMinutes, log }); // where things stand, for whoever comes back (docs/137)
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
+    sideSource: (id, conversation) => !!sideReference(registry,orchestrator.bus,id,conversation),
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.submit(...args),
@@ -5503,11 +5507,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 200, { conversations: row?.speaker.by === "teammate" ? [{ id: row.conversation }] : [], total: row?.speaker.by === "teammate" ? 1 : 0 });
             return;
           }
-          const sorted = registry.listConversations(id).sort((a, b) => {
-            if (a.id === MAIN_CONVERSATION) return -1;
-            if (b.id === MAIN_CONVERSATION) return 1;
-            return String(b.lastAt ?? "").localeCompare(String(a.lastAt ?? ""));
-          });
+          const sorted = conversationsForPage(registry,id,url.searchParams.get("ids"));
           // Paged, because the label below costs a file-head read per conversation and
           // a room's worth of topics would pay it for entries nobody scrolled to.
           const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 50, 1), 200);
