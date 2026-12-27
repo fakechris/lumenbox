@@ -2217,6 +2217,12 @@ export const STEPS = [
         await dialog.waitFor({ state: "hidden", timeout: 4000 });
         const attempted = await c.api("/api/schedules/editor", { ...ref, ...original, edit: true }).then(() => "", e => e.message);
         c.refusedStale = attempted.includes("409");
+        await receipt.click();
+        await c.page.route("**/api/schedules/resume", route => route.abort(), { times: 1 });
+        await dialog.locator(".rc-switch").click();
+        await dialog.getByRole("alert").filter({ hasText: c.t("ui.rc.writeUnknown") }).waitFor({ timeout: 4000 });
+        await c.page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden", timeout: 4000 });
         const toggle = async () => {
           await receipt.click();
           await dialog.locator(".rc-switch").click({ timeout: 4000 });

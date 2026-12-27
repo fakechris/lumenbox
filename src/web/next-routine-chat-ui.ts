@@ -154,14 +154,20 @@ function routineDialog(row, receipt) {
     }
     function retry() { saving = false; changed(); }
     function busy() { saving = true; save.disabled = toggle.disabled = true; error.textContent = ""; }
-    toggle.onclick = function () { busy(); routineSwitch(Object.assign({}, row, { paused: data.paused }), saved, retry); };
+    function showWriteError(e) {
+      error.textContent = e instanceof TypeError ? t("ui.rc.writeUnknown") : e.message;
+    }
+    toggle.onclick = function () {
+      busy();
+      routineSwitch(Object.assign({}, row, { paused: data.paused }), saved, retry, showWriteError);
+    };
     save.onclick = function () {
       busy();
       postJson("/api/schedules/editor", Object.assign({}, ref, { edit: true, version: data.version, runnerId: data.runnerId, name: name.value.trim(),
         instruction: task.value, schedule: schedule(), mode: mode.value, notify: notify.value || undefined })).then(function (reply) {
           if (reply.ok) saved();
           else { error.textContent = t("ui.rc.unavailable"); retry(); }
-        }, function (e) { error.textContent = e.message; retry(); });
+        }, function (e) { showWriteError(e); retry(); });
     };
     foot.append(toggle, save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), custom, more);
     if ((receipt ? auto.chatCards.snapshot?.armed : auto.armed) !== false && row.nextRun && !data.paused && data.mode !== "off" && !row.ended) {
