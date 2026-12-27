@@ -576,9 +576,32 @@ export const STEPS = [
       // A stretch across most of the axis: whatever was active in it stays.
       const track = c.page.locator(".wtl-row:not(.axis) .wtl-track").first();
       await track.scrollIntoViewIfNeeded();
-      const box = await track.boundingBox(), y = box.y + box.height / 2;
-      const drag = async (from, to) => { await c.page.mouse.move(box.x + box.width * from, y); await c.page.mouse.down(); await c.page.mouse.move(box.x + box.width * (from + to) / 2, y, { steps: 4 }); await c.page.mouse.move(box.x + box.width * to, y, { steps: 4 }); await c.page.mouse.up(); };
-      await drag(0.55, 0.95); // the right half: in a narrow thread the names stay over the left of a scrolled axis
+      // INV-3699: the sticky name and the scroll viewport can cover part of the track.
+      // Wait for both endpoints to stay under the pointer across layout and hover.
+      let drag;
+      const visibleTrack = () => track.evaluate(node => {
+        const rect = node.getBoundingClientRect(), y = Math.floor(rect.top + rect.height / 2);
+        const hit = x => node.contains(document.elementFromPoint(x, y));
+        let left = Math.ceil(Math.max(0, rect.left)), right = Math.floor(Math.min(innerWidth, rect.right)) - 1;
+        while (left < right && !hit(left)) left += 4;
+        while (right > left && !hit(right)) right -= 4;
+        if (right - left < 32) return null;
+        const start = Math.round(left + (right - left) * 0.55), end = Math.round(left + (right - left) * 0.95);
+        return hit(start) && hit(end) ? { start, end, y } : null;
+      });
+      const ready = await until(c.page, async () => {
+        const box = await visibleTrack();
+        if (!box) { await track.scrollIntoViewIfNeeded(); return false; }
+        await c.page.mouse.move(box.start, box.y);
+        const held = await visibleTrack();
+        if (!held || held.start !== box.start || held.end !== box.end || held.y !== box.y) return false;
+        drag = box;
+        return true;
+      }, 5000);
+      if (!ready) throw new Error("The timeline has no stable visible stretch to drag");
+      await c.page.mouse.down();
+      try { await c.page.mouse.move(drag.end, drag.y, { steps: 8 }); }
+      finally { await c.page.mouse.up(); }
       await until(c.page, async () => act(c.t("ui.next.wtl.clear")).isVisible(), 5000);
       const chosen = await rows.count(), said = await c.page.locator(".wtl-bar .why").innerText();
       // Closed and opened again, the turn's details still hold the stretch.
