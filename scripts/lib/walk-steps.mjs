@@ -15,7 +15,7 @@ const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
 const checkApprovalStep = async (c, settled = false) => {
-  const fold = c.page.locator(".thread details.fold").filter({ hasText: "OpsOne" }).first();
+  const fold = c.page.locator(".thread details.fold").filter({ has: c.page.locator(".step-what", { hasText: "OpsOne" }) }).last();
   const text = await fold.count() ? await fold.textContent() : "";
   const original = c.page.locator(".thread details.consent-reply").filter({ hasText: "CreateAgent" });
   return [

@@ -473,8 +473,8 @@ function consentHistory(entries) {
       var result = ended.get(id);
       if (!result) {
         var decision = decisions.get(id);
-        var label = !decision ? "requested" : decision === "refused" ? "notGranted" : "granted";
-        return { approval: t("ui.next.consent." + label) };
+        var label = !decision ? t("ui.next.consent.requested") : decision === "refused" ? t("ui.next.consent.notGranted") : t("ui.next.consent.granted");
+        return { approval: label };
       }
       recorded.add(result.id);
       return { head: step.name, text: t("ui.next.consent." + result.decision, { what: result.detail }) };
