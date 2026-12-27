@@ -4,6 +4,20 @@
  * connector/skill/security/topology entries for regular organisation members (driver), and adds
  * Cmd/Ctrl+, to open and Esc to return to the previous conversation.
  */
+// Shared with the standalone admin console, which has no chat workspace.
+const COMPACT_SETTINGS = `
+  .settings-shell { grid-template-columns: minmax(0, 1fr); gap: var(--set-stage-gap); }
+  .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: var(--set-border-card); gap: 4px; }
+  .settings-nav { flex-flow: row wrap; align-items: center; gap: 6px; }
+  .settings-nav > :not(.settings-compact, .settings-help) { display: none; }
+  .settings-compact { display: block; flex: 1 1 160px; min-width: 0; padding: 8px; border-radius: 8px; border: var(--set-border-card); background: var(--surface); color: var(--text); font: inherit; }
+  .settings-nav .settings-help { flex-direction: row; align-items: center; margin: 0; }
+  .settings-help .settings-group-title { padding: 0 4px; }
+  .settings-item { width: auto; padding: 6px 10px; }
+  .settings-stage-head { flex-wrap: wrap; }
+  .settings-stage > .setting > .list > button.row { flex-wrap: nowrap; }
+`;
+
 export const NEXT_SETTINGS_WORKSPACE_CSS = `
 :root {
   --set-shell-max: 1120px;
@@ -33,6 +47,7 @@ export const NEXT_SETTINGS_WORKSPACE_CSS = `
   --set-fs-label: 11.5px;
   --set-fs-kpi: 22px;
 }
+body[data-view="settings"] #view { container: settings-view / inline-size; }
 .settings-shell { display: grid; grid-template-columns: var(--set-nav-w) minmax(0, 1fr); gap: var(--set-shell-gap); max-width: var(--set-shell-max); align-items: start; }
 .settings-nav { position: sticky; top: 0; max-height: calc(100dvh - 128px); overflow: auto; padding-right: 10px; border-right: var(--set-border-card); display: flex; flex-direction: column; gap: var(--set-card-gap); }
 .settings-compact { display: none; }
@@ -193,19 +208,12 @@ body[data-view="boxes"] .row { align-items: flex-start; }
 #work-system { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; }
 #work-system[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 body[data-view="auto"] #view > .empty { text-align: left; max-width: 560px; padding-left: 4px; }
-@media (max-width: 860px) {
-  .settings-shell { grid-template-columns: minmax(0, 1fr); gap: var(--set-stage-gap); }
-  .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: var(--set-border-card); gap: 4px; }
-  .settings-nav { flex-flow: row wrap; align-items: center; gap: 6px; }
-  .settings-nav > :not(.settings-compact, .settings-help) { display: none; }
-  .settings-compact { display: block; flex: 1 1 160px; min-width: 0; padding: 8px; border-radius: 8px; border: var(--set-border-card); background: var(--surface); color: var(--text); font: inherit; }
-  .settings-nav .settings-help { flex-direction: row; align-items: center; margin: 0; }
-  .settings-help .settings-group-title { padding: 0 4px; }
-  .settings-item { width: auto; padding: 6px 10px; }
-  .settings-stage-head { flex-wrap: wrap; }
-  .settings-stage > .setting > .list > button.row { flex-wrap: nowrap; }
-}
+@media (max-width: 860px) { ${COMPACT_SETTINGS} }
+@container settings-view (max-width: 620px) { ${COMPACT_SETTINGS} }
 @media (max-width: 680px) {
+  .settings-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings-view (max-width: 520px) {
   .settings-grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
 `;

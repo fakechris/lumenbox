@@ -36,7 +36,7 @@ function aboutMeBlock() {
   var entries = mine.person.entries || [], field = el("select"), text = el("input"), add = el("button", "act-primary", t("ui.next.mine.add"));
   var panel = el("div", "invite-panel"), row = el("div", "acts");
   left.appendChild(el("h2", "group", t("ui.next.mine.about")));
-  left.appendChild(el("span", "chip", t("ui.next.mine.entryCount", { n: entries.length })));
+  left.appendChild(el("span", "chip", tCount("ui.next.mine.entryCount", entries.length)));
   head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.mine.aboutNote")));
   PERSON_FIELDS.forEach(function (name) {

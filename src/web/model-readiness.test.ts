@@ -66,6 +66,9 @@ for (const mode of ["personal", "unowned", "admin-owned"]) test("model readiness
     assert.equal(refused.status, 409);
     const error = await refused.json();
     assert.equal(error.code, "model-not-configured"); assert.match(error.error, /Settings → Model/);
+    const share = await post("/api/templates/share", { agent: agent.id });
+    assert.equal(share.status, 409);
+    assert.equal((await share.json()).code, "model-not-configured");
     assert.deepEqual(new TaskStore(join(home, "tasks.jsonl")).list(), []);
     assert.deepEqual(registry.readTranscript(agent.id), []);
     const turns = join(home, "turns.jsonl");
@@ -131,6 +134,7 @@ for (const mode of ["personal", "unowned", "admin-owned"]) test("model readiness
     assert.doesNotMatch(JSON.stringify(recorded), /fixture-not-real/);
     assert.equal(ordinary.capture, undefined);
     assert.equal((await calls("topic"))[0].capture, undefined);
+    assert.equal((await post("/api/templates/share", { agent: agent.id })).status, 202);
   } finally {
     stop?.(); model.closeAllConnections(); model.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

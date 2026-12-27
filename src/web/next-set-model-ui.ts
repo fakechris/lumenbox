@@ -627,7 +627,9 @@ function rulesBlock() {
     };
     fold.appendChild(el("summary", "", ((zh && part.titleZh) || part.title) + (part.status === "default" ? "" : " · " + t("ui.next.model.rule." + part.status))));
     body.appendChild(el("p", "why", (zh && part.aboutZh) || part.about || ""));
-    text.rows = 10; text.value = part.text;
+    // The service returns the shipped default and the operator's override separately.
+    text.rows = 10; text.value = part.override?.text ?? part.text;
+    text.dataset.editKey = "rule:" + part.key + ":" + part.defaultHash + ":" + part.status;
     save.addEventListener("click", function () { decide("edit", { text: text.value }); });
     acts.appendChild(save);
     if (part.status === "overridden" || part.status === "default-updated") {
@@ -636,6 +638,7 @@ function rulesBlock() {
       acts.appendChild(back);
     }
     if (part.status === "default-updated") {
+      body.appendChild(el("pre", "raw", part.text));
       var keep = el("button", "act", t("ui.next.model.rule.keepMine"));
       keep.addEventListener("click", function () { decide("keep"); });
       acts.appendChild(keep);

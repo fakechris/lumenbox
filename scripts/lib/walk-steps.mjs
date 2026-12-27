@@ -4032,6 +4032,12 @@ export const STEPS = [
       c.drawerCards = await c.page.locator("#member .drawer-card").count();
       await c.page.keyboard.press("Escape");
       c.drawerClosed = await until(c.page, async () => await c.page.locator("#member").isHidden(), 5000, 50);
+      await c.page.locator("#chat-agent-avatar").click();
+      await c.page.locator('[data-drawer-tab="config"]').click();
+      await c.page.locator('[data-nav="settings"]').click();
+      await c.page.locator(".settings-stage-head").waitFor({ state: "visible" });
+      c.settingsReadable = await c.page.locator(".settings-stage-head p").evaluate(node => node.clientWidth >= 160);
+      await c.open();
     },
     expect: async c => [
       ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
@@ -4040,6 +4046,7 @@ export const STEPS = [
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),
       ...want(JSON.stringify(c.drawerTabs) === JSON.stringify(["activity", "approvals", "identity", "config"]) && c.drawerCards === 2, `agent drawer did not render expected tabs/cards: ${JSON.stringify([c.drawerTabs, c.drawerCards])}`),
       ...want(c.drawerState, "agent drawer disagrees with the sidebar sandbox state"),
+      ...want(c.settingsReadable, "the agent editor squeezes Settings into a column of letters"),
       ...want(c.drawerClosed, "pressing Escape did not close the agent drawer"),
     ],
     needs: 0,
