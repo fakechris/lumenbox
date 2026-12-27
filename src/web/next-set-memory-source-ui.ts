@@ -12,7 +12,7 @@
  */
 export const NEXT_SET_MEMORY_SOURCE_JS = `
 // asking: { agentId, line: scope + ":" + version, source, impact } once a preview has answered, until it is sent or cancelled.
-var memorySource = { asking: null };
+var memorySource = { asking: null, group: 0 };
 
 function memorySourceAsk(agentId, scope, line, source) {
   postJson("/api/memory/source", { agent: agentId, action: "preview", source: source }).then(function (impact) {
@@ -50,16 +50,51 @@ function memorySourceConfirm(agentId, asking) {
 function memorySourceInto(agentId, scope, line, text, item) {
   var from = line.from || [];
   if (!from.length) return;
-  var learned = el("div", "why", t("ui.next.memory.source.from", { from: from.join(", ") }));
-  text.appendChild(learned);
-  if (line.status !== "live") return;
-  var under = el("div", "memory-source-under"), acts = el("div", "acts"), asking = memorySource.asking;
-  from.forEach(function (source) {
-    var go = el("button", "act", t("ui.next.memory.source.withdraw", { source: source }));
-    go.addEventListener("click", function () { memorySourceAsk(agentId, scope, line, source); });
-    acts.appendChild(go);
+  if (line.status !== "live") {
+    text.appendChild(el("div", "why", t("ui.next.memory.source.from", { from: from.join(", ") })));
+    return;
+  }
+  var under = el("details", "memory-source-under"), asking = memorySource.asking;
+  item.appendChild(under);
+  under.appendChild(el("summary", "", t("ui.next.memory.source.manage", { n: from.length })));
+  if (asking && asking.agentId === agentId && asking.line === scope + ":" + line.version) {
+    under.open = true;
+    under.appendChild(memorySourceConfirm(agentId, asking));
+    return;
+  }
+  var list = el("div", "memory-source-list"), group = "source-" + (++memorySource.group);
+  var selected = el("p", "why"), go = el("button", "act", t("ui.next.memory.source.preview"));
+  go.disabled = true;
+  selected.setAttribute("aria-live", "polite");
+  var rows = from.map(function (source) {
+    var label = el("label"), pick = el("input");
+    pick.type = "radio"; pick.name = group; pick.value = source;
+    label.appendChild(pick); label.appendChild(el("span", "", source)); list.appendChild(label);
+    pick.addEventListener("change", function () {
+      selected.textContent = t("ui.next.memory.source.selected", { source: source });
+      go.disabled = false;
+    });
+    return { label: label, pick: pick };
   });
-  under.appendChild(acts); item.appendChild(under);
-  if (asking && asking.agentId === agentId && asking.line === scope + ":" + line.version) under.appendChild(memorySourceConfirm(agentId, asking));
+  if (rows.length > 5) {
+    var search = el("input");
+    search.type = "search"; search.placeholder = t("ui.next.memory.source.search");
+    search.setAttribute("aria-label", search.placeholder);
+    search.addEventListener("input", function () {
+      var query = search.value.trim().toLowerCase();
+      rows.forEach(function (row) {
+        row.label.hidden = !row.pick.value.toLowerCase().includes(query);
+        row.pick.checked = false;
+      });
+      go.disabled = true;
+      selected.textContent = rows.every(function (row) { return row.label.hidden; }) ? t("ui.next.memory.source.noMatch") : "";
+    });
+    under.appendChild(search);
+  }
+  go.addEventListener("click", function () {
+    var row = rows.find(function (entry) { return entry.pick.checked && !entry.label.hidden; });
+    if (row) memorySourceAsk(agentId, scope, line, row.pick.value);
+  });
+  under.appendChild(list); under.appendChild(selected); under.appendChild(go);
 }
 `;

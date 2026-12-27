@@ -111,6 +111,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.console.selection": ["模型选择", "Model selection"],
   "ui.org.console.no-models": ["当前没有可切换的预设模型，请联系组织管理员。", "No preset models are available. Contact your organisation admin."],
   "ui.org.console.revoke": ["撤销全部职责", "Remove all duties"],
+  "ui.org.console.local-url": ["此地址只能在本机使用。其他设备登录需使用它们能访问的 HTTPS 地址。", "This address works only on this device. For sign-in on other devices, use an HTTPS address they can reach."],
   "ui.org.console.public-url": ["组织访问地址", "Public address"],
   "ui.org.console.locked": ["环境变量优先于保存的设置。", "Environment variables override saved settings."],
   "ui.org.console.identity-note": ["应用 ID 和密钥需一起填写。留空可保留现有凭证或先创建草稿。请将回调地址填入企业应用。", "Enter the app ID and secret together. Leave both blank to keep credentials or create a draft. Register the callback URL in the enterprise app."],

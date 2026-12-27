@@ -2,7 +2,7 @@ import { databaseAt } from "../host/org-db.ts";
 import { quotaPatch } from "./org-quotas.ts";
 import { standardRoster } from "../host/org-storage.ts";
 import { consoleRoute, selectionPatch } from "./org-console-routes.ts";
-import { readyStatus, readConfiguredRates } from "./org-admin.ts";
+import { adminIdentity, readyStatus, readConfiguredRates } from "./org-admin.ts";
 import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
@@ -4329,7 +4329,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           };
           if (route === "GET /api/admin/identity") {
             if (!organisation()) { send(res, 404, {}); return; }
-            send(res, 200, { ...address, records: channelRecords.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: channelCredentialsSet(r) })) });
+            send(res, 200, adminIdentity(address, channelRecords, channelCredentialsSet));
             return;
           }
           invites.dropWhere(invite => invite.expiresAt < Date.now());

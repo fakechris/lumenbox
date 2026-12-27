@@ -16,6 +16,8 @@ export const UI_CLIENT_TOKENS: Record<string, readonly [string, string]> = {
   "ui.next.apitok.scopes": ["可以做什么", "What it may do"],
   "ui.next.apitok.days": ["有效天数（最多{max}天）", "Valid for days (at most {max})"],
   "ui.next.apitok.view": ["能读到什么", "What it reads"],
+  "ui.next.apitok.pickWork": ["选择此令牌可读取的工作（最多列出 50 项顶层工作）", "Choose work this token can read (up to 50 top-level items shown)"],
+  "ui.next.apitok.selected": ["本次签发的读取范围：{view}。还需相应的读取权限。", "Read selection: {view}. Matching read scopes are also required."],
   "ui.next.apitok.viewNote": ["没有勾选的就读不到。默认只给标题、状态和结果，不含对话正文。", "What is not ticked is not read. By default it gets titles, states and results, without conversation text."],
   "ui.next.apitok.view.allAgents": ["全部智能体", "All agents"],
   "ui.next.apitok.view.agents": ["{n}个智能体", "{n} agent(s)"],

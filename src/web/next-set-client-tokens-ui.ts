@@ -17,6 +17,7 @@ export const NEXT_SET_CLIENT_TOKENS_CSS = `
 .tok-checks { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .setting .tok-checks label { flex-direction: row; align-items: baseline; gap: 6px; width: auto; }
 .setting .tok-checks input[type="checkbox"] { width: auto; }
+.tok-options { max-height: 14rem; overflow: auto; padding: var(--set-inset-pad); background: var(--set-surface-inset); border-radius: var(--set-radius-inset); overflow-wrap: anywhere; }
 .tok-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--border); }
 .tok-line .body { flex: 1; min-width: 200px; } [data-tokens] .why { white-space: normal; }
 `;
@@ -187,10 +188,23 @@ function serviceViewFields(box) {
   var allWork = el("div", "tok-checks");
   allWork.appendChild(clientCheck(t("ui.next.apitok.view.allWork"), form.allWork, function (on) { form.allWork = on; render(); }));
   box.appendChild(allWork);
-  if (!form.allWork) box.appendChild(work.length ? clientChecks(form, "workIds", work) : el("p", "empty", t("ui.next.apitok.noWork")));
+  if (!form.allWork) {
+    var options = el("details", "fold");
+    options.appendChild(el("summary", "", t("ui.next.apitok.pickWork")));
+    if (work.length) {
+      var choices = clientChecks(form, "workIds", work);
+      choices.className += " tok-options";
+      options.appendChild(choices);
+    }
+    box.appendChild(work.length ? options : el("p", "empty", t("ui.next.apitok.noWork")));
+  }
   var text = el("div", "tok-checks");
   text.appendChild(clientCheck(t("ui.next.apitok.view.includeText"), form.conversationText, function (on) { form.conversationText = on; }));
   box.appendChild(text);
+  var summary = el("p", "guidance");
+  function updateSummary() { summary.textContent = t("ui.next.apitok.selected", { view: clientViewWords(form) }); }
+  box.addEventListener("change", updateSummary);
+  updateSummary(); box.appendChild(summary);
 }
 
 /** Settings → Team, for an Admin: service tokens, and every token anybody holds, to revoke. */

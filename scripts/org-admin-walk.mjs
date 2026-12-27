@@ -190,8 +190,9 @@ try {
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   assert.equal((await update(["storage"])).status(),200);
   await open("identity");
+  await page.getByText(/This address works only on this device/).waitFor();
   const identity=await (await admin.request.get(base+"/api/admin/identity")).json();
-  assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocked","records"]);
+  assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocal","publicUrlLocked","records"]);
   assert.equal((await admin.request.post(base+"/api/channels/records",{data:{id:"fixture",type:"feishu",expectedType:null}})).status(),409);
   const door=row("Add sign-in");
   await door.getByLabel("ID",{exact:true}).fill("staff");
@@ -201,6 +202,17 @@ try {
   await click(row("Staff"),"Save","channels/records");
   await row("Directory draft").waitFor();
   await open("models");
+  await page.getByLabel("Provider",{exact:true}).selectOption("custom");
+  const editor = row("Organisation default");
+  await editor.getByLabel("Custom profile").selectOption("");
+  await editor.getByLabel("Configuration name").fill("Example");
+  await editor.getByLabel("Base URL").fill("https://example.invalid/v1");
+  await editor.getByLabel("Model",{exact:true}).fill("example-model");
+  await editor.getByLabel("API Key").fill(randomUUID());
+  await click(editor,"Save","config");
+  await row("In use").getByText(/example-model/).waitFor();
+  assert.equal(await editor.getByLabel("Custom profile").inputValue(),"Example");
+  assert.equal(await editor.getByLabel("API Key").inputValue(),"");
   await page.getByLabel("Provider",{exact:true}).selectOption("openai");
   await page.getByLabel("Model",{exact:true}).fill("fixture-model");
   await page.getByLabel("API Key").fill(randomUUID());

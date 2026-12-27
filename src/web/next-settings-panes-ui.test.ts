@@ -200,7 +200,11 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
         });
       }
       if (path.startsWith("/api/xwatchdog/events?")) {
-        return Promise.resolve({ events: [{ time: "2026-12-25T04:00:00Z", type: "exec", detail: { cmd: "echo ok" } }], next_seq: 2, epoch: "e1" });
+        return Promise.resolve({ events: [
+          { time: "2026-12-25T04:00:00Z", type: "exec", detail: { cmd: "echo ok" } },
+          { time: "2026-12-25T04:00:01Z", type: "system", detail: { action: "heartbeat" } },
+          { time: "2026-12-25T04:00:02Z", type: "system", detail: { action: "startup" } },
+        ], next_seq: 2, epoch: "e1" });
       }
       return Promise.resolve({});
     },
@@ -222,6 +226,11 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
   await settle();
   assert.ok(view.all().some(n => n.className === "audit-cmd-row"));
   assert.match(view.text(), /echo ok/);
+  assert.match(view.text(), /startup/);
+  assert.doesNotMatch(view.text(), /heartbeat/);
+  view.all().find(n => n.textContent === t("ui.next.audit.showProbes"))!.click();
+  assert.match(view.text(), /heartbeat/);
+  assert.match(ctx.auditRowLine({ act: "vault.read", secretUse: "sandbox" }).text(), /沙盒命令 · 未记录关联请求/);
 });
 
 test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages past 60 rows", async () => {
@@ -510,6 +519,16 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   await settle();
   assert.ok(topoView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("topology offline")));
   assert.equal(topoView.all().some(n => n.className.includes("topo-stats")), false, "must not render fake 0 stat cards on read error");
+  const machine = { id: "m", label: "attached", backend: "attached", affectedSandboxes: [] };
+  Object.assign(topoCtx.topoUi, { error: "", data: { viewMode: "admin", machines: [machine] }, pivot: "machines", impactMachine: "m" });
+  topoCtx.render();
+  assert.match(topoView.text(), /受影响成员：未知/);
+  Object.assign(machine, { affectedMembers: [] });
+  topoCtx.render();
+  assert.match(topoView.text(), /受影响成员：无/);
+  topoCtx.topoUi.data.viewMode = "collaboration_map";
+  topoCtx.render();
+  assert.doesNotMatch(topoView.text(), /受影响成员|维护影响面预览/);
 
   // Secrets honest error state & count chips
   let vaultView = new FakeNode("div");
@@ -525,4 +544,3 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   await settle();
   assert.ok(vaultView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("vault offline")));
 });
-

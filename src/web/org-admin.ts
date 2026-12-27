@@ -1,3 +1,4 @@
+import { isLoopbackHost } from "../egress/loopback.ts";
 import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { NEXT_SETTINGS_WORKSPACE_CSS } from "./next-settings-workspace-ui.ts";
@@ -73,6 +74,11 @@ p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
 .row a,.mast>a:hover{color:var(--blue)}.row a:hover,.mast>a:hover{text-decoration:underline}
 label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px;min-width:0;color:var(--soft);font-size:var(--set-fs-meta)}
 .field input{width:100%;min-width:0;font-size:var(--set-fs-body)}.row code{flex-basis:100%;color:var(--muted)}
+.row.editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}
+.editor>span,.editor>code,.editor>.confirm,.editor>p,.editor>button{grid-column:1/-1}
+.editor>button{justify-self:end}
+.editor .field{grid-template-columns:minmax(0,1fr)}
+.editor .field :is(select,input){width:100%;min-width:0;min-height:34px;font-size:var(--set-fs-body)}
 .row [hidden]{display:none}
 .handover-preview>span{flex-basis:100%;display:grid;gap:6px;font-weight:600}
 .handover-preview summary{cursor:pointer;font-weight:400;color:var(--blue)}
@@ -359,4 +365,16 @@ export function readyStatus() {
 export function readConfiguredRates(home: string): Rates {
   try { return JSON.parse(readFileSync(join(home, "config.json"), "utf8")).rates ?? {}; }
   catch { return {}; }
+}
+
+export function adminIdentity(
+  address: { publicUrl: string; publicUrlLocked: boolean; feishuCallbackTemplate?: string },
+  records: readonly { id: string; type: string; name?: string }[],
+  credentialsSet: (record: { id: string; type: string }) => boolean,
+) {
+  return {
+    ...address,
+    publicUrlLocal: isLoopbackHost(URL.parse(address.publicUrl)?.hostname, { subdomains: true }),
+    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r) })),
+  };
 }

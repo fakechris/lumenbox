@@ -122,7 +122,7 @@ function standingBlock() {
   if (standing.length) {
     box.appendChild(el("p", "why", t("ui.next.mine.standingNote")));
     standing.forEach(function (grant) {
-      var line = el("div", "fact"), revoke = el("button", "act", t("ui.next.mine.revoke"));
+      var line = el("div", "fact standing-grant"), revoke = el("button", "act", t("ui.next.mine.revoke"));
       line.appendChild(el("span", "", agentName(grant.agentId) + " · " + grant.description));
       revoke.addEventListener("click", function () { postJson("/api/policy/revoke", { fingerprint: grant.fingerprint }).then(loadMine, failed); });
       line.appendChild(revoke); box.appendChild(line);
