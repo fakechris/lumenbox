@@ -12,10 +12,16 @@ cleanup() {
 }
 trap cleanup EXIT
 pg_ctl -D "$root/data" -l "$root/server.log" -o "-k $root -c listen_addresses='' -p $PGPORT" -w start
-for name in upgrade direct transfer setup; do
-  createdb "$name"
+createuser --no-superuser --no-createdb --no-createrole recovery_operator
+for name in upgrade direct transfer setup recovered; do
+  if [ "$name" = recovered ]; then
+    createdb -O recovery_operator "$name"
+  else
+    createdb "$name"
+  fi
   node -e 'const host=process.env.PGHOST, name=process.argv[1];
-    require("node:fs").writeFileSync(host+"/"+name,"postgresql://localhost:"+process.env.PGPORT+"/"+name+"?host="+encodeURIComponent(host),{mode:0o600})' "$name"
+    const user=name==="recovered" ? "recovery_operator@" : "";
+    require("node:fs").writeFileSync(host+"/"+name,"postgresql://"+user+"localhost:"+process.env.PGPORT+"/"+name+"?host="+encodeURIComponent(host),{mode:0o600})' "$name"
 done
 # Exercise the packaged worker, not only the TypeScript entry point. A second home
 # must not be able to claim the same database, even before the first member joins.
@@ -32,4 +38,24 @@ node --experimental-transform-types scripts/org-schema-walk.mjs "$root/upgrade"
 walk() { node --experimental-transform-types scripts/org-admin-walk.mjs "$chrome" "$@"; }
 walk
 walk "$root/direct"
-walk "$root/transfer" '' '' migrate
+walk "$root/transfer" '' '' migrate "$root/live"
+# Only disposable data from the walk. Use a fresh process for every operator command.
+AGENTBOX_HOME="$root/live" node "$root/staged/dist/cli.js" backup "$root/snapshots"
+mkdir "$root/restored"
+snapshots=("$root"/snapshots/*)
+test "${#snapshots[@]}" = 1
+cp -R "${snapshots[0]}/." "$root/restored/"
+psql -X -v ON_ERROR_STOP=1 -d postgres -c 'ALTER DATABASE transfer ALLOW_CONNECTIONS false'
+if cli live status || cli live upgrade; then exit 1; fi
+cli restored validate
+cli restored status
+# An occupied destination must leave the recovery copy usable and the backed-up home intact.
+if cli restored migrate postgres "$root/setup"; then exit 1; fi
+cmp "$root/restored/organisation-db.json" "${snapshots[0]}/organisation-db.json"
+cli new validate
+cli restored validate
+cli restored migrate postgres "$root/recovered"
+cli restored validate
+psql -X -v ON_ERROR_STOP=1 -d postgres -c 'ALTER DATABASE transfer ALLOW_CONNECTIONS true'
+cli live validate
+node scripts/org-recovery-check.mjs "$root" "${snapshots[0]}"
