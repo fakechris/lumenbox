@@ -81,6 +81,38 @@ function page(storage = new Map<string, string>(), me: unknown = { principalId: 
   };
 }
 
+test("a refused press can be retried, a late receipt cannot replace the next step, and an uncertain send is not retried automatically", async () => {
+  const ada = agent(), tab = page();
+  await ada.call({ components: FORM, data: DATA });
+  tab.read(ada.read());
+  const item = tab.item(), action = { name: "send" };
+  const sends: { resolve(value: unknown): void; reject(error: unknown): void }[] = [];
+  const { pressSurface } = pageFunctions(["pressSurface"], {
+    AbortSignal, t: (key: string, vars?: { error?: string }) => vars?.error ?? key,
+    postJson() {
+      return new Promise((resolve, reject) => sends.push({ resolve, reject }));
+    },
+  });
+  const first = pressSurface!(item, action);
+  pressSurface!(item, action);
+  assert.equal(sends.length, 1);
+  sends[0]!.reject({ status: 409, data: { error: "Unavailable" } });
+  await first;
+  assert.equal(item.done.textContent, "Unavailable");
+  const retry = pressSurface!(item, action);
+  assert.equal(sends.length, 2);
+  await ada.call({ patch: [{ path: "/steps/0/status", value: "done" }] });
+  tab.read(ada.read());
+  assert.equal(item.done.textContent, "");
+  const next = pressSurface!(item, action);
+  sends[2]!.reject(new Error("offline"));
+  await next;
+  sends[1]!.resolve({ accepted: true });
+  await retry;
+  assert.equal(item.done.textContent, "ui.next.card.unknown");
+  assert.equal(sends.length, 3);
+});
+
 test("after a reload a card shows the data the agent has moved since it drew it, by `patch` and by `data`; a refused move is not shown", async () => {
   const ada = agent();
   await ada.call({ title: "Trip", components: FORM, data: DATA });

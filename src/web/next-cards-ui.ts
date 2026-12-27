@@ -15,6 +15,8 @@ export const NEXT_CARDS_CSS = `${NEXT_SPLIT_MENU_CSS}
 /* A card the agent drew (docs/79): the elements' own look, in this page's words for the colours they name. */
 .card-ui { --text-soft: var(--muted); --surface-2: var(--bg); --radius-md: 8px; --danger: var(--bad); --danger-soft: var(--bad-soft); --accent-strong: var(--accent); }
 ${showUiCss(".card-ui", ".card-ui")}
+.card-ui a2ui-basic-row:has(a2ui-basic-button) { flex-wrap: wrap; }
+.card-ui a2ui-basic-button, .card-ui .a2ui-button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .card-ui .btn { display: inline-flex; align-items: center; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); }
 .card-ui .btn { color: var(--text); font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer; }
 .card-ui .btn.sm { padding: 3px 10px; font-size: 12px; } .card-ui .lb-approve-row .btn.sm { padding: 5px 14px; font-size: 13px; }
@@ -209,12 +211,24 @@ function pressSurface(item, action) {
   var context = action.context && Object.keys(action.context).length ? ": " + JSON.stringify(action.context) : "";
   // The line the server parses a press from (show-ui.ts ACTION_LINE); the same in every language.
   var text = t("ui.next.card.actionLine", { name: JSON.stringify(String(action.name)), id: item.id, context: context }), now = Date.now();
-  // The same press again within five seconds is somebody checking it landed, not a second choice.
-  if (item.sent && item.sent.text === text && now - item.sent.at < 5000) return;
-  item.sent = { text: text, at: now };
-  item.done.textContent = t("ui.next.card.pressed", { name: action.name });
-  // A card in an open topic answers in that topic: the work it was drawn for is recorded there.
-  postJson("/api/prompt", { agent: item.agentId, conversation: item.conversation, text: text, surfaceAction: { surface: item.id, name: action.name } }).catch(failed);
+  // Coalesce a double tap on this step. A refusal is immediately retryable. A lost receipt is not a reason to resend.
+  var previous = item.sent;
+  if (previous && previous.text === text && (previous.pending || now - previous.at < 5000)) return;
+  var sent = item.sent = { text: text, pending: true, at: now };
+  item.done.textContent = t("ui.next.card.sending");
+  function finish(message, retry) {
+    if (item.sent !== sent) return; // another choice or the agent's next step already replaced it
+    sent.pending = false;
+    if (retry) item.sent = null;
+    if (!item.broken) item.done.textContent = message;
+  }
+  return postJson("/api/prompt", { agent: item.agentId, conversation: item.conversation, text: text,
+    surfaceAction: { surface: item.id, name: action.name } }, AbortSignal.timeout(30000)).then(function (reply) {
+    finish(t(reply && reply.accepted ? "ui.next.card.pressed" : "ui.next.card.unknown"));
+  }, function (error) {
+    var refused = error.status >= 400 && error.status < 500 && error.data && error.data.error;
+    finish(refused ? t("ui.next.failed", { error: refused }) : t("ui.next.card.unknown"), !!refused);
+  });
 }
 
 /** The card for a surface id, made once and kept: redrawing the thread moves the same node, it does not rebuild the card. */
@@ -223,6 +237,7 @@ function surfaceItem(id, title, conversation, agentId) {
   if (!item) {
     item = cards.surfaces[key] = { id: id, agentId: who, conversation: where, calls: [], live: [], known: {}, taken: [], refused: "",
       node: el("div", "card-plain"), body: el("div", "card-ui", t("ui.next.card.drawing")), done: el("div", "why") };
+    item.done.setAttribute("role", "status");
     item.head = el("div", "card-head", title || "");
     item.node.appendChild(item.head); item.node.appendChild(item.body); item.node.appendChild(item.done);
   } else if (title) item.head.textContent = title;
@@ -308,7 +323,11 @@ function mountSurface(item) {
       }
     }
   }
-  // What does not draw says why under the card, until it does; what the person pressed stays said there.
+  // A reread keeps the receipt. A different step carries its own selection in the card itself.
+  if (!broke && item.sent && missing.length && item.refused !== tried) {
+    item.sent = null;
+    item.done.textContent = "";
+  }
   if (broke) item.done.textContent = item.broken = broke.message;
   else if (item.broken && missing.length) { if (item.done.textContent === item.broken) item.done.textContent = ""; item.broken = ""; }
   if (item.closed) { item.body.textContent = ""; return; }
