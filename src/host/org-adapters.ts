@@ -60,6 +60,7 @@ class RemoteDatabase implements Connection {
       throw new Error("Organisation database timed out");
     }
     const answer = receiveMessageOnPort(this.port)?.message;
+    if (this.mysql && answer?.secureLogin) throw new MysqlLoginRequired();
     if (!answer?.rows) throw new Error("Organisation database query failed");
     return answer.rows;
   }
@@ -67,6 +68,11 @@ class RemoteDatabase implements Connection {
 
 type Open = (home: string, config: OrgConfig, create: boolean, invalidate: () => void) => Connection;
 const remote: Open = (_, config, create, invalidate) => new RemoteDatabase(config,create,invalidate);
+// Fixed diagnostic only. Raw driver errors can contain user and connection details.
+export class MysqlLoginRequired extends Error {
+  constructor() { super("MySQL requires secure authentication. Configure verified TLS (ssl-ca) or a local Unix socket (socketPath) in the URI file, then check org-db status."); }
+}
+
 const drivers: Record<Backend, Open> = { sqlite, postgres:remote, mysql:remote };
 
 export function openAdapter(home: string, config: OrgConfig, create: boolean, invalidate: () => void, version: () => number) {

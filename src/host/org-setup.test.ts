@@ -7,6 +7,7 @@ import { databaseAt, marker } from "./org-db.ts";
 import { setupOrganisation } from "./org-migrate.ts";
 import { postgresCompose } from "./org-managed-postgres.ts";
 import { chooseStorage, installStorage, setupCommand } from "./org-setup.ts";
+import { MysqlLoginRequired } from "./org-adapters.ts";
 import { migrations } from "./org-changes.ts";
 
 useTempDirCleanup();
@@ -64,6 +65,15 @@ test("a setup request needs same-origin consent and a single terminal confirmati
   assert.deepEqual(await (await first).json(),{backend:"sqlite",current:migrations.length});
   await server;
   databaseAt(home)?.close();
+  for (const error of [new MysqlLoginRequired(), new Error("sensitive connection details")]) {
+    const address = signal<string>();
+    const failed = assert.rejects(chooseStorage(address.resolve, async () => { throw error; }), error);
+    const base = await address.promise;
+    const response = await fetch(base + "setup/mysql", { method: "POST", headers: { origin: new URL(base).origin, "X-Setup": "1" } });
+    assert.equal(response.status, 400);
+    assert.equal(await response.text(), error instanceof MysqlLoginRequired ? "mysql-secure-login" : "");
+    await failed;
+  }
 });
 
 test("managed Postgres uses a separate profile, persistent storage, loopback and no embedded URI", () => {

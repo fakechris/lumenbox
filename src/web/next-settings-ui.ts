@@ -54,6 +54,7 @@ function renderSettings(view, sysStage) {
   filterInput.value = settings.filter || "";
   filterInput.placeholder = t("ui.next.settings.filterPlaceholder");
   filterInput.dataset.settingsFilter = "1";
+  filterInput.dataset.ownState = "1"; // settings.filter also changes when Clear is clicked.
   filterInput.setAttribute("aria-label", t("ui.next.settings.filterPlaceholder"));
   filterInput.addEventListener("input", function () {
     settings.filter = filterInput.value;

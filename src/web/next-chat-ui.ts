@@ -184,11 +184,12 @@ function renderSide() {
   }
 }
 
-function openChat(agentId, conversation) {
+function openChat(agentId, conversation, beside) {
+  if (!beside && typeof panel !== "undefined" && panel.taskId && (agentId !== chat.agentId || (conversation || "main") !== chat.conversation)) closePanel();
   chat.find = ""; $("find").hidden = true; $("find-text").value = ""; sideAway();
   setChatTarget(agentId, conversation); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
-  if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
+  if (next.view !== "chat") { selectView("chat", "", beside); writeViewAddress("chat"); }
   document.body.dataset.open = "1";
   if (agentId) firstScreenSee("opened"); // getting started's "Your agent" is done (first-screen-ui.ts)
   if (next.agents[agentId] && next.agents[agentId].boxId) chat.box = next.agents[agentId].boxId; // an agent on another computer brings its computer with it

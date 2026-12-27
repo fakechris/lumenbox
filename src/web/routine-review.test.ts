@@ -85,6 +85,9 @@ test("replay is isolated, approval is versioned and rollback preserves incident 
   const base = f.hash();
   const apply = () => f.review("approve", { ...result.body, proposal: "client substitution", by: "fake" });
   f.state.by = "someone";
+  const refused = await f.review("inspect");
+  assert.equal(refused.status, 403);
+  assert.equal((refused.body as { code?: string }).code, "routine-review-access");
   assert.equal((await apply()).status, 403);
   f.state.by = "owner";
   f.state.hold = true;

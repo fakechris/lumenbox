@@ -125,7 +125,12 @@ test("Files opens in the main view and downloads from the selected box", async (
   vm.runInContext(NEXT_FILES_JS, context);
   vm.runInContext("render()", context);
   assert.equal(pending[0]!.path, "/api/files?boxId=private");
+  Object.assign(boxes[1]!, { status: "stopped", connected: false });
   vm.runInContext("readWorkFiles('shared', ''); render()", context);
+  assert.equal(pending.length, 1);
+  Object.assign(boxes[1]!, { status: "ready", connected: true });
+  vm.runInContext("render(); render()", context);
+  assert.equal(pending.length, 2, "one read on becoming ready without a manual refresh");
   assert.equal(pending[1]!.path, "/api/files?boxId=shared");
   pending[0]!.resolve({ root: "/work", path: "/work", entries: [{ name: "private.md", type: "file", size: 1 }] });
   pending[1]!.resolve({ root: "/work", path: "/work", entries: [
@@ -184,6 +189,7 @@ test("automation refresh shows discovery, ignores an old response and renders th
   });
   let view = node("main");
   const context = vm.createContext({
+    setTimeout: () => 1, clearTimeout: () => {},
     settings, boxes: { state: { connected: false } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
     getJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     failed: (error: Error) => errors.push(error),
@@ -245,6 +251,7 @@ test("automation creation guides an offline user to Computers and preserves the 
   const payloads: unknown[] = [];
   let view = new Node("main");
   const context = vm.createContext({
+    setTimeout: () => 1, clearTimeout: () => {},
     settings, boxes, next, t: String,
     el: (tag: string, _cls: string, text: string) => new Node(tag, text),
     field: (text: string, value: string) => {

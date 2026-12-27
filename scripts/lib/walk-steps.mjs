@@ -4017,6 +4017,10 @@ export const STEPS = [
       c.sideExpanded = await c.page.evaluate(() => document.body.dataset.sideCollapsed !== "1");
       await c.page.locator('[data-nav="settings"]').click();
       await c.page.locator(".settings-shell .settings-nav").waitFor({ state: "visible", timeout: 10000 });
+      const search = c.page.locator("[data-settings-filter]");
+      await search.fill("zzz-no-settings-match");
+      await c.page.getByRole("button", { name: c.t("ui.next.settings.filterClear") }).click({ timeout: 5000 });
+      c.filterCleared = await search.inputValue() === "";
       c.settingsGroups = await c.page.locator("[data-settings-group]").evaluateAll(nodes => nodes.map(n => n.dataset.settingsGroup));
       await c.page.keyboard.press("Escape");
       c.returnedToChat = await until(c.page, async () => await c.page.evaluate(() => document.body.dataset.view === "chat"), 5000, 50);
@@ -4029,6 +4033,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
+      ...want(c.filterCleared, "settings search still shows the cleared filter"),
       ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),
       ...want(JSON.stringify(c.drawerTabs) === JSON.stringify(["activity", "approvals", "identity", "config"]) && c.drawerCards === 2, `agent drawer did not render expected tabs/cards: ${JSON.stringify([c.drawerTabs, c.drawerCards])}`),
@@ -4379,11 +4384,25 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await row.waitFor({ state: "visible", timeout: 5000 });
       c.manualRows = await row.count();
+      await row.getByText(title, { exact: true }).first().click({ timeout: 5000 });
+      await c.page.locator("#panel").waitFor({ state: "visible", timeout: 5000 });
+      const panel = c.page.locator("#panel");
+      await panel.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
+      await panel.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).click({ timeout: 5000 });
+      await panel.getByRole("button", { name: c.t("ui.next.archive.drop") }).waitFor({ timeout: 5000 });
+      c.manualCloseOnly = !await panel.getByText(c.t("ui.wc.pauseSelected")).count();
+      await panel.getByRole("button", { name: c.t("ui.wc.back"), exact: true }).click({ timeout: 5000 });
+      await c.page.locator('[data-nav="auto"]').click({ timeout: 5000 });
+      c.panelClosed = !await c.page.locator("#panel").isVisible();
+      await c.page.locator('[data-nav="work"]').click();
+      await row.waitFor({ state: "visible", timeout: 5000 });
       c.unassigned = await row.getByText(c.t("ui.next.state.unassigned"), { exact: true }).isVisible();
       await c.open();
     },
     expect: async c => [
+      ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),
+      ...want(c.panelClosed, "work actions remain over an unrelated view"),
       ...want(c.manualHint, "access hint clipped or empty error visible"),
       ...want(c.unassigned, "unassigned work looks scheduled"),
     ],

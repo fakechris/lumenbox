@@ -62,11 +62,12 @@ export function serveMysql({channel,uriPath,installation,create}: {
       const connection = client ?? await connect(expected);
       const [result] = values.length ? await connection.execute(sql,values) : await connection.query(sql);
       channel.postMessage({rows:Array.isArray(result) ? result : []});
-    } catch {
+    } catch (error) {
       // Some server errors roll back the entire transaction. Never continue it
       // in autocommit mode or reconnect under the interrupted caller.
       if (client) discard(client);
-      channel.postMessage({failed:true});
+      const secureLogin = error instanceof Error && "code" in error && error.code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED";
+      channel.postMessage({failed:true, secureLogin});
     } finally {
       Atomics.store(signal,0,1);
       Atomics.notify(signal,0);

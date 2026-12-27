@@ -502,7 +502,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.model.notConfigured": ["模型尚未配置。", "The model is not configured."],
   "ui.next.model.name": ["模型（留空用供应商默认）", "Model (empty for the provider's default)"],
   "ui.next.model.baseUrl": ["接口地址", "Base URL"],
-  "ui.next.model.key": ["密钥（只在要换的时候填）", "Key (only when changing it)"],
+  "ui.next.model.key": ["密钥（首次填写，已保存的留空保留）", "Key (required initially, leave blank to keep a saved key)"],
   "ui.next.model.keySet": ["这个供应商已经有密钥；密钥保存后不会再显示。", "This provider has a key; a saved key is never shown again."],
   "ui.next.model.keyMissing": ["这个供应商还没有密钥。", "This provider has no key yet."],
   "ui.next.model.vision": ["看图", "Seeing pictures"],

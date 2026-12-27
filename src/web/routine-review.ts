@@ -38,7 +38,7 @@ export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], own
 }
 
 export async function routineReview(scheduler: Scheduler, body: Record<string, unknown>, deps: ReviewDeps) {
-  const denied = { status: 403, body: apiError("box-not-yours") };
+  const denied = { status: 403, body: apiError("routine-review-access") };
   const stale = { status: 409, body: apiError("routine-review-stale") };
   const { slug, boxId, action } = body;
   const by = deps.person();

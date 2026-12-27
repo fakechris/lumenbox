@@ -161,6 +161,7 @@ var WORK_GROUPS = ["running", "you", "unassigned", "waitingElse", "shelved", "do
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
+  if (text !== next.search && panel.taskId) closePanel();
   next.search = text; clearTimeout(next.searchTimer);
   if (!text) { next.found = null; render(); return; }
   next.searchTimer = setTimeout(function () {
@@ -851,7 +852,9 @@ function readViewAddress() {
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }
-function selectView(view, pane) {
+function selectView(view, pane, beside) {
+  if (next.view !== view && !beside && typeof panel !== "undefined" && panel.taskId) closePanel();
+  if (settings.pane === "memory" && (view !== "settings" || pane !== "memory")) resetMemory();
   if (view !== "usage" && typeof spend !== "undefined") { spend.linked = null; spend.summary = null; }
   if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;

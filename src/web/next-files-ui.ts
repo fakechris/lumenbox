@@ -1,11 +1,14 @@
 export const NEXT_FILES_JS = `
 var workFiles = { box: "", dir: "", root: "", entries: [], loading: false, error: "", request: 0 };
 
+function filesStopped(box) { return !!box && (box.connected === false || !!box.status && box.status !== "ready"); }
+
 function readWorkFiles(box, dir) {
   var request = ++workFiles.request;
   if (workFiles.box !== box) workFiles.root = "";
   var target = typeof boxById === "function" ? boxById(box) : null;
-  if (target && (target.connected === false || (target.status && target.status !== "ready"))) {
+  workFiles.stopped = filesStopped(target);
+  if (workFiles.stopped) {
     workFiles.box = box; workFiles.dir = dir; workFiles.entries = []; workFiles.loading = false;
     workFiles.error = t("ui.attach.stoppedChip");
     return;
@@ -74,6 +77,8 @@ function renderFiles(view) {
       return;
     }
     readWorkFiles(active.id, "");
+  } else if (workFiles.stopped !== filesStopped(active)) {
+    readWorkFiles(active.id, workFiles.dir);
   }
   var list = el("div", "list"), controls = el("div", "acts"), label = el("label", "", t("ui.next.files.box") + " ");
   list.classList.add("setting");
