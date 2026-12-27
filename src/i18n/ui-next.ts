@@ -29,7 +29,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.group.other": ["其他需要处理的", "Other things to handle"],
   "ui.next.group.running": ["进行中", "In progress"],
   "ui.next.group.you": ["等你", "Waiting on you"],
-  "ui.next.group.done": ["最近完成", "Recently finished"],
+  "ui.next.group.done": ["最近结束", "Recently closed"],
   "ui.next.state.running": ["进行中", "In progress"],
   "ui.next.state.queued": ["排队中", "Queued"],
   "ui.next.state.checking": ["核对中", "Being checked"],

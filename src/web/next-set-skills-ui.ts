@@ -24,6 +24,12 @@ export const NEXT_SET_SKILLS_CSS = `
 export const NEXT_SET_SKILLS_JS = `
 var skillsUi = { data: null, catalog: null, loading: false, loadSeq: 0, error: "", query: "", reviewSlug: "", showInstall: false, diffSlug: "", diffs: new Map(), updating: "", tab: "installed" };
 
+function invalidateSkillsUi() {
+  skillsUi.loadSeq++;
+  skillsUi.data = null; skillsUi.catalog = null; skillsUi.loading = false;
+  skillsUi.diffSlug = ""; skillsUi.diffs = new Map();
+}
+
 function loadSkillsUi() {
   var seq = ++skillsUi.loadSeq;
   skillsUi.loading = true;
@@ -120,12 +126,15 @@ function updateSharedSkill(item, boxId, button) {
 function loadUpstreamDiff(item, boxId) {
   var key = boxId + ":" + item.slug + "@" + (item.orgVersion || "");
   if (skillsUi.diffs.get(key) === "loading") return;
-  skillsUi.diffs.set(key, "loading");
+  var diffs = skillsUi.diffs;
+  diffs.set(key, "loading");
   getJson("/api/org-skills/upstream-diff?box=" + encodeURIComponent(boxId) + "&slug=" + encodeURIComponent(item.slug)).then(function (got) {
-    skillsUi.diffs.set(key, got);
+    if (diffs !== skillsUi.diffs) return;
+    diffs.set(key, got);
     render();
   }, function (err) {
-    skillsUi.diffs.delete(key);
+    if (diffs !== skillsUi.diffs) return;
+    diffs.delete(key);
     failed(err);
   });
 }

@@ -625,6 +625,8 @@ function keepEdits(view) {
   var kept = { fields: {}, open: new Set(), focusedFold: "" };
   if (!view) return kept;
   eachField(view, function (node, key) {
+    // Keep the actual picker only for an explicitly keyed form in the same drawing, even while the chooser is open.
+    if (node.type === "file" && node.dataset.editKey) { kept.fields[key] = { picker: node }; return; }
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked, focus: document.activeElement === node, at: node.selectionStart };
   });
   view.querySelectorAll("details[open] > summary").forEach(function (summary) { kept.open.add(foldKey(summary)); });
@@ -645,7 +647,7 @@ function restoreEdits(view, kept) {
   });
   eachField(view, function (node, key) {
     var was = kept.fields[key];
-    if (!was) return;
+    if (!was || was.picker) return;
     if (node.type === "checkbox" || node.type === "radio") node.checked = was.checked; else if (node.type !== "file") node.value = was.value;
     node.dataset.edited = "1";
     if (was.focus) { try { node.focus({ preventScroll: true }); } catch (error) { node.focus(); } try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }

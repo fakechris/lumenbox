@@ -118,6 +118,8 @@ function auditTimelineBlock() {
   if (auditView.rows === null && !auditView.loading) loadAudit(false);
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   var fields = el("div", "audit-filters"), list = el("div", "setting-list");
+  // The query state also changes on Clear. Generic draft replay would put the old dates back over the new window.
+  fields.dataset.ownState = "1";
   var from = auditView.from, to = auditView.to;
   left.appendChild(el("h2", "group", t("ui.next.audit.timeline.title")));
   if (auditView.rows !== null && !auditView.error) {
