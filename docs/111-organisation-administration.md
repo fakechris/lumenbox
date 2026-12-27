@@ -468,6 +468,28 @@ Restore the other files and volumes at their original paths and verify ownership
 access before allowing sign-ins. A live home backup cannot guarantee one point in time across
 the database and volumes. Stop writers for a coordinated restore point.
 
+#### PostgreSQL recovery rehearsal
+
+1. Stop writers for a coordinated backup. Record the application version, the time of
+   the last accepted write, `lumenbox org-db status` counts and `lumenbox org-db validate`.
+   Run `lumenbox backup /path/to/private-backups` and record the exact directory printed.
+   Capture sandbox volumes separately. Protect both copies like the original installation.
+2. Copy the contents of that dated directory into a fresh, private recovery home. Leave
+   the original snapshot intact. Use an isolated host without access to the original
+   database, live messaging, Docker endpoints or scheduled integrations. Point
+   `AGENTBOX_HOME` at the recovered copy for all commands. Keep Server stopped.
+3. Run `lumenbox org-db validate` and `lumenbox org-db status`. Expect SQLite with the
+   recorded schema and counts. Stop on a mismatch. Do not run setup or remove selection
+   files. A database outage by itself does not authorise a switch to a backup.
+4. To recover onto PostgreSQL, supply a new empty database and run
+   `lumenbox org-db migrate postgres /run/secrets/recovery-uri` on the copy. Repeat both
+   checks in fresh processes. Expect PostgreSQL and the same counts. If migration fails,
+   verify the active selection before retrying and inspect the destination separately.
+5. Before cutover, reconcile writes since the snapshot, restore matching volumes, check
+   audit history, delegated duties, denied access for former members and sandbox ownership.
+   Keep the old writer fenced. Admit traffic only after readiness and sign-in checks pass
+   on the chosen instance. Record elapsed recovery time and any unrecoverable interval.
+
 ### Related settings
 
 | Pane | Answers | State |

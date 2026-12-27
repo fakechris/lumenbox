@@ -1,6 +1,6 @@
 /** Run in the test environment against an empty disposable database. No network identity or real box required. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const home = mkdtempSync(join(tmpdir(), "org-admin-walk-"));
 // To exercise upgrade and rollback with no migration, supply --legacy and a trusted old checkout after Chrome.
-const [, , chrome, mode, third, fourth, fifth] = process.argv;
+const [, , chrome, mode, third, fourth, fifth, recoveryHome] = process.argv;
 const legacy = mode === "--legacy";
 const [uri,image,socket,migration] = legacy ? [undefined,fourth,fifth,undefined] : [mode,third,fourth,fifth];
 if(legacy && !third) throw Error("Supply the previous checkout after --legacy");
@@ -414,7 +414,14 @@ try {
   }
   assert.equal((await tickets())[0].assets[0].owner,"fixture:Sam");
   assert.equal((await tickets())[0].revoked,true);
-  console.log(legacy?"legacy rollback":databaseAt(home).config.backend,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
+  const backendLabel = legacy ? "legacy rollback" : databaseAt(home).config.backend;
+  if (migration && recoveryHome) {
+    stop(); stop=undefined;
+    databaseAt(home).close();
+    mkdirSync(recoveryHome, {mode:0o700});
+    cpSync(home, recoveryHome, {recursive:true, force:false, errorOnExist:true});
+  }
+  console.log(backendLabel,"PASS bootstrap, activation, member denied, roles, offboarding, sign-out, transfer, audit, restart");
 } finally {
   await browser?.close();
   stop?.();
