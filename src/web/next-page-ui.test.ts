@@ -3708,9 +3708,14 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const history = pageFunction("consentHistory", { t, el: fakeEl, consentLine })(Array.from({ length: 28 }, (_, i) => ({
     kind: "consent", id: String(i), decision: "expired", detail: "step " + i, by: { door: "host" },
   }))) as { finish(target: Fake, conversation: string): void };
-  const past = fakeEl("div");
+  const latest = fakeEl("div", "msg", "Report ready");
+  const past = Object.assign(fakeEl("div"), {
+    firstChild: latest,
+    insertBefore(node: Fake, anchor: Fake) { assert.equal(anchor, latest); past.kids.unshift(node); },
+  });
+  past.appendChild(latest);
   history.finish(past, "topic");
-  assert.equal(past.kids.length, 1);
+  assert.equal(past.kids[1], latest);
   assert.equal(past.kids[0]!.kids.length, 29);
   assert.equal(past.kids[0]!.kids[0]!.text, "ui.next.chat.pastConsents(28)");
   const said = { en: "Run a command: rm build/a.txt", zh: "运行命令：rm build/a.txt" };

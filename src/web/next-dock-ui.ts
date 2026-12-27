@@ -454,14 +454,15 @@ function consentHistory(entries) {
       recorded.add(result.id);
       return { head: step.name, text: t("ui.next.consent." + result.decision, { what: result.detail }) };
     },
-    finish: function (target, convKey) {
+    finish: function (target, convKey, beforeEntries) {
       var past = Array.from(ended.values()).filter(function (entry) { return !recorded.has(entry.id); });
       if (!past.length) return;
       var history = el("details", "fold");
       history.dataset.foldKey = "consent:" + convKey + ":" + past[0].id;
       history.appendChild(el("summary", "", t("ui.next.chat.pastConsents", { n: past.length })));
       past.forEach(function (entry) { history.appendChild(consentLine(entry)); });
-      target.appendChild(history);
+      // Keep unlinked history after the pinned controls but before the loaded messages.
+      target.insertBefore(history, beforeEntries ? beforeEntries.nextSibling : target.firstChild);
     }
   };
 }

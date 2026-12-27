@@ -386,9 +386,17 @@ test("the line over the box says what its tabs say, reads nothing itself, gives 
   assert.equal(asked.length, before);
   context.read = { state: "ready", value: [{ id: "main", forks: [{ id: "fork/a", status: "running" }, { id: "fork/b", status: "waiting" }, { id: "fork/c", status: "done" }] }] };
   run(`screen2.sideOut = { agentId: "sec", read: read }; settings.routines = [{ slug: "stock", runnerId: "sec" }]; renderScreen()`);
-  assert.deepEqual(chips().slice(0, 2), ["ui.next.screen.out 3 ui.next.screen.chip.running:1 ui.next.screen.chip.waiting:1", "ui.next.screen.routines 1"]);
+  assert.deepEqual(chips().slice(0, 2), ["ui.next.screen.out ui.next.screen.outTotal:3 ui.next.screen.chip.running:1 ui.next.screen.chip.waiting:1", "ui.next.screen.routines 1"]);
   assert.equal(chips()[0]!.startsWith(run<string>("sideTabName(next.agents.sec, 'out')")), true, "the tab's own words");
-  run(`read.state = "failed"; renderScreen()`); assert.doesNotMatch(chips()[0]!, /out 3/);
+  const { MESSAGES } = await import("../i18n/messages.ts");
+  run(`read.value[0].forks = Array.from({length: 9}, (_, i) => ({ id: "fork/" + i, status: i ? "done" : "running" }))`);
+  const out = root.all().find(node => node.dataset.chip === "out")!;
+  for (const lang of ["zh", "en"] as const) {
+    context.t = (key: string, args?: { n: number }) => (MESSAGES[lang][key] ?? key).replace("{n}", String(args?.n));
+    run("renderScreen()");
+    assert.equal(out.children.map(part => part.textContent).join(""), lang === "zh" ? "派出的工作 共 9 项，1 项进行中" : "Sent out 9 total, 1 running");
+  }
+  run(`read.state = "failed"; renderScreen()`); assert.doesNotMatch(chips()[0]!, /total/);
   run(OPEN); run(`screen2.open = false; renderScreen()`);
   root.all().find(node => node.dataset.chip === "out")!.press();
   assert.equal(run("besideShown().conversation"), "fork/a");

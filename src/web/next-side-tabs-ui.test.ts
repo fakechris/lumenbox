@@ -174,7 +174,7 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.deepEqual(opened.map(call => call[3]), ["feishu-oc_1", "main"], "with the conversation that sent it");
 
   run(`sideTabCounts({ id: "sec" })`);
-  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 2", "the number is the number of rows");
+  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 共 2 项", "the number is the number of rows");
   assert.equal(tabs["screen-tab-routines"].textContent, "定时任务 2");
 
   // A run of this agent changed: read again, with what was read still on show; another agent's change asks nothing.
@@ -203,7 +203,7 @@ test("what the conversation asked of teammates is listed with the work sent out,
   asked[0]!.clicks[0]!();
   assert.deepEqual(went, [["bob", "please check the ledger"]]);
   run(`sideTabCounts({ id: "sec" })`);
-  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 3", "two background runs and one request");
+  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 共 3 项", "two background runs and one request");
   // The conversation not read yet, or not readable: what it asked is unknown, which is not "none" and not a number.
   for (const [state, said] of [[`chat.loadedFor = ""`, /正在读这个对话派给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /没能读到这个对话/]] as const) {
     run(state);

@@ -1386,7 +1386,14 @@ export const STEPS = [
           const summary = thread.querySelector("details > summary");
           if (!summary || thread.querySelector(".consent, .act") || thread.innerText.includes("walk-command-")) return false;
           summary.click();
-          return thread.innerText.includes("walk-command-27") && thread.innerText.includes("walk-delivery");
+          if (!thread.innerText.includes("walk-command-27") || !thread.innerText.includes("walk-delivery")) return false;
+          thread.replaceChildren();
+          const pin = thread.appendChild(document.createElement("button"));
+          drawEntries(thread, [...past, {kind: "text", role: "assistant", text: "latest reply"}]);
+          const history = pin.nextElementSibling;
+          if (!history?.matches("details:not([open])") || !thread.lastElementChild.innerText.includes("latest reply")) return false;
+          history.querySelector("summary").click();
+          return history.querySelectorAll(".consent").length === past.length && history.innerText.includes("walk-command-27");
         } finally { thread.remove(); }
       });
       if (!quiet) return ["expired approvals did not stay inside the work record"];
