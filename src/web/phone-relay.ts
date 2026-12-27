@@ -35,7 +35,7 @@ import { Refused } from "./client-api/frame.ts";
 import { DEVICE_SCOPES } from "./client-api/schema.ts";
 import type { DeviceHolder, DeviceStore } from "./device-credentials.ts";
 import type { PairingFor } from "./device-sign-in.ts";
-import { QR_MAX_BYTES, qrSvg } from "./qr.ts";
+import { PHONE_QR_MAX_BYTES, qrSvg } from "./qr.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import type { TokenRecord } from "./token-ledger.ts";
 import {
@@ -67,7 +67,7 @@ export function relayAddressOf(raw: string | undefined): string | undefined {
 }
 
 export interface PhoneRelayDeps {
-  relayUrl: string;
+  relayUrl?: string;
   home: string;
   /** The client API's device store, its `holds`, and what lets go of a device's streams and desktops (mount.ts `relayDevices`). */
   devices: { store: DeviceStore; holds(holder: DeviceHolder): boolean; ended(): void };
@@ -83,7 +83,14 @@ export interface PhoneRelayDeps {
   retryMs?(attempt: number): number;
 }
 
+export interface DirectListener {
+  directListenHost: string;
+  directListenPort: number;
+  allowDirectPeer(address: string): boolean;
+}
+
 export interface PhoneRelay {
+  listen(listener: DirectListener): Promise<string>;
   /** A QR code a phone pairs with, for two minutes, once, as `pairing`'s person; or why not. */
   pair(pairing: PairingFor, by: string): { link: string; expiresAt: string; qrSvg: string } | ApiError;
   /** The Mac is going to sleep: every connected phone is told now. False when the relay is not connected. */
@@ -233,9 +240,10 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
   };
 
   let running: RunningHostConnector | undefined, stopped = false, attempt = 0, timer: NodeJS.Timeout | undefined;
-  const connect = async (): Promise<void> => {
+  const host = { routeId: identity.routeId, hostKeypair: identity.keypair, offerManager: offers, deviceStore: phones, handlers };
+  const connect = async (relayUrl: string): Promise<void> => {
     try {
-      const connector = await startHostRelayConnector({ routeId: identity.routeId, hostKeypair: identity.keypair, relayUrl: deps.relayUrl, offerManager: offers, deviceStore: phones, handlers });
+      const connector = await startHostRelayConnector({ ...host, relayUrl });
       if (stopped) { await connector.close(); return; }
       running = connector;
       attempt = 0;
@@ -248,16 +256,23 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       attempt += 1;
     }
     if (stopped) return;
-    timer = setTimeout(() => { void connect(); }, retryMs(attempt));
+    timer = setTimeout(() => { void connect(relayUrl); }, retryMs(attempt));
     timer.unref();
   };
-  void connect();
+  if (deps.relayUrl) void connect(deps.relayUrl);
 
   return {
+    async listen(listener) {
+      if (deps.relayUrl || running || stopped) throw new Error("Phone transport already configured");
+      running = await startHostRelayConnector({ ...host, ...listener });
+      return running.directUrl!;
+    },
     pair(pairing, by) {
-      if (running === undefined) return apiError("phone-relay-offline", { relay: deps.relayUrl });
-      const offer = offers.mintOffer({ hostPublicKey: identity.keypair.publicKey, relayUrl: deps.relayUrl, routeId: identity.routeId, holder: pairing });
-      if (Buffer.byteLength(offer.uri) > QR_MAX_BYTES) return apiError("phone-relay-too-long", { bytes: QR_MAX_BYTES });
+      if (running === undefined) return apiError("phone-relay-offline", { relay: deps.relayUrl ?? "" });
+      // Existing clients require a relay field even for a direct link. Never send them off LAN.
+      const direct = running.directUrl;
+      const offer = offers.mintOffer({ hostPublicKey: identity.keypair.publicKey, relayUrl: direct ?? deps.relayUrl!, ...(direct ? { directUrls: [direct] } : {}), routeId: identity.routeId, holder: pairing });
+      if (Buffer.byteLength(offer.uri) > PHONE_QR_MAX_BYTES) return apiError("phone-relay-too-long", { bytes: PHONE_QR_MAX_BYTES });
       try {
         deps.recordMint({ at: new Date().toISOString(), event: "pairing-shown", kind: "device", for: pairing.principalId, by, expiresAt: offer.expiresAt, ...(pairing.signedInAt !== undefined ? { signedInAt: pairing.signedInAt } : {}) });
       } catch { return apiError("admin-ledger-failed"); } // never shown when unwritten (INV-2313)

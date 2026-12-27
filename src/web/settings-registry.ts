@@ -69,7 +69,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     about: "Your personal profile, paired phones, personal /api/v1 and MCP tokens, standing approvals, shadow checks, and conversation recap preference.",
     aboutZh: "你的个人档案、已配对手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。",
     config: [],
-    apis: ["/api/devices", "/api/devices/pairing", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens"],
+    apis: ["/api/devices", "/api/devices/pairing", "/api/devices/lan", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens"],
   },
   {
     key: "memory",

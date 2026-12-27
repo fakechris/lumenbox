@@ -150,8 +150,14 @@ reconnection**:
 
 - **Turning it on.** `AGENTBOX_MOBILE_RELAY=wss://…` (environment or the config file's `env`; `ws://`
   only to this machine) on a personal installation. The server connects out to the relay as it
-  starts and again after any drop (`src/web/phone-relay.ts`). Unset, phone access is off and
-  Settings → Mine → Phones says how to turn it on; an organisation never uses the relay this way.
+  starts and again after any drop (`src/web/phone-relay.ts`). An organisation never uses this path.
+- **Local only.** With no relay or public address configured, access starts off. In the personal
+  desktop app, Settings → Mine → Phones → Connect a phone asks the owner before enabling an
+  encrypted listener on one private Wi-Fi or Ethernet IPv4 address. Only peers on that subnet
+  can connect. The web server stays on loopback. The QR advertises the same local socket in
+  `direct` and the required `relay` field; no external fallback is configured. Restart reuses the
+  saved interface, address, prefix and port. After an address change, retry and scan again.
+  Turning access off closes the listener and sessions; remove a device to revoke it permanently.
 - **Pairing is the sign-in.** *Connect a phone* (the same button and route as organisation pairing,
   `POST /api/devices/pairing`, after a sign-in in the last ten minutes) shows
   `lumenbox://pair#hostPub=…&relay=…&route=…&pairSecret=…` instead of the organisation's

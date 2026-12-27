@@ -20,7 +20,7 @@
 | `doors` | 渠道 | 已连接的应用与 MCP 服务器、即时通讯渠道、OAuth 连接器，以及等待准入的联系人。 | `channelAllow` | `/api/channels`, `/api/connectors`, `/api/apps` |
 | `team` | 团队 | 权限范围、密钥授权、成员与邀请、/api/v1 服务令牌、MCP 工具服务器，以及团队上限：暂停的智能体、推送额度、花费上限、反复失败的定时任务与共享记忆审核。 | `mcpServers`, `teamMemoryReview` | `/api/scopes`, `/api/vault`, `/api/principals`, `/api/mcp`, `/api/extensions/reload`, `/api/agents/pauses`, `/api/agents/push-budget`, `/api/agents/spend-limits`, `/api/schedules/runs`, `/api/memory/team-review`, `/api/client-tokens` |
 | `audit` | 审计 | 给管理员：在同一处查看两类审计账本——跨账本的管理与权限操作时间线（支持按窗口导出可离线校验的审计包），以及沙盒内命令与焦点窗口的实时记录（xwatchdog）。 | — | `/api/audit`, `/api/audit/export`, `/api/xwatchdog/events` |
-| `mine` | 我的 | 你的个人档案、已配对手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。 | — | `/api/devices`, `/api/devices/pairing`, `/api/devices/remove`, `/api/mcp/tokens`, `/api/policy`, `/api/person`, `/api/client-tokens` |
+| `mine` | 我的 | 你的个人档案、已配对手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。 | — | `/api/devices`, `/api/devices/pairing`, `/api/devices/lan`, `/api/devices/remove`, `/api/mcp/tokens`, `/api/policy`, `/api/person`, `/api/client-tokens` |
 | `memory` | 记忆 | 每个智能体记住了什么、每条记忆的来源与修改删除，以及组织知识提议审核与条目纠错。 | — | `/api/memory`, `/api/org-knowledge`, `/api/memory/org/items` |
 | `supervision` | 监督 | 默认询问策略与已授权限总账；以及看门狗（停滞提醒）、目标监督者与模型评判校准。 | — | `/api/supervision`, `/api/calibration` |
 | `machine` | 本机 | 智能体能不能使用本机，以及给每个智能体连接的文件夹——只能在本机的 LumenBox 应用里连接、允许修改和断开，允许修改之前只读；从别的设备上能看到本机在不在线。在应用里还有这台机器的用途：个人的机器或个人 + 组织，靠加入或断开组织切换。 | — | `/api/this-computer` |
