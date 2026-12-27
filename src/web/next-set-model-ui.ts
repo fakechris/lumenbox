@@ -361,9 +361,7 @@ function modelForm() {
     if (isCustom) { preset = slotOf(activeSlot); wireWhy.textContent = wireNote(preset); }
     name.placeholder = preset.defaultModel || preset.model || "";
     userAgent.placeholder = defaults.userAgent || (config.settings || {}).userAgentDefault || "";
-    var endpoint = isCustom && typeof URL !== "undefined" && URL.parse && URL.parse(address.value);
-    var local = endpoint && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
-    keyNote.textContent = preset.keyPresent ? modelKeySource(preset, config.desktop) : t(local ? "ui.next.model.localKey" : "ui.next.model.keyMissing");
+    keyNote.textContent = preset.keyPresent ? modelKeySource(preset, config.desktop) : t(isCustom ? "ui.next.model.customKey" : "ui.next.model.keyMissing");
     showNames();
   };
 
@@ -403,7 +401,6 @@ function modelForm() {
       customModelSlot: activeSlot || slotName.value.trim(), createCustomModelSlot: !activeSlot,
     };
   };
-  address.addEventListener("input", follow);
   var modelGrid = el("div", "settings-grid-2");
   modelGrid.appendChild(labelled(t("ui.next.model.vision"), vision));
   modelGrid.appendChild(summaryPicker.row);
