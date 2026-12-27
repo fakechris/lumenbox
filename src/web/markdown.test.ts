@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import markdownit from "markdown-it";
 import { a2uiPath, MARKDOWN_OPTIONS, vendorPath } from "./markdown.ts";
-import { APP_PAGE } from "./page-locale.ts";
+import { NEXT_PAGE } from "./page-locale.ts";
 import { runInNewContext } from "node:vm";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -41,24 +41,18 @@ test("links that could execute are not linked", () => {
 });
 
 test("task prose uses the shared safe renderer without opening paths in the selected agent's box", () => {
-  const page = APP_PAGE("en");
-  const source = /function renderMarkdown\(text, options\) \{[\s\S]*?\n\}/.exec(page)?.[0];
+  const page = NEXT_PAGE("en");
+  const source = /function rich\(text, name\) \{[\s\S]*?\n\}/.exec(page)?.[0];
   assert.ok(source);
-  const scope = {
-    md: md as typeof md | null,
-    esc: (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
-    linkifyWorkPaths: () => "SELECTED AGENT PATH",
-  };
-  const render = runInNewContext(`${source}; renderMarkdown`, scope) as (text: string, options?: { workPaths: boolean }) => string;
+  const scope = { markdown: md as typeof md | null, el: () => ({ querySelectorAll: () => [] }) };
+  const render = runInNewContext(`${source}; rich`, scope) as (s: string) => {innerHTML:string; textContent:string};
   const input = "## Request\n\n**Verify** `research/report.md`\n\n<img src=x onerror=alert(1)>\n\n[unsafe](javascript:alert(1))";
-  const html = render(input, { workPaths: false });
+  const html = render(input).innerHTML;
   assert.match(html, /<h2>Request<\/h2>/);
   assert.match(html, /<strong>Verify<\/strong>/);
   assert.doesNotMatch(html, /<img|href="javascript:|SELECTED AGENT/);
-  assert.equal(render(input), "SELECTED AGENT PATH", "chat retains its existing path behavior");
-  scope.md = null;
-  assert.match(render(input, { workPaths: false }), /&lt;img/);
-  assert.doesNotMatch(render(input, { workPaths: false }), /SELECTED AGENT/);
+  scope.markdown = null;
+  assert.equal(render(input).textContent, input);
 });
 
 test("tables render as tables", () => {

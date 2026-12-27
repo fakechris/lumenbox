@@ -11,10 +11,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { deliverableRoute } from "../web/deliverable-routes.ts";
-import { DELIVERABLES_JS as DELIVERABLES_JS_TEMPLATE } from "../web/deliverables-ui.ts";
-import { localizeScript } from "../web/page-locale.ts";
+import { NEXT_DELIVERED_JS } from "../web/next-delivered-ui.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
-const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
 import { replyForMessage } from "./reply.ts";
 import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
@@ -116,14 +114,8 @@ test("an agent delivers the file its task was for; the card lists it and the dow
     // The box moves on; the delivery does not.
     episode.files.set(PATH, "overwritten by a later turn");
 
-    // The card, as the page renders it.
-    const window: { deliverablesHtml?: (task: unknown) => string } = {};
-    runInNewContext(DELIVERABLES_JS, { window, esc: (text: string) => String(text).replace(/[&<>"]/g, ch => `&#${ch.charCodeAt(0)};`), encodeURIComponent, Date });
-    const card = window.deliverablesHtml!(JSON.parse(JSON.stringify(task)));
-    assert.match(card, /Deliverables/);
-    assert.match(card, /q3-summary\.md/);
-    assert.match(card, /The Q3 summary the task asked for/);
-    const href = /href="([^"]+)"/.exec(card)![1]!.replace(/&#38;/g, "&");
+    const address = runInNewContext(NEXT_DELIVERED_JS + "\ndeliverableAddress", {}) as (task: string, id: string) => string;
+    const href = address(task.id, task.deliverables![0]!.id);
 
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");

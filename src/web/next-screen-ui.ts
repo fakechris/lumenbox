@@ -561,7 +561,10 @@ function deskControls(agent) {
       (got.recordings || []).forEach(function (item) {
         var link = el("a", "act", item.file);
         link.href = "/recording?agent=" + encodeURIComponent(id) + "&name=" + encodeURIComponent(item.file);
-        link.target = "_blank"; link.rel = "noopener"; list.appendChild(link);
+        link.target = "_blank"; link.rel = "noopener";
+        var row = el("div", "acts"), save = el("a", "act", t("ui.next.need.download"));
+        save.href = link.href; save.download = item.file; save.setAttribute("aria-label", t("ui.next.files.download", { name: item.file }));
+        row.appendChild(link); row.appendChild(save); list.appendChild(row);
       });
       if (!list.children.length) list.appendChild(el("p", "why", t("ui.next.archive.empty")));
     }, function (error) { recordings.disabled = false; failed(error); });

@@ -1,11 +1,4 @@
-/**
- * Settings and automation in the rebuilt page (INV-1825).
- *
- * Settings starts with the one setting this work added and a person asked to have on the page: how
- * far the host may carry work on unattended. The rest of the settings are still the classic page's,
- * and this says so rather than half-rebuilding them. Automation is the routines: what starts by
- * itself, when next, and a switch.
- */
+/** Settings sections and access by role. */
 export const NEXT_SETTINGS_JS = `
 var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null, filter: "" };
 

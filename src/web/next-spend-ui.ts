@@ -459,8 +459,8 @@ function renderUsagePage(view) {
       getJson("/api/spend?" + spend.linked).then(function (got) {
         var totals = got.report.totals;
         summary.appendChild(el("b", "", got.task ? got.task.title : got.report.scope));
-        summary.appendChild(el("div", "why", totals.inputTokens + " " + t("ui.app.tokens-in-2") + " " +
-          totals.outputTokens + " " + t("ui.app.out-2") + " " + totals.cacheReadTokens + " " + t("ui.app.cache-read")));
+        summary.appendChild(el("div", "why", t("ui.usage.input") + " " + totals.inputTokens + " · " +
+          t("ui.usage.output") + " " + totals.outputTokens + " · " + t("ui.usage.cacheRead") + " " + totals.cacheReadTokens));
       }, function (error) { summary.textContent = error.message; });
     }
     view.appendChild(spend.summary);

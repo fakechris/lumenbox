@@ -330,7 +330,11 @@ test("a chat command, a Settings pane and a rule-file key each have one home, an
   assert.match(guard.commandProblems([{ path: "channels/verbs.ts", text: 'return ["退出", "/quit"].includes(t);' }], registeredSlashWords()).join("\n"), /\/quit[\s\S]*word list/);
 
   const pane = { path: "web/x-ui.ts", text: 'var f = el("div", { "data-settab": "billing" });\ntabs.appendChild(el("a", { href: "#", "data-settab": "billing" }, "Billing"));' };
-  const settings = guard.settingsProblems([pane, ...SETTINGS_PANES.map((p: { key: string }) => ({ path: "web/y.ts", text: `data-settab="${p.key}"` }))], SETTINGS_PANES);
+  const table = { path: "web/next-settings-ui.ts", text: "var NATIVE_PANES = { model: renderModelPane, extra: renderExtraPane };" };
+  const settings = guard.settingsProblems([pane, table], SETTINGS_PANES);
+  assert.ok(settings.includes("Unregistered settings renderer: extra"));
+  assert.ok(settings.includes("Missing settings renderer: boxes"));
+  assert.ok(!settings.includes("Missing settings renderer: model"));
   assert.equal(settings.filter((line: string) => /billing/.test(line)).length, 1, "an unlisted pane key");
   assert.equal(settings.filter((line: string) => /by hand/.test(line)).length, 1, "a tab anchor with its own title");
 

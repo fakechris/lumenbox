@@ -10,7 +10,7 @@ import { hermeticEnv } from "./test-env.mjs";
 const home = mkdtempSync(join(tmpdir(), "lumen-layout-"));
 const output = resolve(process.env.UI_LAYOUT_OUTPUT ?? "research/ui-layout");
 mkdirSync(output, { recursive: true });
-const child = spawn(process.execPath, ["--experimental-transform-types", "scripts/ui-layout-fixture.ts"], {
+const child = spawn(process.execPath, ["--experimental-transform-types", "scripts/ui-layout-fixture.ts", "--reading"], {
   env: { ...hermeticEnv(), AGENTBOX_HOME: home, AGENTBOX_TRUST_GATEWAY_IDENTITY: "1" }, stdio: ["ignore", "pipe", "pipe"],
 });
 let browser;
@@ -39,122 +39,60 @@ try {
     assert.equal(typeof actualSetup.installationId, "string");
     const boxId = actualSetup.installationId;
     assert.equal(actualSetup.byBox[boxId].established, true);
-    let setup = { installationId: "established-fixture", key: true, door: true, search: true,
-      byBox: { [boxId]: { established: true, box: false, agent: true, agentTurn: true, review: true } } };
-    page.on("pageerror", error => errors.push(error.message));
+    page.on("pageerror", error => errors.push(error.stack));
+    page.setDefaultTimeout(8000);
     await page.route("**/*", route => route.request().url().startsWith(meta.base) ? route.continue() : route.abort());
-    await page.route("**/api/agents/config-versions?*", route => route.fulfill({ json: { current: 123, versions: [], switches: [
-      { n: 122, from: "2026-01-01T00:00:00Z", agentId: meta.agent, by: "fixture" },
-    ] } }));
-    await page.route("**/api/setup", route => route.fulfill({ json: setup }));
-    await page.goto(meta.base + "/?ui=classic&lang=" + lang + "&agent=" + meta.agent);
-    const waitForAdminBox = () => page.waitForFunction(id => window.myRole === "admin" && window.currentBox === id, boxId);
-    await page.waitForFunction(() => typeof window.configVersionChip === "function" && typeof current !== "undefined" && current);
-    await waitForAdminBox();
-    if (await page.locator("#settingswrap").isVisible()) await page.locator("#setcancel").click();
-    await page.waitForSelector("#cvchip", { state: "visible" });
-    for (const width of [640, 360, 480, 800, 1080]) for (const scale of [1, 1.5, 2]) for (const running of [false, true]) {
-      await page.evaluate(({ width, scale, running }) => {
-        document.getElementById("setupcard").style.display = "none";
-        const pane = document.getElementById("middle"); pane.style.flex = "none"; pane.style.width = width + "px";
-        const right = document.getElementById("rightpane"); right.style.flex = "none"; right.style.width = Math.min(width, 480) + "px";
-        document.documentElement.style.fontSize = (15 * scale) + "px";
-        const header = pane.querySelector(".paneheader");
-        for (const el of document.querySelectorAll(".paneheader a,.paneheader button,.paneheader span")) {
-          if (!el.dataset.layoutFont) el.dataset.layoutFont = parseFloat(getComputedStyle(el).fontSize);
-          el.style.fontSize = (Number(el.dataset.layoutFont) * scale) + "px";
-        }
-        document.getElementById("title").textContent = "Nova · 长名称与角色 · Research operations coordinator";
-        document.getElementById("round").textContent = running ? "round 14 · 92.1k in / 17.3k out" : "";
-        document.getElementById("stop").style.display = running ? "" : "none";
-      }, { width, scale, running });
-      const failures = await page.evaluate(() => {
-        const header = document.querySelector("#middle > .paneheader"), bounds = header.getBoundingClientRect();
-        const nodes = [...header.querySelectorAll("#title,#titlerole,#convbtn,#agentcfg,#agentdel,#cvchip,#sharebtn,#searchbtn,#foldall,#round,#stop,[data-conversation-tasks]")]
-          .filter(el => el.getClientRects().length && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
-        const failures = [];
-        for (const [i, a] of nodes.entries()) {
-          const x = a.getBoundingClientRect();
-          if (x.left < bounds.left - 1 || x.right > bounds.right + 1 || x.top < bounds.top - 1 || x.bottom > bounds.bottom + 1) failures.push(a.id + " outside header");
-          for (const b of nodes.slice(i + 1)) {
-            const y = b.getBoundingClientRect();
-            if (Math.min(x.right,y.right) - Math.max(x.left,y.left) > 1 && Math.min(x.bottom,y.bottom) - Math.max(x.top,y.top) > 1) failures.push(a.id + " overlaps " + b.id);
-          }
-        }
-        for (const group of document.querySelectorAll(".paneheader .lead,.paneheader .headactions")) {
-          const parent = group.getBoundingClientRect();
-          if (!parent.width || !parent.height) continue;
-          for (const el of group.children) {
-            if (getComputedStyle(el).position === "absolute") continue;
-            const x = el.getBoundingClientRect(); if (!x.width || !x.height) continue;
-            if (x.left < parent.left - 1 || x.right > parent.right + 1 || x.top < parent.top - 1 || x.bottom > parent.bottom + 1) failures.push((el.id || el.tagName) + " outside its group");
-          }
-        }
-        return failures;
-      });
-      const name = `${lang}-${width}-${scale}-${running ? "busy" : "idle"}`;
-      if (failures.length || (width === 640 && running && scale === 1)) await page.locator("#middle").screenshot({ path: join(output, name + ".png") });
-      metrics.push({ name, failures });
-      assert.deepEqual(failures, [], name);
+    await context.addCookies([{ name: "lumen-ui", value: "classic", url: meta.base }]);
+    await page.goto(meta.base + "/?ui=classic&lang=" + lang + "&agent=" + meta.agent + "&conversation=main&m=0");
+    await page.locator("#composer-text").waitFor();
+    await page.locator("#view [data-anchored].landed").waitFor();
+    assert.equal(await page.locator("#view [data-anchored]").count(), 1);
+    assert.ok(!(await context.cookies()).some(cookie => cookie.name === "lumen-ui"));
+    assert.equal(await page.locator("#classic").count(), 0);
+    for (const path of ["/app/jev-settings.js", "/app/supervision.js"]) {
+      assert.equal((await context.request.get(meta.base + path)).status(), 404);
     }
-    // Popovers stay in the panel after controls have wrapped. Their contents remain clickable.
-    await page.evaluate(() => { document.documentElement.style.fontSize = "15px"; });
-    await page.locator("#cvchip").click();
-    await page.waitForSelector("#cvpop");
-    assert.ok(await page.locator("#cvpop [data-cvopen]").count());
-    const popup = await page.locator("#cvpop").boundingBox(), pane = await page.locator("#middle").boundingBox();
-    assert.ok(popup.x >= pane.x && popup.x + popup.width <= pane.x + pane.width + 1);
-    await page.locator("#cvchip").click();
-    await page.locator("#searchbtn").focus(); await page.keyboard.press("Enter");
-    await page.waitForSelector("#searchq", { state: "visible" });
-    await page.locator("#searchclose").click();
-    await page.locator("#sharebtn").click(); await page.waitForSelector("#sharemenu", { state: "visible" });
-    const share = await page.locator("#sharemenu").boundingBox();
-    assert.ok(share.x >= pane.x && share.x + share.width <= pane.x + pane.width + 1);
-    await page.locator("#sharebtn").click();
-    await page.locator("[data-conversation-tasks]").click();
-    await page.waitForFunction(() => document.querySelector("#tasksview").style.display !== "none");
-    // A used installation's offline box is a connection issue, never first-run setup.
-    await page.evaluate(() => refreshSetup()); assert.equal(await page.locator("#setupcard").isVisible(), false);
-    await page.locator("#guidebtn").click(); await page.waitForSelector("#setupcard", { state: "visible" });
-    assert.ok((await page.locator("#setupcard").innerText()).includes(lang === "en" ? "currently offline" : "离线"));
-    await page.locator("[data-setup-close]").click(); await page.evaluate(() => refreshSetup());
-    assert.equal(await page.locator("#setupcard").isVisible(), false);
-    await page.reload(); await waitForAdminBox(); await page.evaluate(() => refreshSetup());
-    assert.equal(await page.locator("#setupcard").isVisible(), false);
-    // First run still guides. Closing survives polling and reload, scoped to that installation.
-    setup = { installationId: "fresh-fixture", key: false, door: false, search: false,
-      byBox: { [boxId]: { established: false, box: false, agent: false, agentTurn: false, review: false } } };
-    await page.evaluate(() => refreshSetup()); await page.waitForSelector("#setupcard", { state: "visible" });
-    await page.locator("[data-setup-close]").click(); await page.evaluate(() => refreshSetup());
-    assert.equal(await page.locator("#setupcard").isVisible(), false);
-    await page.reload(); await waitForAdminBox(); await page.evaluate(() => refreshSetup());
-    assert.equal(await page.locator("#setupcard").isVisible(), false);
-    setup.installationId = "another-installation"; await page.evaluate(() => refreshSetup());
-    assert.equal(await page.locator("#setupcard").isVisible(), true);
-    if (lang === "en") {
-      await page.locator("[data-setup-close]").click();
-      await page.setViewportSize({ width: 1280, height: 841 });
-      await page.route("**/api/state", async route => {
-        const response = await route.fetch(), state = await response.json();
-        state.box.connected = true;
-        await route.fulfill({ response, json: state });
-      });
-      await page.route("**/api/automations", route => route.request().method() === "POST"
-        ? route.fulfill({ status: 503, json: { code: "no-box", error: "The computer is offline." } }) : route.continue());
-      await page.evaluate(() => refresh());
-      await page.locator("#tabauto").click();
-      await page.locator("#autonew").click();
-      await page.locator("#autoname").fill("Retained automation");
-      await page.locator("#autobody").fill("Keep this draft when the computer disconnects.");
-      await page.locator('#autopresets button[data-cron="0 * * * *"]').click();
-      await page.locator("#autosave").click();
-      await page.locator("#autocomputer").waitFor({ state: "visible" });
-      assert.equal(await page.locator("#autoname").inputValue(), "Retained automation");
-      await page.locator("#autosave").click({ trial: true });
-      await page.locator("#autocancel").click();
-      await page.locator("#autocreate").waitFor({ state: "hidden" });
-    }
+    const sent = [];
+    const reply = (glob, json) => page.route("**/api/" + glob, route => {
+      if (route.request().method() === "POST") sent.push(route.request().postDataJSON());
+      return route.fulfill({ json });
+    });
+    await reply("recordings?*", { recordings: [{ file: "A & B.mp4" }] });
+    await reply("agents/config-versions/diff?*", { from: 1, to: 2, changes: [{ field: "name", before: "<before>", after: "B" }] });
+    await reply("org-knowledge/receipts?*", { receipts: [{ decision: "Accepted", by: "Reviewer", because: "Checked" }] });
+    await reply("work-control/pause-members", { paused: [meta.agent], failures: [], results: [] });
+    await reply("guests/collections/rename", { collections: [] });
+    // Exercise the same lazy controls with data unavailable in a fresh installation.
+    const words = await page.evaluate(id => {
+      const host = document.createElement("dialog"); document.body.appendChild(host); host.id = "case"; host.showModal();
+      const agent = next.agents[id];
+      agentConfig.versions = [{ n: 1, at: "2026-01-01", by: id, changes: [] }]; agentConfig.current = 2;
+      settings.setup = { ...settings.setup, edition: "organisation" };
+      guests.data = { collections: [{ id: "collection-1", name: "Initial" }] };
+      host.append(deskControls(agent), historyFold(agent), adjustBlock({ id: "t1", status: "open" }), guestKnowledgeBlock(), stopUnlinked({ id: "t1" }));
+      return ["archive.recordings", "archive.compare", "archive.receipts", "team.rename"].map(key => t("ui.next." + key)).concat(t("ui.wc.pauseSelected"));
+    }, meta.agent);
+    const host = page.locator("#case");
+    const action = i => host.getByRole("button", { name: words[i], exact: true });
+    await action(0).click();
+    assert.equal(await host.locator("a[target=_blank][href^='/recording?']").getAttribute("href"), "/recording?agent=" + encodeURIComponent(meta.agent) + "&name=A%20%26%20B.mp4");
+    await host.locator("details[data-lazy-fold] summary").click();
+    assert.equal(await host.locator("a[download]").getAttribute("download"), "A & B.mp4");
+    await action(1).click(); await host.getByText("name: <before> → B").waitFor();
+    await action(2).click(); await host.getByText(/Accepted.*Checked/).waitFor();
+    await host.locator("details:not([data-lazy-fold]) summary").first().click();
+    await host.getByLabel(words[3], { exact: true }).fill("Renamed");
+    await Promise.all([page.waitForResponse("**/api/guests/collections/rename"), action(3).click()]);
+    assert.deepEqual(sent.shift(), { id: "collection-1", name: "Renamed" });
+    assert.equal(await action(4).isDisabled(), true);
+    await host.locator(".needbox input[type=checkbox]").first().check();
+    const chosen = await host.locator(".needbox input:checked").evaluate(n => n.parentElement.textContent);
+    await Promise.all([page.waitForResponse("**/api/work-control/pause-members"), action(4).click()]);
+    assert.equal(sent.length, 1); assert.equal(sent[0].agents.length, 1); assert.ok(chosen.includes("(" + sent[0].agents[0] + ")"));
+    await page.goto(meta.base + "/?lang=" + lang + "#spend?day=2026-05-01");
+    await page.locator("#view .needbox").filter({ hasText: "2026-05-01" }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("view"), "usage");
+    metrics.push({ lang, controls: words.length });
     await page.unrouteAll({ behavior: "wait" }); // Finish in-flight state reads before disposing their responses.
     assert.deepEqual(errors, []);
     await context.close();

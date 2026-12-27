@@ -19,7 +19,7 @@ for (let n = 0; n < 20; n++) { const task = tasks.create({ title: `Ended interna
 const inbox = new Inbox<InboundMessage>(join(agentboxHome(), "inbox.jsonl"));
 for (let n = 0; n < 80; n++) inbox.admit(worker.id, { id: `held-message-${n}`, fromId: "system", fromName: "system", text: `Historical callback ${n}`, synthetic: true, origin: "host:legacy-fixture", conversation: "main", priority: false, receivedAt: new Date().toISOString() });
 const pending = new PendingWork(join(agentboxHome(), "pending-work.jsonl"));
-pending.prepare({ kind: "reminder", agentId: worker.id, parent: "main", child: "reminder", brief: "Old collaboration reminder · 旧协作提醒", data: { at: "2099-01-01T00:00:00Z", text: "Deferred synthetic note" } });
+for (let i = 0; i < 60; i++) pending.prepare({ kind: "reminder", agentId: worker.id, parent: "main", child: "reminder", brief: `Old collaboration reminder ${i} · 旧协作提醒`, data: { at: "2099-01-01T00:00:00Z", text: "Deferred synthetic note" } });
 const deliveries = new Deliveries(join(agentboxHome(), "deliveries.jsonl"));
 for (let n = 0; n < 150; n++) deliveries.open({ id: `old-reply-${n}`, chatKey: "fixture:never-send", conversation: "main", agentId: worker.id, before: 0, at: "2026-01-01T00:00:00Z", requestTitle: `Old reply ${n} · 旧回复` });
 let base = "";

@@ -4,9 +4,6 @@
  *
  * The attention items that are not tasks — a consent, a question, a paused agent — have no row
  * to sit on; they stay in the small panel above the board, and only they.
- *
- * Written once as plain functions and shipped to the page as its own source (`BOARD_ORDER_JS`),
- * so the test and the page run the same merge.
  */
 
 export interface BoardItem {
@@ -62,6 +59,3 @@ export function boardOrder<T extends BoardTask, I extends BoardItem>(tasks: read
     ((order[a.task.status] ?? 9) - (order[b.task.status] ?? 9)) ||
     (b.task.updatedAt > a.task.updatedAt ? 1 : b.task.updatedAt < a.task.updatedAt ? -1 : 0));
 }
-
-/** The page's copy: the functions above, verbatim, as a classic script. */
-export const BOARD_ORDER_JS = `${isTaskRef.toString()}\n${looseItems.toString()}\n${boardOrder.toString()}\n`;

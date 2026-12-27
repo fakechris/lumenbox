@@ -707,6 +707,7 @@ ${NEXT_ACCOUNT_HTML}
     <div class="side-foot">
       <button id="theme" aria-label="{{ui.next.theme}}" title="{{ui.next.theme}}">◐</button>
       <button id="lang">{{ui.next.lang}}</button>
+      <a id="manuallink" href="{{ui.manualUrl}}" target="_blank" rel="noopener noreferrer">{{ui.manual}}</a>
     </div>
   </div>
 </nav>

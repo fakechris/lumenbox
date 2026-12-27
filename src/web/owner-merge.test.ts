@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { OWNER_ID } from "../host/installation.ts";
 import { MERGE_JOURNAL } from "../host/self-merge.ts";
-import { INSTALLATION_JS } from "./installation-ui.ts";
 import { SIX, SIX_IDS, writeSixIdentities } from "../host/testing/six-identities.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -158,7 +157,6 @@ test("\"these are not all me\" keeps six people as an organisation, unchanged, a
     const again = await call("/api/installation/merge");
     assert.deepEqual([again.body.offered, again.body.reason, again.body.severalPeople, again.body.edition], [false, "decided", true, { mode: "organisation", why: "recorded" }], "the notice instead of the offer");
     assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 200, "nothing restricted: an organisation still invites");
-    assert.doesNotThrow(() => new Function(INSTALLATION_JS), "the People script that offers the answer and shows the notice parses");
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

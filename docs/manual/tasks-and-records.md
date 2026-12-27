@@ -42,10 +42,7 @@ nobody takes it until a person presses *Commit*.
 ### In the app
 
 - **Follow the current work:** open *Work* for everything you asked for, one row each; a row
-  opens the work's panel. In the classic view: choose an agent and a conversation, then open *Tasks*. The
-  heading names that agent and conversation. Tasks from their other conversations are folded
-  under a separate heading and load only when expanded. *Team tasks* in the top bar opens the
-  clearly labelled view across agents; the return link takes you back to the current conversation.
+  opens the work's panel.
 - **Give someone work:** describe the goal and requirements in their conversation. You do not
   need to select that agent again in the task-reading panel.
 - **See what needs you:** the sidebar's waiting summary opens the team view, with waiting
@@ -89,8 +86,7 @@ nobody takes it until a person presses *Commit*.
   them (`▸ 2 forks · 1 done · 1 running`), and the task's *Division of work* shows each one's chain:
   sent → started → reported → merged.
 - **Read the record:** the work panel's *Technical detail* fold shows each step with its raw input and
-  output, what the work used, and an export. In the classic view the Audit tab shows each tool
-  call, with *Hide system probes* on by default.
+  output, what the work used, and an export.
 
 ### In a chat
 
@@ -116,11 +112,11 @@ From another tool over MCP, `fetch_deliverable` reads a task's deliverable.
 
 ## Where to see the result
 
-- *Work*, or the classic view's Tasks tab: read-only state, sourced progress, and a link to the task. A missing association
+- *Work*: read-only state, sourced progress, and a link to the task. A missing association
   is shown as an empty conversation view; use the agent’s other conversations or Team tasks
   to find older work.
 - The task detail: its deliverables, the configuration version and the division of work.
-- The work panel's *Technical detail* fold, the classic Audit tab, and `agentbox usage`: what was done
+- The work panel's *Technical detail* fold and `agentbox usage`: what was done
   and what it cost.
 
 ## Limits

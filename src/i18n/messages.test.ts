@@ -60,7 +60,11 @@ test("every word the page names is in both languages, and a word inside a script
     const scripts = kind === "script" ? [template] : [...template.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]!);
     for (const script of scripts) for (const key of keysIn(script)) inScript.add(key);
   }
-  assert.ok(inScript.size > 500, "the script's words are found");
+  // The current page reads most words through t(), from the JSON dictionary.
+  const { NEXT_HTML } = await import("../web/next-page-ui.ts");
+  const lookups = new Set([...NEXT_HTML.matchAll(/\bt\("(ui\.[\w.-]+)"\s*[,)]/g)].map(match => match[1]!));
+  assert.ok(lookups.size > 500, "the script's words are found");
+  for (const key of lookups) for (const locale of LOCALES) assert.ok(key in MESSAGES[locale], locale + "." + key);
   for (const key of inScript) {
     for (const locale of LOCALES) {
       // The page's script puts these into HTML as often as into text, so neither reading may differ.

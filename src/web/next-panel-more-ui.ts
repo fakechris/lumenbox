@@ -50,7 +50,8 @@ function adjustBlock(task) {
   var labelled = function (text, control) { var label = el("label", "", text); label.appendChild(control); return label; };
   var over = task.status === "done" || task.status === "dropped";
   // Finished work has nothing left to adjust; what it found can still be proposed, where there is an organisation to propose it to.
-  if (over && !(task.status === "done" && isOrganisation())) return null;
+  var knowledge = isOrganisation() && canOperateInstallation();
+  if (over && !knowledge) return null;
   box.appendChild(body);
   var level = null;
   if (task.level && !over) {
@@ -67,21 +68,36 @@ function adjustBlock(task) {
     if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
   });
   if (!over) body.appendChild(save);
-  if (isOrganisation()) {
+  if (knowledge) {
     var receipts = el("button", "act", t("ui.next.archive.receipts")), records = el("div", "fold-body");
     receipts.addEventListener("click", function () {
+      if (records.children.length) { records.hidden = !records.hidden; return; }
       receipts.disabled = true;
       getJson("/api/org-knowledge/receipts?task=" + encodeURIComponent(task.id)).then(function (got) {
         receipts.disabled = false; records.replaceChildren();
         (got.receipts || []).forEach(function (r) {
-          records.appendChild(el("p", "why", (r.at || "").slice(0, 10) + " · " + r.by + " · " + r.decision + (r.because ? " — " + r.because : "")));
+          records.appendChild(el("p", "guidance", (r.at || "").slice(0, 10) + " · " + r.by + " · " + r.decision + (r.because ? " — " + r.because : "")));
+          var propose = el("button", "act", t("ui.next.manage.promote"));
+          propose.addEventListener("click", function () {
+            var words = el("textarea"), offer = el("button", "act-primary", t("ui.next.manage.promoteSend"));
+            words.value = r.decision; words.setAttribute("aria-label", t("ui.next.manage.promoteWhat"));
+            offer.addEventListener("click", function () {
+              if (!words.value.trim()) { words.focus(); return; }
+              offer.disabled = true;
+              postJson("/api/org-knowledge/promote", { receipt: r.id, task: task.id, scope: "org", text: words.value.trim() }).then(function () {
+                words.remove(); offer.remove(); toast(t("ui.next.manage.promoted"));
+              }, function (error) { offer.disabled = false; failed(error); });
+            });
+            propose.replaceWith(words, offer);
+          });
+          records.appendChild(propose);
         });
         if (!got.receipts.length) records.appendChild(el("p", "why", t("ui.next.archive.empty")));
       }, function (error) { receipts.disabled = false; failed(error); });
     });
     body.appendChild(receipts); body.appendChild(records);
   }
-  if (task.status === "done" && isOrganisation()) {
+  if (task.status === "done" && knowledge) {
     // What a finished piece of work found, proposed as something the whole organisation knows; an admin's to do, reviewed before anybody reads it.
     var keep = el("button", "act", t("ui.next.manage.promote")), form = el("div", "fold-body"), key = "promote:" + task.id;
     // The proposal is the person's own sentence, resting on this work and what it delivered: nothing is proposed that they did not read first.

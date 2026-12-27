@@ -9,7 +9,6 @@ import {
 import { localizePage } from "./page-locale.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
 import { LOGIN_HTML } from "./login-html.ts";
-import { APP_HTML } from "./app-html.ts";
 import { signInRecoveryPage } from "./server-pages.ts";
 
 const example = {
@@ -98,9 +97,6 @@ test("the pages draw the installed brand, and the default stays LumenBox", () =>
     const recoveryZh = signInRecoveryPage("sign-in-required", "zh");
     assert.match(recoveryZh, /<h1>请登录 Example<\/h1>/);
     assert.match(recovery, /href="https:\/\/example.com\/"/);
-    const classic = localizePage(APP_HTML, "en");
-    assert.match(classic, /<title>Example<\/title>/);
-    assert.match(classic, /<a class="brand-home" href="https:\/\/example.com\/"/);
   } finally {
     installProductBrand(DEFAULT_PRODUCT_BRAND);
   }
@@ -116,10 +112,6 @@ test("the pages draw the installed brand, and the default stays LumenBox", () =>
   assert.match(recovery, /<h1>Sign in to LumenBox<\/h1>/);
   assert.match(recovery, /aria-hidden="true">L<\/span><span class="brand-title">LumenBox<\/span>/);
   assert.doesNotMatch(recovery, /<a class="brand-home"/);
-  const classic = localizePage(APP_HTML, "en");
-  assert.match(classic, /<title>LumenBox<\/title>/);
-  assert.match(classic, /\n {4}LumenBox\n/);
-  assert.doesNotMatch(classic, /<a class="brand-home"/);
 });
 
 test("the web server installs the brand file before it listens", () => {

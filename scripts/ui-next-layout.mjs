@@ -1,4 +1,4 @@
-/** Real browser geometry for the rebuilt page (INV-1825), beside ui-layout.mjs which checks the classic one. See docs/92. */
+/** Real browser geometry, alongside the bookmark and control checks in ui-layout.mjs. See docs/92. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -250,9 +250,9 @@ try {
     await checkMembershipRedraw("Boxes from settings");
     // The way to the other language and theme: on screen, side by side.
     if (width < 1000) { await page.goto(`${meta.base}/?ui=next&lang=${lang}`); await page.waitForSelector(".agent"); }
-    const foot = [await box("#theme"), await box("#lang")];
+    const foot = [await box("#theme"), await box("#lang"), await box("#manuallink")];
     assert.ok(foot[1].height < 40, `${where}: the language switch wraps onto two lines`);
-    assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
+    assert.ok(foot[0].x + foot[0].width <= foot[1].x + 1 && foot[1].x + foot[1].width <= foot[2].x + 1 && foot[2].x + foot[2].width <= width + 1, `${where}: the foot controls overlap or leave the screen`);
     assert.equal(await page.locator("#classic").count(), 0);
     // An old link still opens the named work in place.
     await page.goto(`${meta.base}/?ui=classic&once=1&lang=${lang}&task=${meta.task}`);

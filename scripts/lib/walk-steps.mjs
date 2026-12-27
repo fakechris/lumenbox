@@ -877,7 +877,7 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "Stop pressed mid-stream: only the selected turn ends, also after switching topics in Classic",
+    name: "Stop pressed mid-stream: only the selected turn ends, also when reopening from a topic link",
     act: async c => {
       const topic = stopPeerTopic, agent = c.meta.agent;
       const read = conversation => c.get(`/api/transcript?sync=1&agent=${encodeURIComponent(agent)}&conversation=${conversation}`);
@@ -916,24 +916,21 @@ export const STEPS = [
         c.stopRestored = await until(c.page, async () =>
           await button.isEnabled() && await c.page.locator("#toast").isVisible() &&
           inc(await c.page.locator("#toast").textContent(), refusal.error), 2000, 50);
-        const classic = await c.page.context().newPage();
+        const reopened = await c.page.context().newPage();
         try {
-          await classic.goto(`${c.meta.base}/?ui=classic&lang=${c.lang}&agent=${encodeURIComponent(agent)}&conversation=${topic}`);
-          const stop = classic.locator("#stop");
+          await reopened.goto(`${c.meta.base}/?lang=${c.lang}&agent=${encodeURIComponent(agent)}&conversation=${encodeURIComponent(topic)}`);
+          const stop = reopened.locator("#composer-send.stop");
           await stop.waitFor({ state: "visible", timeout: 5000 });
-          const peerTarget = await stop.getAttribute("data-execution-id");
-          await classic.locator("#convbtn").click({ timeout: 5000 });
-          await classic.locator('#convlist [data-conv="main"]').click({ timeout: 5000 });
-          await until(classic, async () => await stop.isVisible() &&
-            (await stop.getAttribute("data-execution-id")) === replacement.executionId, 5000, 50);
+          await reopened.locator(`[data-topic="${topic}"] .topic-foot button`).waitFor({ timeout: 5000 });
+          const peerTarget = (await read(topic)).live?.executionId;
           const [response] = await Promise.all([
-            classic.waitForResponse(res => new URL(res.url()).pathname === "/api/stop"),
+            reopened.waitForResponse(res => new URL(res.url()).pathname === "/api/stop"),
             stop.click({ timeout: 5000 }),
           ]);
           const body = response.request().postDataJSON();
-          c.classicStop = peerTarget === peer.executionId && response.status() === 202 &&
+          c.reopenedStop = peerTarget === peer.executionId && response.status() === 202 &&
             body.conversation === "main" && body.turnId === replacement.turnId && body.executionId === replacement.executionId;
-        } finally { await classic.close(); }
+        } finally { await reopened.close(); }
       }
       await c.idle();
       await c.releaseStopPeer();
@@ -948,7 +945,7 @@ export const STEPS = [
       ...want(c.twoTurns && c.stopTarget, "the browser did not address the running turn it showed while the other topic was also running"),
       ...want(c.staleRefused, "a stale Stop did not leave the replacement execution running"),
       ...want(c.stopRestored, "a stale Stop did not show the refusal and restore the Stop button"),
-      ...want(c.classicStop, "Classic did not restore the exact Stop target when switching into an already-running conversation"),
+      ...want(c.reopenedStop, "Reopening a topic link did not restore the running main conversation’s exact Stop target"),
       ...want(c.peerStillRunning && c.peerFinished, "the other topic did not keep running and finish with its answer"),
       ...want(has(seen.receipts, c.t("ui.next.chat.ended.stopped")) && has(seen.receipts, c.t("ui.next.consent.you")), `no "${c.t("ui.next.chat.ended.stopped")} · ${c.t("ui.next.consent.you")}" line: ${JSON.stringify(seen.receipts)}`),
       ...want(!inc(seen.visible, c.s.essay), "the stopped answer was still written")],

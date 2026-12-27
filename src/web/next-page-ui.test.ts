@@ -5648,13 +5648,14 @@ test("the empty sandbox exposes the same creation flow only to drivers (INV-3015
 
 test("proposing a finished work's finding asks for the sentence, says what it rests on, and sends that sentence (INV-3258)", () => {
   const posts: { path: string; body: unknown }[] = [];
-  const world = (org: boolean) => pageFunction("adjustBlock", {
+  const world = (org: boolean, admin = true) => pageFunction("adjustBlock", {
     el: fakeEl, t: (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key, section: (title: string) => fakeEl("section", "sec", title),
-    isOrganisation: () => org, store: { ui: { forms: {} } }, updateTask: () => {}, toast: () => {}, failed: () => {},
+    isOrganisation: () => org, canOperateInstallation: () => admin, store: { ui: { forms: {} } }, updateTask: () => {}, toast: () => {}, failed: () => {},
     postJson: (path: string, body: unknown) => { posts.push({ path, body }); return new Promise(() => {}); },
   }) as (task: unknown) => Fake | null;
   const done = { id: "t9", status: "done", title: "Reconcile supplier A", level: 4, deliverables: [{ id: "f1" }] };
   assert.equal(world(false)(done), null, "a personal installation has nothing to adjust or propose on finished work");
+  assert.equal(world(true, false)(done), null, "receipt and promotion routes are admin-only");
   const box = world(true)(done)!, all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
   const texts = all(box).map(node => node.text);
   assert.ok(!texts.includes("ui.next.manage.level") && !texts.includes("ui.next.deps.waitsOn"), "finished work is not adjusted");

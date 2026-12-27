@@ -112,8 +112,9 @@ function stopUnlinked(task) {
       (got.results || []).forEach(function (r) { if ((r.result.errors || []).length) problems.push(r.agentId); });
       (got.nativeStops || []).forEach(function (r) { if (r.state !== "confirmed") problems.push(r.id); });
       close(); toast(t("ui.wc.paused") + got.paused.join(", ") + (problems.length ? " · " + t("ui.wc.unconfirmed") + " " + problems.join(", ") : ""));
-      renderPanel(); refresh();
-    }, function (error) { renderPanel(); failed(error); });
+      if (panel.task && panel.taskId === task.id) renderPanel();
+      refresh();
+    }, function (error) { if (panel.task && panel.taskId === task.id) renderPanel(); failed(error); });
   });
   return box;
 }

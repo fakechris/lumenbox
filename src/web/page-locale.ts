@@ -23,7 +23,6 @@
 import type { IncomingMessage } from "node:http";
 import { resolveLocale, type Locale } from "../i18n/locale.ts";
 import { MESSAGES, tr } from "../i18n/messages.ts";
-import { APP_HTML } from "./app-html.ts";
 import { LOGIN_HTML } from "./login-html.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
 import {
@@ -118,9 +117,6 @@ export function localized(template: string, kind: "page" | "script"): (locale: L
   };
 }
 
-/** The workshop and the sign-in page, each filled once per language. */
-export const APP_PAGE = localized(APP_HTML, "page");
-/** The rebuilt page (INV-1825): the default since every surface of the classic one was rebuilt on it. */
 export const NEXT_PAGE = localized(NEXT_HTML, "page");
 const loginWithSetup = localized(LOGIN_HTML, "page");
 const loginWithoutSetup = localized(LOGIN_HTML.replace(/<!--bootstrap-setup-->.*?<!--\/bootstrap-setup-->/s, ""), "page");

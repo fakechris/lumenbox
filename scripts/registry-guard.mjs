@@ -7,7 +7,7 @@
  *     host's command modules must be one the table lists, and no file there keeps a whole-message
  *     word list of its own (`[...].includes(t)`).
  *   - **settings** (src/web/settings-registry.ts): every `data-settab` key in src/web is a listed
- *     pane, every pane is used, and a tab anchor takes its title from the registry (`{{ui.pane.<key>}}`).
+ *     pane, every pane has a renderer, and a tab anchor takes its title from the registry (`{{ui.pane.<key>}}`).
  *   - **rules** (src/host/rules-grammar.ts): rules.ts reads frontmatter only through the grammar's
  *     fields, never `meta.<key>` by hand.
  *
@@ -89,21 +89,30 @@ const SETTAB = [/data-settab=\\?"([\w-]+)\\?"/g, /"data-settab":\s*"([\w-]+)"/g,
 export function settingsProblems(files, panes) {
   const problems = [];
   const keys = new Set(panes.map(pane => pane.key));
-  const used = new Set();
   for (const file of files.filter(f => f.path.startsWith("web/") && f.path !== "web/settings-registry.ts")) {
     for (const pattern of SETTAB) {
       for (const match of file.text.matchAll(pattern)) {
-        used.add(match[1]);
         if (!keys.has(match[1])) problems.push(`${file.path}: data-settab "${match[1]}" is not a pane in src/web/settings-registry.ts`);
       }
     }
     for (const line of file.text.split("\n")) {
       const anchor = /<a\b[^>]*data-settab=/.test(line) || /el\("a",\s*\{[^}]*"data-settab"/.test(line);
-      if (anchor && !line.includes("settingsPane(") && !/\{\{ui\.pane\.[\w-]+\}\}/.test(line)) problems.push(`${file.path}: a Settings tab written by hand — render it from src/web/settings-registry.ts (renderSettingsTabs, or the pane's title as {{ui.pane.<key>}})`);
+      if (anchor && !line.includes("settingsPane(") && !/\{\{ui\.pane\.[\w-]+\}\}/.test(line)) problems.push(`${file.path}: a Settings tab written by hand — render it from src/web/settings-registry.ts (use the pane's title as {{ui.pane.<key>}})`);
     }
   }
-  // A pane only the rebuilt page draws has no tab in the classic dialog to carry its key (INV-2311).
-  for (const pane of panes) if (!used.has(pane.key) && pane.mounted !== "rebuilt") problems.push(`settings pane ${pane.key} is listed but nothing in src/web carries data-settab="${pane.key}"`);
+  // Check the actual renderer table, including panes added after the old settings dialog.
+  const native = new Set();
+  for (const file of files) {
+    if (file.path === "web/next-settings-ui.ts") {
+      const table = /var NATIVE_PANES = \{([^}]+)\}/.exec(file.text)?.[1] ?? "";
+      for (const [, key] of table.matchAll(/(\w+):\s*render\w+Pane\b/g)) {
+        if (!keys.has(key)) problems.push("Unregistered settings renderer: " + key);
+        native.add(key);
+      }
+    }
+    if (file.path === "web/next-views-ui.ts" && file.text.includes('"system"') && file.text.includes("renderSystem")) native.add("system");
+  }
+  for (const pane of panes) if (!native.has(pane.key)) problems.push("Missing settings renderer: " + pane.key);
   return [...new Set(problems)];
 }
 
