@@ -348,7 +348,7 @@ export const SERVER_ERRORS = {
   "err.user-agent-too-long": ["User-Agent 最多 200 个字符。留空则用 LumenBox 自己的。", "A User-Agent is at most 200 characters. Leave it empty for LumenBox's own."],
   "err.user-agent-not-ascii": ["User-Agent 只能是一行可打印的 ASCII 字符。留空则用 LumenBox 自己的。", "A User-Agent is one line of printable ASCII. Leave it empty for LumenBox's own."],
   "err.search-provider-unknown": ["没有搜索 provider \"{provider}\"。可选：{known}，或 none。", "Unknown search provider \"{provider}\". Known: {known}, or none."],
-  "err.model-saved-not-applied": ["已保存，尚未启用。请为 {label} 填写密钥或配置 {env}，然后重新保存。", "Saved but inactive. Enter a key for {label} or configure {env}, then save again."],
+  "err.model-saved-not-applied": ["已保存，尚未启用。请为{label}填写密钥或配置{env}，然后重新保存。", "Saved but inactive. Enter a key for {label} or configure {env}, then save again."],
   "err.jev-point-unknown": ["没有判断点 \"{point}\"。", "Unknown judgement point \"{point}\"."],
   "err.jev-mode": ["{point}只能是{modes}。", "{point} takes {modes}."],
   "err.prompt-part-decision": ["key 必须是一个提示词片段，decision 必须是 edit、keep 或 default。", "key must name a prompt part and decision must be edit, keep or default."],
