@@ -370,7 +370,7 @@ function renderPanel() {
   if (handed) inner.appendChild(el("p", "why", handed));
   if (task.description && task.description !== task.title) {
     // The request as it was written, links and lists intact; a long one is folded so the result is not pushed off the screen.
-    var asked = rich(task.description, "report");
+    var asked = panelRequest(task.description, task.title);
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }

@@ -29,7 +29,8 @@ const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all)];
 const words = (node: Node): string => all(node).map(kid => kid.text || kid.textContent || "").join(" ");
 const t = (key: string, values?: { n?: number }) => key + (values?.n !== undefined ? `(${values.n})` : "");
 
-const DRAWN = ["deliveredWhere", "deliveredFiles", "deliverableAddress", "deliverablePreview", "toggleDelivered", "deliveredWhen",
+const DRAWN = ["handedFilesIn", "panelRequest", "documentLabel",
+  "deliveredWhere", "deliveredFiles", "deliverableAddress", "deliverablePreview", "toggleDelivered", "deliveredWhen",
   "deliveredEntry", "deliveredInto", "fileRow", "embedInto", "openDeliveredPath", "resultBlock", "section"];
 
 function page(rows: unknown[] = []) {
@@ -55,6 +56,26 @@ const task = {
   ],
   reading: { evidence: ["/home/box/work/notes.md: the release notes, v2", "/home/box/work/check.log: 0 failures"] },
 };
+
+test("the request shows file metadata without inventing a link, and the result leads with the document name", () => {
+  const { drawn } = page();
+  const request = drawn.panelRequest!("Check the list.\n\n[随这条消息收到的文件: /work/inbox/list.pdf (application/pdf, 235 bytes)]") as Node;
+  assert.equal(request.text, "Check the list.");
+  assert.deepEqual(request.kids[0]?.kids.map(item => item.text), ["list.pdf", "235 B"]);
+  assert.equal(request.kids[0]?.attrs["data-document"], "PDF");
+  assert.ok(!all(request).some(node => node.tag === "a"));
+  const path = "chats/example/outbox/notes.md";
+  const panel = drawn.resultBlock!({ ...task, deliverables: [{ ...task.deliverables[1], relativePath: path }] }) as Node;
+  const file = all(panel).find(node => node.cls === "file")!;
+  assert.equal(file.attrs.title, path);
+  assert.equal(file.attrs["data-document"], "MD");
+  assert.doesNotMatch(words(file), /outbox/);
+  const matching = drawn.panelRequest!("Check.\n\n[随这条消息收到的文件: inbox/list.pdf]", "Check.") as Node;
+  assert.equal(matching.text, "");
+  assert.match(words(matching), /list\.pdf/);
+  const both = drawn.resultBlock!({ ...task, deliverables: task.deliverables.map((row, i) => ({ ...row, relativePath: "set" + i + "/notes.md" })) }) as Node;
+  assert.deepEqual(all(both).filter(row => row.cls === "file-folder").map(row => row.text), ["set1/", "set0/"]);
+});
 
 test("the panel's Result lists a file delivered twice once, with two versions, and a press opens it in place", async () => {
   const { drawn, fetched } = page();

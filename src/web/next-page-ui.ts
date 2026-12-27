@@ -86,6 +86,7 @@ import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG
 import { NEXT_CARDS_CSS, NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
+import { NEXT_DOCUMENT_CSS, NEXT_DOCUMENT_JS } from "./next-document-ui.ts";
 import { NEXT_DELIVERED_JS } from "./next-delivered-ui.ts";
 import { NEXT_COMMENTS_CSS, NEXT_COMMENTS_JS } from "./next-comments-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
@@ -606,6 +607,7 @@ body.electron-mac .side { padding-top: 40px; }
 .panel > header .tabs { margin-left: auto; }
 ${NEXT_RUN_CSS}${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
+${NEXT_DOCUMENT_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_WORK_TIMELINE_CSS}
 ${NEXT_USAGE_CSS}
@@ -932,6 +934,7 @@ ${NEXT_CARDS_JS}
 ${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
+${NEXT_DOCUMENT_JS}
 ${NEXT_DELIVERED_JS}
 ${NEXT_COMMENTS_JS}
 ${NEXT_DOCK_JS}

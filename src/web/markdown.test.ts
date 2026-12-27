@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import markdownit from "markdown-it";
 import { a2uiPath, MARKDOWN_OPTIONS, vendorPath } from "./markdown.ts";
+import { NEXT_DOCUMENT_JS } from "./next-document-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { runInNewContext } from "node:vm";
 
@@ -23,6 +24,19 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
 const md = markdownit(MARKDOWN_OPTIONS);
+
+test("a Chinese label before a word closes its own bold pair, leaving code, escapes and links alone", () => {
+  const markdown = markdownit(MARKDOWN_OPTIONS);
+  runInNewContext(NEXT_DOCUMENT_JS, { markdown });
+  const lines = markdown.render("- **安排：**周末检查 **三次**\n- **编号：**A2\n- **总数：**12\n- **附件：**[清单](list.md)");
+  assert.match(lines, /<strong>安排：<\/strong>周末检查 <strong>三次<\/strong>/);
+  assert.match(lines, /<strong>编号：<\/strong>A2/);
+  assert.match(lines, /<strong>总数：<\/strong>12/);
+  assert.match(lines, /<strong>附件：<\/strong><a href="list.md">清单<\/a>/);
+  for (const sample of ["**早晨**计划：**浇水**", "说明：**正常**", "**计划：**", "\\*\\*计划：**周末", "`**计划：**周末`", "```\n**计划：**周末\n```", "[计划](javascript:bad)", "<b>text</b>"]) {
+    assert.equal(markdown.render(sample), md.render(sample), sample);
+  }
+});
 
 test("markup in the model's text is escaped, not parsed", () => {
   const html = md.render('<img src=x onerror="alert(1)"> & <b>bold</b>');

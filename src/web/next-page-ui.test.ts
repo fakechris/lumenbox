@@ -3739,6 +3739,15 @@ test("an answered consent is one line saying what, for how long, who and when; p
   assert.equal(past.kids[1], latest);
   assert.equal(past.kids[0]!.kids.length, 29);
   assert.equal(past.kids[0]!.kids[0]!.text, "ui.next.chat.pastConsents(28)");
+  const recent = pageFunction("consentHistory", { t, el: fakeEl, consentLine })(Array.from({ length: 5 }, (_, i) => ({
+    kind: "consent", id: String(i), decision: i === 4 ? "withdrawn" : "expired", at: i === 0 ? "2026-03-11T12:00:00Z" : "2026-03-12T12:00:00Z", detail: "step " + i,
+  }))) as { finish(target: Fake, conversation: string): void };
+  recent.finish(past, "topic");
+  const [, earlier, group, withdrawn] = past.kids[0]!.kids;
+  assert.equal(earlier!.dataset.consent, "0");
+  assert.match(group!.kids[0]!.text, /closed.expired\(3\)/);
+  assert.deepEqual(group!.kids.slice(1).map(row => row.dataset.consent), ["1", "2", "3"]);
+  assert.equal(withdrawn!.dataset.consent, "4");
   const said = { en: "Run a command: rm build/a.txt", zh: "运行命令：rm build/a.txt" };
   const line = (decision: string, by: Record<string, unknown>, reason?: string) => consentLine({ kind: "consent", id: "a1", at: "2026-11-29T10:42:00.000Z", decision, detail: "Ada: bash — rm build/a.txt", phrase: said, by, ...(reason ? { reason } : {}) });
   const words = (box: Fake) => [box.kids[0]!.kids.map(kid => kid.text), ...box.kids.slice(1).map(kid => kid.text)];

@@ -63,6 +63,7 @@ function toggleDelivered(button, under, taskId, file, previews = need.previews) 
   var key = taskId + "/" + file.id, shown = previews[key];
   if (shown) { shown.remove(); delete previews[key]; button.setAttribute("aria-expanded", "false"); return; }
   shown = previews[key] = deliverablePreview(taskId, file);
+  if (under.dataset.latestId === file.id) shown.dataset.newest = "true";
   under.appendChild(shown); button.setAttribute("aria-expanded", "true");
 }
 
@@ -72,12 +73,11 @@ function deliveredWhen(iso) {
 }
 
 /** One file: its row (where it is, what it is, its size) opens it; then download; then its earlier versions, each opened the same way. */
-function deliveredEntry(taskId, file, previews) {
+function deliveredEntry(taskId, file, previews, showFolder) {
   var box = el("div", "delivered"), row = el("div", "delivered-row"), open = el("button", "file"), newest = file.newest;
   box.dataset.where = file.where;
   open.setAttribute("aria-expanded", "false");
-  open.appendChild(el("span", "file-name", file.where + (newest.note ? " — " + newest.note : "")));
-  if (typeof newest.size === "number") open.appendChild(el("span", "file-size", bytes(newest.size)));
+  documentLabel(open, file.where, newest.size, newest.note, showFolder);
   var save = el("a", "act", t("ui.next.need.download"));
   save.href = deliverableAddress(taskId, newest.id); save.setAttribute("download", newest.name || "");
   row.appendChild(open); row.appendChild(save); box.appendChild(row);
@@ -96,6 +96,7 @@ function deliveredEntry(taskId, file, previews) {
   }
   file.said.forEach(function (line) { box.appendChild(el("div", "why", line)); });
   var under = el("div", "embeds");
+  under.dataset.latestId = newest.id;
   open.addEventListener("click", function () { toggleDelivered(open, under, taskId, newest, previews); });
   if (file.versions.length) {
     var fold = el("details", "versions");
@@ -111,7 +112,10 @@ function deliveredEntry(taskId, file, previews) {
   box.appendChild(under);
   [newest].concat(file.versions).forEach(function (version) {
     var kept = previews[taskId + "/" + version.id];
-    if (kept) { under.appendChild(kept); if (version === newest) open.setAttribute("aria-expanded", "true"); }
+    if (!kept) return;
+    kept.dataset.newest = String(version === newest);
+    under.appendChild(kept);
+    if (version === newest) open.setAttribute("aria-expanded", "true");
   });
   return box;
 }
@@ -120,7 +124,14 @@ function deliveredEntry(taskId, file, previews) {
 function deliveredInto(box, task, evidence, surface) {
   if (task.comparison && task.comparison !== "equal") box.appendChild(el("div", "why", t("ui.next.delivered.incomplete")));
   var read = deliveredFiles(task.deliverables || [], evidence || [], DELIVERED_WORK);
-  read.files.forEach(function (file) { box.appendChild(deliveredEntry(task.id, file, store.ui.deliveredPreviews[surface])); });
+  var names = new Map();
+  read.files.forEach(function (file) {
+    var name = file.where.split("/").pop();
+    names.set(name, (names.get(name) || 0) + 1);
+  });
+  read.files.forEach(function (file) {
+    box.appendChild(deliveredEntry(task.id, file, store.ui.deliveredPreviews[surface], names.get(file.where.split("/").pop()) > 1));
+  });
   read.evidence.forEach(function (line) { box.appendChild(el("div", "evidence", line)); });
   return read;
 }
