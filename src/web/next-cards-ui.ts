@@ -215,7 +215,7 @@ function pressSurface(item, action) {
   var previous = item.sent;
   if (previous && previous.text === text && (previous.pending || now - previous.at < 5000)) return;
   var sent = item.sent = { text: text, pending: true, at: now };
-  item.done.textContent = t("ui.next.card.sending");
+  item.done.textContent = t("ui.next.chat.sending");
   function finish(message, retry) {
     if (item.sent !== sent) return; // another choice or the agent's next step already replaced it
     sent.pending = false;
@@ -304,7 +304,10 @@ function mountSurface(item) {
   var again = item.early && settings.me && !surfaceEntries(item).length && keptEntries(item).entries.length > 0;
   if (settings.me) item.early = false;
   if ((missing.length || again) && item.refused !== tried) {
-    if (item.processor && !again && !missing.some(surfaceBegins) && want.slice(after).every(fresh)) broke = takeSurfaceCalls(item, missing);
+    // Each ShowUI redraw describes the whole tree. A2UI merges by id, so omitted nodes would be left as orphans.
+    var layout = want.flatMap(function (row) { return row.messages; }).filter(function (message) { return message.updateComponents; }).pop();
+    var shape = layout && JSON.stringify(layout.updateComponents.components.map(function (part) { return [part.id, part.component]; }));
+    if (item.processor && !again && shape === item.shape && !missing.some(surfaceBegins) && want.slice(after).every(fresh)) broke = takeSurfaceCalls(item, missing, layout);
     else if (surfaceBegins(want[0])) {
       var was = { processor: item.processor, agent: item.agent, surface: item.surface, taken: seen, closed: item.closed, began: item.began };
       var entered = item.processor && !again ? { began: item.began, call: seen[seen.length - 1], entries: surfaceEntries(item) } : keptEntries(item);
@@ -312,9 +315,9 @@ function mountSurface(item) {
       var at = entered.began === surfaceBegan(want[0]) ? 0 : -1;
       want.forEach(function (row, index) { if (row.call === entered.call || (!again && !fresh(row))) at = index; });
       startSurface(item); item.began = surfaceBegan(want[0]); item.early = !settings.me;
-      broke = takeSurfaceCalls(item, want.slice(0, at + 1));
+      broke = takeSurfaceCalls(item, want.slice(0, at + 1), layout);
       if (at >= 0) enterSurface(item, entered.entries);
-      broke = takeSurfaceCalls(item, want.slice(at + 1)) || broke;
+      broke = takeSurfaceCalls(item, want.slice(at + 1), layout) || broke;
       // A redraw that does not hold is not allowed to replace a card that did (INV-3357): the person keeps what they saw.
       if (broke && was.surface && !was.closed) {
         console.warn("card " + item.id + " kept as drawn: its record does not draw (" + broke.message + ")");
@@ -322,6 +325,7 @@ function mountSurface(item) {
         item.processor = was.processor; item.agent = was.agent; item.surface = was.surface; item.taken = was.taken; item.closed = was.closed; item.began = was.began;
       }
     }
+    if (!broke && item.refused !== tried) item.shape = shape;
   }
   // A reread keeps the receipt. A different step carries its own selection in the card itself.
   if (!broke && item.sent && missing.length && item.refused !== tried) {
@@ -351,10 +355,12 @@ function startSurface(item) {
   item.surface = null; item.taken = []; item.closed = false;
 }
 
-function takeSurfaceCalls(item, calls) {
+function takeSurfaceCalls(item, calls, layout) {
   var broke = null;
   calls.forEach(function (row) {
     row.messages.forEach(function (message) {
+      // A read can cover several redraws. Only the final tree matters, but every data edit still applies.
+      if (message.updateComponents && message !== layout) return;
       try { item.processor.processMessages([message]); if (!message.updateComponents) item.agent.processMessages([message]); } catch (error) { broke = broke || error; }
     });
     item.taken.push(row.call);

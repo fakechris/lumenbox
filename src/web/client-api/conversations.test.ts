@@ -563,10 +563,15 @@ test("mobile clients read a shorthand choice as A2UI v0.9 and return the selecte
     const nodes = messages.find(message => message.updateComponents)?.updateComponents?.components;
     const blue = nodes?.find(node => node.component === "Button" && nodes.some(label => label.id === node.child && label.text === "Blue"));
     assert.equal(blue?.action?.event.name, "pick_blue");
-    const press = await box.read<{ messageId: string }>("sendCardAction", { token, id, body: {
-      surfaceId: card.surfaceId, action: blue.action.event.name, clientMessageId: "choices-0002",
-    } });
-    assert.match(press.messageId, /^v1-/);
+    const body = { surfaceId: card.surfaceId, action: blue.action.event.name, clientMessageId: "choices-0002" };
+    const press = () => box.read<{ messageId: string }>("sendCardAction", { token, id, body });
+    const [first, again] = await Promise.all([press(), press()]);
+    assert.match(first.messageId, /^v1-/);
+    assert.deepEqual(again, first);
+    const conflict = await box.call("sendCardAction", { token, id, body: { ...body, action: "pick_red" } });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json() as { code: string }).code, "api-idempotency-conflict");
+    assert.deepEqual(await press(), first);
   } finally { model.release(); }
   for (let i = 0; i < 100; i++) {
     const page = await box.read<Page<Message>>("listMessages", { token, id });

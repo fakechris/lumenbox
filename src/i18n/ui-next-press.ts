@@ -4,6 +4,9 @@
  * say it is gone: a button that needs a paragraph to be used is misnamed, so the buttons were renamed instead.
  */
 export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
+  "ui.next.card.actionLine": ["[Action {name} on card {id}{context}]", "[Action {name} on card {id}{context}]"],
+  "ui.next.card.pressed": ["选择已发送", "Choice sent"],
+  "ui.next.card.unknown": ["无法确认是否已送达，请先核对会话再重试。", "Delivery is uncertain. Check the conversation before trying again."],
   "ui.next.inbox.go": ["去{place}处理", "Go to {place}"],
   // Pressing an item under "Needs you" lands on its message (INV-2739): beside it, the way to its card, else to its work.
   "ui.next.land.answer": ["在这里回应", "Answer it"],

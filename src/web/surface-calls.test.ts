@@ -140,6 +140,29 @@ test("a read after the turn changes nothing on a card that took the calls live: 
   assert.equal(tab.built(), 1);
 });
 
+test("changing a form to a review step and back keeps local edits and replays only the latest tree", async () => {
+  const ada = agent(), tab = page(), missed = page();
+  await ada.call({ components: FORM, data: DATA });
+  for (const view of [tab, missed]) {
+    view.read(ada.read());
+    view.enter("/form/name", "Mia");
+  }
+  await ada.call({ components: [{ id: "root", component: "Text", text: "Window" }], data: DATA });
+  tab.live(ada.events[1]!);
+  assert.equal(tab.item().done.textContent, "");
+  assert.equal(tab.data().form.name, "Mia");
+  await ada.call({ components: FORM, data: { ...DATA, form: { name: "", seat: ["w"] } } });
+  tab.live(ada.events[2]!);
+  for (const view of [tab, missed.read(ada.read()), tab.reload().read(ada.read())]) {
+    assert.equal(view.item().done.textContent, "");
+    assert.deepEqual(view.data().form, { name: "Mia", seat: ["w"] });
+  }
+  const cards = messagesOf("c1", 0, toDisplayEntries(ada.transcript, [], undefined, false, undefined, undefined, undefined, "v1"), "en")
+    .flatMap(({ message }) => message.kind === "card" ? [message.card as { a2ui: string }] : []);
+  assert.equal(cards.length, 3);
+  for (const card of cards) assert.equal(proveSurface(JSON.parse(card.a2ui)), undefined, "each mobile snapshot draws independently");
+});
+
 test("a reload keeps what the person typed and picked, with the agent's latest data; where the agent has set the same field since, its value stands", async () => {
   const ada = agent(), tab = page();
   await ada.call({ components: FORM, data: DATA });

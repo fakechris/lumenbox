@@ -216,7 +216,8 @@ function description(): string {
     `Don't repeat title. Board: Row of Stats, Table with status badges, Callout, Approve. Example:\n${shown(EX.card)}\n\n` +
     `A press comes back as a message like \`${actionText({ ...EX.action.event, surfaceId: "s1" })}\` — your event name and context; ` +
     `to get a field's value back, bind it in the context: ${shown(EX.fieldContext)}. ` +
-    "Explain in one line. Continue unless waiting for input. Reuse surface to redraw. data or patch alone updates values, preserving untouched inputs. close:true removes it. Compute from " +
+    "Explain in one line. Continue unless waiting for input. For each step reuse surface, show prior picks and offer Back to revise. Stack long options in Column. " +
+    "data or patch alone updates values, preserving untouched inputs. close:true removes it. Compute from " +
     `data: ${shown(EX.computed)}; functions giving a ${functionsText()}. Use AskUser for a ` +
     "plain question; use this when the shape of the information is the point.";
 }
