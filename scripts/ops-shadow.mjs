@@ -15,6 +15,11 @@
  * Add --report DIGEST for a local report even after expiry. No provider call.
  * Compare completed windows locally with --compare DIR PRESET OTHER_DIR OTHER_PRESET.
  * For a separately captured Codex window use codex-exec:MODEL in comparison only.
+ * For the Operations assistant regression cases, use the two ops-duty SKILL.md
+ * texts as the methods and src/evals/testing/ops-duty.json as the case list.
+ * Set limit to its length. Copy only id and input into each slot, adding at.
+ * After both predictions, use expected and evidence from the same case for
+ * the outcome. This checks routing only. Verify actual effects separately.
  * Owner inputs are trusted attestations, not authenticated receipts. Keep the
  * directory, including claims, across restarts. Never retry incomplete slots.
  */
