@@ -2207,6 +2207,11 @@ export const STEPS = [
         const dialog = c.page.locator(".routine-editor");
         await dialog.locator("textarea").waitFor({ timeout: 4000 });
         await dialog.locator("textarea").fill("Check the weekly notes.");
+        const history = dialog.locator(":scope > details");
+        await c.page.route("**/api/schedules/runs?*", route => route.abort(), { times: 1 });
+        await history.locator("summary").click();
+        await history.getByRole("button", { name: c.t("ui.next.system.retry") }).click({ timeout: 4000 });
+        await history.getByText(c.t("ui.next.auto.noRuns")).waitFor({ timeout: 4000 });
         await dialog.locator("select").first().selectOption("0 9 * * 1-5");
         await dialog.locator(".rc-save").click();
         await dialog.waitFor({ state: "hidden", timeout: 4000 });

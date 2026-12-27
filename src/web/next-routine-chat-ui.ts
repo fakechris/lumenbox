@@ -80,15 +80,25 @@ function routineDialog(row, receipt) {
   close.setAttribute("aria-label", t("ui.next.act.close")); close.onclick = function () { dialog.close(); };
   head.appendChild(close); dialog.append(head, content, history); dialog.setAttribute("aria-label", t("ui.rc.edit"));
   history.appendChild(el("summary", "", t("ui.rc.history")));
-  history.ontoggle = function () {
-    if (!history.open || history.children.length > 1) return;
-    var list = el("div", "", t("ui.next.auto.reading")); history.appendChild(list);
+  var list = el("div"), historyPending = false, historyLoaded = false;
+  history.appendChild(list);
+  function loadHistory() {
+    if (!dialog.open || !history.open || historyPending || historyLoaded) return;
+    historyPending = true;
+    list.textContent = t("ui.next.auto.reading");
     getJson(runsPath(row, 20)).then(function (got) {
+      historyPending = false; historyLoaded = true;
       list.textContent = got.runs.length ? "" : t("ui.next.auto.noRuns");
       got.runs.forEach(function (run) { list.appendChild(sideRunRow(null, row, run)); });
       list.addEventListener("click", function (event) { if (event.target.closest("[data-opens]")) dialog.close(); });
-    }, function (error) { list.textContent = error.message; });
-  };
+    }, function (error) {
+      historyPending = false;
+      var retryHistory = el("button", "", t("ui.next.system.retry"));
+      retryHistory.onclick = loadHistory;
+      list.replaceChildren(el("small", "", error.message), retryHistory);
+    });
+  }
+  history.ontoggle = loadHistory;
   document.body.appendChild(dialog); dialog.onclose = function () { dialog.remove(); }; dialog.showModal();
   postJson("/api/schedules/editor", ref, undefined, { keepEdits: true }).then(function (data) {
     if (!dialog.open) return;
