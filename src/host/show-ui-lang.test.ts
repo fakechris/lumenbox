@@ -33,3 +33,21 @@ test("refuse incomplete, ambiguous or executable shorthand without silently repa
     assert.ok("error" in expandShowUi({ lang: 'root = Text("a")', ...extra }));
   }
 });
+
+test("the model can correct the offending reference or switch to JSON after a rejected card", () => {
+  for (const [lang, hint] of [
+    ['root = Button(label, "pick")', /missing child "label"/],
+    ['root = Row([a, a])\na = Text("item")', /"a" is already used/],
+    ['root = Progress("loading")', /Progress is unavailable.*use components/],
+    ['root = Table("/rows")\nrows = [{"name":"A"}]', /Statement 2:.*data.rows/],
+    ['root = Text("broken"', /Statement 1:.*complete assignment/],
+  ] as const) {
+    const rejected = expandShowUi({ lang });
+    assert.ok("error" in rejected);
+    assert.match(rejected.error, hint);
+  }
+  const repaired = expandShowUi({ lang: 'root = Button(label, "pick")\nlabel = Text("Pick")' });
+  assert.ok("input" in repaired && compileSurface({ surface: "offer", ...repaired.input }, undefined).ok);
+  const fallback = expandShowUi({ components: [{ id: "root", component: "Progress", value: 50 }] });
+  assert.ok("input" in fallback && compileSurface({ surface: "offer", ...fallback.input }, undefined).ok);
+});

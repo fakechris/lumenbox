@@ -213,11 +213,11 @@ test("every argument the tool describes reaches the host, and `data` or `patch` 
   const whole = await dispatchTool("ShowUI", { surface: "p", patch: [{ path: "/", value: {} }] }, context);
   assert.ok(whole.isError && /pass `data`/.test(whole.text), whole.text);
   await call({ surface: "p", close: true });
-  const lang = (showUiTool().input_schema.properties as { lang: { description: string } }).lang.description;
-  assert.ok(lang.includes(LANG_CARD));
+  assert.ok(text.includes(LANG_CARD));
   const drawn = await dispatchTool("ShowUI", { surface: "p", lang: LANG_CARD }, { ...context, personCanAnswer: true });
   assert.ok(!drawn.isError, drawn.text);
-  assert.deepEqual(seen.at(-1)?.components, SHOW_UI_EXAMPLES.card);
+  const choices = surfaceCard({ surfaceId: "p", agentName: "Ada", messages: record!.messages });
+  assert.deepEqual(choices.buttons.map(button => [button.label, button.name]), [["Red", "red"], ["Blue", "blue"]]);
   assert.ok(!("lang" in seen.at(-1)!));
   const passed = new Set(seen.flatMap(input => Object.keys(input)));
   for (const argument of Object.keys(showUiTool().input_schema.properties as object)) {

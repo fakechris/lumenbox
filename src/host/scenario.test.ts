@@ -4185,17 +4185,24 @@ test("ShowUI shorthand survives a failed edit, a data update and transcript repl
   const lang = 'root = Column([table, send])\ntable = Table("/rows")\nsend = Button(label, "pick")\nlabel = Text("Pick A")';
   const calls = [
     { surface: "offers", lang, data: { rows: [{ plan: "A", price: 10 }] } },
-    { surface: "offers", lang: lang.slice(0, -1) },
+    { surface: "offers", lang: 'root = Progress("Checking")' },
     { surface: "offers", patch: [{ path: "/rows/0/price", value: 8 }] },
+    { surface: "offers", components: [{ id: "root", component: "Progress", value: 100 }] },
   ];
+  let canRecover = false;
   const episode = await runEpisode({
     team: [{ name: "Shower" }], says: ["Compare offers"],
-    script: ({ round }) => calls[round] ? { call: "ShowUI", input: calls[round] } : { say: "Pick a plan." },
+    script: ({ round, messages }) => {
+      if (round === 2) canRecover = /Progress is unavailable in lang.*use components/.test(JSON.stringify(messages.at(-1)));
+      return calls[round] && (round < 2 || canRecover) ? { call: "ShowUI", input: calls[round] } : { say: "Updated." };
+    },
   });
   try {
     const transcript = episode.registry.readTranscript(episode.registry.resolve("Shower").id);
     const tools = toDisplayEntries(transcript, []).flatMap(entry => entry.kind === "tools" ? entry.tools : []);
-    assert.equal(episode.score.cards, 2, episode.score.refusals.join(" "));
+    assert.ok(canRecover, "the model received the component name and JSON fallback");
+    assert.equal(episode.score.cards, 3, episode.score.refusals.join(" "));
+    assert.match(JSON.stringify(tools[3]?.surface), /"component":"Progress"/);
     assert.match(JSON.stringify(tools[0]?.surface), /"name":"pick"/);
     assert.equal(tools[1]?.surface, undefined);
     assert.match(JSON.stringify(tools[2]?.surface), /"value":8/);

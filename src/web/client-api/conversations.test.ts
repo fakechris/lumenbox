@@ -545,6 +545,37 @@ test("with a model that answers, a repeated message makes one turn; the stream c
   await reader.cancel();
 });
 
+test("mobile clients read a shorthand choice as A2UI v0.9 and return the selected event to the same work", async t => {
+  const model = await scriptedModel(t);
+  const box = await server(t, { model: model.url });
+  const token = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
+  const id = conversationIdOf(box.writer.id, "main");
+  const read = async () => (await box.read<Page<Message>>("listMessages", { token, id })).items.find(item => item.card?.surfaceId === "colours")?.card;
+  try {
+    await box.read("sendMessage", { token, id, body: { clientMessageId: "choices-0001", text: "Show the colour choices." } });
+    for (let i = 0; i < 100 && !model.requests.some(request => request.last.includes('"tu-card"')); i++) await new Promise(resolve => setTimeout(resolve, 50));
+    const card = await read();
+    assert.ok(card);
+    assert.deepEqual(await read(), card);
+    type Node = { id: string; component: string; text?: string; child?: string; action?: { event: { name: string } } };
+    const messages = JSON.parse(card.a2ui) as { version: string; updateComponents?: { components: Node[] } }[];
+    assert.ok(messages.every(message => message.version === "v0.9"));
+    const nodes = messages.find(message => message.updateComponents)?.updateComponents?.components;
+    const blue = nodes?.find(node => node.component === "Button" && nodes.some(label => label.id === node.child && label.text === "Blue"));
+    assert.equal(blue?.action?.event.name, "pick_blue");
+    const press = await box.read<{ messageId: string }>("sendCardAction", { token, id, body: {
+      surfaceId: card.surfaceId, action: blue.action.event.name, clientMessageId: "choices-0002",
+    } });
+    assert.match(press.messageId, /^v1-/);
+  } finally { model.release(); }
+  for (let i = 0; i < 100; i++) {
+    const page = await box.read<Page<Message>>("listMessages", { token, id });
+    if (page.items.some(item => item.kind === "agent" && item.text === "Blue selected.")) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.fail("the answer to the selected event did not reach the conversation");
+});
+
 test("in an organisation what one member and the agent say moves that member's row on the page and nobody else's, though it counts on both (INV-3381)", async t => {
   const box = await server(t);
   writeFileSync(join(box.home, "conversation-state.jsonl"), `${JSON.stringify({ kind: "activity", agentId: box.writer.id, conversation: "main", at: "2026-11-28T10:00:00.000Z", unread: true, person: "dee" })}\n`);
