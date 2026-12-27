@@ -192,7 +192,7 @@ try {
   await open("identity");
   await page.getByText(/This address works only on this device/).waitFor();
   const identity=await (await admin.request.get(base+"/api/admin/identity")).json();
-  assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocked","records"]);
+  assert.deepEqual(Object.keys(identity).sort(),["feishuCallbackTemplate","publicUrl","publicUrlLocal","publicUrlLocked","records"]);
   assert.equal((await admin.request.post(base+"/api/channels/records",{data:{id:"fixture",type:"feishu",expectedType:null}})).status(),409);
   const door=row("Add sign-in");
   await door.getByLabel("ID",{exact:true}).fill("staff");

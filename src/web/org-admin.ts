@@ -1,3 +1,4 @@
+import { isLoopbackHost } from "../egress/loopback.ts";
 import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { NEXT_SETTINGS_WORKSPACE_CSS } from "./next-settings-workspace-ui.ts";
@@ -362,4 +363,16 @@ export function readyStatus() {
 export function readConfiguredRates(home: string): Rates {
   try { return JSON.parse(readFileSync(join(home, "config.json"), "utf8")).rates ?? {}; }
   catch { return {}; }
+}
+
+export function adminIdentity(
+  address: { publicUrl: string; publicUrlLocked: boolean; feishuCallbackTemplate?: string },
+  records: readonly { id: string; type: string; name?: string }[],
+  credentialsSet: (record: { id: string; type: string }) => boolean,
+) {
+  return {
+    ...address,
+    publicUrlLocal: isLoopbackHost(URL.parse(address.publicUrl)?.hostname, { subdomains: true }),
+    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r) })),
+  };
 }

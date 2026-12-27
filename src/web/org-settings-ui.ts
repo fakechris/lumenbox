@@ -66,8 +66,7 @@ function identityView(data){
   const warning=add(panel,"p","{{ui.org.console.local-url}}");
   warning.setAttribute("role","status");
   function checkAddress(){
-    const host=URL.parse(url.value)?.hostname||"";
-    warning.hidden=!(host==="localhost"||host.endsWith(".localhost")||host==="[::1]"||host==="0.0.0.0"||host==="[::]"||/^127[.][0-9.]+$/.test(host));
+    warning.hidden=!data.publicUrlLocal||url.value.trim()!==data.publicUrl;
   }
   url.addEventListener("input",checkAddress);checkAddress();
   if(!url.disabled)action(r,"{{ui.next.settings.save}}",b=>change(b,"channels/public-url",{publicUrl:url.value.trim()},"{{ui.org.console.public-url}} → "+url.value.trim()+"?"));
