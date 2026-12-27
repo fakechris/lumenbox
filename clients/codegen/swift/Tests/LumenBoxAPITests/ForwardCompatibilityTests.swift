@@ -68,6 +68,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "InboxReplyAck": { try decode(Components.Schemas.InboxReplyAck.self, $0) },
     "LedgerEvent": { try decode(Components.Schemas.LedgerEvent.self, $0) },
     "Me": { try decode(Components.Schemas.Me.self, $0) },
+    "MessageExport": { try decode(Components.Schemas.MessageExport.self, $0) },
     "MessagePage": { try decode(Components.Schemas.MessagePage.self, $0) },
     "MessageSent": { try decode(Components.Schemas.MessageSent.self, $0) },
     "Meta": { try decode(Components.Schemas.Meta.self, $0) },

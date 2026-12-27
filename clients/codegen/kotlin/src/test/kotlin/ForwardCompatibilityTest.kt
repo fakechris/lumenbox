@@ -41,6 +41,7 @@ import com.lumenopen.lumenbox.generated.models.InboxReply
 import com.lumenopen.lumenbox.generated.models.InboxReplyAck
 import com.lumenopen.lumenbox.generated.models.LedgerEvent
 import com.lumenopen.lumenbox.generated.models.Me
+import com.lumenopen.lumenbox.generated.models.MessageExport
 import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.Meta
@@ -112,6 +113,7 @@ class ForwardCompatibilityTest {
         "InboxReplyAck" to InboxReplyAck.serializer(),
         "LedgerEvent" to LedgerEvent.serializer(),
         "Me" to Me.serializer(),
+        "MessageExport" to MessageExport.serializer(),
         "MessagePage" to MessagePage.serializer(),
         "MessageSent" to MessageSent.serializer(),
         "Meta" to Meta.serializer(),
