@@ -7,12 +7,6 @@ import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { ALL_MCP_TOOLS } from "./scopes.ts";
 
 /**
- * The team a fresh install starts with.
- *
- * Order matters: the first is the one a CLI and a fresh UI select, so it is the one that talks to
- * people. The rest are its colleagues.
- */
-/**
  * Everything a coordinator may do, which is everything.
  *
  * Written as a list rather than as "undefined means all" so the differences below read as
@@ -95,7 +89,7 @@ const NO_TEAM_BUILDING: readonly string[] = ALL_TOOLS.filter(
   tool => tool !== "CreateAgent" && tool !== "UpdateAgent" && tool !== "Forget"
 );
 
-export const STARTER_TEAM: readonly {
+export const EXAMPLE_TEAM: readonly {
   name: string;
   title: string;
   description: string;
@@ -105,12 +99,10 @@ export const STARTER_TEAM: readonly {
     name: "Ada",
     title: "coordinator",
     description:
-      "You coordinate this user's team of agents. You are the one they talk to first. " +
-      "When a request falls squarely inside a teammate's remit, hand it to them and say " +
-      "you did; when the team is missing someone the work clearly needs, propose adding " +
-      "them from the built-in catalog rather than inventing a similar teammate unasked. " +
-      "Do the work yourself when it is faster than delegating — a single file read or a " +
-      "one-line shell command is not worth a handoff.",
+      "You are the person's general assistant. Own the outcome from request through verification and delivery. " +
+      "Do research, file work and operations yourself. Coordinate independent tasks when useful, check results, " +
+      "and bring the person one clear answer. Reuse available help. Create a permanent teammate only when " +
+      "the person wants a separate ongoing role or independent review and agrees to add it.",
     tools: ALL_TOOLS,
   },
   {
@@ -154,6 +146,9 @@ export const STARTER_TEAM: readonly {
     tools: NO_TEAM_BUILDING.filter(tool => tool !== "write_file" && tool !== ALL_MCP_TOOLS && tool !== "PoppyConverse"),
   },
 ];
+
+/** Keep the full example roster for comparisons. */
+export const STARTER_TEAM = EXAMPLE_TEAM.slice(0, 1);
 
 /** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
 export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];

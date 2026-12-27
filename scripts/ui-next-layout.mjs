@@ -480,6 +480,11 @@ try {
     }
     await making.click('.way[data-way="template"]');
     await making.waitForSelector(".template");
+    const filters = making.locator("#member .chips");
+    assert.equal(await filters.locator("button.on").textContent(), lang === "en" ? "Recommended" : "推荐", where);
+    assert.equal(await making.locator(".template").count(), 3, `${where}: a fresh shelf starts with three suggestions`);
+    assert.equal(await making.locator(".template .chip").count(), 0, `${where}: teams are optional`);
+    await filters.getByRole("button", { name: lang === "en" ? "All" : "全部", exact: true }).click();
     for (const press of await making.locator(".template button.act").all()) {
       const b = await press.boundingBox();
       assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1, `${where}: a template's button leaves the panel`);

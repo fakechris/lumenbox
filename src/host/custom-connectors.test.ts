@@ -172,6 +172,22 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
     const rawFile = readFileSync(join(dir, "custom-connectors.json"), "utf8");
     assert.doesNotMatch(rawFile, /secret-abc-987/, "plaintext token must never be written to custom-connectors.json");
 
+    // An explicit empty list is a revocation, including after reload and a plain re-enable.
+    const emptySelection = await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "Empty", url: "https://empty.example.com/mcp", riskAcknowledged: true, allowedTools: [],
+    });
+    assert.equal(emptySelection.status, 200);
+    const emptyId = (emptySelection.payload.items as { id: string }[])[0]!.id;
+    assert.equal(store.byId(emptyId)?.enabled, false);
+    assert.deepEqual(new CustomConnectorStore(dir).byId(emptyId)?.allowedTools, []);
+    await call("POST /api/apps/toggle", { id: emptyId, enabled: true });
+    assert.equal(store.byId(emptyId)?.enabled, false);
+    await call("POST /api/apps/toggle", { id: emptyId, enabled: true, allowedTools: ["search"] });
+    assert.equal(store.byId(emptyId)?.enabled, true);
+    await call("POST /api/apps/toggle", { id: emptyId, allowedTools: [] });
+    assert.equal(store.byId(emptyId)?.enabled, false);
+    await call("POST /api/apps/remove", { id: emptyId });
+
     // Conversational AskSecret auto-registers Custom connector, visible in GET /api/apps, and Disconnect revokes Vault secret
     vaultData.set("POD_API_KEY", "pod-live-token");
     const custom = store.registerFromAskSecret({
@@ -555,6 +571,16 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
     store.toggle(failSave.payload.items[0].id, { enabled: true }); // even a record forced on by hand
     assert.equal(customConnectorsToMcpConfigs(store.listAll()).some(c => c.name === "BrokenMcp"), false, "a failed probe never starts");
 
+    probeOk = true;
+    const recovered = await call("POST /api/apps/toggle", { id: failSave.payload.items[0].id, enabled: true });
+    assert.equal(recovered.payload.item.enabled, false, "retrying discovers the tools but cannot authorize them");
+    assert.deepEqual(recovered.payload.item.discoveredTools, [{ name: "server_verified_tool" }]);
+    const unselected = await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "Unselected", url: "https://example.invalid/mcp", riskAcknowledged: true,
+    });
+    assert.equal(unselected.payload.items[0].status, "paused", "no selection never opts into newly discovered tools");
+    assert.deepEqual(unselected.payload.items[0].allowedTools, []);
+
     // 2. Working HTTP MCP saves server-verified tools and projects into McpServerConfig with Bearer header from Vault
     probeOk = true;
     const okSave = await call("POST /api/apps/mcp/save", {
@@ -563,6 +589,7 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
       url: "https://live.example.com/mcp",
       authMode: "bearer",
       token: "live-tok-123",
+      allowedTools: ["server_verified_tool", "forged_client_tool"],
       riskAcknowledged: true,
     });
     assert.equal(okSave.status, 200);
@@ -584,6 +611,7 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
     const configs = customConnectorsToMcpConfigs(store.listAll(), { heldValues: () => vaultVals });
     const liveCfg = configs.find(c => c.name === "LiveMcp");
     assert.ok(liveCfg, "LiveMcp must be projected into McpManager configs");
+    assert.deepEqual(liveCfg.allowedTools, ["server_verified_tool"]);
     assert.equal(liveCfg?.url, "https://live.example.com/mcp");
     assert.equal(liveCfg?.headers?.Authorization, "Bearer live-tok-123");
     assert.equal(liveCfg?.box, "box-alice", "a member's connector, and its token, belong to the member's box");
@@ -764,13 +792,13 @@ for (const name of ["Twice", "weekly-reporting-finance-team-west-region-ops-and-
     const deps: AppConnectorRouteDeps = {
       store, vault: { setSecret: ({ id, value }) => { vault.set(id, value); }, removeSecret: id => vault.delete(id), heldValues: () => vault },
       oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [],
-      probe: async (entry, secrets) => { probed = placeCredentials(entry.url!, entry.headers, Object.fromEntries(Object.keys(secrets ?? {}).map(key => [key, key])), new Map(Object.entries(secrets ?? {}))).url; return { ok: true, tools: [], overBudget: false, budget: 30 }; },
+      probe: async (entry, secrets) => { probed = placeCredentials(entry.url!, entry.headers, Object.fromEntries(Object.keys(secrets ?? {}).map(key => [key, key])), new Map(Object.entries(secrets ?? {}))).url; return { ok: true, tools: [{ name: "read" }], overBudget: false, budget: 30 }; },
     };
     const original = "https://x.example.com/mcp?api_key=FAKEfirst111&api_key=FAKEsecond22&region=eu";
     let status = 0;
     await appConnectorRoute(deps, {
       route: "POST /api/apps/mcp/save", locale: "en", role: "admin", personId: "u-admin", isOrganisation: true, visibleBoxIds: [],
-      body: async () => ({ mode: "url", name, url: original, scope: "installation", riskAcknowledged: true }),
+      body: async () => ({ mode: "url", name, url: original, allowedTools: ["read"], scope: "installation", riskAcknowledged: true }),
       send: s => { status = s; },
     });
     assert.equal(status, 200);
@@ -781,6 +809,7 @@ for (const name of ["Twice", "weekly-reporting-finance-team-west-region-ops-and-
     assert.ok(Object.values(record.secretRefs!).every(id => id.length <= 96), "each id fits");
     assert.equal(new Set(record.secretIds).size, 2, "two ids as persisted, however long the name");
     const [config] = customConnectorsToMcpConfigs([record], { heldValues: () => vault });
+    assert.deepEqual(config!.allowedTools, ["read"], "only reviewed tools survive restart");
     assert.equal(config!.url, new URL(original).href, "each value back where it stood, in order");
   } finally { cleanup(); }
 });

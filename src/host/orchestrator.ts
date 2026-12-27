@@ -120,6 +120,8 @@ import {
 } from "./template.ts";
 import { memoryDir, skillsDir, standingRoot, workDir } from "./box-paths.ts";
 import { intersectTools } from "./catalog.ts";
+import { catalogDependencies } from "./catalog-install.ts";
+import { seedStarterSkills } from "./starter-skills.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
@@ -1367,12 +1369,18 @@ export class Orchestrator {
   }
 
   async approveTeachingDraft(id: string, digest: string, actor: string, rollbackTo?: number): Promise<import("./teach-drafts.ts").TeachDraft> { // rollbackTo: publish that version again as a new one (INV-1376)
+    const reviewed = this.teachDrafts.get(id);
     const publish = async (boxId: string, path: string, content: string) => {
+      if (reviewed.source?.kind === "import" && !this.registry.agentsIn(boxId).some(agent => agent.id === reviewed.agentId)) {
+        throw new Error("Import target left the sandbox. Select an agent again.");
+      }
       const box = this.boxClients.get(boxId);
       if (!box) throw new Error("The teaching box is disconnected; retry when it reconnects");
       await publishTeachingSkill(box, path, content, skillsDir(this.registry.boxById(boxId)));
     };
-    return rollbackTo === undefined ? this.teachDrafts.approve(id, digest, actor, publish) : this.teachDrafts.rollback(id, rollbackTo, actor, publish);
+    const result = await (rollbackTo === undefined ? this.teachDrafts.approve(id, digest, actor, publish) : this.teachDrafts.rollback(id, rollbackTo, actor, publish));
+    if (reviewed.source?.kind === "import") await this.skillsFor(reviewed.boxId).refresh(true);
+    return result;
   }
 
   /** Every connected box: demonstrations that ended by lapse or shutdown have no hand-back to trigger them. */
@@ -1555,6 +1563,20 @@ export class Orchestrator {
     return (await this.importTemplateBatch([{ template, options }]))[0]!;
   }
 
+  private async provisionCatalogSkills(boxId: string, names: string[]): Promise<void> {
+    if (!names.length) return;
+    const client = this.boxClientById(boxId);
+    if (!client) throw new Error("Reconnect the sandbox before adding this template.");
+    const box = this.registry.boxById(boxId);
+    if (!box) throw new Error("The selected sandbox is unavailable.");
+    const allowed = this.bundles.forBox(box)?.skills;
+    if (allowed && names.some(slug => !allowed.includes(slug))) throw new Error("The sandbox policy excludes a required skill.");
+    await seedStarterSkills(client, line => console.error(line), skillsDir(box), names);
+    const loaded = await this.skillsFor(boxId).readFresh();
+    const missing = names.filter(slug => !loaded?.read || !loaded.skills.some(skill => skill.slug === slug && skill.scope === "global"));
+    if (missing.length) throw new Error("Check the required skills in Settings → Skills & extensions before adding this role: " + missing.join(", "));
+  }
+
   async importTemplateBatch(requests: readonly TemplateImportRequest<TemplateImportOptions>[]): Promise<TemplateImportResult[]> {
     const plans = await this.templateImportPlanner.plan(requests);
     if (plans.some(plan => plan.options.authorizeCommit !== undefined && !plan.options.authorizeCommit(plan.targetBoxId))) {
@@ -1565,6 +1587,11 @@ export class Orchestrator {
     const reservation = this.templateImportPlanner.reserve(plans);
     const results: TemplateImportResult[] = [];
     try {
+      const needs = catalogDependencies(plans);
+      for (const [boxId, names] of needs) await this.provisionCatalogSkills(boxId, [...names]);
+      if (needs.size && plans.some(plan => plan.options.authorizeCommit && !plan.options.authorizeCommit(plan.targetBoxId))) {
+        throw new TemplateImportAccessDenied("Template import access changed. No agent created.");
+      }
       const agents = this.registerTemplateImportBatch(plans);
       for (let index = 0; index < plans.length; index += 1) results.push(this.commitTemplateImport(plans[index]!, agents[index]!));
     } catch (error) {
@@ -1868,6 +1895,7 @@ export class Orchestrator {
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       ...(this.effects !== undefined ? { effects: this.effects } : {}),
       ...(this.orchestrations !== undefined ? { orchestrations: this.orchestrations } : {}),
+      provisionSkills: names => this.provisionCatalogSkills(agentBoxId, names),
       createBesideBatch: requests => this.importTemplateBatch(requests.map(({ template, options: made }) => ({
         template,
         options: {
@@ -2562,37 +2590,6 @@ export class Orchestrator {
   /** Waits for one conversation's own turns and nobody else's (agents/conversation-idle.ts, INV-2638). */
   settleIn(agentId: string, conversation?: string): Promise<void> { return conversationIdle(this.bus, agentId, conversation); }
 
-  /**
-   * The starter team, created once when there are no agents at all.
-   *
-   * The alternative — ship a single blank agent and have it interview the user on its first turn —
-   * is the better shape when there is a template gallery to choose from afterwards; without one it
-   * leaves a person on a blank page deciding what an agent even is. So: a small team that shows the
-   * shape of the thing by existing.
-   *
-   * Four rules, three of them learned rather than invented:
-   *
-   * **A description is standing identity, never a briefing.** It is re-read into the system prompt on
-   * every single turn, so a one-time instruction parked here — "the disk is full", "start by reading
-   * the spec" — keeps asserting itself long after it stopped being true, and freezes the tool names
-   * that existed the day it was written. What an agent should *do* belongs in a message.
-   *
-   * **The roster is a cost.** Every agent appears in every other agent's prompt, and a team is also a
-   * set of desktops and a set of things a person has to read before doing anything. Four, not ten.
-   *
-   * **The divisions are real or they are decoration.** These four differ in what they touch and how
-   * they fail — a browser and long documents, a shell and installed software, someone else's claims —
-   * not in the adjectives describing them. Five flavours of "helpful assistant" would be worse than
-   * one agent, because it would imply a structure that does not exist.
-   *
-   * **Only when empty.** A person who deletes one does not get it back on the next start, and an
-   * upgrade does not repopulate a team someone has curated. **Only where it can work** (INV-2310):
-   * where the installation does not start with one there is no default agent: undefined, nothing made.
-   *
-   * Deliberately not done: a hidden first turn per agent so each introduces itself. It reads well and
-   * it spends four model calls before the user has said anything, which is not a cost to impose by
-   * default.
-   */
   /** Waits up to `timeoutMs` for configured MCP servers to finish tools/list (INV-2720). */
   async waitMcpReady(timeoutMs?: number): Promise<void> {
     await this.mcp.waitReady(timeoutMs);

@@ -159,8 +159,9 @@ function renderSkillHealthCard(item, boxId) {
 
   var head = el("div", "skill-card-head");
   var title = el("div", "skill-card-title");
-  title.appendChild(el("span", "who", String(item.name || item.slug).slice(0, 1).toUpperCase()));
-  title.appendChild(el("span", "", item.name || item.slug));
+  var label = item.defaultDescription ? t("ui.next.extensions." + item.slug) : item.name || item.slug;
+  title.appendChild(el("span", "who", String(label).slice(0, 1).toUpperCase()));
+  title.appendChild(el("span", "", label));
   head.appendChild(title);
   head.appendChild(skillHealthChip(item));
   card.appendChild(head);
@@ -168,6 +169,7 @@ function renderSkillHealthCard(item, boxId) {
   var hasUpdate = item.source === "personal" && (item.upstreamStatus === "update_ready" || item.upstreamStatus === "update_available");
   var badges = el("div", "skill-badges");
   badges.appendChild(el("span", "chip", t("ui.next.skills.source." + (item.source || "personal"))));
+  if (item.defaultDescription) badges.appendChild(el("span", "chip", item.slug));
   if (item.orgVersion && item.source !== "personal") {
     badges.appendChild(el("span", "chip", t("ui.next.skills.orgVersion", { version: item.orgVersion })));
   }
@@ -194,7 +196,9 @@ function renderSkillHealthCard(item, boxId) {
   }
   card.appendChild(badges);
 
-  card.appendChild(el("p", "why", item.description || t("ui.next.skills.noDesc")));
+  var description = el("p", "why", item.defaultDescription ? t("ui.next.extensions." + item.slug + ".about") : item.description || t("ui.next.skills.noDesc"));
+  if (item.defaultDescription) description.title = item.description;
+  card.appendChild(description);
   if (item.duty) {
     var d = item.duty, sample = d.reportedBySkill;
     var status = d.process === "listed" ? t("ui.next.skills.running") :
@@ -418,6 +422,104 @@ function unreadNotice(rows, page, again) {
   return box;
 }
 
+function renderExtensions(view, data, admin) {
+  var boxId = data.boxId;
+  var bar = el("div", "skills-bar"), mcp = el("button", "act", t("ui.next.apps.addCustom"));
+  mcp.addEventListener("click", function () {
+    appsUi.targetBox = boxId; appsUi.installation = false; appsUi.probeId = null; appsUi.probe = null;
+    appsUi.selectedTools = null; appsUi.riskAck = false; appsUi.hostStdioAck = false;
+    appsUi.wizardOpen = true; openSettingsPane("doors");
+  });
+  bar.appendChild(el("h2", "group", t("ui.next.extensions.title")));
+  bar.appendChild(mcp); view.appendChild(bar);
+  if (!admin) {
+    view.appendChild(el("p", "why", t("ui.next.extensions.member")));
+    renderOrgSharedCatalogSection(view, data);
+    return;
+  }
+  if (!boxId) { view.appendChild(el("p", "warn", skillsUi.error || t("ui.next.skills.mergeNeedAgent"))); return; }
+  if (!skillsUi.extensions || skillsUi.extensions.boxId !== boxId) skillsUi.extensions = { boxId: boxId, local: null, results: null, mode: "local", query: "", agent: "", busy: false, error: "" };
+  var ui = skillsUi.extensions;
+  var refreshView = function () { if (next.view === "settings" && settings.pane === "skills") render(); };
+  var sendExtension = function (body) {
+    if (ui.busy) return;
+    ui.busy = true; ui.error = "";
+    postJson("/api/extensions", Object.assign({ boxId: boxId }, body)).then(function (result) {
+      if (ui !== skillsUi.extensions) return;
+      if (body.action === "list") ui.local = result.items;
+      if (body.action === "search") ui.results = result.hits;
+      if (body.action === "draft") {
+        teach.open = result.id; teach.versions = null; teach.drafts = null;
+        if (skillsUi.tab === "extensions") skillsUi.tab = "teaching";
+        loadTeach();
+      }
+      if (body.action === "add") { toast(t("ui.next.extensions.added")); loadSkillsUi(); }
+    }, function (error) { ui.error = error.message; }).then(function () { ui.busy = false; refreshView(); });
+    if (body.action !== "list") refreshView();
+  };
+  var tabs = el("div", "chips");
+  ["local", "hub"].forEach(function (mode) {
+    var button = el("button", ui.mode === mode ? "chip on" : "chip", mode === "hub" ? t("ui.next.extensions.hub") : t("ui.next.extensions.builtin"));
+    button.addEventListener("click", function () { ui.mode = mode; ui.error = ""; render(); });
+    tabs.appendChild(button);
+  });
+  view.appendChild(tabs);
+  var hub = ui.mode === "hub", rows = hub ? ui.results : ui.local;
+  if (!hub && rows === null && !ui.busy && !ui.error) sendExtension({ action: "list" });
+  var controls = el("div", "skills-bar");
+  view.appendChild(el("p", "why", t(hub ? "ui.next.extensions.about" : "ui.next.extensions.local")));
+  if (hub) {
+    var agents = Object.values(next.agents || {}).filter(function (a) { return a.boxId === boxId; });
+    var target = el("select");
+    if (!agents.some(function (a) { return a.id === ui.agent; })) ui.agent = agents.length === 1 ? agents[0].id : "";
+    var placeholder = el("option", "", t("ui.next.extensions.target")); placeholder.value = ""; target.appendChild(placeholder);
+    agents.forEach(function (a) { var opt = el("option", "", agentName(a.id)); opt.value = a.id; target.appendChild(opt); });
+    target.value = ui.agent; target.disabled = ui.busy;
+    target.setAttribute("aria-label", t("ui.next.extensions.target"));
+    target.addEventListener("change", function () { ui.agent = target.value; render(); });
+    var input = el("input", "skills-search"), go = el("button", "act-primary", t("ui.next.extensions.search"));
+    input.type = "search"; input.placeholder = t("ui.next.extensions.placeholder"); input.maxLength = 120;
+    input.value = ui.query; input.disabled = go.disabled = ui.busy;
+    input.addEventListener("input", function () { ui.query = input.value; });
+    function searchHub() {
+      if (!ui.busy && input.value.trim()) { ui.results = null; sendExtension({ action: "search", query: input.value.trim() }); }
+    }
+    input.addEventListener("keydown", function (ev) { if (!ev.isComposing && ev.key === "Enter") { ev.preventDefault(); searchHub(); } });
+    go.addEventListener("click", searchHub);
+    controls.appendChild(target); controls.appendChild(input); controls.appendChild(go);
+    view.appendChild(controls);
+  }
+  if (ui.busy) view.appendChild(el("p", "why", t("ui.next.auto.reading")));
+  if (ui.error) {
+    view.appendChild(el("p", "warn", ui.error));
+    if (!hub && rows === null) {
+      var retry = el("button", "act", t("ui.next.extensions.retry"));
+      retry.addEventListener("click", function () { ui.error = ""; render(); }); view.appendChild(retry);
+    }
+  }
+  if (!rows) return;
+  if (!rows.length) view.appendChild(el("p", "empty", t("ui.next.extensions.none")));
+  var grid = el("div", "skills-grid");
+  var installed = new Set((data.skills || []).map(function (s) { return s.slug; }));
+  rows.forEach(function (item) {
+    var card = el("div", "skill-card");
+    card.appendChild(el("b", "skill-card-title", item.name || item.slug));
+    if (hub) {
+      var link = el("a", "why", item.owner + "/" + item.slug);
+      link.href = item.url; link.target = "_blank"; link.rel = "noopener noreferrer"; card.appendChild(link);
+    }
+    card.appendChild(el("div", "why", item.summary));
+    var added = !hub && installed.has(item.slug);
+    var add = el("button", "act", t(added ? "ui.next.extensions.installed" : hub ? "ui.next.extensions.review" : "ui.next.extensions.add"));
+    add.disabled = ui.busy || added || (hub && !ui.agent);
+    add.addEventListener("click", function () {
+      sendExtension(hub ? { action: "draft", owner: item.owner, slug: item.slug, agentId: ui.agent } : { action: "add", slug: item.slug });
+    });
+    card.appendChild(add); grid.appendChild(card);
+  });
+  view.appendChild(grid);
+}
+
 function renderSkillsPane(view) {
   if (skillsUi.data === null && !skillsUi.loading) {
     view.appendChild(el("p", "empty", t("ui.next.auto.reading")));
@@ -430,6 +532,7 @@ function renderSkillsPane(view) {
   var pendingTeach = admin && typeof teachPendingCount === "function" ? teachPendingCount() : 0;
   var tabEntries = [
     ["installed", t("ui.next.skills.tab.installed"), 0],
+    ["extensions", t("ui.next.extensions.title"), 0],
     ["catalog", t("ui.next.skills.tab.catalog"), 0],
   ];
   if (admin && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
@@ -447,6 +550,7 @@ function renderSkillsPane(view) {
   });
   view.appendChild(subtabs);
 
+  if (active === "extensions") return renderExtensions(view, data, admin);
   if (active === "catalog") {
     renderOrgSharedCatalogSection(view, data);
     if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
@@ -471,6 +575,7 @@ function renderSkillsPane(view) {
   var q = skillsUi.query.trim().toLowerCase();
   var list = (data.skills || []).filter(function (s) {
     if (!q) return true;
+    if (s.defaultDescription && (t("ui.next.extensions." + s.slug) + " " + t("ui.next.extensions." + s.slug + ".about")).toLowerCase().indexOf(q) >= 0) return true;
     return String(s.name || "").toLowerCase().indexOf(q) >= 0 ||
       String(s.slug || "").toLowerCase().indexOf(q) >= 0 ||
       String(s.description || "").toLowerCase().indexOf(q) >= 0;
@@ -517,8 +622,18 @@ function renderSkillsPane(view) {
 
   if (list.length) {
     var grid = el("div", "skills-grid");
-    list.forEach(function (item) { grid.appendChild(renderSkillHealthCard(item, data.boxId || "")); });
-    sec.appendChild(grid);
+    var guidance = el("div", "skills-grid");
+    list.forEach(function (item) {
+      var system = !q && item.source === "personal" && item.scope === "global" && item.health === "ready" &&
+        ["acting-for-them", "check-before-delivering", "forget", "skill-authoring"].includes(item.slug);
+      (system ? guidance : grid).appendChild(renderSkillHealthCard(item, data.boxId || ""));
+    });
+    if (grid.childNodes.length) sec.appendChild(grid);
+    if (guidance.childNodes.length) {
+      var fold = el("details", "fold");
+      fold.appendChild(el("summary", "", t("ui.next.extensions.guidance", { n: guidance.childNodes.length })));
+      fold.appendChild(guidance); sec.appendChild(fold);
+    }
   } else if (q || !unread.length) {
     sec.appendChild(el("p", "empty", t("ui.next.skills.empty")));
   }

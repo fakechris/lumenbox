@@ -249,7 +249,7 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
   await settle();
   const sections = view.children.filter(n => n.tag === "section");
   assert.ok(sections.length >= 2);
-  assert.match(sections[0]!.text(), /示范学习技能草稿.*待审阅 1/, "pending teaching draft leads Settings → Skills");
+  assert.match(sections[0]!.text(), /技能草稿.*待审阅 1/, "pending teaching draft leads Settings → Skills");
   assert.equal(sections[1]!.dataset.skillsWorkspace, "1");
 
   const dutyCard = vm.runInContext(`renderSkillHealthCard({

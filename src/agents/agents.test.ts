@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
-import { STARTER_TEAM } from "../host/orchestrator.ts";
+import { STARTER_TEAM, EXAMPLE_TEAM } from "../host/starter-team.ts";
 import { toolAllowed } from "../host/scopes.ts";
 import { buildTools, dispatchTool } from "../host/tools.ts";
 import { AGENT_MESSAGE_MAX_LENGTH, AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
@@ -449,7 +449,7 @@ test("agents can hand work back and forth without deadlocking", async () => {
 test("the starter team is small, distinct, and free of one-time instructions", () => {
   // Small because the roster is a cost: every agent appears in every other agent's system prompt,
   // and a team is also a set of desktops and a set of things a person reads before doing anything.
-  assert.ok(STARTER_TEAM.length >= 2 && STARTER_TEAM.length <= 6, "a team, not a directory");
+  assert.equal(STARTER_TEAM.length, 1, "one assistant, no unsolicited colleagues");
 
   const names = STARTER_TEAM.map(entry => entry.name);
   assert.equal(new Set(names).size, names.length, "names are distinct");
@@ -481,7 +481,7 @@ test("the starter team is small, distinct, and free of one-time instructions", (
 test("the starter team differs in what it touches, not in adjectives", () => {
   // Five flavours of "helpful assistant" would be worse than one agent, because it implies a
   // structure that does not exist. Each of these should name concrete, different work.
-  const byName = new Map(STARTER_TEAM.map(entry => [entry.name, entry.description]));
+  const byName = new Map(EXAMPLE_TEAM.map(entry => [entry.name, entry.description]));
   assert.match(byName.get("Rex") ?? "", /browser/i);
   assert.match(byName.get("Ops") ?? "", /shell/i);
   assert.match(byName.get("Vera") ?? "", /transcript/i);
@@ -689,7 +689,7 @@ test("a failure notice cannot cause another one", async () => {
 test("the team differs in what it may do, not only in how it is described", () => {
   // Four agents holding identical tools are four agents differing only in prose — a division of
   // tone rather than of labour, and the thing that makes a multi-agent claim hollow.
-  const byName = new Map(STARTER_TEAM.map(profile => [profile.name, profile]));
+  const byName = new Map(EXAMPLE_TEAM.map(profile => [profile.name, profile]));
 
   const ada = byName.get("Ada")?.tools ?? [];
   const vera = byName.get("Vera")?.tools ?? [];

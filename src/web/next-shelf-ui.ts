@@ -12,7 +12,7 @@
  * missing, which routines do not run until it is connected, and the way to where it is connected.
  */
 export const NEXT_SHELF_JS = `
-var shelf = { data: null, error: "", find: "", domain: "", shared: null, incoming: null, importName: null, importError: "", reading: false, made: null };
+var shelf = { data: null, error: "", find: "", domain: "recommended", shared: null, incoming: null, importName: null, importError: "", reading: false, made: null };
 
 /**
  * Every template on offer as one list of rows: what it is called, one line about it, what it holds, and what a
@@ -41,7 +41,9 @@ function templateRows(data) {
 function templatesFound(rows, wanted, domain) {
   wanted = String(wanted || "").trim().toLowerCase();
   return rows.filter(function (row) {
-    if (domain && row.domain !== domain) return false;
+    if (domain === "recommended") {
+      if (!wanted && !row.own && !["researcher", "meeting-follow-up", "daily-brief"].includes(row.send.templateSlug)) return false;
+    } else if (domain && row.domain !== domain) return false;
     var text = [row.name, row.title, row.note].concat((row.team || []).map(function (one) { return one.name + " " + one.title; })).join(" ").toLowerCase();
     return !wanted || text.indexOf(wanted) >= 0;
   });
@@ -187,6 +189,7 @@ function templateList() {
   find.addEventListener("input", function () { shelf.find = find.value; draw(); });
   box.appendChild(find);
   if (domains.length > 1) {
+    chip("recommended", t("ui.next.new.recommended"));
     chip("", t("ui.next.new.all"));
     domains.forEach(function (domain) { chip(domain, t(MSG["ui.next.new.domain." + domain] ? "ui.next.new.domain." + domain : "ui.next.new.domain.other")); });
     box.appendChild(chips);

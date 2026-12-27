@@ -2701,6 +2701,9 @@ test("every template is one row: the person's own first, a team template with wh
   assert.equal(templateHolds(rows[0]), "ui.next.new.yours:Mia/3");
   assert.equal(templateHolds(rows[1]), "ui.next.new.skills:1", "nothing is listed that is not there");
   const names = (found: unknown) => (found as Row[]).map(row => row.name);
+  const featured = ["researcher", "meeting-follow-up", "daily-brief"].map(slug => ({ name: slug, send: { templateSlug: slug } }));
+  assert.deepEqual(names(templatesFound([...rows, ...featured], "", "recommended")), ["Weekly reporter", ...featured.map(row => row.name)]);
+  assert.deepEqual(names(templatesFound(rows, " 主笔 ", "recommended")), ["内容团队"], "search reaches optional teams without changing filters");
   assert.deepEqual(names(templatesFound(rows, " 主笔 ", "")), ["内容团队"], "found by a team member's work");
   assert.deepEqual(names(templatesFound(rows, "", "engineering")), ["Lin", "研发团队"], "narrowed to one field of work");
   assert.deepEqual(names(templatesFound(rows, "lin", "media")), []);

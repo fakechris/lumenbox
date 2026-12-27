@@ -3839,9 +3839,15 @@ export const STEPS = [
       await c.page.locator("[data-add-custom-mcp]").click();
       await c.page.locator('[data-mcp-mode="json"]').click();
       await c.page.locator(".mcp-wizard textarea").fill(JSON.stringify({
-        mcpServers: { walkdemo: { command: "npx", args: ["-y", "@example/walk-mcp"] } },
+        mcpServers: { walkdemo: { command: "node", args: ["--version"] } },
       }));
-      await c.page.locator(".mcp-wizard input[type='checkbox']").last().check();
+      const wizard = c.page.locator(".mcp-wizard");
+      const scope = wizard.getByRole("checkbox", { name: c.t("ui.next.apps.installationAccess") });
+      c.mcpInstallationDefault = await scope.isChecked();
+      await scope.check();
+      await wizard.getByRole("checkbox", { name: c.t("ui.next.apps.riskConfirm") }).check();
+      await wizard.getByRole("button", { name: c.t("ui.next.apps.test"), exact: true }).click();
+      await c.page.waitForFunction(() => appsUi.probe?.ok && appsUi.probe.transport === "stdio");
       // A command starts on this computer: saving without saying so is refused, and the card never appears (INV-2806).
       await c.page.locator(".mcp-wizard .act-primary").click();
       c.mcpSavedUnconfirmed = await c.page.locator(".app-card", { hasText: "walkdemo" }).first().waitFor({ state: "visible", timeout: 2000 }).then(() => true, () => false);
@@ -3856,6 +3862,7 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
+      ...want(!c.mcpInstallationDefault, "the wizard granted installation scope by default"),
       ...want(!c.mcpSavedUnconfirmed, "a pasted command was saved before the Admin confirmed it starts on this computer"),
       ...want(c.mcpCardVisible, "newly added custom MCP card 'walkdemo' did not appear in Connected apps"),
       ...want(c.mcpCardRemoved, "clicking Disconnect did not remove the custom MCP card"),

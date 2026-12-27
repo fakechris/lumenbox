@@ -490,6 +490,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const boxId = scope === "sandbox"
       ? (typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId)
       : undefined;
+    if (scope === "sandbox" && (!boxId || !ctx.visibleBoxIds.includes(boxId))) {
+      ctx.send(403, apiError("apps-change-denied"));
+      return true;
+    }
     const refused = stdioRefusal(admin && scope === "installation", body, parsed.entries, true)
       ?? (parsed.entries.some(entry => nameTaken(deps, scope, entry.name)) ? apiError("apps-name-taken") : undefined);
     if (refused) {
@@ -497,6 +501,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       return true;
     }
     if (ctx.adminActRefused?.({ act: "apps.mcp-save", subject: parsed.entries.map(e => e.name).join(","), to: scope })) return true;
+    if (body.allowedTools !== undefined && !Array.isArray(body.allowedTools)) {
+      ctx.send(400, apiError("apps-tool-list"));
+      return true;
+    }
     const allowedTools = Array.isArray(body.allowedTools)
       ? body.allowedTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : undefined;
@@ -527,6 +535,11 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         // Reached only by an Admin at installation scope who confirmed it starts on this computer (stdioRefusal).
         verifiedStatus = "connected";
       }
+      // Only an explicit selection intersected with the server's own probe grants remote tools.
+      const selected = entry.transport === "url"
+        ? discoveredTools.map(tool => tool.name).filter(name => allowedTools?.includes(name))
+        : allowedTools;
+      if (selected?.length === 0 && verifiedStatus === "connected") verifiedStatus = "paused";
       const record = deps.store.upsert({
         name: entry.name,
         description: typeof body.description === "string" ? body.description.trim() || undefined : undefined,
@@ -548,7 +561,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         secretIds,
         ownedSecretIds: secretIds,
         discoveredTools,
-        ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
+        ...(selected !== undefined ? { allowedTools: selected } : {}),
         enabled: verifiedStatus === "connected",
         backgroundSync: body.backgroundSync === true,
         status: verifiedStatus,
@@ -641,22 +654,30 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       const legacy = existing.headers === undefined && !existing.url.includes("${"), token = existing.secretIds.map(sid => held?.get(sid)).find(value => typeof value === "string" && value.length > 0);
       const placed = legacy ? { url: existing.url, headers: token ? { Authorization: "Bearer ${TOKEN}" } : {} } : placeCredentials(existing.url, existing.headers, refs, held);
       const probed = await probeFn({ name: existing.name, transport: "url", url: placed.url, headers: placed.headers, extractedSecrets: [] }, legacy && token ? { TOKEN: token } : {});
+      const current = deps.store.byId(id);
+      if (!current || current.updatedAt !== existing.updatedAt) {
+        ctx.send(409, apiError("apps-connection-changed"));
+        return true;
+      }
       deps.store.upsert({
         ...existing,
         status: probed.ok ? "connected" : "error",
         lastError: probed.ok ? undefined : (probed.error ?? "Connection failed."),
         lastTestedAt: new Date().toISOString(),
-        ...(probed.ok ? { discoveredTools: probed.tools } : {}),
+        ...(probed.ok ? { discoveredTools: probed.tools, allowedTools: (existing.allowedTools ?? (existing.discoveredTools ?? []).map(tool => tool.name)).filter(name => probed.tools.some(tool => tool.name === name)) } : {}),
       });
       if (!probed.ok) {
         ctx.send(400, apiError("apps-probe-failed"));
         return true;
       }
     }
+    const offers = deps.store.byId(id)?.discoveredTools ?? [];
+    const selected = Array.isArray(body.allowedTools) ? body.allowedTools.filter((x): x is string =>
+      typeof x === "string" && !!x.trim() && (existing.transport !== "url" || offers.some(tool => tool.name === x))) : undefined;
     const updated = deps.store.toggle(id, {
       ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
       ...(typeof body.backgroundSync === "boolean" ? { backgroundSync: body.backgroundSync } : {}),
-      ...(Array.isArray(body.allowedTools) ? { allowedTools: body.allowedTools.filter((x): x is string => typeof x === "string") } : {}),
+      ...(selected !== undefined ? { allowedTools: selected } : {}),
     });
     if (existing.kind === "mcp") deps.reloadMcp?.();
     ctx.send(200, { ok: true, item: updated });

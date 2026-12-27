@@ -211,7 +211,7 @@ async function renderTools(zh = false) {
 }
 
 async function renderSkills(zh = false) {
-  const { starterSkillsWithEvals } = await import(src("host/starter-skills.ts"));
+  const { starterSkillsWithEvals, DEFAULT_SKILLS } = await import(src("host/starter-skills.ts"));
   const { hubSkillSlugs, catalogDataDir } = await import(src("host/catalog.ts"));
   const { parseSkillFile } = await import(src("host/skills.ts"));
   const row = (slug, text, from) => {
@@ -225,7 +225,7 @@ async function renderSkills(zh = false) {
   if (zh) {
     return [
       ...header("reference-skills", "参考：随附的 skill", "`starterSkillsWithEvals()`（src/host/starter-skills.ts）和 `hubSkillSlugs()`（src/host/catalog.ts，包在 src/host/catalog-data/skills 里）", true),
-      `${starters.length} 个入门 skill，每个沙盒都会放进去；${hub.length} 个 hub 包，随目录里的智能体一起提供。**运行方式**是 skill 自己的 \`schedule:\` 或 \`trigger:\`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。`,
+      `新沙盒默认安装 ${DEFAULT_SKILLS.length} 项（${DEFAULT_SKILLS.join("、")}），其他技能可在设置的扩展页添加。**运行方式**是 skill 自己的 \`schedule:\` 或 \`trigger:\`；没有的话，请求与它的说明相符时才会读它。说明来自 skill 本身，保持原文。`,
       "",
       ...table(["slug", "名称", "说明", "运行方式", "来源"], rows),
       "",
@@ -233,7 +233,7 @@ async function renderSkills(zh = false) {
   }
   return [
     ...header("reference-skills", "Reference: the skills that ship", "`starterSkillsWithEvals()` (src/host/starter-skills.ts) and `hubSkillSlugs()` (src/host/catalog.ts, the packages in src/host/catalog-data/skills)"),
-    `${starters.length} starter skills, seeded into every box, and ${hub.length} hub packages, vendored for the catalog experts. **runs** is the skill's own \`schedule:\` or \`trigger:\`; without one it is read when a request matches its description.`,
+    `New boxes start with ${DEFAULT_SKILLS.length} skills (${DEFAULT_SKILLS.join(", ")}). Add others in Settings under Extensions. **runs** is the skill's own \`schedule:\` or \`trigger:\`; without one it is read when a request matches its description.`,
     "",
     ...table(["slug", "name", "description", "runs", "from"], rows),
     "",

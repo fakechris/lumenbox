@@ -73,7 +73,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [manual/reference-templates](manual/reference-templates.md) | Reference: the template shelf | current | generated |
 | [manual/reference-tools](manual/reference-tools.md) | Reference: the built-in tools | current | generated |
 | [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-12-20 |
-| [manual/skills](manual/skills.md) | Skills | current | 2026-12-18 |
+| [manual/skills](manual/skills.md) | Skills | current | 2026-12-26 |
 | [manual/supervision](manual/supervision.md) | Supervision | current | 2026-11-06 |
 | [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-30 |
 | [manual/teams/media-desk](manual/teams/media-desk.md) | Media desk: one source, three forms | current | 2026-11-06 |

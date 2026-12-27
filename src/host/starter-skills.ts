@@ -1,37 +1,10 @@
 /**
  * The skills a fresh box starts with.
  *
- * A skill system with zero skills teaches nobody what a skill is — the same blank-page
- * problem the starter team solves for agents. The first four show the shapes a
- * skill takes (browser, corpus, filesystem, scheduled). The rest are domain
- * procedures — code review, Chinese longform / notes / scripts, data briefs —
- * written the same way: files in the work directory, no invented sources. Alongside
- * them, skill-hub packages in catalog-data/skills/ are copied as-is (humanizer,
- * khazix-writer, diagnose, fullstack-dev, …) so experts compose standard skills
- * rather than paraphrased stubs. Anything tied to one vendor's account still
- * belongs to the person who has that account.
+ * Optional procedures stay in the extension shelf until selected.
  *
- * Seeded per skill, once, with a marker recording what has been offered. The first
- * version seeded only into an *empty* directory, and that guard aged into a bug:
- * `study-a-corpus` was added after the guard landed and could never reach a box that
- * already had the original three — written, tested, committed, and absent at runtime
- * (docs/14). The rule both versions are protecting still holds: **a person who deleted a
- * starter skill deleted it**, and reseeding it every restart would be the
- * config-file-overwrite bug wearing a different coat. Hence the marker: a skill is
- * seeded only if it has never been offered — neither present on disk nor recorded in
- * `.seeded` — so a deletion stays deleted and a new starter still arrives.
- *
- * That marker aged into a bug of its own, the same shape one turn later. It recorded
- * *that* a skill had been offered and not *which version*, so "already there" and "already
- * correct" became the same answer. On 2026-09-24 `daily-research-digest` shipped pointing
- * at a host path its reader cannot see; the fix reached new boxes and could never reach
- * the box that already had the broken copy, and nothing said so (INV-688).
- *
- * So the marker records a digest per slug, and there are three answers instead of two:
- * never offered, seed it; offered and untouched since, update it; offered and **changed by
- * a person**, leave it and say so. The last one is the rule this file has always been
- * protecting, now stated as a comparison rather than inferred from presence. A digest that
- * matches what we last wrote means nobody has touched it; anything else is theirs.
+ * A digest in .seeded distinguishes new, edited and intentionally deleted skills.
+ * User edits and deletions survive upgrades. Only an explicit reinstall clears a deletion.
  *
  * Skill-hub packages are not covered by the update path. We copy them as-is from
  * `catalog-data/` and do not author them, so "we fixed it" does not arise the same way,
@@ -42,8 +15,10 @@ import type { SkillEval } from "./skill-evals.ts"; import { SENSE_AND_PROPOSE, S
 import { EXPORT_TEMPLATE, EXPORT_TEMPLATE_EVALS } from "./export-template-skill.ts"; import { DRAW_A_DIAGRAM, DRAW_A_DIAGRAM_EVALS } from "./diagram-skill.ts";
 import { SKILL_AUTHORING, SKILL_AUTHORING_EVALS } from "./skill-authoring-skill.ts";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { isMissingPathError } from "./skills-unread.ts";
+import { seedHubSkill } from "./hub-skill.ts";
+import { join } from "node:path";
 import { SKILLS_DIR } from "./skills.ts";
 import { catalogDataDir, hubSkillSlugs } from "./catalog.ts";
 import { templatesEnabled } from "./template.ts";
@@ -202,6 +177,7 @@ interface StarterSkill {
 }
 
 const STARTERS: readonly StarterSkill[] = [
+  { slug: "ops-duty", content: readFileSync(join(catalogDataDir(), "templates/operations/skills/ops-duty/SKILL.md"), "utf8") },
   {
     slug: "research-brief",
     // The description before INV-693 said what it does and not when; the live evals showed it
@@ -1061,6 +1037,10 @@ const STARTER_EVALS: Record<string, readonly SkillEval[]> = { "sense-and-propose
     { name: "a DingTalk event", kind: "trigger", says: "在钉钉日历上帮我建个明天下午三点的周会，一个小时。" },
     { name: "a Feishu doc is feishu", kind: "no-trigger", instead: "feishu", says: "把这次会议纪要整理进我们团队的飞书文档里。" },
   ],
+  "ops-duty": [
+    { name: "take over a queue", kind: "trigger", says: "接手今天的值班，核对交接记录，跟进未完成的请求。" },
+    { name: "research only", kind: "no-trigger", says: "调研电池回收行业，写一份带来源的简报。", instead: "research-brief" },
+  ],
   "export-template": EXPORT_TEMPLATE_EVALS, "draw-a-diagram": DRAW_A_DIAGRAM_EVALS,
 };
 
@@ -1068,6 +1048,8 @@ const STARTER_EVALS: Record<string, readonly SkillEval[]> = { "sense-and-propose
 export function starterSkillsWithEvals(): readonly { slug: string; content: string; evals: readonly SkillEval[] }[] {
   return STARTERS.map(starter => ({ slug: starter.slug, content: starter.content, evals: STARTER_EVALS[starter.slug] ?? [] }));
 }
+
+export const DEFAULT_SKILLS = ["research-brief", "data-brief", "skill-authoring", "check-before-delivering", "acting-for-them", "forget", "ops-duty"] as const;
 
 export interface SeedingResult extends SeedingPlan {
   /** Hub packages seeded this run, which follow the offer-once rule. */
@@ -1078,7 +1060,16 @@ export interface SeedingResult extends SeedingPlan {
  * Writes whichever starter skills this box has never been offered, and replaces the ones
  * we have since fixed and nobody has touched.
  */
-export async function seedStarterSkills(
+// Keep the marker read/modify/write together for startup, template and extension requests.
+const pending = new WeakMap<object, Promise<SeedingResult>>();
+export function seedStarterSkills(...args: Parameters<typeof writeStarters>): Promise<SeedingResult> {
+  const box = args[0];
+  const run = (pending.get(box) ?? Promise.resolve()).catch(() => undefined).then(() => writeStarters(...args));
+  pending.set(box, run);
+  return run;
+}
+
+async function writeStarters(
   box: {
     listDir: (path: string) => Promise<{ entries: { name: string }[] }>;
     uploadFile: (path: string, base64: string) => Promise<unknown>;
@@ -1088,25 +1079,31 @@ export async function seedStarterSkills(
       options?: { timeoutMs?: number; actor?: string }
     ) => Promise<unknown>;
   },
-  log: (line: string) => void, dir: string = SKILLS_DIR // dir: the box's, skillsDir(box) (INV-1719)
+  log: (line: string) => void, dir: string = SKILLS_DIR, requested: readonly string[] = [], reinstall = false
 ): Promise<SeedingResult> {
   const nothing: SeedingResult = { seed: [], update: [], keptLocal: [], hub: [] };
   try {
-    const listing = await box.listDir(dir).catch(() => undefined);
+    const listing = await box.listDir(dir).catch(error => {
+      if (!isMissingPathError(error)) throw error;
+      return undefined;
+    });
     const existing = listing?.entries.map(entry => entry.name) ?? [];
-    // `|| true` because an absent marker is the ordinary first-run case, not an error.
-    const raw = (await box
-      .exec(`cat ${dir}/${SEEDED_MARKER} 2>/dev/null || true`, {
-        timeoutMs: 15_000,
-        actor: "host:starter-skills",
-      })
-      .catch(() => undefined)) as { stdout?: unknown } | undefined;
-    const markerText = typeof raw?.stdout === "string" ? raw.stdout : undefined;
+    // If the marker cannot be read, a previous deletion is indistinguishable from a new install.
+    const raw = existing.includes(SEEDED_MARKER)
+      ? await box.exec(`cat ${dir}/${SEEDED_MARKER}`, { timeoutMs: 15_000, actor: "host:starter-skills" }) as { stdout?: unknown; exit_code?: number }
+      : undefined;
+    if (existing.includes(SEEDED_MARKER) && (typeof raw?.stdout !== "string" || (raw.exit_code ?? 0) !== 0)) {
+      throw new Error("Could not read the starter skill history.");
+    }
+    const prior = markerEntries(typeof raw?.stdout === "string" ? raw.stdout : undefined);
+    if (reinstall) for (const slug of requested) if (!existing.includes(slug)) prior.delete(slug);
+    const markerText = [...prior].map(([slug, digest]) => digest ? slug + " " + digest : slug).join("\n");
 
-    const hub = hubSkillSlugs();
+    const selected = new Set<string>(requested.length ? requested : DEFAULT_SKILLS);
+    const hub = hubSkillSlugs().filter(slug => selected.has(slug));
     // The export skill only where sharing is on: a box with AGENTBOX_TEMPLATES=0 has no tool for
     // the skill to end in, and a recipe that ends nowhere teaches the wrong thing.
-    const starters = STARTERS.filter(skill => skill.slug !== "export-template" || templatesEnabled());
+    const starters = STARTERS.filter(skill => (selected.has(skill.slug) || (!requested.length && existing.includes(skill.slug))) && (skill.slug !== "export-template" || templatesEnabled()));
     const missing = unseededStarters(markerText, existing, [
       ...starters,
       ...hub.map(slug => ({ slug })),
@@ -1189,46 +1186,8 @@ export async function seedStarterSkills(
   } catch (error) {
     // A box without starter skills still works; the person just starts from blank.
     const detail = error instanceof Error ? error.message : String(error);
+    if (requested.length) throw error;
     log(`could not seed starter skills: ${detail}`);
     return nothing;
   }
-}
-
-/** Copies a vendored skill-hub package into the box, helpers included. */
-async function seedHubSkill(
-  box: {
-    uploadFile: (path: string, base64: string) => Promise<unknown>;
-    exec: (
-      command: string,
-      options?: { timeoutMs?: number; actor?: string }
-    ) => Promise<unknown>;
-  },
-  slug: string, dir: string
-): Promise<void> {
-  const root = join(catalogDataDir(), "skills", slug);
-  const files = listFiles(root);
-  const dirs = new Set(files.map(file => dirname(`${dir}/${slug}/${file.rel}`)));
-  await box.exec(`mkdir -p ${[...dirs].join(" ")}`, {
-    timeoutMs: 15_000,
-    actor: "host:starter-skills",
-  });
-  for (const file of files) {
-    await box.uploadFile(
-      `${dir}/${slug}/${file.rel}`,
-      readFileSync(file.abs).toString("base64")
-    );
-  }
-}
-
-function listFiles(root: string): { rel: string; abs: string }[] {
-  const out: { rel: string; abs: string }[] = [];
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      const abs = join(dir, name);
-      if (statSync(abs).isDirectory()) walk(abs);
-      else out.push({ rel: relative(root, abs).split("\\").join("/"), abs });
-    }
-  };
-  walk(root);
-  return out;
 }

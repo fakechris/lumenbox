@@ -26,7 +26,10 @@ import type { ProviderProfile } from "../host/provider.ts";
 import { runEpisode } from "../host/scenario.ts";
 import { filesRead } from "../host/skill-evals.ts";
 import { parseSkillFile, SKILLS_DIR, skillFrom } from "../host/skills.ts";
-import { starterSkillsWithEvals } from "../host/starter-skills.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { catalogDataDir, hubSkillSlugs } from "../host/catalog.ts";
+import * as shipped from "../host/starter-skills.ts";
 import { TEACH_MAX_TOKENS } from "../host/teach.ts";
 import { absenceProbe, teachingCueFor } from "../host/teach-evals.ts";
 import { fakeModel } from "../host/testing/fake-model.ts";
@@ -180,8 +183,14 @@ const memory: Subject = {
 };
 
 /** The starter skills as an episode is offered them: the index entries, and each SKILL.md at its box path. */
-function starterSkillSet() {
-  const starters = starterSkillsWithEvals();
+export function starterSkillSet(defaultsOnly = false) {
+  // The comparison harness runs against older product trees that shipped every starter.
+  const defaults = shipped.DEFAULT_SKILLS;
+  const included = (slug: string) => defaults.some(name => name === slug);
+  const starters: { slug: string; content: string }[] = shipped.starterSkillsWithEvals().filter(s => !defaultsOnly || !defaults || included(s.slug));
+  if (defaultsOnly && defaults) for (const slug of hubSkillSlugs().filter(included)) {
+    starters.push({ slug, content: readFileSync(join(catalogDataDir(), "skills", slug, "SKILL.md"), "utf8") });
+  }
   const skills = starters.map(starter => {
     const made = skillFrom(starter.slug, parseSkillFile(starter.content));
     if (!("skill" in made)) throw new Error(`${starter.slug}: ${made.problem}`);
@@ -191,7 +200,7 @@ function starterSkillSet() {
   return { skills, files };
 }
 let starterSet: ReturnType<typeof starterSkillSet> | undefined;
-/** Built once: the same set for every episode, and for the prompt read off one (surface.ts). */
+/** Keep the full starter corpus for the explicit skill evals. surface.ts measures fresh defaults. */
 export const starterSkills = (): ReturnType<typeof starterSkillSet> => (starterSet ??= starterSkillSet());
 
 const skillPath = (slug: string): string => `${SKILLS_DIR}/${slug}/SKILL.md`;

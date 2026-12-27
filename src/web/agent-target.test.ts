@@ -60,6 +60,11 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
         return { path, entries: [...entries].map(([name, type]) => ({ name, type, size: 0 })) };
       },
       exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      uploadFile: async (path: string, content: string) => { files.set(path, Buffer.from(content, "base64").toString("utf8")); },
+      readFile: async (path: string) => {
+        if (!files.has(path)) throw new Error("ENOENT");
+        return { content: files.get(path) };
+      },
       writeFile: async (path: string, content: string) => { writes.push(path); files.set(path, content); return { path, bytes_written: content.length }; },
     }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
     const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => box } satisfies BoxProvisioner;

@@ -16,6 +16,7 @@ export const UI_NEXT_NEW_AGENT: Record<string, readonly [string, string]> = {
   "ui.next.new.whereNot": ["{box}（{state}）", "{box} ({state})"],
   "ui.next.new.notReady": ["{box}现在{state}，还不能在里面新建智能体。", "{box} is not ready ({state}), so no agent can be made in it yet."],
   "ui.next.new.back": ["‹ 换一种方式", "‹ Another way"],
+  "ui.next.new.recommended": ["推荐", "Recommended"],
   "ui.next.new.all": ["全部", "All"],
   "ui.next.new.domain.engineering": ["研发", "Engineering"],
   "ui.next.new.domain.media": ["内容", "Content"],

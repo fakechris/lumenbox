@@ -93,7 +93,7 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const idFor = (boxId: string, sessionId: string) => hash(JSON.stringify([boxId, sessionId]));
 const digestOf = (p: TeachProposal) => hash(JSON.stringify([p.boxId, p.agentId, p.sessionId, p.eventsPath, p.videoPath ?? null, p.skill, p.question, ...(p.display === undefined && p.epoch === undefined && p.taskId === undefined ? [] : [{ display: p.display, epoch: p.epoch, taskId: p.taskId }]), ...(p.clarifications === undefined ? [] : [p.clarifications]), ...(p.redactedCredentials === undefined ? [] : [{ redactedCredentials: p.redactedCredentials }]), ...(p.source === undefined ? [] : [{ source: p.source, files: p.files ?? null, unknownTools: p.unknownTools ?? null }])]));
 
-function validateProposal(p: TeachProposal): void {
+function validateProposal(p: TeachProposal, stored = false): void {
   for (const value of [p.boxId, p.agentId, p.sessionId, p.eventsPath]) {
     if (typeof value !== "string" || value.trim() === "" || value.length > 4096) throw new Error("Invalid teaching identity");
   }
@@ -138,10 +138,12 @@ function validateProposal(p: TeachProposal): void {
     if (namesControlSurface(p.skill)) throw new Error("Teaching skill names a protected control surface");
     const parsed = parseSkillFile(p.skill);
     const result = skillFrom("teaching", parsed);
-    if ("problem" in result || !parsed.meta.name || parsed.meta.scope !== "global") throw new Error("Teaching skill needs name, description, scope: global and a body");
-    // Publishing a teaching result must not also install an unattended routine.
-    // An import may carry allowed-tools, already mapped onto ours; nothing that runs unattended.
+    const scoped = p.source?.kind === "import" && parsed.meta.scope === "agent" && parsed.meta.owner === "id:" + p.agentId;
+    if ("problem" in result || !parsed.meta.name || (!scoped && parsed.meta.scope !== "global")) throw new Error("Teaching skill needs name, description, scope: global or its import target and a body");
+    // Keep existing global drafts readable. New imports must address their reviewed target.
+    if (!stored && p.source?.kind === "import" && !scoped) throw new Error("Missing import target");
     const allowedKeys = p.source !== undefined ? ["name", "description", "scope", "allowed-tools"] : ["name", "description", "scope"];
+    if (scoped) allowedKeys.push("owner");
     if (Object.keys(parsed.meta).some(key => !allowedKeys.includes(key))) throw new Error("Teaching drafts cannot install a schedule, listener or other execution metadata");
   }
 }
@@ -212,7 +214,7 @@ export class TeachDrafts {
 
   get(id: string): TeachDraft {
     const d = JSON.parse(readFileSync(this.path(id), "utf8")) as TeachDraft;
-    validateProposal(d);
+    validateProposal(d, true);
     if (d.id !== id || id !== idFor(d.boxId, d.sessionId) || d.digest !== digestOf(d) || typeof d.createdAt !== "string" || !["draft", "publishing", "published", "rejected"].includes(d.status)) throw new Error("Corrupt teaching draft");
     if (["publishing", "published"].includes(d.status) && (typeof d.approvedBy !== "string" || !d.approvedBy || typeof d.approvedAt !== "string")) throw new Error("Teaching approval is missing");
     return d;

@@ -81,7 +81,7 @@ function renderCustomMcpWizard(box, policy) {
   var wiz = el("div", "mcp-wizard"), head = el("div", "mcp-wizard-head");
   head.appendChild(el("b", "", t("ui.next.apps.addCustom")));
   var close = el("button", "act", t("ui.next.act.close"));
-  close.addEventListener("click", function () { appsUi.wizardOpen = false; appsUi.probe = null; render(); });
+  close.addEventListener("click", function () { appsUi.wizardOpen = false; appsUi.installation = false; appsUi.targetBox = ""; invalidateProbe(); render(); });
   head.appendChild(close);
   wiz.appendChild(head);
 
@@ -90,37 +90,59 @@ function renderCustomMcpWizard(box, policy) {
     var btn = el("button", "seg", t("ui.next.apps.mode." + mode));
     btn.dataset.mcpMode = mode;
     btn.setAttribute("aria-pressed", String(appsUi.mode === mode));
-    btn.addEventListener("click", function () { appsUi.mode = mode; appsUi.probe = null; appsUi.selectedTools = null; render(); });
+    btn.addEventListener("click", function () { appsUi.mode = mode; invalidateProbe(); render(); });
     modeTabs.appendChild(btn);
   });
   wiz.appendChild(modeTabs);
+  var boxId = appsUi.targetBox || policy.personalBoxId;
+  if (canOperateInstallation()) {
+    var scopeLabel = el("label", "mcp-check"), scope = el("input");
+    scope.type = "checkbox"; scope.checked = !!appsUi.installation;
+    scope.addEventListener("change", function () { invalidateProbe(); appsUi.installation = scope.checked; render(); });
+    scopeLabel.appendChild(scope);
+    scopeLabel.appendChild(el("span", "", t("ui.next.apps.installationAccess")));
+    wiz.appendChild(scopeLabel);
+  }
+  function scopeOf(body) {
+    if (canOperateInstallation() && appsUi.installation) { body.scope = "installation"; return true; }
+    if (!boxId) { toast(t("ui.next.apps.needBox")); return false; }
+    body.scope = "sandbox"; body.boxId = boxId; return true;
+  }
 
+  function invalidateProbe() {
+    appsUi.probeId = null; appsUi.probe = null; appsUi.selectedTools = null;
+    appsUi.hostStdioAck = false; appsUi.riskAck = false;
+    if (hostCb) hostCb.checked = false;
+    if (riskCb) riskCb.checked = false;
+    if (probeBox) probeBox.remove();
+    if (list) list.remove();
+  }
   if (appsUi.mode === "url") {
     var nameInput = el("input"); nameInput.type = "text"; nameInput.value = appsUi.name;
     nameInput.placeholder = t("ui.next.apps.namePlaceholder");
-    nameInput.addEventListener("input", function () { appsUi.name = nameInput.value; });
+    nameInput.addEventListener("input", function () { invalidateProbe(); appsUi.name = nameInput.value; });
     var urlInput = el("input"); urlInput.type = "url"; urlInput.value = appsUi.url;
     urlInput.placeholder = t("ui.next.apps.urlPlaceholder");
-    urlInput.addEventListener("input", function () { appsUi.url = urlInput.value; });
+    urlInput.addEventListener("input", function () { invalidateProbe(); appsUi.url = urlInput.value; });
     var authSel = el("select");
     ["none", "bearer", "oauth"].forEach(function (authKey) {
       var opt = el("option", "", t("ui.next.apps.auth." + authKey)); opt.value = authKey; opt.selected = appsUi.authMode === authKey; authSel.appendChild(opt);
     });
-    authSel.addEventListener("change", function () { appsUi.authMode = authSel.value; render(); });
+    authSel.addEventListener("change", function () { invalidateProbe(); appsUi.authMode = authSel.value; render(); });
     wiz.appendChild(labelled(t("ui.next.apps.name"), nameInput));
     wiz.appendChild(labelled(t("ui.next.apps.url"), urlInput));
     wiz.appendChild(labelled(t("ui.next.apps.auth"), authSel));
     if (appsUi.authMode === "bearer") {
       var tokInput = el("input"); tokInput.type = "password"; tokInput.autocomplete = "off"; tokInput.value = appsUi.token;
       tokInput.placeholder = t("ui.next.apps.tokenPlaceholder");
-      tokInput.addEventListener("input", function () { appsUi.token = tokInput.value; });
+      tokInput.addEventListener("input", function () { invalidateProbe(); appsUi.token = tokInput.value; });
       wiz.appendChild(labelled(t("ui.next.apps.token"), tokInput));
       wiz.appendChild(el("p", "note", t("ui.next.apps.tokenVaultNote")));
     }
   } else {
     var jsonArea = el("textarea"); jsonArea.value = appsUi.json;
     jsonArea.placeholder = t("ui.next.apps.jsonPlaceholder");
-    jsonArea.addEventListener("input", function () { appsUi.json = jsonArea.value; });
+    jsonArea.addEventListener("input", function () { invalidateProbe(); appsUi.json = jsonArea.value; });
     wiz.appendChild(labelled(t("ui.next.apps.jsonLabel"), jsonArea));
     wiz.appendChild(el("p", "note", t("ui.next.apps.jsonPersistNote")));
     if (canOperateInstallation()) {
@@ -138,19 +160,22 @@ function renderCustomMcpWizard(box, policy) {
   testBtn.disabled = appsUi.testing;
   testBtn.addEventListener("click", function () {
     if (!canOperateInstallation() && !appsUi.riskAck) { toast(t("ui.next.apps.riskRequired")); return; }
-    appsUi.testing = true; appsUi.probe = null; render();
+    var probeId = {}; appsUi.probeId = probeId;
+    appsUi.testing = true; appsUi.probe = null; appsUi.selectedTools = null; render();
     var payload = appsUi.mode === "url"
       ? { mode: "url", name: appsUi.name, url: appsUi.url, authMode: appsUi.authMode, token: appsUi.token }
       : { mode: "json", json: appsUi.json };
     payload.riskAcknowledged = appsUi.riskAck;
-    if (!canOperateInstallation() && policy.personalBoxId) { payload.scope = "sandbox"; payload.boxId = policy.personalBoxId; }
+    if (!scopeOf(payload)) { appsUi.testing = false; render(); return; }
     postJson("/api/apps/mcp/test", payload).then(function (got) {
       appsUi.testing = false;
+      if (appsUi.probeId !== probeId) { render(); return; }
       appsUi.probe = got;
-      appsUi.selectedTools = (got.tools || []).map(function (item) { return item.name; });
+      appsUi.selectedTools = [];
       render();
     }, function (error) {
       appsUi.testing = false;
+      if (appsUi.probeId !== probeId) { render(); return; }
       appsUi.probe = { ok: false, error: error.message, tools: [] };
       render();
     });
@@ -172,7 +197,7 @@ function renderCustomMcpWizard(box, policy) {
       appsUi.probe.tools.forEach(function (tool) {
         var row = el("label", "mcp-check"), cb = el("input");
         cb.type = "checkbox";
-        cb.checked = !appsUi.selectedTools || appsUi.selectedTools.indexOf(tool.name) >= 0;
+        cb.checked = (appsUi.selectedTools || []).indexOf(tool.name) >= 0;
         cb.addEventListener("change", function () {
           var current = (appsUi.selectedTools || []).slice();
           var idx = current.indexOf(tool.name);
@@ -204,12 +229,16 @@ function renderCustomMcpWizard(box, policy) {
       : { mode: "json", json: appsUi.json };
     body.riskAcknowledged = appsUi.riskAck;
     if (appsUi.mode === "json" && canOperateInstallation()) body.hostStdioConfirmed = appsUi.hostStdioAck;
-    if (!canOperateInstallation() && policy.personalBoxId) { body.scope = "sandbox"; body.boxId = policy.personalBoxId; }
+    if (!scopeOf(body)) return;
+    if (!appsUi.probe || !appsUi.probe.ok || appsUi.probe.entryCount > 1) { toast(t("ui.next.apps.reviewOne")); return; }
+    if (appsUi.probe.transport !== "stdio" && !(appsUi.selectedTools || []).length) { toast(t("ui.next.apps.chooseTools")); return; }
     if (appsUi.probe && appsUi.probe.ok && appsUi.probe.tools) body.discoveredTools = appsUi.probe.tools;
-    if (appsUi.selectedTools && appsUi.selectedTools.length) body.allowedTools = appsUi.selectedTools;
-    postJson("/api/apps/mcp/save", body).then(function () {
-      appsUi.wizardOpen = false; appsUi.name = ""; appsUi.url = ""; appsUi.token = ""; appsUi.json = ""; appsUi.probe = null; appsUi.selectedTools = null; appsUi.riskAck = false; appsUi.hostStdioAck = false;
-      toast(t("ui.next.apps.saved"));
+    if (appsUi.probe && appsUi.probe.transport !== "stdio" && appsUi.selectedTools) body.allowedTools = appsUi.selectedTools;
+    postJson("/api/apps/mcp/save", body).then(function (result) {
+      appsUi.wizardOpen = false; appsUi.installation = false; appsUi.targetBox = "";
+      appsUi.name = ""; appsUi.url = ""; appsUi.token = ""; appsUi.json = ""; appsUi.probe = null; appsUi.selectedTools = null; appsUi.riskAck = false; appsUi.hostStdioAck = false;
+      var connected = (result.items || []).every(function (item) { return item.enabled; });
+      toast(t(connected ? "ui.next.apps.saved" : "ui.next.apps.savedOff"));
       appsUi.data = null;
       loadAppsConnectors();
       render();
@@ -232,7 +261,7 @@ function renderConnectedCard(item) {
   var meta = el("div", "app-card-meta");
   meta.appendChild(el("span", "chip", t(item.kind === "custom" ? "ui.next.apps.kind.custom" : "ui.next.apps.kind.mcp")));
   meta.appendChild(el("span", "chip", t(item.scope === "sandbox" ? "ui.next.apps.scope.sandbox" : "ui.next.apps.scope.installation")));
-  var toolTotal = (item.allowedTools && item.allowedTools.length) || (item.discoveredTools && item.discoveredTools.length) || 0;
+  var toolTotal = item.allowedTools ? item.allowedTools.length : (item.discoveredTools || []).length;
   if (toolTotal > 0) meta.appendChild(el("span", "", tCount("ui.next.apps.toolsFound", toolTotal)));
   card.appendChild(meta);
 
@@ -245,12 +274,35 @@ function renderConnectedCard(item) {
   }
 
   var acts = el("div", "app-card-acts");
+  if (item.kind === "mcp" && item.transport === "url" && (item.discoveredTools || []).length) {
+    var tools = el("details", "fold"), picks = [];
+    tools.appendChild(el("summary", "", t("ui.next.apps.manageTools")));
+    tools.appendChild(el("p", "why", t("ui.next.apps.clearTools")));
+    item.discoveredTools.forEach(function (tool) {
+      var row = el("label", "mcp-check"), cb = el("input");
+      cb.type = "checkbox"; cb.value = tool.name;
+      cb.checked = item.allowedTools == null || item.allowedTools.indexOf(tool.name) >= 0;
+      picks.push(cb); row.appendChild(cb); row.appendChild(el("span", "", tool.name)); tools.appendChild(row);
+    });
+    var apply = el("button", "act", t("ui.next.apps.applyTools"));
+    apply.addEventListener("click", function () {
+      var names = picks.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+      apply.disabled = true;
+      postJson("/api/apps/toggle", { id: item.id, allowedTools: names }).then(function () {
+        appsUi.data = null; loadAppsConnectors();
+      }, function (error) { apply.disabled = false; failed(error); });
+    });
+    tools.appendChild(apply); card.appendChild(tools);
+  }
   var bgBtn = el("button", "act", t(item.backgroundSync ? "ui.next.apps.bgOn" : "ui.next.apps.bgOff"));
   bgBtn.addEventListener("click", function () {
     postJson("/api/apps/toggle", { id: item.id, backgroundSync: !item.backgroundSync }).then(function () { appsUi.data = null; loadAppsConnectors(); }, failed);
   });
   var toggleBtn = el("button", "act", t(item.enabled ? "ui.next.apps.pause" : "ui.next.apps.enable"));
   toggleBtn.addEventListener("click", function () {
+    if (!item.enabled && item.allowedTools && !item.allowedTools.length && (item.discoveredTools || []).length) {
+      toast(t("ui.next.apps.chooseTools")); return;
+    }
     postJson("/api/apps/toggle", { id: item.id, enabled: !item.enabled }).then(function () { appsUi.data = null; loadAppsConnectors(); }, failed);
   });
   var delBtn = el("button", "act-danger", t("ui.next.doors.disconnect"));
@@ -294,7 +346,10 @@ function renderAppsConnectorsBlock(view) {
   var addBtn = el("button", "act-primary", t("ui.next.apps.addCustom"));
   addBtn.dataset.addCustomMcp = "1";
   addBtn.disabled = policy.canAddCustomMcp === false;
-  addBtn.addEventListener("click", function () { appsUi.wizardOpen = !appsUi.wizardOpen; render(); });
+  addBtn.addEventListener("click", function () {
+    appsUi.wizardOpen = !appsUi.wizardOpen; appsUi.installation = false; appsUi.targetBox = "";
+    appsUi.probeId = null; appsUi.probe = null; appsUi.selectedTools = null; appsUi.hostStdioAck = false; appsUi.riskAck = false; render();
+  });
   bar.appendChild(addBtn);
   box.appendChild(bar);
 

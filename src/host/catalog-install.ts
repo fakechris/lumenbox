@@ -16,7 +16,22 @@ import { type CatalogExpert, crewNamed, crewTeam, expertNamed, intersectTools, m
 import { type BotTemplate, catalogTemplate } from "./template.ts";
 import { fromDirectory } from "./template-directory.ts";
 import { routinesWaiting } from "./template-needs.ts";
-import type { TemplateImportResult } from "./template-import-planner.ts";
+import { TemplateImportConflict, type TemplateImportPlan, type TemplateImportResult } from "./template-import-planner.ts";
+
+/** Only a new catalog persona relies on separately provisioned skills. */
+export function catalogDependencies(plans: readonly TemplateImportPlan[]): Map<string, Set<string>> {
+  const needs = new Map<string, Set<string>>();
+  for (const plan of plans) {
+    const source = plan.options.shareId;
+    if (plan.noWrite || !source?.startsWith("catalog:")) continue;
+    const expert = expertNamed(source.slice("catalog:".length));
+    if (!expert || plan.template.profile.description !== expert.description) continue;
+    const names = needs.get(plan.targetBoxId) ?? new Set<string>();
+    for (const name of expert.skills) names.add(name);
+    needs.set(plan.targetBoxId, names);
+  }
+  return needs;
+}
 
 export interface CatalogMember {
   slug: string;
@@ -78,6 +93,7 @@ export interface CatalogCreation {
   registry: AgentRegistry;
   /** Sends a new agent its first message from its creator. */
   greet: (agentId: string) => void;
+  provision?: (slugs: string[]) => Promise<unknown>;
   /** Absent in a turn that has no host to import a template. */
   createBesideBatch?: CreateBesideBatch;
 }
@@ -91,6 +107,14 @@ export async function createFromCatalog(input: CatalogCreation): Promise<{ text:
   const rows = profilesFor(from);
   if (rows === undefined) return { text: `No catalog entry named ${from}.`, isError: true };
   const existing = new Set(registry.list().map(agent => agent.profile.name));
+  const needed = rows.filter(row => !existing.has(rows.length === 1 && input.name !== "" ? input.name : row.name)).flatMap(row => row.skills);
+  if (needed.length && input.provision) {
+    try {
+      await input.provision([...new Set(needed)]);
+    } catch (error) {
+      return { text: error instanceof Error ? error.message : "Required skills unavailable.", isError: true };
+    }
+  }
   const created: { name: string; id: string }[] = [];
   const skipped: string[] = [];
   for (const row of rows) {
@@ -138,7 +162,8 @@ async function createTeamFromTemplates(input: CatalogCreation): Promise<{ text: 
       options: { shareId: `catalog:${member.slug}`, tags: crewTeam(from) },
     })));
   } catch (error) {
-    return { text: `${from} could not be installed: ${error instanceof Error ? error.message : String(error)} Nothing was created or changed.`, isError: true };
+    const outcome = error instanceof TemplateImportConflict ? "Nothing was created or changed." : "No agent was created.";
+    return { text: `${from} could not be installed: ${error instanceof Error ? error.message : String(error)} ${outcome}`, isError: true };
   }
   const lines: string[] = [];
   const skipped: string[] = [];

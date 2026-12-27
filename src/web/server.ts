@@ -349,6 +349,7 @@ import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannel
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
+import { extensionsRoute } from "./extensions.ts";
 import { buildServerSkillsDeps, catalogPayload, skillsBoxOf, skillsHealthRoute } from "./skills-health-routes.ts";
 import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
@@ -4965,10 +4966,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const answer = await composerSkills(url.searchParams.get("agentId")!, mayReadAgent, startAccess);
           return send(res, answer.status, answer.body);
         }
-        if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
+        if (route === "POST /api/extensions" || route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
           const scope = { admin: callerRole === "admin", principalId: personOf(), visibleBoxIds: vBoxes.map(b => b.id), byId: personOf() ?? orchestrator.people.operator };
+          if (route === "POST /api/extensions") {
+            if (refusedAdminNow()) return;
+            return await extensionsRoute(orchestrator, await readJson(req), {
+              boxId: ownBox, allowed: id => currentCallerRole() === "admin" && !!ownBox && mayReadBox(ownBox) && (!id || mayReadAgent(id)),
+              refused: a => adminActRefused(a), send: (s, b) => send(res, s, b), log,
+            });
+          }
           if (await skillsHealthRoute(
             buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope, {
               client: b => orchestrator.boxClientById(b),

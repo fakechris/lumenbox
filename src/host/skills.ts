@@ -619,11 +619,15 @@ export function skillFrom(
  *
  * A `global` skill is for everyone. An `agent`-scoped one reaches only its owner, because the whole
  * reason for the scope is that one agent's private recipe should not occupy every other agent's
- * prompt — the same roster cost that keeps the starter team at four.
+ * prompt — the same reason we start with one assistant.
  */
-export function visibleTo(skills: readonly Skill[], agentName: string): Skill[] {
+export function ownedByAgent(owner: string | undefined, name: string, id?: string): boolean {
+  return owner?.startsWith("id:") ? !!id && owner === "id:" + id : owner === name;
+}
+
+export function visibleTo(skills: readonly Skill[], agentName: string, agentId?: string): Skill[] {
   return skills
-    .filter(skill => skill.scope === "global" || skill.owner === agentName)
+    .filter(skill => skill.scope === "global" || ownedByAgent(skill.owner, agentName, agentId))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
