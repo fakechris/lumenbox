@@ -1,16 +1,16 @@
 {
-  "api": "1.29",
-  "server": "0.4.28",
+  "api": "1.33",
+  "server": "0.5.24",
   "build": {
-    "version": "0.4.28",
-    "commit": "c10c90b1",
+    "version": "0.5.24",
+    "commit": "0f7c3029",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }
   },
   "installation": {
     "mode": "added-later",
-    "id": "box_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X-",
+    "id": "box_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMy",
     "name": "box.example.test",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
@@ -64,6 +64,7 @@
     "listConversations",
     "markConversationRead",
     "listMessages",
+    "exportMessages",
     "sendMessage",
     "sendNow",
     "sendCardAction",
@@ -74,6 +75,7 @@
     "downloadDeliverable",
     "issueDesktopTicket",
     "desktopClipboard",
+    "startSidechat",
     "startConversation",
     "listTemplates",
     "listSkills",

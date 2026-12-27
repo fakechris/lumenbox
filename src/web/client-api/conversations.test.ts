@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
-import { conversationIdOf } from "./conversations.ts";
+import { conversationIdOf, conversationOfId } from "./conversations.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { capture } from "./testing/contract-world.test.ts";
 
@@ -446,6 +446,62 @@ test("the live stream says a message was taken, and ends when the device does; w
   // The device is removed on the page: its stream ends at once.
   assert.equal((await fetch(`${box.base()}/api/devices/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: tokens.deviceId }) })).status, 200);
   assert.equal(await until(/$^/), false, "the stream ended");
+});
+
+test("a paired phone branches once, follows up and reopens from main without replaying later or hidden content", async t => {
+  const model = await scriptedModel(t);
+  const box = await server(t, { model: model.url });
+  const token = (await box.phone()).accessToken, main = conversationIdOf(box.writer.id, "main");
+  type Row = Message & { sidePoint?: string; sidechats?: { conversationId: string; title: string }[] };
+  const messages = async (id: string) => (await box.read<Page<Row>>("listMessages", { token, id })).items;
+  const rows = await messages(main);
+  assert.ok(rows[0]?.sidePoint && rows.at(-1)?.sidePoint);
+  assert.ok(rows.filter(row => row.kind !== "person" && row.kind !== "agent").every(row => !row.sidePoint));
+  const body = { clientMessageId: "branch-once-01", text: "How long?", sidePoint: rows[0].sidePoint };
+  const start = { id: main, token, body };
+  const viewer = await box.mint({ principalId: "vic", scopes: SCOPE_NAMES });
+  assert.equal((await box.call("startSidechat", { ...start, token: viewer })).status, 403);
+  assert.equal((await box.call("startSidechat", { ...start, id: conversationIdOf(box.patBot.id, "main") })).status, 404);
+  assert.equal((await box.call("startSidechat", { ...start, body: { ...body, clientMessageId: "stale-0001", sidePoint: "0".repeat(32) } })).status, 404);
+  const send = () => box.read<{ conversationId: string; messageId: string }>("startSidechat", start);
+  const [first, retry] = await Promise.all([send(), send()]);
+  assert.deepEqual(first, retry);
+  const side = first.conversationId;
+  assert.notEqual(side, main);
+  assert.equal((await box.call("startSidechat", { ...start, body: { ...body, sidePoint: rows.at(-1)!.sidePoint } })).status, 409);
+  async function answered(count: number) {
+    for (let i = 0; i < 150; i++) {
+      const result = await box.call("listMessages", { token, id: side });
+      const page = await result.json() as Page<Row>;
+      if (page.items?.filter(row => row.text === "Done.").length === count) return page.items;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return assert.fail("no side chat reply");
+  }
+  const thread = await answered(1);
+  assert.deepEqual(thread.map(row => row.text), ["How long?", "Done."]);
+  assert.ok(thread.every(row => !row.sidePoint));
+  const turns = model.requests.filter(request => request.tools && request.last.includes(body.text));
+  assert.equal(turns.length, 1);
+  assert.match(turns[0]!.history, /Make the cover/);
+  assert.doesNotMatch(turns[0]!.history, /blue cover|SECRET|Which cover/);
+  assert.equal((await box.call("startSidechat", { ...start, id: side })).status, 404);
+  await box.read("sendMessage", { token, id: side, body: { clientMessageId: "branch-next-01", text: "And cost?" } });
+  await answered(2);
+  await box.restart();
+  assert.deepEqual(await send(), first);
+  const reopened = await messages(main);
+  assert.deepEqual(reopened.map(row => row.id), rows.map(row => row.id));
+  assert.deepEqual(reopened[0]?.sidechats, [{ conversationId: side, title: body.text }]);
+  assert.ok(!reopened.at(-1)?.sidechats);
+  const list = await box.read<Page<Conversation & { mainConversationId?: string; sidePoint?: string }>>("listConversations", { token });
+  const link = list.items.find(item => item.id === side);
+  assert.equal(link?.mainConversationId, main);
+  assert.equal(link?.sidePoint, body.sidePoint);
+  assert.equal((await messages(side)).length, 4);
+  const usage = readFileSync(join(box.home, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as import("../../host/usage.ts").UsageRecord);
+  const billed = usage.filter(row => row.conversation === conversationOfId(side)?.conversation && row.kind === "turn");
+  assert.deepEqual(billed.map(row => [row.inputTokens, row.outputTokens, row.cacheReadTokens]), [[1, 1, 0], [1, 1, 0]]);
 });
 
 test("with a model that answers, a repeated message makes one turn; the stream carries the turn as it happens; each new message is a change record; and a press on the agent's card reaches its live work", async t => {

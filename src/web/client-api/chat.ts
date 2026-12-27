@@ -22,7 +22,7 @@ import { isForkChild } from "../../host/pending-work.ts";
 import { actionText } from "../../host/show-ui-catalog.ts";
 import { type Call, Refused, refuse, stream } from "./frame.ts";
 import { acceptUpload, attachedUploads, withAttachments } from "../conversation-uploads.ts";
-import { type LiveEvent, conversationFor } from "./conversations.ts";
+import { type LiveEvent, conversationFor, conversationIdOf } from "./conversations.ts";
 import type { ApiErrorCode } from "./schema.ts";
 import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
@@ -71,7 +71,7 @@ export async function sendThrough(call: Call, found: { id: string; agent: { id: 
     messageId, ...(call.sendReceipt ? { sendReceipt: call.sendReceipt } : {}), ...(surfaceAction !== undefined ? { surfaceAction } : {}) });
   if ("failed" in sent) throw new Error(`a message was not admitted: ${sent.failed}`);
   if ("refused" in sent) {
-    if (sent.refused === "agent-unknown") return refuse("api-not-found");
+    if (sent.refused === "agent-unknown" || sent.refused === "sidechat-source") return refuse("api-not-found");
     if (sent.refused === "fork-read-only") return refuse("fork-read-only");
     if (sent.refused === "text-required") return refuse("api-param-invalid", { name: "text", why: "words" });
     return refuse(sent.refused as ApiErrorCode, sent.vars ?? {});
@@ -91,6 +91,22 @@ export async function sendThrough(call: Call, found: { id: string; agent: { id: 
 }
 
 export function messageTarget(call: Call) { return writable(call, String(call.params.id)); }
+
+export function sidechatTarget(call: Call) {
+  const main = messageTarget(call);
+  if (main.conversation !== "main") return refuse("api-not-found");
+  if (!call.caller!.credential.scopes.includes("chat:read")) return refuse("api-scope-needed", { scope: "chat:read" });
+  return main;
+}
+
+export async function startSidechat(call: Call) {
+  const main = sidechatTarget(call);
+  const { sidePoint, text } = call.body;
+  return once(call, main.id, "sidechat", { sidePoint, text }, messageId => {
+    const conversation = `sidechat-${String(sidePoint)}-${messageId}`;
+    return sendThrough(call, { agent: main.agent, conversation, id: conversationIdOf(main.agent.id, conversation) }, String(text), messageId);
+  });
+}
 
 export async function sendMessage(call: Call) {
   const found = messageTarget(call);

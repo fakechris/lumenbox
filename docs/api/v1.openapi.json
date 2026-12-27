@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.32",
+    "version": "1.33",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Cacheable reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` except the uncached `message-export` read accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -12274,6 +12274,240 @@
         }
       }
     },
+    "/api/v1/conversations/{id}/sidechats": {
+      "post": {
+        "operationId": "startSidechat",
+        "summary": "Branch from a main message",
+        "description": "Also requires chat:read. The host quotes visible text through sidePoint as background only. No thread until the first send. Use the returned conversationId for follow-ups. Retry with the same clientMessageId within 24 hours. If the source is unavailable (404), refresh main and select again.\n\nScope `chat:write`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:write",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The main conversation.",
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSidechat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The message is in the agent's queue. It appears in `/messages` once the agent starts on it, with `messageId` in its `sentIds`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageSent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`api-role-needed`: The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "api-role-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`console-context-command`: A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat.\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.\n`work-continue-paused`: The task is paused; the message started no work. Check Work for the reason and whether it can resume.\n`work-continue-withdrawn`: Authorization was withdrawn; no work continued or started.\n`goal-resume-stopped`: The task or its agent was stopped; no work continued or started.",
+            "x-error-codes": [
+              "api-idempotency-conflict",
+              "console-context-command",
+              "model-not-configured",
+              "fork-read-only",
+              "work-continue-paused",
+              "work-continue-withdrawn",
+              "goal-resume-stopped"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/templates": {
       "get": {
         "operationId": "listTemplates",
@@ -15169,6 +15403,14 @@
             "type": "string",
             "description": "The routine whose own conversation this is, where its runs happen: its slug; `{slug}@{the agent's boxId}` names it in its box. Absent on any other."
           },
+          "mainConversationId": {
+            "type": "string",
+            "description": "For a side chat, the main conversation it came from."
+          },
+          "sidePoint": {
+            "type": "string",
+            "description": "For a side chat, the original cutoff. Find the source by its sidechats link, including inside a grouped message."
+          },
           "hasUnread": {
             "type": "boolean",
             "description": "Whether anything arrived since the caller last looked (`unreadCount` above 0). Absent for a service token."
@@ -15260,6 +15502,17 @@
           "from": {
             "type": "string",
             "description": "Who it is from: a teammate's name, or the chat a person wrote in (`dingtalk`, `feishu`, `telegram`, `routine`)."
+          },
+          "sidePoint": {
+            "type": "string",
+            "description": "Opaque inclusive cutoff for startSidechat. Present only on eligible main messages; a grouped message includes the entire batch."
+          },
+          "sidechats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SidechatLink"
+            },
+            "description": "Side chats opened from this message. Refresh the source page after a new chat."
           },
           "aside": {
             "type": "boolean",
@@ -15445,6 +15698,52 @@
         "required": [
           "items"
         ]
+      },
+      "SidechatLink": {
+        "type": "object",
+        "description": "A separate writable thread, not a delegated fork.",
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "description": "Use this conversation for subsequent reads and sends."
+          },
+          "title": {
+            "type": "string",
+            "description": "The first line of the side chat, possibly empty."
+          }
+        },
+        "required": [
+          "conversationId",
+          "title"
+        ]
+      },
+      "StartSidechat": {
+        "type": "object",
+        "description": "Send the first text in a new side chat.",
+        "properties": {
+          "sidePoint": {
+            "type": "string",
+            "description": "Message.sidePoint from this main conversation.",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "clientMessageId": {
+            "type": "string",
+            "description": "As in SendMessage. Reuse on retry; change to start another side chat.",
+            "pattern": "^[A-Za-z0-9_-]{8,128}$"
+          },
+          "text": {
+            "type": "string",
+            "description": "The first question.",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "sidePoint",
+          "clientMessageId",
+          "text"
+        ],
+        "additionalProperties": false
       },
       "SendMessage": {
         "type": "object",

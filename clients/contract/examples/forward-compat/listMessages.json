@@ -1,8 +1,8 @@
 {
   "items": [
     {
-      "id": "m_RP_VYb--etZ89k-7nGMljC",
-      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+      "id": "m_UwJkIVx5L4XkQ-F8r_RbgC",
+      "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
       "kind": "added-later",
       "at": "2026-11-28T10:00:00Z",
       "steps": [
@@ -13,9 +13,10 @@
       }
     },
     {
-      "id": "m_bXzH7yBSczOWcXoiqVnozV",
-      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+      "id": "m_NqT_68BYoyX60lDg7FmvW1",
+      "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
       "kind": "added-later",
+      "sidePoint": "96da5a191ab5f791f268a956aa98ae86",
       "at": "2026-11-28T10:00:00Z",
       "text": "The plan, and my notes from the call.",
       "files": [
@@ -24,7 +25,7 @@
       ],
       "attachments": [
         {
-          "id": "at_t057uEPFjd-C5lMrO4BS5lD7D85CjwsDZacUHL3Jh02JfE2Wc76sEoHJrRXA1fwXeYQU7FF-PmQaAZjOvd49Cq3d1c1ac1rn4Nr11p8nfo1oCicu2DjBFZGjNBdM6qTRx6dJGT-QFsxl3VqN2AlulUjdrxI8UvGR20QVzxrXbZm3lO",
+          "id": "at_ZaVQUWJq-JIewNQKejyrk0iuqWujMqGvQ5cy2u6WuAwQKzUMrnO-iuUo3-8LNuLVJSL2fvNYcB5Fc9WXRDpOu_znMRwKRJKYvGoOx5NPiY9jxbkXU6p7_BBFiYECTeKyvHEoSFTm_KUJq94nUug7Rw6VBtrmxYtaVgKAS8VcSnzF6E",
           "name": "plan.md",
           "mimeType": "text/plain; charset=utf-8",
           "sizeBytes": 9007199254740001,
@@ -34,7 +35,7 @@
           }
         },
         {
-          "id": "at_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2kjQjAuw0IWvpw-b_z2BYzX_szSaJtAcHb_s4lbB6dM2yiK5auPYQjqJcCv0oSVRXZKy77k7jm1neIb0aPYe6wclKGvcnoE5i8hzkVd8I0ZbrQCuk2dibLXefj",
+          "id": "at_YNCGDl7H7ft7ffMNjw3IzJtXpHXuBRaLTeLDTEe2ZhX_IwEY1wIqnuF0H10ubF6-jCIkwND_oiW4GBBzR0gGDLo9akUn2T8S9pjuyRzz61DquV5ossPfMrfaC97AWBCpy1K1G2vvnULzSG49xHF4G0u1MCk5esSWfhnMCLzhJgeWma_9",
           "name": "notes.txt",
           "mimeType": "text/plain; charset=utf-8",
           "sizeBytes": 9007199254740001,
@@ -48,22 +49,24 @@
       }
     },
     {
-      "id": "m_jiPBCxMqn6UeLPT6wRfYao",
-      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+      "id": "m_0Zq2qJtTODvvQzLLfktXUr",
+      "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
       "kind": "added-later",
+      "sidePoint": "5ca79408c415e2a9e7d872a9089862e9",
       "at": "2026-11-28T10:00:00Z",
       "text": "The blue one.",
       "sentIds": [
-        "00000000-0000-4000-8000-000000000054"
+        "00000000-0000-4000-8000-00000000005b"
       ],
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
       }
     },
     {
-      "id": "m_k6La98L5hotINnPhj81NIv",
-      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+      "id": "m_jfGDMwdrMRQBnKk3Nrb5y3",
+      "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
       "kind": "added-later",
+      "sidePoint": "a47b6f3a4150759a49aeae621d9243d1",
       "at": "2026-11-28T10:00:00Z",
       "text": "Done.",
       "fieldAddedLater": {

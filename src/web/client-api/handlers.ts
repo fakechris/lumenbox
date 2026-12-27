@@ -7,7 +7,7 @@
 import { getAgent, listAgents, pauseAgent, resumeAgent } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
-import { messageTarget, sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
+import { messageTarget, sidechatTarget, startSidechat, sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages, markConversationRead, readableMessages } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
@@ -46,6 +46,7 @@ export const HANDLERS: Handlers = {
     return exportMessages(id, epoch, entries, ids) ?? refuse("api-not-found");
   },
   listConversations, listMessages: call => listMessages(call, requireRunLink), markConversationRead,
+  startSidechat: Object.assign(startSidechat, { authorize: sidechatTarget, traceAccess: sidechatTarget }),
   sendMessage: Object.assign(sendMessage, { traceAccess: messageTarget }), sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation: Object.assign(startConversation, { traceAccess: startTarget }), listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),

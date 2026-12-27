@@ -12,6 +12,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { sidePointOf } from "../sidechat.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { FileSource } from "../box-write.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
@@ -125,7 +126,8 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
   };
   // In a routine's own conversation (INV-2711), its brief and what the agent said in its runs are the routine's, marked so;
   // what a person wrote there is not.
-  const routine = routineOfConversation(conversationOfId(conversationId)?.conversation ?? "");
+  const target = conversationOfId(conversationId);
+  const routine = routineOfConversation(target?.conversation ?? "");
   const ofRoutine = (person: boolean, source?: string) => (routine !== undefined && (!person || source === "routine") ? { routineId: routine } : {});
   for (let index = from; index < entries.length; index += 1) {
     const entry = entries[index]!;
@@ -136,8 +138,12 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
       const from = entry.source !== undefined ? { from: entry.source } : {}, sent = entry.causedBy !== undefined && entry.causedBy.length > 0 ? { sentIds: [...entry.causedBy] } : {};
       const files = entry.files !== undefined && entry.files.length > 0
         ? { files: entry.files.map(file => file.name), attachments: entry.files.map(file => attachmentOf(conversationId, file)) } : {};
-      if (entry.role === "user") add(index, 0, { kind: "person", ...at, text: entry.text, ...from, ...sent, ...ofRoutine(true, entry.source) });
-      else add(index, 0, { kind: "agent", ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files, ...ofRoutine(false) });
+      const side = entry.sidePoint && target ? {
+        sidePoint: entry.sidePoint,
+        ...(entry.sidechats ? { sidechats: entry.sidechats.map(link => ({ conversationId: conversationIdOf(target.agentId, link.id), title: link.title })) } : {}),
+      } : {};
+      if (entry.role === "user") add(index, 0, { kind: "person", ...side, ...at, text: entry.text, ...from, ...sent, ...ofRoutine(true, entry.source) });
+      else add(index, 0, { kind: "agent", ...side, ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files, ...ofRoutine(false) });
     } else if (entry.kind === "peer") {
       entry.messages.forEach((said, sub) => { add(index, sub, { kind: "teammate", ...at, from: said.from, text: said.text }); });
     } else if (entry.kind === "trigger") {
@@ -193,10 +199,12 @@ function requireThread(call: Call, { agent, conversation }: ReturnType<typeof vi
 
 export function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?: string }) {
   const { chat } = call.deps, { person, credential } = call.caller!, kind = chat.kindOf(row.id);
+  const point = sidePointOf(row.id);
   const first = kind === "main" ? undefined : chat.firstLine(agent.id, row.id)?.trim().slice(0, 120);
   return {
     id: conversationIdOf(agent.id, row.id), agentId: agent.id, agentName: agent.name, kind, title: first !== undefined && first !== "" ? first : kind === "main" ? agent.name : row.id,
     ...(row.lastAt !== undefined && !Number.isNaN(Date.parse(row.lastAt)) ? { updatedAt: apiTime(row.lastAt) } : {}), running: chat.running(agent.id, row.id),
+    ...(point ? { sidePoint: point, mainConversationId: conversationIdOf(agent.id, "main") } : {}),
     ...unreadOf(chat.unread(agent.id, row.id)), canWrite: person.role !== "viewer" && credential.scopes.includes("chat:write"),
     ...(routineOfConversation(row.id) !== undefined ? { routineId: routineOfConversation(row.id) } : {}),
     ...readingOf(call, agent.id, row.id),

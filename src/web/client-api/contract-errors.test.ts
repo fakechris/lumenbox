@@ -35,7 +35,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
-    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
+    startSidechat: "text", sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
     startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items", recoverInboxReply: "recoveryToken",
   };
   const ann = (await box.mint({ principalId: "ann", label: "ann", scopes: SCOPE_NAMES })).token;
@@ -139,6 +139,10 @@ test("every error the document lists for an operation is provoked on it, and an 
       "api-param-invalid": () => box.call(box.op("exportMessages"), { token: dee, body: { messageIds: false } }),
       "api-role-needed": () => box.call(box.op("exportMessages"), { token: dee, body: WELL_FORMED.exportMessages }),
       "api-not-found": async () => box.call(box.op("exportMessages"), { token: (await box.phone()).tokens.accessToken, body: WELL_FORMED.exportMessages }),
+    },
+    startSidechat: {
+      "api-role-needed": () => box.call(box.op("startSidechat"), { token: viewer, body: WELL_FORMED.startSidechat }),
+      "console-context-command": () => box.call(box.op("startSidechat"), { token: dee, body: { ...WELL_FORMED.startSidechat, clientMessageId: "side-new-0001", text: "/new" } }),
     },
     sendMessage: {
       "api-role-needed": () => box.call(box.op("sendMessage"), { token: viewer, body: WELL_FORMED.sendMessage }),
