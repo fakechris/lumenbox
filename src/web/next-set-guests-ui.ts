@@ -8,9 +8,8 @@ export const NEXT_SET_GUESTS_JS = `
 var guests = { data: null, error: "", audit: null, auditError: "", days: "7", held: false, tab: "policy", auditLimit: 60 };
 
 function loadGuests() {
-  getJson("/api/guests").then(function (got) { guests.data = got; guests.error = ""; }, function (error) { guests.data = {}; guests.error = error.message; })
+  getJson("/api/guests").then(function (got) { guests.data = got; guests.error = ""; if (got.available) loadGuestAudit(); }, function (error) { guests.data = {}; guests.error = error.message; })
     .then(function () { if (next.view === "settings") render(); });
-  loadGuestAudit();
 }
 function loadGuestAudit() {
   getJson("/api/guests/audit?days=" + encodeURIComponent(guests.days) + (guests.held ? "&held=1" : "")).then(function (got) {

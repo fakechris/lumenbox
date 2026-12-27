@@ -36,7 +36,8 @@ function loadSkillsUi() {
     skillsUi.error = error.message || "";
     skillsUi.data = { skills: [], problems: [] };
   });
-  var isOrg = typeof team === "undefined" || !team || !team.installation || team.installation.mode !== "single-machine";
+  var isOrg = typeof settings !== "undefined" && settings.setup ? isOrganisation()
+    : typeof team === "undefined" || !team || !team.installation || team.installation.mode !== "single-machine";
   var catalogReq = isOrg
     ? getJson("/api/org-skills/catalog").then(function (got) {
         if (seq !== skillsUi.loadSeq) return;

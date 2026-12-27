@@ -21,6 +21,7 @@ import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts";
 import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
+import { NEXT_SET_BOXES_MORE_JS } from "./next-set-boxes-more-ui.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_VAULT_JS } from "./next-set-vault-ui.ts";
 import { NEXT_SET_TOPOLOGY_JS } from "./next-set-topology-ui.ts";
@@ -457,21 +458,20 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   assert.match(NEXT_SETTINGS_WORKSPACE_CSS, /--set-surface-card:/, "exposes surface alias token");
 
   let view = new FakeNode("div");
+  const boxReads: string[] = [];
+  const boxSettings = { pane: "boxes", me: { role: "admin" }, setup: null as { edition: string } | null };
   const boxCtx = vm.createContext(baseCtx({
     next: { view: "settings" },
-    settings: { pane: "boxes", me: { role: "admin" } },
+    settings: boxSettings,
     canOperateInstallation: () => true,
-    isOrganisation: () => true,
+    isOrganisation: () => boxSettings.setup?.edition === "organisation",
     settingsPanes: () => ["boxes", "machine", "mine"],
     boxesKnown: () => [{ id: "b1", name: "Sandbox 1", connected: true }],
     mySandboxes: (x: object[]) => x.map(box => ({ ...box, state: "ready" })),
     boxById: () => ({ version: "1.2.3", updateAvailable: true }),
     thisComputer: { view: { enabled: false, grants: [] } },
-    loadBoxMore: () => {},
-    browserSitesBlock: () => null,
-    quotaBlock: () => el("section", "setting", "quotas-card"),
-    nodesBlock: () => null,
     getJson: (path: string) => {
+      boxReads.push(path);
       if (path === "/api/config") return Promise.resolve({ config: { boxRegion: "global", startupItem: false }, hostExec: { enabled: false } });
       if (path.startsWith("/api/boxes")) return Promise.resolve({ backend: "docker", boxes: [] });
       if (path === "/api/devices") return Promise.resolve({ devices: [] });
@@ -479,9 +479,15 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderBoxesPane(view)", Object.assign(boxCtx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_DEVICES_JS + "\n" + NEXT_SET_BOXES_JS, boxCtx);
+  vm.runInContext([NEXT_SET_DEVICES_JS, NEXT_SET_BOXES_MORE_JS, NEXT_SET_BOXES_JS].join("\n"), boxCtx);
   boxCtx.render();
   await settle();
+  const orgReads = () => boxReads.filter(path => ["/api/nodes", "/api/quotas", "/api/directories"].includes(path)).sort();
+  assert.deepEqual(orgReads(), [], "wait for the edition before requesting organisation data");
+  boxSettings.setup = { edition: "organisation" };
+  boxCtx.render();
+  await settle();
+  assert.deepEqual(orgReads(), ["/api/directories", "/api/nodes", "/api/quotas"]);
 
   assert.deepEqual(view.all().filter(n => n.dataset.boxesTab).map(n => n.dataset.boxesTab), ["overview", "environment", "quotas"]);
   assert.equal(view.all().some(n => n.dataset.deviceCard === "browser-bridge"), false, "removes dead unavailable Browser bridge card");

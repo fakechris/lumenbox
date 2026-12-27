@@ -126,7 +126,14 @@ try {
     assert.equal(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontSize),"18px");
   };
   await checkLayout("zh","dark",390,"home");
+  const compact = page.locator(".settings-compact");
+  await compact.selectOption("quotas");
+  await page.locator(".quota").first().waitFor();
+  await page.goBack();
+  await page.locator(".grid a").first().waitFor();
+  assert.equal(await compact.inputValue(),"home");
   await checkLayout("en","light",1280,"home");
+  assert.ok(await page.locator("nav a").first().isVisible());
   await open("join");
   await page.getByLabel("Department").selectOption("10");
   for(const name of ["Ada","Sam"]) {
@@ -165,6 +172,7 @@ try {
   await delegated.locator(".quota").first().waitFor();
   assert.deepEqual(await delegated.locator("nav a").allTextContents(),["Sandbox quotas"]);
   const postAsMember=(path,data={})=>member.request.post(base+"/api/"+path,{data});
+  assert.deepEqual(await delegated.locator(".settings-compact option").allTextContents(),["Sandbox quotas"]);
   for(const path of ["admin/delegations","admin/role","config","channels/records","channels/public-url","audit/export"]){
     assert.equal((await postAsMember(path)).status(),403,path);
   }
@@ -365,6 +373,16 @@ try {
   for(const act of ["people.delegate","people.undelegate","channel.save","model.settings","people.role","quota.default","quota.department","quota.person"]){
     await page.getByText(act,{exact:true}).first().waitFor();
   }
+  const dates=page.locator('input[type="datetime-local"]');
+  await dates.first().fill("2030-01-01T00:00");
+  await dates.last().fill("2020-01-01T00:00");
+  await page.getByRole("button",{name:"Search",exact:true}).click();
+  await page.locator("#notice[role=alert]").waitFor();
+  assert.equal(await page.getByText("quota.default",{exact:true}).count(),0);
+  await dates.first().fill("");
+  await dates.last().fill("2099-01-01T00:00");
+  await page.getByRole("button",{name:"Search",exact:true}).click();
+  await page.getByText("quota.default",{exact:true}).first().waitFor();
   if(databaseAt(home)?.config.backend===engine){
     const db=databaseAt(home);
     assert.equal((await admin.request.get(base+"/readyz")).status(),200);

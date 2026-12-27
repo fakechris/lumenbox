@@ -267,6 +267,8 @@ function renderBoxesPane(view) {
     if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
     loadBoxSet(); return;
   }
+  // Configuration may have arrived before the installation type on a direct link.
+  if (typeof boxMore !== "undefined" && boxMore.waitingForSetup && isOrganisation()) loadBoxMore(true);
   if (boxSet.error) view.appendChild(el("p", "setting-error", boxSet.error));
   var hasQuotasTab = isOrganisation() || (typeof boxMore !== "undefined" && Array.isArray(boxMore.nodes) && boxMore.nodes.length > 0);
   var tabEntries = [

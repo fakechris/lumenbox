@@ -94,7 +94,8 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div class="mast"><div class="brand">{{@brand.home}}</div><b>${title}</b>
 <small>${scopes && !scopes.includes("storage") ? "" : mode === "mysql" ? "MySQL" : mode === "postgres" ? "PostgreSQL" : mode === "sqlite" ? "SQLite" : "{{ui.org.console.files}}"}</small>
 <a href="/">← {{ui.org.console.back}}</a></div>
-<div class="settings-shell"><aside class="settings-nav"><nav class="settings-group" aria-label="${title}"></nav></aside>
+<div class="settings-shell"><aside class="settings-nav"><select class="settings-compact" aria-label="${title}"></select>
+<nav class="settings-group" aria-label="${title}"></nav></aside>
 <main class="settings-stage"><header class="settings-stage-head"><h1></h1><button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
@@ -111,7 +112,12 @@ function add(parent,tag,text,style){
   const node=document.createElement(tag); if(text!=null)node.textContent=text;if(style)node.className=style;parent.append(node);return node;
 }
 function link(parent,text,href){const a=add(parent,"a",text); a.href=href;return a}
-for(const [key,label] of Object.entries(pages))link(document.querySelector("nav"),label,"#"+key).className="settings-item";
+const compact=document.querySelector(".settings-compact");
+for(const [key,label] of Object.entries(pages)){
+  link(document.querySelector("nav"),label,"#"+key).className="settings-item";
+  add(compact,"option",label).value=key;
+}
+compact.onchange=()=>location.hash=compact.value;
 function row(text,detail){const r=add(panel,"div",null,"row");const s=add(r,"span");add(s,"b",text);if(detail)add(s,"p",detail);return r}
 function pick(r,choices,label){const s=add(r,"select");s.setAttribute("aria-label",label);for(const [id,name] of choices)add(s,"option",name).value=id;return s}
 function say(message,error=false){notice.setAttribute("role",error?"alert":"status");notice.textContent=message}
@@ -297,6 +303,7 @@ ${ORG_SETTINGS_JS}
 ${ORG_OPERATIONS_JS}
 async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
+  compact.value=key;
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);

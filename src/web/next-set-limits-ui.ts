@@ -144,12 +144,21 @@ function limitsBlock() {
     box.appendChild(el("p", "why", t("ui.next.limits.ceilingNote")));
     [["budgetTokens", t("ui.next.limits.ceilingAll")], ["perAgentBudgetTokens", t("ui.next.limits.ceilingAgent")]].forEach(function (pair) {
       var input = el("input");
+      input.dataset.ceiling = pair[0];
       input.value = ceiling[pair[0]] === undefined ? "" : String(ceiling[pair[0]]); input.inputMode = "numeric";
       input.addEventListener("change", function () {
         var read = limitValue(input.value), asked = {};
         if (!read.ok) { input.focus(); toast(t("ui.next.limits.number")); return; }
         asked[pair[0]] = read.value;
-        postJson("/api/agents/spend-limits", { ceiling: asked }).then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
+        var submitted = input.value;
+        postJson("/api/agents/spend-limits", { ceiling: asked }, undefined, { keepEdits: true }).then(function () {
+          toast(t("ui.next.settings.saved2"));
+        }, failed).finally(function () {
+          // Re-read the effective ceiling even after refusal. Preserve a newer edit or the other limit.
+          var current = document.querySelector('[data-ceiling="' + pair[0] + '"]');
+          if (current && current.value === submitted) delete current.dataset.edited;
+          loadLimits();
+        });
       });
       box.appendChild(labelled(pair[1], input));
     });

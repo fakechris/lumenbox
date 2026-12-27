@@ -65,15 +65,15 @@ function auditView(){
   let seq=0;
   async function search(){
     const n=++seq;
+    panel.replaceChildren(head);
     const q=new URLSearchParams({person:person.value.trim(),box:box.value.trim(),kind:kind.value.trim(),...range(),limit:"200"});
     const {rows}=await api("audit?"+q);
     if(!head.isConnected||n!==seq)return;
-    panel.replaceChildren(head);
     if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
     for(const x of rows)row(x.act,[new Date(x.at).toLocaleString(),x.by,x.person||x.box||x.subject,x.requestId].filter(Boolean).join(" · "));
     if(rows.length===200)add(panel,"p","{{ui.org.console.narrow}}");
   }
-  action(head,"{{ui.org.console.search}}",search);
+  action(head,"{{ui.next.search.go}}",search);
   if(!allowed)action(head,"{{ui.org.console.export}}",async b=>{
     const windowRange=range();
     if(!windowRange.from||!windowRange.to||from.value>to.value)throw Error("{{ui.org.console.dates}}");

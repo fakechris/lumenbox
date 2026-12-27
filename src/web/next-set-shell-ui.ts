@@ -8,7 +8,7 @@ export const NEXT_SET_SHELL_JS = `
 var shellSet = { machine: null, connections: null, note: "" };
 function appShell() { return window.lumenboxShell || {}; }
 /** The panes beside the server's: 本机 on a personal installation, in the app and in a browser alike (INV-2393), and the organisations only in the app. */
-function shellPanes() { var shell = appShell(); return (isOrganisation() ? [] : ["machine"]).concat(shell.organisations ? ["organisations"] : []); }
+function shellPanes() { var shell = appShell(); return (settings.setup && settings.setup.edition === "personal" ? ["machine"] : []).concat(shell.organisations ? ["organisations"] : []); }
 /** Why the shell refused, in the words there are for it; a refusal with no words of its own is said plainly to have failed. */
 function machineWhy(answer) { var code = (answer && answer.error) || "failed"; return MSG["ui.machine.why-" + code] ? t("ui.machine.why-" + code) : t("ui.machine.why-failed"); }
 function organisationWhy(answer) {
