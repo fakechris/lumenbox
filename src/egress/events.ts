@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "../host/org-db.ts";
 /**
  * The network event log (INV-432, docs/50 J3): what the relay decided, on disk, queryable
  * by box and by time.
@@ -56,6 +57,7 @@ export class NetworkEventLog {
    * and the last two windows still readable by hand.
    */
   append(event: NetworkEvent): void {
+    if (appendOrg(this.path, JSON.stringify(event))) return;
     try {
       if (existsSync(this.path) && statSync(this.path).size >= this.maxBytes) renameSync(this.path, `${this.path}.1`);
     } catch {
@@ -67,11 +69,12 @@ export class NetworkEventLog {
   /** Every event, oldest first. A torn line costs one event, never the query. */
   readAll(): NetworkEvent[] {
     const path = this.path;
-    if (!existsSync(path)) return [];
+    const stored = controlText(path);
+    if (stored === undefined && !existsSync(path)) return [];
     const out: NetworkEvent[] = [];
     let text: string;
     try {
-      text = readFileSync(path, "utf8");
+      text = (stored ?? readFileSync(path, "utf8"));
     } catch {
       return [];
     }

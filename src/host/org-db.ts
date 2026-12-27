@@ -1,3 +1,4 @@
+import { control, controlLines, insertControl, catalogs } from "./org-control.ts";
 import { relationalMembers, storeMembers, indexDirectory } from "./org-relations.ts";
 import { initializeBaseline, initializeMysql, prepareMysql, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
@@ -23,13 +24,14 @@ export function databaseAt(home: string): OrgDatabase | undefined {
   if (readFileSync(join(home, "organisation-db.required"), "utf8") !== config.installation) throw new Error("Wrong organisation configuration");
   const db = new OrgDatabase(home, config);
   try {
-    schemaPlan(db);
+    db.activeVersion = schemaPlan(db).current;
   } catch (error) { db.close(); throw error; }
   stores.set(home, db);
   return db;
 }
 
 export class OrgDatabase {
+  activeVersion = 0;
   private readonly adapter;
   readonly query;
   readonly transaction;
@@ -109,12 +111,14 @@ export class OrgDatabase {
     });
   }
   append(name: string, data: string): void {
+    if (control(name)) { insertControl(this,name,data); return; }
     this.query("INSERT INTO org_events(stream,data) VALUES(?,?)", name, data);
   }
   lines(name: string): string[] {
     return [...this.iterate(name)];
   }
   *iterate(name: string): Generator<string> {
+    if (control(name)) { yield* controlLines(this,name); return; }
     const last = this.query(this.sql.lastEvent, name)[0]?.last;
     if (!last) return;
     let cursor = "0";
@@ -154,11 +158,40 @@ export function writeOrg(path: string, value: unknown): boolean {
 
 export const streams = ["activations.jsonl", "administration.jsonl", "tokens.jsonl"];
 export function orgStream(path: string): OrgDatabase | undefined {
-  return streams.includes(basename(path)) ? databaseAt(dirname(path)) : undefined;
+  if (streams.includes(basename(path))) return databaseAt(dirname(path));
+  const name = streamName(path);
+  const spec = control(name);
+  if (!spec) return undefined;
+  const db = databaseAt(name.startsWith("agents/") ? dirname(dirname(dirname(path))) : dirname(path));
+  return db && db.activeVersion >= spec.version ? db : undefined;
 }
 export function appendOrg(path: string, line: string): boolean {
   const db = orgStream(path);
   if (!db) return false;
-  db.append(basename(path), line);
+  db.append(streamName(path), line);
   return true;
+}
+
+export function streamName(path: string) {
+  if (basename(path) === "config-versions.jsonl" && basename(dirname(dirname(path))) === "agents") {
+    return "agents/" + basename(dirname(path)) + "/config-versions.jsonl";
+  }
+  return basename(path);
+}
+
+export function auditLines(path: string) {
+  const db = orgStream(path);
+  if (!db) return undefined;
+  const name = streamName(path);
+  return control(name) ? [...controlLines(db,name,true), ...db.iterate(name)] : db.lines(name);
+}
+
+export function controlText(path: string): string | undefined {
+  return orgStream(path)?.lines(streamName(path)).join("\n");
+}
+
+export function catalogStore(path: string) {
+  if (!catalogs.includes(basename(path))) return undefined;
+  const db = databaseAt(dirname(path));
+  return db && db.activeVersion >= 6 ? db : undefined;
 }

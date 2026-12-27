@@ -1,3 +1,4 @@
+import { controlText, orgStream, appendOrg } from "./org-db.ts";
 /**
  * What a turn cost, written down.
  *
@@ -308,6 +309,17 @@ export class UsageLog {
 
   /** Reads the last sequence number so numbering continues across restarts. */
   private load(): void {
+    const db = orgStream(this.path);
+    if (db) {
+      // Keep the call deduplication index without materialising the ledger.
+      for (const line of db.iterate("usage.jsonl")) {
+        const { call, seq } = JSON.parse(line) as UsageRecord;
+        if (call !== undefined) this.written.set(call, seq);
+        this.nextSeq = seq + 1;
+        this.lines++;
+      }
+      return;
+    }
     if (!existsSync(this.path)) return;
     try {
       const lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "");
@@ -346,10 +358,12 @@ export class UsageLog {
     let persisted = false;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      appendLine(this.path, JSON.stringify(full));
+      const line = JSON.stringify(full);
+      const stored = appendOrg(this.path,line);
+      if (!stored) appendLine(this.path,line);
       persisted = true;
       this.lines++;
-      if (this.lines > this.compactAt) this.compact();
+      if (!stored && this.lines > this.compactAt) this.compact();
     } catch (error) {
       // Never fail a turn over accounting. A lost record is a billing question; a failed turn is
       // the user's work.
@@ -364,9 +378,14 @@ export class UsageLog {
 
   /** Records after `afterSeq`, which is how a collector catches up. */
   since(afterSeq = 0, limit = 1000): UsageRecord[] {
-    if (!existsSync(this.path)) return [];
+    const db = orgStream(this.path);
+    if (db && Number.isSafeInteger(afterSeq) && Number.isSafeInteger(limit) && limit >= 0) {
+      return db.query("SELECT data FROM org_usage WHERE archived=0 AND usage_seq>? ORDER BY usage_seq,seq LIMIT "+limit,String(afterSeq))
+        .map(row => JSON.parse(row.data!) as UsageRecord);
+    }
+    if (!db && !existsSync(this.path)) return [];
     try {
-      return readFileSync(this.path, "utf8")
+      return (controlText(this.path) ?? readFileSync(this.path, "utf8"))
         .split("\n")
         .filter(line => line.trim() !== "")
         .flatMap(line => {

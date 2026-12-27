@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "./org-db.ts";
 /**
  * The organisation's skill library (INV-2222, docs/109 §6, docs/93 §1a).
  *
@@ -278,8 +279,9 @@ export class OrgSkills {
     this.mode = deps.mode;
     this.held = deps.held ?? (() => new Map());
     const path = join(home, ORG_SKILLS_LEDGER);
-    if (!existsSync(path)) return;
-    for (const raw of readFileSync(path, "utf8").split("\n")) {
+    const stored = controlText(path);
+    if (stored === undefined && !existsSync(path)) return;
+    for (const raw of (stored ?? readFileSync(path, "utf8")).split("\n")) {
       if (raw.trim() === "") continue;
       let line: unknown;
       try { line = JSON.parse(raw); } catch { continue; } // a torn final line, left by a crash mid-append
@@ -655,7 +657,7 @@ export class OrgSkills {
 
   private append(line: OrgSkillAct): void {
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
-    appendLineDurably(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line));
+    if (!appendOrg(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line))) appendLineDurably(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line));
     this.log.push(line);
     // An offer and its decision change nothing a box holds; the publish an approval makes does.
     if (line.act !== "offer" && line.act !== "decide") this.changed();

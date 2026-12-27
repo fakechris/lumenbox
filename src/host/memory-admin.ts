@@ -1,3 +1,4 @@
+import { appendOrg } from "./org-db.ts";
 /**
  * Memory as a person sees and corrects it (INV-426): what each agent in each box has
  * kept, whether a line is live or withdrawn, and two acts — withdraw, and edit — that are
@@ -288,7 +289,7 @@ export class MemoryAdmin {
 
   private audit(entry: Record<string, unknown>): void {
     try {
-      appendLine(this.auditPath, JSON.stringify(entry));
+      if (!appendOrg(this.auditPath, JSON.stringify(entry))) appendLine(this.auditPath, JSON.stringify(entry));
     } catch {
       // The change is made; an unwritable audit log is logged by the caller's own failure
       // to read it later, and must not undo a correction a person just made.

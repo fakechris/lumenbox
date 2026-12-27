@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "./org-db.ts";
 /**
  * Host-side hash-bound outbound authorization for routines (INV-2961).
  *
@@ -419,7 +420,7 @@ export class RoutineGrantLedger {
   private append(event: RoutineGrantEvent): void {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      appendLineDurably(this.path, JSON.stringify(event));
+      if (!appendOrg(this.path, JSON.stringify(event))) appendLineDurably(this.path, JSON.stringify(event));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`routine-grants: cannot write ${this.path} (${detail})`);
@@ -427,10 +428,11 @@ export class RoutineGrantLedger {
   }
 
   private replay(): void {
-    if (!existsSync(this.path)) return;
+    const stored = controlText(this.path);
+    if (stored === undefined && !existsSync(this.path)) return;
     let raw = "";
     try {
-      raw = readFileSync(this.path, "utf8");
+      raw = (stored ?? readFileSync(this.path, "utf8"));
     } catch (error) {
       this.unreadable = `${this.path} could not be read (${error instanceof Error ? error.message : String(error)})`;
       this.log(`routine-grants: ${this.unreadable}`);

@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "../host/org-db.ts";
 /**
  * An agent's configuration has versions (INV-1669): every Configure save is one, numbered from 1,
  * with when and who; "go back to this version" makes a new one and rewrites none. Each turn
@@ -171,8 +172,9 @@ export class ConfigVersions {
     if (cached !== undefined) return cached;
     const loaded = { versions: [] as ConfigVersion[], uses: [] as VersionUse[] };
     const path = join(this.dirFor(agentId), CONFIG_VERSIONS_FILENAME);
-    if (existsSync(path)) {
-      for (const raw of readFileSync(path, "utf8").split("\n")) {
+    const stored = controlText(path);
+    if (stored !== undefined || existsSync(path)) {
+      for (const raw of (stored ?? readFileSync(path, "utf8")).split("\n")) {
         if (raw.trim() === "") continue;
         let line: Line;
         try { line = JSON.parse(raw) as Line; } catch { continue; } // a torn tail from a crash; the next append closes it
@@ -188,7 +190,7 @@ export class ConfigVersions {
   private append(agentId: string, line: Line): void {
     const dir = this.dirFor(agentId);
     if (!existsSync(dir)) return; // an agent removed while its turn ran keeps no history
-    appendLine(join(dir, CONFIG_VERSIONS_FILENAME), JSON.stringify(line));
+    if (!appendOrg(join(dir, CONFIG_VERSIONS_FILENAME), JSON.stringify(line))) appendLine(join(dir, CONFIG_VERSIONS_FILENAME), JSON.stringify(line));
   }
 
   private add(agentId: string, config: AgentConfig, by: string, now: Date, restoredFrom?: number): ConfigVersion {

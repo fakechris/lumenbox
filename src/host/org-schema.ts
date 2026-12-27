@@ -10,6 +10,7 @@ function history(db: OrgDatabase) {
 export function schemaPlan(db: OrgDatabase) {
   db.checkReady();
   const current = Number(db.document("schema"));
+  const staged = db.config.backend === "mysql" && db.document("controlPreparation") === String(current);
   const catalog = db.query(db.sql.catalog);
   const fields = db.query(db.sql.columns);
   const names = new Set(catalog.map(row => row.name));
@@ -17,8 +18,10 @@ export function schemaPlan(db: OrgDatabase) {
     for (const sql of change.sql) {
       const name = /^CREATE (?:TABLE|INDEX) (\w+)/.exec(sql)?.[1];
       if (!name) continue;
-      if (names.has(name) !== (index < current)) throw new Error("Organisation schema drift");
-      if (index < current && sql.startsWith("CREATE TABLE")) {
+      if (staged && index >= current && index >= 3 && names.has(name)) {
+        if (sql.startsWith("CREATE TABLE") && db.query("SELECT 1 FROM "+name+" LIMIT 1").length) throw new Error("Unexpected staged organisation data");
+      } else if (names.has(name) !== (index < current)) throw new Error("Organisation schema drift");
+      if (names.has(name) && sql.startsWith("CREATE TABLE")) {
         const columns = fields.filter(r => r.relation === name).map(r => r.field);
         const expected = sql.slice(sql.indexOf("(") + 1).split(/, (?=[a-z])/).map(column => column.split(" ")[0]);
         if (columns.join() !== expected.join()) throw new Error("Organisation schema columns changed");
@@ -60,20 +63,37 @@ export function initializeBaseline(db: OrgDatabase) {
   db.put("installation", db.config.installation);
 }
 
-export function upgradeSchema(db: OrgDatabase, target = migrations.length) {
+export function upgradeSchema(db: OrgDatabase, target = migrations.length, populate?: (previous:number) => void) {
+  // MySQL commits DDL separately. Under the offline writer lock we can
+  // resume only our own empty additions. Old readers still use the files.
+  const mysql = db.config.backend === "mysql";
+  if (mysql) {
+    const before = schemaPlan(db);
+    if (target !== before.latest || before.current < 3) throw new Error("Unsupported MySQL schema target");
+    if (before.pending.length) {
+      db.put("controlPreparation",String(before.current));
+      const names = new Set(db.query(db.sql.catalog).map(r=>r.name));
+      for (const change of changes.slice(before.current)) for (const sql of statements(change,"mysql")) {
+        const name = /^CREATE (?:TABLE|INDEX) (\w+)/.exec(sql)?.[1];
+        if (!name) throw new Error("Unsupported MySQL upgrade operation");
+        if (!names.has(name)) db.query(sql);
+      }
+    }
+  }
   return db.transaction(() => {
     const plan = schemaPlan(db);
     if (!Number.isInteger(target) || target < plan.current || target > plan.latest) throw new Error("Unsupported target schema");
-    if (db.config.backend === "mysql" && plan.pending.length) throw new Error("MySQL upgrades require an empty destination");
+    if (mysql && plan.pending.length) db.query("DELETE FROM org_documents WHERE name='controlPreparation'");
     for (const step of plan.pending) {
       if (step.version > target) break;
       const started = Date.now();
-      for (const sql of statements(changes[step.version - 1]!, db.config.backend)) db.query(sql);
+      if (!mysql) for (const sql of statements(changes[step.version - 1]!, db.config.backend)) db.query(sql);
       if (step.version === 3) backfillRelations(db);
       if (step.version === 2) record(db, 1, 0);
       record(db, step.version, Date.now() - started);
       db.put("schema", String(step.version));
     }
+    if (plan.current < target) populate?.(plan.current);
     return schemaPlan(db);
   });
 }

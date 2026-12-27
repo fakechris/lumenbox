@@ -1,3 +1,4 @@
+import { controlText, appendOrg } from "./org-db.ts";
 /**
  * The organisation's knowledge, L1 (INV-1726, docs/98 §3, §6 and §10 decision 1).
  *
@@ -251,8 +252,10 @@ export class OrgKnowledge {
   constructor(private readonly path: string | undefined, private readonly deps: OrgKnowledgeDeps) {
     this.mode = deps.mode;
     this.evidence = deps.evidence;
-    if (path === undefined || !existsSync(path)) return;
-    for (const raw of readFileSync(path, "utf8").split("\n")) {
+    if (path === undefined) return;
+    const stored = controlText(path);
+    if (stored === undefined && !existsSync(path)) return;
+    for (const raw of (stored ?? readFileSync(path, "utf8")).split("\n")) {
       if (raw.trim() === "") continue;
       let line: unknown;
       try { line = JSON.parse(raw); } catch { continue; } // a torn final line, left by a crash mid-append
@@ -272,7 +275,7 @@ export class OrgKnowledge {
     const line: OrgKnowledgeItem = { ...item, text: item.text.trim() };
     if (this.path !== undefined) {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-      appendLineDurably(this.path, JSON.stringify(line));
+      if (!appendOrg(this.path, JSON.stringify(line))) appendLineDurably(this.path, JSON.stringify(line));
     }
     this.log.push(line);
     return line;

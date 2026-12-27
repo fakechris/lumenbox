@@ -1,3 +1,4 @@
+import { auditLines } from "./org-db.ts";
 import { namedTarget } from "../identity-target.ts";
 /**
  * The audit export (INV-433, docs/50 J4): one box, one time range, every ledger that
@@ -103,6 +104,8 @@ export function ledgerGaps(file: string, lines: readonly string[]): { file: stri
 }
 
 function readLines(path: string): string[] {
+  const stored = auditLines(path);
+  if (stored) return stored;
   if (!existsSync(path)) return [];
   try {
     return readFileSync(path, "utf8")
@@ -121,7 +124,7 @@ function readLines(path: string): string[] {
  * exactly the lines a compaction had already moved.
  */
 function readRecord(path: string): string[] {
-  return [...archivedLines(path), ...readLines(path)];
+  return auditLines(path) ?? [...archivedLines(path), ...readLines(path)];
 }
 
 /** Replaces every held value and every credential-shaped string; counts what it replaced. */
@@ -216,7 +219,7 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   // The rotated generation first (egress/events.ts keeps one, `.1`), then the live file: before INV-2313 a rotation
   // took the older half of the window out of every export.
   const networkEvents = join(options.home, "network-events.jsonl");
-  write("network-events.jsonl", select([...readLines(`${networkEvents}.1`), ...readLines(networkEvents)], record => record.box === box.id || record.box === box.name || byAgentId(record)));
+  write("network-events.jsonl", select(auditLines(networkEvents) ?? [...readLines(`${networkEvents}.1`), ...readLines(networkEvents)], record => record.box === box.id || record.box === box.name || byAgentId(record)));
   write("turns.jsonl", select(readRecord(join(options.home, "turns.jsonl")), byAgentId));
   // Every arrival at a door and what became of it (ingress.ts). Taken by time alone: an
   // arrival names no agent, because which agent it reaches is decided after it is written.
