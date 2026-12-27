@@ -8,6 +8,7 @@
  * and the agent's reply follows it there: context two readers see differently is the failure everything else avoids.
  */
 
+import { isSidechat } from "./sidechat.ts";
 import { randomUUID } from "node:crypto";
 import { personRoot } from "../agents/principal-root.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
@@ -24,6 +25,7 @@ import { isContinuationRefusal, type NotStarted } from "../agents/turn-outcome.t
 import type { ErrorCode } from "../i18n/server-errors.ts";
 
 export interface SendMessageDeps {
+  sideSource?(agentId: string, conversation: string): boolean;
   has(agentId: string): boolean;
   modelReady(agentId: string, pick?: unknown): Promise<boolean | "model-choice-gone">;
   /** A card press continues the work its card was drawn for (surface-action.ts), or is refused with why. */
@@ -134,6 +136,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   const ready = await deps.modelReady(agentId, input.chatModel);
   if (ready === "model-choice-gone") return { refused: ready, status: 409 };
   if (!ready) return { refused: "model-not-configured", status: 409 };
+  if (isSidechat(conversation) && !deps.sideSource?.(agentId, conversation)) return { refused: "sidechat-source", status: 409 };
   const surfaceWork = input.surfaceAction ? deps.surfaceWork({ action: input.surfaceAction, text, agentId, conversation }) : undefined;
   if (surfaceWork !== undefined && "error" in surfaceWork) return { refused: "surface-work-unavailable", status: 409, vars: { reason: surfaceWork.error } };
   const chatKey = conversation === MAIN_CONVERSATION ? undefined : deps.chatKeyFor(conversation);

@@ -1,5 +1,5 @@
 /**
- * What a person does in a session read on the right (INV-3533): answers what waits on them there, and in a timed task's
+ * What a person does in a session read on the right (INV-3533): answers what waits on them there, and in a side chat or timed task's
  * conversation says the next thing. What is said goes to that conversation, never to the one in the middle, and what is
  * half written stays with the conversation it was written for. A background run and a teammate's work are read only.
  */
@@ -18,9 +18,9 @@ function besideSay(layer) {
   var key = layer.agentId + "/" + layer.conversation;
   return screen2.says[key] || (screen2.says[key] = { text: "", replying: "", sending: false, notice: "", sent: [] });
 }
-/** Whether something can be said here: in a timed task's conversation of this agent, and from one run's page only once its own record has been read and says the run was done there: a list's row is not enough. */
+/** Whether something can be said here: in a side chat or a timed task, and from one run's page only once its own record has been read and says the run was done there: a list's row is not enough. */
 function besideTalks(layer) {
-  return !!layer && layer.agentId === layer.home && layer.conversation.indexOf("routine/") === 0 && (!layer.run || pageReadHas(layer.read) && besideRunHere(layer)) && !watchOnly();
+  return !!layer && layer.agentId === layer.home && (isSideThread(layer.conversation) || layer.conversation.indexOf("routine/") === 0) && (!layer.run || pageReadHas(layer.read) && besideRunHere(layer)) && !watchOnly();
 }
 
 /** The record with what was sent from here and is not in it yet. One run's page shows its own record and nothing said since. */
@@ -31,7 +31,15 @@ function besideSent(layer) {
   });
 }
 /** A read landed: what it holds is no longer kept here. */
-function besideHeard(layer) { var say = besideSay(layer); say.sent = withSent(layer.entries, say.sent, layer.agentId, layer.conversation, !!layer.live).sent; }
+function besideHeard(layer) {
+  var say = besideSay(layer);
+  say.sent = withSent(layer.entries, say.sent, layer.agentId, layer.conversation, !!layer.live).sent;
+  if (say.pending && !say.sending && layer.entries.some(function (row) { return (row.causedBy || []).includes(say.pending.id); })) {
+    if (say.text.trim() === say.pending.text) say.text = "";
+    say.pending = null; say.notice = "";
+    if (chat.agentId === layer.agentId) loadThread();
+  }
+}
 
 /** What waits on the person in this conversation and is not already in its thread: its work, then what "Needs you" lists for it. */
 function besideWaits(layer) {
@@ -83,7 +91,7 @@ function besideSayDraw() {
   }
   var text = box.querySelector("textarea");
   if (text.value !== say.text) text.value = say.text; // sent, or drafted from a run's head
-  text.placeholder = t("ui.next.screen.sayTo", { name: name, talk: besideRoutine(layer).name || besideRoutine(layer).slug || "" });
+  text.placeholder = isSideThread(layer.conversation) ? t("ui.next.msg.sideSay") : t("ui.next.screen.sayTo", { name: name, talk: besideRoutine(layer).name || besideRoutine(layer).slug || "" });
   text.setAttribute("aria-label", text.placeholder);
   besideSayState();
 }
@@ -114,12 +122,16 @@ function besideSend() {
   if (besideStops(layer)) return besideStop(layer);
   if (!text || say.sending) return Promise.resolve();
   var row = say.replying ? taskRows().filter(function (one) { return one.id === say.replying; })[0] : null, messageId = newMessageId();
+  var side = isSideThread(conversation);
+  if (side && say.pending && say.pending.text === text) messageId = say.pending.id;
   say.sending = true; say.notice = ""; besideSayState();
   return composerCanSend(agentId).then(function (can) {
     if (!can) { say.notice = t("ui.next.screen.sayNoModel"); return; }
+    if (side) say.pending = { id: messageId, text: text };
     return (row ? sayNeed(row, text) : postJson("/api/prompt", { agent: agentId, conversation: conversation, text: text, messageId: messageId }).then(function (got) {
       say.sent = say.sent.concat([{ agentId: agentId, conversation: conversation, messageId: messageId, text: text, at: new Date().toISOString(), messageAt: (got && got.at) || "" }]);
     })).then(function () {
+      if (side) { say.pending = null; if (chat.agentId === agentId) loadThread(); }
       if (say.text === written) say.text = "";
       say.replying = "";
       // Said from an earlier run's page, the words are in the timed task's conversation: that is what is shown next, and back leads to the run.
@@ -130,7 +142,8 @@ function besideSend() {
     // A lost response is not proof that the server never got the message.
     var refused = error.status >= 400 && error.status < 500 && error.status !== 408;
     say.notice = t(refused ? "ui.next.chat.sendRefused" : "ui.next.chat.sendUnconfirmed", { error: error.message });
-    if (refused) rereadRole();
+    if (refused) { say.pending = null; rereadRole(); }
+    else if (side) besideStale(layer);
   }).then(function () { say.sending = false; renderScreen(); });
 }
 function besideStop(layer) {

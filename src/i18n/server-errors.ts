@@ -217,6 +217,7 @@ export const SERVER_ERRORS = {
   "err.long-work-range": ["续跑片数须为 0–1000 的整数，时长须为 1–168 小时的整数", "Slices must be a whole number from 0 to 1000 and hours a whole number from 1 to 168"],
   "err.text-required": ["text 不能为空", "text is required"],
   "err.console-context-command": ["控制台主会话还包含团队活动，暂不支持上下文恢复命令。请在已接入的独立私聊使用；本次没有修改上下文。", "The console's main conversation also carries team activity, so it does not take context-recovery commands yet. Use them in a connected private chat; the context was not changed."],
+  "err.sidechat-source": ["无法定位原消息，请重新打开主对话并选择消息。", "Source unavailable. Reopen the main conversation and select a message."],
   "err.fork-read-only": ["分支的对话是只读的：它的结论会回到发起它的那段对话。请在那里写。", "A fork's thread is read-only: its findings go back to the conversation that started it. Write there instead."],
   "err.version-unknown": ["没有这个版本。", "No such version."],
   // ── tasks, routines and approvals ────────────────────────────────────────────────────────────

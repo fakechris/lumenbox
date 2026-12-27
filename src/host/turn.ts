@@ -1,3 +1,4 @@
+import { branchMessages, isSidechat } from "../web/sidechat.ts";
 import { personOf, askedBy } from "./turn-principal.ts";
 import { connectorsFor } from "./connector-tools.ts";
 import { toolResultBlock, ExecutionNotice, decorateToolOutcome } from "./tool-outcome.ts";
@@ -226,7 +227,6 @@ const MAX_MALFORMED_RETRIES = 1;
  */
 const FILED_ANSWER_FLOOR = 80;
 
-/** The roster a prompt shows: the registry's one definition of a teammate, plus the agent itself. */
 /**
  * The instructions of the place an agent works in (INV-428): the installation's file and
  * the bundles its box carries. Undefined when neither says anything, so the section is
@@ -261,7 +261,7 @@ function boxNameOf(registry: AgentRegistry, agentId: string): string | undefined
  * id that prefixes a bound chat's conversation id (`feishu-oc_x-om_y` → `feishu`).
  */
 export function doorOf(conversation: string): string {
-  if (conversation === MAIN_CONVERSATION) return "web";
+  if (conversation === MAIN_CONVERSATION || isSidechat(conversation)) return "web";
   const dash = conversation.indexOf("-");
   return dash > 0 ? conversation.slice(0, dash) : conversation;
 }
@@ -1954,12 +1954,9 @@ ${outcome.text}`;
   const beside = [endedNote, standingNotice, tail, opener].filter(Boolean).map(part => `\n\n${part}`).join("");
   // Only where this history holds the words it follows.
   if (!continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "") sentBefore?.keep({ turnId, at: openedAt }, beside);
-  const messages: Anthropic.MessageParam[] = continuing
-    ? historyToMessages(requestHistory(history, provider, readKept))
-    : [
-        ...historyToMessages(requestHistory(history, provider, readKept)),
-        { role: "user", content: turnText + beside },
-      ];
+  const reference = branchMessages(deps.registry, bus, agent.id, conversation, isolated, policyForModel(provider).keepTailTokens);
+  const messages: Anthropic.MessageParam[] = [...reference, ...historyToMessages(requestHistory(history, provider, readKept))];
+  if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
   // A continuation ending on the model’s own words needs a user message.
   if (continuing && messages[messages.length - 1]?.role !== "user") {
@@ -2143,7 +2140,7 @@ ${outcome.text}`;
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     }));
     const fresh = messages.splice(0);
-    messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
+    messages.push(...reference, ...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
     const from = sources(), parts = buildParts(memoryRecall), rebuilt = contextTail(from, parts);
     if (rebuilt !== undefined) appendUserNudge(messages, rebuilt);
     else system[1] = { type: "text", text: [from, parts.volatile + forkLine].filter(Boolean).join("\n\n"), ...cache };

@@ -16,6 +16,8 @@ export const NEXT_BESIDE_CSS = `
 .beside-here { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .beside-from { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
 .beside-session { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sidechat-link { display: block; max-width: 100%; margin-top: 6px; text-align: start; overflow-wrap: anywhere; }
+.beside-from .why { min-width: 0; overflow-wrap: anywhere; }
 .beside-session .thread, .beside-session .fork-pane, .beside-session .run-head { width: 100%; }
 .beside-session .fork-pane, .beside-session .run-head { margin-bottom: 0; }
 .beside-live { display: flex; flex-direction: column; gap: 12px; } .beside-live[hidden] { display: none; }
@@ -42,7 +44,35 @@ function besideAll() {
 function besideHolds(layer) { return besideStack(layer.home, layer.tab).indexOf(layer) >= 0; }
 
 /** Whether a conversation is one that is read on the right: any but the agent's main one and its topics, which are drawn in it. */
-function besideOwn(conversation) { return /^(fork\\/|routine\\/|peer-)/.test(conversation || ""); }
+function isSideThread(id) { return (id || "").indexOf("sidechat-") === 0; }
+function sidePointOf(id) { return id.split("-")[1]; }
+function openSidechat(entry, id) {
+  var conversation = id || "sidechat-" + entry.sidePoint + "-" + newMessageId();
+  besideOpen(chat.agentId, conversation, { source: entry.text });
+  var input = $("screen-say").querySelector("textarea");
+  if (input && !watchOnly()) input.focus({ preventScroll: true });
+}
+function sidechatLinks(node, entry) {
+  node.dataset.sidePoint = entry.sidePoint;
+  (entry.sidechats || []).forEach(function (row, index) {
+    var title = t("ui.next.msg.sidechat") + " " + (index + 1) + (row.title ? " · " + clip(row.title, 44) : "");
+    var link = el("button", "act sidechat-link", "↳ " + title);
+    link.type = "button"; link.dataset.opens = besideId(chat.agentId, row.id, "");
+    link.addEventListener("click", function () { openSidechat(entry, row.id); });
+    node.appendChild(link);
+  });
+}
+function sidechatHead(layer) {
+  var point = sidePointOf(layer.conversation);
+  var entry = chat.entries.find(function (row) { return row.sidePoint === point; });
+  var source = entry ? entry.text : layer.about.source;
+  var from = el("div", "beside-from"), go = el("button", "act", t("ui.next.screen.locate"));
+  from.appendChild(el("span", "why", t("ui.next.msg.sideFrom") + (source ? " · " + clip(source, 72) : "")));
+  go.type = "button"; go.dataset.locate = "1"; go.addEventListener("click", function () { besideLocate(layer); });
+  from.appendChild(go);
+  return from;
+}
+function besideOwn(conversation) { return /^(sidechat-|fork\\/|routine\\/|peer-)/.test(conversation || ""); }
 function besideTabOf(conversation) { return (conversation || "").indexOf("routine/") === 0 ? "routines" : "out"; }
 /** What names an open session on whatever opens it (data-opens): whose it is, the conversation, and for one run of a timed task the run. */
 function besideId(agentId, conversation, run) { return JSON.stringify([agentId, conversation, String(run || "")]); }
@@ -123,6 +153,7 @@ function besideRoutine(layer) {
   return matches.length === 1 ? Object.assign({}, matches[0], had) : had;
 }
 function besideName(layer) {
+  if (isSideThread(layer.conversation)) return t("ui.next.msg.sidechat");
   var asked = !layer.about.label && layer.about.asked ? delegationNamed(layer.about.asked) : null; // after a reload the conversation says what was asked
   if (asked) layer.about.label = delegationLabel(asked);
   if (layer.about.label) return layer.about.label;
@@ -177,6 +208,7 @@ function besideRunQuery(layer) {
 function besideStale(layer) { if (besideShown() === layer) besideRead(layer); else layer.stale = true; }
 
 function besideInstall(layer, got) {
+  if (isSideThread(layer.conversation)) sidechatUsageRead(layer);
   var list = Array.isArray(got) ? got : got.entries || [];
   if (layer.run && got.run) besideRunIs(layer, got.run);
   // Each entry says whose it is and where: what is drawn of it later (its files, its calls, a path in it) is asked of that conversation.
@@ -291,6 +323,7 @@ function besideThread(layer) {
 
 /** What stands over the record: what the run is, where it came from, and the way to that place in the conversation in the middle. */
 function besideHead(layer) {
+  if (isSideThread(layer.conversation)) return [sidechatHead(layer)].concat(sidechatUsage(layer));
   var out = [], about = layer.about, first = besideStack(layer.home, layer.tab)[0] === layer, agent = next.agents[layer.agentId];
   // Only for what the main conversation holds a card of: anything else came from the session the back line names, or from a list.
   if (first && (about.asked ? about.askedIn === "main" : about.fork && about.fork.parent === "main")) {
@@ -313,6 +346,7 @@ function besideHead(layer) {
 function besideLocate(layer) {
   sideAway();
   var view = $("view"), node = Array.prototype.filter.call(view.querySelectorAll("[data-opens]"), function (one) { return besideIs(layer, one.dataset.opens); })[0];
+  if (isSideThread(layer.conversation)) node = Array.from(view.querySelectorAll("[data-side-point]")).find(function (one) { return one.dataset.sidePoint === sidePointOf(layer.conversation); });
   if (!node) { toast(t("ui.next.screen.locateGone")); return; }
   node.scrollIntoView({ block: "center" });
   if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
@@ -350,8 +384,12 @@ function besideDraw(body, layer) {
   var box = el("section", "beside-session"), bar = el("div", "beside-bar"), stack = besideStack(layer.home, layer.tab), under = stack[stack.indexOf(layer) - 1];
   box.dataset.beside = layer.id;
   var back = el("button", "beside-back", "‹ " + t("ui.next.screen.backTo", { where: under ? besideName(under) : t("ui.next.screen." + layer.tab) }));
+  if (isSideThread(layer.conversation) && !under) back.textContent = "‹ " + t("ui.next.msg.sideBack");
   back.type = "button"; back.title = back.textContent;
-  back.addEventListener("click", besideBack);
+  back.addEventListener("click", function () {
+    if (isSideThread(layer.conversation) && !under) { screen2.open = false; renderScreen(); }
+    else besideBack();
+  });
   bar.appendChild(back); bar.appendChild(el("span", "beside-here", besideName(layer))); box.appendChild(bar);
   besideHead(layer).forEach(function (node) { box.appendChild(node); });
   var unread = pageReadNote(layer.read);
