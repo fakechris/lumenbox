@@ -265,9 +265,18 @@ try {
     await preferences.click();
     if (width <= 860) await page.selectOption(".settings-compact", "appearance");
     else await page.locator('[data-settings-pane="appearance"]').click();
-    const appearance = await box("#theme");
+    // A settings redraw can replace a control between locating its handle and measuring it.
+    // Read all three rectangles from the same frame, so a detached handle cannot hide the new control.
+    const controls = await page.evaluate(() => ["#lang", "#theme", "#manuallink"].map(selector => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return { selector, x: rect?.x, y: rect?.y, width: rect?.width, height: rect?.height };
+    }));
+    for (const control of controls) {
+      assert.ok(control.width > 0 && control.height > 0, where + ": " + control.selector + " is not drawn");
+      inside(control, { x: 0, width }, control.selector);
+    }
+    const appearance = controls.find(control => control.selector === "#theme");
     assert.ok(appearance.y >= 0 && appearance.y + appearance.height < 900, where + ": selection leaves Appearance offscreen");
-    for (const selector of ["#lang", "#theme", "#manuallink"]) inside(await box(selector), { x: 0, width }, selector);
     assert.equal(await page.locator("#lang").inputValue(), lang);
     await page.selectOption("#theme", "dark");
     await Promise.all([page.waitForEvent("load"), page.selectOption("#lang", lang === "en" ? "zh" : "en")]);

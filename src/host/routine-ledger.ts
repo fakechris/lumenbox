@@ -65,8 +65,26 @@ export class RunLedger {
     return key;
   }
 
+  // Scheduling drops execution rows by design. Keep a bounded read projection of committed
+  // events, never feeding those rows back into scheduling, retry or admission decisions.
+  readonly evidence: RunRecord[] = [];
+  availability = "retained";
+  observe(row: RunRecord) {
+    if (row.event === "execution" && !["attempt", "result", "fork", "job"].includes(row.activity?.kind ?? "")) return;
+    if (row.event === "queued") return;
+    this.evidence.push(row);
+    if (this.evidence.length > 20_000) {
+      this.evidence.splice(0, 10_000);
+      if (this.availability === "retained") this.availability = "older records omitted";
+    }
+  }
+
   /** Every line on disk, oldest first, keyed. Throws when the file cannot be read, for the caller to say. */
   read(): RunRecord[] {
+    try { return this.load(); }
+    catch (error) { this.availability = "read_failed"; throw error; }
+  }
+  private load(): RunRecord[] {
     if (this.path === undefined) return [];
     // Failed journal appends can leave usage-only checkpoints. Join by the
     // execution identity. They never start or finish runs or increase a sum.
@@ -76,7 +94,7 @@ export class RunLedger {
         if (row.activity?.kind === "usage" && row.run && row.boot) usage.set(JSON.stringify([row.boot, row.run]), row.activity.tokens);
       }
     } catch (error) { this.log(`Cannot read fallback usage checkpoints: ${String(error)}`); }
-    return readRunLedger(this.path).map(line => {
+    return readRunLedger(this.path, () => { this.availability = "partial"; }).map(line => {
       const tokens = line.event === "started" ? usage.get(JSON.stringify([line.boot, line.run])) : undefined;
       return { ...line, slug: this.placed(line.slug, line.box), ...(tokens !== undefined ? { tokens } : {}) };
     });

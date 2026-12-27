@@ -384,3 +384,18 @@ test("an unchanged check cannot erase an unsuccessful catch-up without check deb
   await w.window();
   assert.equal(w.prompts.length, 3);
 });
+
+test("the owner can distinguish quiet windows from missing work after a scheduler restart", async () => {
+  const path = join(tempDir("agentbox-quiet-history-"), "schedules.jsonl");
+  const w = world({ path, answers: [...TRIED, { verdict: "unchanged", said: "private check output" }] });
+  await w.scheduler.tick();
+  await settle();
+  assert.ok((await w.scheduler.checks.try("orders")).ok);
+  await w.window();
+  w.restart();
+  const read = (agent: string) => w.scheduler.turnReads(agent, undefined as never, {} as never).ownRuns("orders");
+  const expected = w.scheduler.runs("orders")[0]!;
+  assert.equal(expected.outcome, "unchanged");
+  assert.deepEqual(JSON.parse(read("agent-ada").split("\n")[1]!)[0], { slug: "orders", outcome: "unchanged", at: expected.at });
+  assert.deepEqual(JSON.parse(read("agent-other").split("\n")[1]!), []);
+});

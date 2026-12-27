@@ -365,6 +365,7 @@ export interface EpisodeOptions {
   streamText?: boolean;
   onBusEvent?: (event: import("../agents/bus.ts").BusEvent) => void;
   turns?: import("./resume.ts").TurnLedger;
+  scheduler?: import("./schedule.ts").Scheduler;
   /** Where each model call's usage is recorded, as the orchestrator's ledger would be. */
   usage?: import("./usage.ts").UsageLog;
   /**
@@ -588,6 +589,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
       ...(options.reviewWork ? { reviewWork: options.reviewWork } : {}),
+      ...(options.scheduler?.turnReads(record.id, registry.boxOf(record.id).id, registry, options.turns)),
       routineRunOf: (c: string) => scenarioRunOf(bus, c),
       onEnd, turnId, executionId,
       client,

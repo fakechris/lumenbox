@@ -1,5 +1,5 @@
 import type { AgentRegistry } from "../agents/registry.ts";
-import { selfRuns, childErrors } from "./self-runs.ts";
+import { ownReader, childErrors } from "./self-runs.ts";
 /**
  * A routine runs under its current owner, budget, scope and policy. Triggers
  * never imply human consent. One run holds the routine at a time.
@@ -133,6 +133,7 @@ export class Scheduler {
   });
   private readonly overlap = new RoutineOverlap();
   private remember(record: RunRecord): void {
+    this.ledger.observe(record);
     this.overlap.note(record);
     this.pushes.note(record);
     if (record.event === "queued") return;
@@ -175,18 +176,16 @@ export class Scheduler {
       .map(record => ({ at: record.at, would: record.would ?? "", ...(record.agent !== undefined ? { agent: record.agent } : {}) })); // the page names the agent (INV-2398)
   }
 
-  turnReads(agent: string, boxId: string, registry: AgentRegistry) {
+  turnReads(agent: string, boxId: string, registry: AgentRegistry, turns?: import("./own-evidence.ts").Turns) {
     return {
       routineRunOf: (c: string, id?: string) => this.liveRunIn(c, id),
-      ownRuns: (slug: string) => selfRuns(this.records, name => this.keyOf({ slug: name, boxId }), key => this.runs(key), agent, slug,
-        id => childErrors(registry.readContextTranscriptsByEpoch(agent, id))),
+      ownRuns: ownReader(this.ledger.evidence, agent, boxId, name => this.keyOf({ slug: name, boxId }), key => this.live.running(key),
+        id => childErrors(registry.readContextTranscriptsByEpoch(agent, id)), () => this.ledger.availability, turns),
     };
   }
-  /** Like runs(), including report receipts that arrived after a run ended. */
   reportHistory() { return [...this.reportRecords.values()]; }
   keysForConversation(id: string) { return new Set(this.records.filter(row => row.event === "started" && row.conversation === id).map(row => row.slug)); }
   inFlight(key: string) { return this.live.running(key); }
-  /** One routine's runs by its key, newest first (INV-1665). */
   runs(key: string, limit = 20): RoutineRun[] { return runsOf(this.records, key, { limit, running: this.live.running(key) }); }
 
   /** Include the original trigger references only for same-owner learning, not the public run list. */
