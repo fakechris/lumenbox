@@ -1,2 +1,0 @@
-section: The work panel
-Agents checking their own scheduled work can now see checks that found no changes, uncertain effects and planned retries. Long receipt histories show counts for earlier events alongside the latest eight. Agents can inspect linked turns, distinguish a main report from a missing attachment, and page through retained events for a run. For their current request they can also check linked delegations, watched jobs, draft status and file records. Incomplete reads are marked.

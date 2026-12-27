@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { Orchestrator } from "../host/orchestrator.ts";
 import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
@@ -62,6 +63,15 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
   registry.attachBox(attachedBox({ name: "spare", baseUrl: "http://127.0.0.1:9/", tokenFile: join(home, "spare.token") }));
   const agent = registry.create({ name: "Ada", boxId: registry.box.id }).id;
   let base = "";
+  // Resume starts a notification turn without waiting for it. Let its real writes settle
+  // before measuring the next refused request against the whole home (INV-3577).
+  const prompts = t.mock.method(Orchestrator.prototype, "prompt");
+  const settleResume = async () => {
+    const calls = prompts.mock.calls.filter(call => call.arguments[1].includes('source="pause"'));
+    assert.ok(calls.length > 0, "resuming the member delivered a notification");
+    await Promise.allSettled(calls.map(call => call.result));
+    prompts.mock.resetCalls();
+  };
   stop = await startWebServer({ port: 0, host: "127.0.0.1", token: TOKEN, useBox: false, onLog: () => {}, onReady: url => { base = url; } });
 
   const operator = { "content-type": "application/json", authorization: `Bearer ${TOKEN}` };
@@ -155,6 +165,7 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
     assert.deepEqual(snapshot(home, background), before, `${route}: nothing changed`);
     rmSync(ledger, { recursive: true });
     const done = await post(route, body, headers);
+    if (act === "agent.resume") await settleResume();
     assert.notEqual(done.status, 503, `${route}: ${JSON.stringify(done.body)}`);
     const line = lines().find(entry => entry.act === act);
     assert.ok(line, `${route} wrote ${act}`);
@@ -176,6 +187,7 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
   assert.deepEqual([disposed.by, disposed.role, disposed.address, disposed.items], ["operator", "admin", "127.0.0.1", [{ kind: "member", title: "Ada", agent, action: "pause" }]]);
   assert.ok(lines().some(entry => entry.act === "work.dispose-result"), "and what came of it");
   await post("/api/agents/resume", { id: agent });
+  await settleResume();
 
   const written = readdirSync(home).filter(name => name.endsWith(".line")).map(name => readFileSync(join(home, name), "utf8")).join("\n");
   for (const value of [TOKEN, KEY, SUPERVISOR_KEY, TYPESAFE, VAULT_VALUE, CHANNEL_SECRET, KNOWLEDGE, "attached-box-token-0123", "spare-box-token"])
