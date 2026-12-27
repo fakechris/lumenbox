@@ -485,7 +485,21 @@ function consentHistory(entries) {
       var history = el("details", "fold");
       history.dataset.foldKey = "consent:" + convKey + ":" + past[0].id;
       history.appendChild(el("summary", "", t("ui.next.chat.pastConsents", { n: past.length })));
-      past.forEach(function (entry) { history.appendChild(consentLine(entry)); });
+      // Keep distinct decisions inspectable, even when their shortened labels look identical.
+      for (var i = 0, end; i < past.length; i = end) {
+        var first = past[i], day = new Date(first.at).toDateString();
+        end = i + 1;
+        while (first.at && end < past.length && past[end].decision === first.decision && new Date(past[end].at).toDateString() === day) end++;
+        var parent = history;
+        if (end - i >= 3) {
+          parent = el("details", "fold consent-group");
+          parent.dataset.foldKey = history.dataset.foldKey + ":" + first.id;
+          var label = t("ui.next.chat.closed." + first.decision, { n: end - i });
+          parent.appendChild(el("summary", "", new Date(first.at).toLocaleDateString("{{@locale}}") + " · " + label));
+          history.appendChild(parent);
+        }
+        for (var j = i; j < end; j++) parent.appendChild(consentLine(past[j]));
+      }
       // Keep unlinked history after the pinned controls but before the loaded messages.
       target.insertBefore(history, beforeEntries ? beforeEntries.nextSibling : target.firstChild);
     }

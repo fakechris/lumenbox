@@ -11,9 +11,6 @@
 /** A file handed with a message: where it is, and — when the door knows them — its type and size (the page and a phone, INV-2492). */
 export type HandedFile = string | { path: string; mimeType: string; sizeBytes: number };
 
-const NOTE = /\n*\[随这条消息收到的文件: (.+)\]\s*$/s;
-const META = / \(([a-z0-9.+-]+\/[a-z0-9.+-]+), (\d+) bytes\)$/i;
-
 /** What a turn is told it was handed with a message: the words, then where each file is. The chat's, a phone's and the page's message alike (INV-2214). */
 export function handedFilesNote(text: string, files: readonly HandedFile[]): string {
   const named = files.map(file => (typeof file === "string" ? file : `${file.path} (${file.mimeType}, ${file.sizeBytes} bytes)`));
@@ -25,6 +22,8 @@ export function handedFilesNote(text: string, files: readonly HandedFile[]): str
  * the words before it, and each file. A path never holds "/" in its name (chat-files.ts), so ", " before "/" or "inbox/" parts two.
  */
 export function handedFilesIn(text: string): { text: string; files: { path: string; name: string; mimeType?: string; sizeBytes?: number }[] } {
+  const NOTE = /\n*\[随这条消息收到的文件: (.+)\]\s*$/s;
+  const META = / \(([a-z0-9.+-]+\/[a-z0-9.+-]+), (\d+) bytes\)$/i;
   const note = NOTE.exec(text);
   if (note === null) return { text, files: [] };
   const files = note[1]!.split(/, (?=\/|inbox\/)/).map(part => {

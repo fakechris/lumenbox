@@ -1523,9 +1523,11 @@ export const STEPS = [
       const previewText = () => shown.evaluateAll(nodes => nodes[0]?.innerText ?? "");
       await until(c.page, async () => inc(await previewText(), c.s.notesV2), 10000);
       c.notesPreview = await previewText();
+      c.notesDownloads = await entries.locator("a[download]:visible").count();
       await c.page.locator("#panel-close").click();
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.notesDownloads === 1, "the preview should keep one visible download for the latest file"),
       ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
       ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
       ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],
@@ -2383,6 +2385,7 @@ export const STEPS = [
       }, { path: c.workspacePath, missingPath: c.missingPath, deletedFolderPath: c.deletedFolderPath, externalReference });
       const artifactLink = c.page.locator("a.workspace-file-path").filter({ hasText: "Generated brief" });
       await artifactLink.waitFor({ state: "visible", timeout: 5000 });
+      c.artifactFormat = await artifactLink.getAttribute("data-document");
       c.artifactHref = await artifactLink.getAttribute("href");
       c.artifactPath = await artifactLink.getAttribute("aria-label");
       const externalLink = c.page.locator('a[href="https://example.test/reference"]');
@@ -2709,6 +2712,7 @@ export const STEPS = [
     expect: async c => [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
       ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.artifactFormat === "MD", "the generated Markdown link has no document badge"),
       ...want(c.artifactHref === "#" && c.artifactPath === c.workspacePath, "the generated Markdown href was not intercepted for its exact Box path"),
       ...want(c.emptyReviewButtons === 0, "an external reference with no matching local task offered an empty review pane"),
       ...want(c.externalHref === "https://example.test/reference" && !String(c.externalClass ?? "").includes("workspace-file-path"), "an external Markdown link was changed into a sandbox-file link"),

@@ -12,7 +12,6 @@
  */
 export const NEXT_FOLD_CSS = `
 .fold > summary .fold-n, .fold > summary .fold-bad { margin-left: 8px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11.5px; color: var(--muted); }
-.fold > summary .fold-bad { color: var(--bad); border-color: var(--bad); }
 .fold li > details > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; }
 .fold li > details > summary::-webkit-details-marker { display: none; }
 .fold li > details > summary .step-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

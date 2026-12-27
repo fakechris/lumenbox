@@ -127,6 +127,11 @@ function workspacePathAnchorResolved(state, root) {
   state.anchor.className = "workspace-file-path";
   state.anchor.setAttribute("role", "button"); state.anchor.setAttribute("aria-label", result.path);
   state.anchor.removeAttribute("aria-disabled"); state.anchor.removeAttribute("title");
+  var doc = /[.](md|pdf)$/i.exec(result.path);
+  if (doc) {
+    state.anchor.setAttribute("data-document", doc[1].toUpperCase());
+    state.anchor.setAttribute("title", result.path);
+  }
   workspacePathAnchorClearBusy(state.anchor);
   if (state.clicked) { state.clicked = false; workspacePathAnchorOpen(state); }
 }

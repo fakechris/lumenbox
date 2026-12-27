@@ -198,6 +198,8 @@ test("links only the active box workspace in prose and inline code, leaving link
   assert.equal(artifactAnchor.href, "#", "a generated Markdown href must not navigate to the unknown app route");
   assert.equal(artifactAnchor.getAttribute("role"), "button");
   assert.equal(artifactAnchor.getAttribute("aria-label"), generatedArtifact);
+  assert.equal(artifactAnchor.getAttribute("data-document"), "MD");
+  for (const other of [external, traversalAnchor, malformedAnchor, boundaryAnchor]) assert.equal(other.getAttribute("data-document"), null);
   assert.equal(encodedAnchor.getAttribute("aria-label"), encodedArtifact, "a valid percent-encoded path is decoded before opening");
   assert.equal(traversalAnchor.href, "#");
   assert.equal(traversalAnchor.getAttribute("aria-disabled"), "true", "encoded traversal segments are rejected");
