@@ -442,15 +442,40 @@ function consentLine(entry) {
 /** Put host-ended decisions back in the steps they came from. No new message
  * at expiry time. Keep unmatched records together for older pages without a step. */
 function consentHistory(entries) {
-  var ended = new Map(), recorded = new Set();
+  var ended = new Map(), recorded = new Set(), decisions = new Map(), turns = new Map();
   entries.forEach(function (entry) {
+    if (entry.kind === "consent") decisions.set(entry.id, entry.decision);
+    if (entry.kind === "tools") (entry.tools || []).forEach(function (tool) {
+      if (!tool.turnId || !tool.gate || !tool.gate.approvalId) return;
+      if (!turns.has(tool.turnId)) turns.set(tool.turnId, []);
+      turns.get(tool.turnId).push(tool.gate.approvalId);
+    });
     if (entry.kind === "consent" && (entry.decision === "expired" || entry.decision === "withdrawn")) ended.set(entry.id, entry);
   });
   return {
     holds: function (entry) { return entry.kind === "consent" && ended.has(entry.id); },
+    reply: function (entry, node) {
+      var ids = turns.get(entry.turnId);
+      if (entry.role !== "assistant" || !ids || !ids.every(function (id) { return decisions.has(id); })) return node;
+      // Only fold the original reply carrying the host's approval footer, never a later response.
+      var footer = String(entry.text || "").split("LumenBox · ");
+      if (footer.length < 2 || !/[(](待审批|awaiting approval)[)]/.test(footer.pop())) return node;
+      var past = el("details", "fold consent-reply");
+      past.dataset.foldKey = "consent-reply:" + entry.turnId;
+      past.open = !!entry.anchored;
+      past.appendChild(el("summary", "", t("ui.next.consent.pastReply")));
+      past.appendChild(node);
+      return past;
+    },
     step: function (step) {
-      var result = step.gate && ended.get(step.gate.approvalId);
-      if (!result) return null;
+      var id = step.gate && step.gate.approvalId;
+      if (!id) return null;
+      var result = ended.get(id);
+      if (!result) {
+        var decision = decisions.get(id);
+        var label = !decision ? "requested" : decision === "refused" ? "notGranted" : "granted";
+        return { approval: t("ui.next.consent." + label) };
+      }
       recorded.add(result.id);
       return { head: step.name, text: t("ui.next.consent." + result.decision, { what: result.detail }) };
     },

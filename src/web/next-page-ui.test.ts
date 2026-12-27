@@ -3698,6 +3698,24 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   for (const key of ASK_SENTENCES) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.ask.${key}`], askShown(key, locale), key);
 });
 
+test("only archive an approval reply after every card in its turn has a receipt", () => {
+  const tool = (id: string) => ({ turnId: "t1", name: "CreateAgent", gate: { approvalId: id } });
+  const history = (ids: string[]) => pageFunction("consentHistory", { el: fakeEl, t: (key: string) => key })([
+    { kind: "tools", tools: [tool("a"), tool("b")] },
+    ...ids.map(id => ({ kind: "consent", id, decision: id === "a" ? "once" : "refused" })),
+  ]) as { reply(entry: unknown, node: Fake): Fake; step(tool: unknown): { approval: string } };
+  const entry = { role: "assistant", turnId: "t1", text: "Original\n\nLumenBox · CreateAgent (awaiting approval). Waiting for your response." };
+  const bubble = fakeEl("div", "msg", entry.text);
+  const partial = history(["a"]), settled = history(["a", "b"]);
+  assert.equal(partial.reply(entry, bubble), bubble);
+  assert.equal(partial.step(tool("b")).approval, "ui.next.consent.requested");
+  assert.equal(settled.step(tool("a")).approval, "ui.next.consent.granted");
+  assert.equal(settled.step(tool("b")).approval, "ui.next.consent.notGranted");
+  assert.equal(settled.reply(entry, bubble).kids[1], bubble);
+  assert.equal(settled.reply({ ...entry, turnId: "other" }, bubble), bubble);
+  assert.equal(settled.reply({ ...entry, text: "Could not create agent" }, bubble), bubble);
+});
+
 // INV-2385: a consent card answered left a toast, and nothing in the conversation said what was allowed, for how long, by whom.
 test("an answered consent is one line saying what, for how long, who and when; pressed, the exact text it covered", async () => {
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");

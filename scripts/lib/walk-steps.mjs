@@ -14,9 +14,15 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
-const checkApprovalStep = async c => {
+const checkApprovalStep = async (c, settled = false) => {
   const fold = c.page.locator(".thread details.fold").filter({ hasText: "OpsOne" }).first();
-  return want(await fold.count() > 0 && !await fold.locator(".fold-bad, li.bad").count(), "the OpsOne approval is missing or shown as a failed step");
+  const text = await fold.count() ? await fold.textContent() : "";
+  const original = c.page.locator(".thread details.consent-reply").filter({ hasText: "CreateAgent" });
+  return [
+    ...want(inc(text, c.t(settled ? "ui.next.consent.granted" : "ui.next.consent.requested")) && !/Do not try to work around/.test(text), "missing approval status or exposed model instructions"),
+    ...want(!await fold.locator(".fold-bad, li.bad").count(), "the OpsOne approval is shown as a failed step"),
+    ...want(!settled || await original.count() === 1 && !await original.evaluate(el => el.open), "the original wait was not archived"),
+  ];
 };
 const stopPeerTopic = "walk-stop-peer";
 /** The ledger refs of what the fixture made to read: the close proposal and the inactivity reminders (the host adds others). */
@@ -1402,7 +1408,7 @@ export const STEPS = [
         } finally { thread.remove(); }
       });
       if (!quiet) return ["expired approvals did not stay inside the work record"];
-      return [...await checkApprovalStep(c), ...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
+      return [...await checkApprovalStep(c, true), ...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
         `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(seen.approvals.length === 0, "the consent still waits")];
     },
     needs: 0,

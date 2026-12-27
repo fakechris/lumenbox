@@ -562,7 +562,7 @@ function drawEntries(target, entries, between, conversation, beside) {
     }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
-    if (entry.kind === "text") target.appendChild(drawnSaid(entry)); // next-land-ui.ts
+    if (entry.kind === "text") target.appendChild(history.reply(entry, drawnSaid(entry))); // next-land-ui.ts
     else if (entry.kind === "peer") {
       var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
       target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index), beside && who));

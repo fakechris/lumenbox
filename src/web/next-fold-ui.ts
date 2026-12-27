@@ -125,7 +125,7 @@ function stepsFold(steps, from, to, key, closedOf, agentId) {
   var closed = function (step) { return closedOf ? closedOf(step) : null; };
   var line = function (step, index) {
     var ended = closed(step), said;
-    if (!ended) return stepLine(step, key + ":" + (step.toolUseId || index));
+    if (!ended || ended.approval) return stepLine(ended ? Object.assign({}, step, { result: ended.approval }) : step, key + ":" + (step.toolUseId || index));
     said = el("li", ""); said.appendChild(el("b", "", (step.phrase && step.phrase["{{@locale}}"]) || ended.head)); said.appendChild(el("span", "", " " + ended.text)); // in the reader's words, as any step is
     return said;
   }, at = 0;
