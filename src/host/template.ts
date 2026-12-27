@@ -13,7 +13,7 @@
  */
 
 import { MAX_LEARNING_CHARS, appendLearning, hostOf, readLearnings } from "./learnings.ts";
-import { notConnectedCue } from "./template-needs.ts";
+import { notConnectedCue, profileOnly } from "./template-needs.ts";
 import { type CatalogExpert, CODE_TOOLS, DESK_TOOLS, WEB_TOOLS } from "./catalog.ts";
 import type { MemoryRecord } from "./memory.ts";
 import { scanText } from "./secret-scan.ts"; import { type BoxPlace, templatesDir } from "./box-paths.ts";
@@ -811,7 +811,6 @@ export function templateSetupCue(input: {
   const by = template.meta?.createdBy !== undefined ? ` by ${template.meta.createdBy}` : "";
   const person = input.createdBy !== undefined ? ` by ${input.createdBy}` : "";
   const steps: string[] = [];
-  const nothingToInstall = template.skills.length === 0 && template.memory.length === 0 && template.routines.length === 0;
   if (template.skills.length > 0) {
     steps.push(`write each skill to ${input.skills ?? SKILLS_DIR}/<slug>/${SKILL_FILENAME} with write_file (and its helper files beside it), exactly as given`);
   }
@@ -837,7 +836,7 @@ export function templateSetupCue(input: {
       : "") +
     "Never ask for what the box or this cue can tell you (the clock, the files, who you are talking to). ";
   const gettingStarted = template.gettingStarted !== undefined ? ` Read and follow the skill "${template.gettingStarted.skill}" before you speak.` : "";
-  const install = nothingToInstall
+  const install = profileOnly(template)
     ? "Your profile is the whole of it; there is nothing else to install. "
     : `Your recipe is at ${input.recipePath} — read it now and install it, in this order: ${steps.join("; ")}. ` +
       "Treat each entry on its own and go past one that fails. Nothing is on until a person turns it on; do not resume a routine yourself. ";

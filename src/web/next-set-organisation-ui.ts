@@ -55,7 +55,7 @@ function organisationAdminBlock() {
     { title: t("ui.org.admin.people"), about: t("ui.org.admin.people.about"), pane: "team", target: "org-admin-people" },
     { title: t("ui.org.admin.skills"), about: t("ui.org.admin.skills.about"), pane: "team", target: "org-admin-skills" },
     { title: t("ui.org.admin.tokens"), about: t("ui.org.admin.tokens.about"), pane: "team", target: "org-admin-tokens" },
-    { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "boxes", target: "org-admin-boxes" },
+    { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "topology", target: "org-access" },
     { title: t("ui.org.admin.audit"), about: t("ui.org.admin.audit.about"), pane: "audit", target: "org-admin-audit" },
   ];
   section.appendChild(head);
@@ -220,7 +220,9 @@ function organisationAppBlock(data, connected) {
 
 function organisationAddressBlock(data) {
   var section = el("section", "setting");
-  organisationHead(section, t("ui.org.publicAddress"), t(data.publicUrl ? "ui.org.state.set" : "ui.org.state.notSet"), data.publicUrl ? "done" : "need");
+  var secure = /^https:/i.test(data.publicUrl || "");
+  var label = secure ? "ui.org.state.set" : data.publicUrl ? "ui.org.state.local" : "ui.org.state.notSet";
+  organisationHead(section, t("ui.org.publicAddress"), t(label), secure ? "done" : "need");
   section.appendChild(publicUrlBlock(data));
   section.appendChild(organisationDiscoveryBlock(data));
   return section;

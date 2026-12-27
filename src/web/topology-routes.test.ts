@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { membershipOf } from "../box/membership.ts";
 import { buildServerTopologyDeps, topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 
 test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; driver sees redacted collaboration map", async () => {
@@ -114,6 +115,18 @@ test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; drive
   assert.deepEqual(admin.body.machines[0].affectedMembers, impact.body.affectedMembers);
 });
 
+test("an organisation-wide grant is shared before the first person signs in, while a solo installation stays personal", () => {
+  const box = { id: "local", name: "Local", members: "everyone" as const };
+  const deps = buildServerTopologyDeps({ installation: () => ({ mode: "organisation" }), list: () => [] },
+    { listBoxes: () => [box], list: () => [], boxOf: () => box }, () => true, false, () => []);
+  const row = deps.sandboxes({admin:true})[0]!;
+  assert.equal(row.kind, "team");
+  assert.equal(row.everyone, true);
+  assert.equal(row.state, "stopped");
+  assert.equal(membershipOf(box, [], "en", true).shared, true);
+  assert.equal(membershipOf(box, [{id:"owner",name:"Owner"}]).shared, undefined);
+});
+
 // Built the way the server builds it (INV-2818): a member reads their own box and no other, and is known by the roster id
 // the boxes are recorded under. A box two others share is not shown to a third, name, members, agents or count.
 test("a member sees only the boxes they may read, through the real builder", async () => {
@@ -121,7 +134,8 @@ test("a member sees only the boxes they may read, through the real builder", asy
   const boxes = [{ id: "box-deal", name: "Alice+Bob deal room", kind: "docker", members: ["alice", "bob"] }, { id: "box-carol", name: "Carol box", kind: "docker", members: ["carol"] }];
   const agents = [{ id: "a1", profile: { name: "DealBot" }, box: "box-deal" }, { id: "a2", profile: { name: "CarolBot" }, box: "box-carol" }];
   const deps = buildServerTopologyDeps({ installation: () => ({ mode: "organisation" }), list: () => roster },
-    { listBoxes: () => boxes, list: () => agents, boxOf: id => ({ id: agents.find(a => a.id === id)!.box }) }, id => id === "box-carol", false);
+    { listBoxes: () => boxes, list: () => agents, boxOf: id => ({ id: agents.find(a => a.id === id)!.box }) }, id => id === "box-carol", false, () => [{ id: "box-deal", connected: true }]);
+  assert.deepEqual(deps.sandboxes({admin:true}).map(b => b.state), ["ready", "stopped"]);
   let out: { sandboxes: { name: string; ownerName: string; agentNames: string[] }[]; members: { id: string; personalSandboxes: unknown[]; teamSandboxes: unknown[] }[] } | undefined;
   await topologyRoute(deps, { route: "GET /api/org-topology", role: "driver", principalId: "carol", body: async () => ({}), send: (_status, body) => { out = body as typeof out; }, refusedAdmin: () => false });
   assert.deepEqual(out!.sandboxes.map(sb => [sb.name, sb.ownerName, sb.agentNames]), [["Carol box", "Carol", ["CarolBot"]]]);

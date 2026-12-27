@@ -40,7 +40,7 @@ function loadTopoUi() {
     topoUi.error = "";
   }, function (error) {
     topoUi.error = error.message || "";
-    topoUi.data = { viewMode: "collaboration_map", summary: { memberCount: 0, sandboxCount: 0, teamSandboxes: 0, machineCount: 0 }, members: [], sandboxes: [], machines: [] };
+    topoUi.data = null;
   }).then(function () {
     topoUi.loading = false;
     if (next.view === "settings" && settings.pane === "topology") render();
@@ -102,6 +102,7 @@ function topoMachineLabel(sb, name) {
 
 function renderTopoSandboxes(data, admin) {
   var wrap = el("div");
+  wrap.id = "org-access"; wrap.setAttribute("tabindex", "-1");
   var filters = el("div", "topo-tabs");
   ["all", "personal", "team"].forEach(function (f) {
     var btn = el("button", "seg", t("ui.next.topo.filter." + f));
@@ -127,6 +128,10 @@ function renderTopoSandboxes(data, admin) {
       : sb.state === "handing_over" ? t("ui.next.topo.handingOver")
       : t("ui.first.state." + (sb.state || "ready"));
     card.appendChild(el("p", "why", [topoMachineLabel(sb, name), state].filter(Boolean).join(" · ")));
+    if (admin) {
+      var access = sb.everyone ? t("ui.access.sharedMembership") : (sb.memberNames || []).join(", ") || t("ui.access.noMembers");
+      card.appendChild(el("p", "why", t("ui.next.topo.access", { names: access })));
+    }
     if (sb.agentNames && sb.agentNames.length) {
       var chips = el("div", "topo-chips");
       sb.agentNames.forEach(function (a) { chips.appendChild(el("span", "chip", a)); });
@@ -198,10 +203,13 @@ function renderTopoMachines(data, admin) {
 }
 
 function renderTopologyPane(view) {
-  if (topoUi.data === null && !topoUi.loading) {
+  if (!topoUi.error && topoUi.data === null && !topoUi.loading) {
     view.appendChild(el("p", "empty", t("ui.next.auto.reading")));
     loadTopoUi();
     return;
+  }
+  if (typeof organisationPendingTarget !== "undefined" && organisationPendingTarget === "org-access") {
+    topoUi.pivot = "sandboxes"; topoUi.sandboxFilter = "all";
   }
   var admin = canOperateInstallation() && topoUi.data?.viewMode === "admin";
   if (topoUi.error) {

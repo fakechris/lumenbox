@@ -861,6 +861,18 @@ export const STEPS = [
     name: "send with navigator.onLine=false, keep a draft after failure, then retry",
     act: async c => {
       const pattern = "**/api/prompt", fail = route => route.abort("failed");
+      const missing = "**/api/model-readiness?*", block = async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), configured: false } });
+      };
+      await c.page.route(missing, block);
+      try {
+        await c.page.fill("#composer-text", c.w.failedRequestDraft);
+        await c.page.locator("#composer-send").click();
+        await c.page.locator("#composer-send-status").filter({ hasText: c.t("ui.first.model.unsent") }).waitFor({timeout:5000});
+        c.unconfiguredDraft = await c.page.locator("#composer-text").inputValue() === c.w.failedRequestDraft;
+        await c.page.fill("#composer-text", "");
+      } finally { await c.page.unroute(missing, block); }
       await c.page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
       try {
         await c.send(c.w.offlineHintFalse);
@@ -891,6 +903,7 @@ export const STEPS = [
       }
     },
     expect: async c => [
+      ...want(c.unconfiguredDraft, "missing model must explain the unsent draft and keep it"),
       ...want(c.modelKept, "the reply did not use the selected conversation model after retry"),
       ...want(c.offlineSendAccepted, "navigator.onLine=false prevented the reachable backend from accepting a message"),
       ...want(c.failureDraftRetained && !!c.failureNotice, "the failed request did not leave a recoverable draft and notice"),
@@ -4283,5 +4296,25 @@ export const STEPS = [
       ];
     },
     reload: "afterwards",
+  },
+  {
+    name: "manually recorded work survives returning to All work without sending a chat",
+    act: async c => {
+      const title = c.lang === "zh" ? "整理本周读者意见" : "Organize reader feedback";
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#work-create").click();
+      const form = c.page.locator("dialog.create-work");
+      await form.locator("input").fill(title);
+      await form.locator("textarea").fill(title);
+      await form.locator('button[type="submit"]').click();
+      const row = c.page.locator("#view [data-work]").filter({ hasText: title });
+      await row.waitFor({ state: "visible", timeout: 5000 });
+      await c.open();
+      await c.page.locator('[data-nav="work"]').click();
+      await row.waitFor({ state: "visible", timeout: 5000 });
+      c.manualRows = await row.count();
+      await c.open();
+    },
+    expect: async c => want(c.manualRows === 1, "work was lost or duplicated after reload"),
   },
 ];

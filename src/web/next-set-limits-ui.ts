@@ -102,6 +102,7 @@ function limitsBlock() {
   head.appendChild(left); box.appendChild(head);
   var server = !!limits.spend;
   if (server) adminAlertOptions(box, limits.spend.notices);
+  if (server && isOrganisation()) box.appendChild(el("p", "why", t("ui.next.limits.scopes")));
   box.appendChild(el("p", "why", t(server ? "ui.next.limits.alerts" : "ui.next.limits.note")));
   Object.keys(next.agents).map(function (id) { return next.agents[id]; }).forEach(function (agent) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), mine = spend[agent.id] || {}, sent = push[agent.id] || {}, caps = mine.limits || {};

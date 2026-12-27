@@ -206,7 +206,7 @@ import {
   shelfTemplates,
 } from "../host/catalog.ts";
 import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
-import { templateImportHttpStatus } from "../host/template-import-planner.ts";
+import { TemplateModelMissing, templateImportHttpStatus } from "../host/template-import-planner.ts";
 import { rescueAfterRestart, settleAnsweredCard } from "./restart-rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -3313,6 +3313,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && (task.assigneeId ? mayReadAgent(task.assigneeId) : task.requester === principals.resolve(caller.userId!).id); } });
       };
       const connectedHere = (connectors: readonly string[]) => connectedFor(connectors, channelRecords.map(record => record.type), orchestrator.mcp.statuses().map(status => status.name));
+      const templateFailure = (error: unknown) => send(res, templateImportHttpStatus(error),
+        error instanceof TemplateModelMissing ? apiError("template-model-missing") : { error: error instanceof Error ? error.message : String(error) });
       const templateTarget = (requested: unknown): string | undefined => { // where a new agent goes, the page's rule (agent-target.ts, INV-2420)
         const person = caller.userId !== undefined && principals.isKnown(caller.userId) ? principals.resolve(caller.userId).id : undefined;
         const up = orchestrator.boxStatus().filter(box => box.connected).map(box => box.id), entries = registry.listBoxes();
@@ -4089,6 +4091,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (isAppConnectorRoute(route)) {
+          if (route === "GET /api/org-topology" && organisation() && roleAtLeast(callerRole, "driver")) await orchestrator.probeBoxes(1500);
           const { vBoxes, ownBoxId } = boxesOf();
           if (await appConnectorRoute(
             {
@@ -4097,7 +4100,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
               chatChannels: detail => summarizeChatChannels(channels.list(localeOf(req, url)), channelRecords, channelCredentialsSet, detail),
-              topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes),
+              topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes, () => orchestrator.boxStatus()),
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
@@ -4742,7 +4745,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
             } })));
           } catch (error) {
-            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
+            templateFailure(error);
             return;
           }
           const created = imported.flatMap((item, index) => item.existing === "same-version" ? [] : [createdRow(rows[index]!.template, item)]);
@@ -4799,7 +4802,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               name: name ?? entry.name,
               freeName: true,
               log,
-            }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
+            }); } catch (error) { templateFailure(error); return; }
             send(res, 200, createdReply([createdRow(parsed.template, imported)]));
             return;
           }
@@ -4815,7 +4818,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
               ...(name !== undefined && rows.length === 1 ? { name } : {}), log,
             } }))); }
-            catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
+            catch (error) { templateFailure(error); return; }
             const created = imported.map((item, index) => createdRow(rows[index]!.template, item));
             send(res, 200, createdReply(created));
             return;
@@ -4848,7 +4851,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             boxId,
             ...(name !== undefined ? { name } : {}),
             log,
-          }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
+          }); } catch (error) { templateFailure(error); return; }
           send(res, 200, createdReply([createdRow(parsed.template, imported)]));
           return;
         }
@@ -5578,7 +5581,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               (kubernetes && personalBoxes.manages(id) ? { kind: "kubernetes" } : !kubernetes && id === own ? boxUpdate.versionInfo() : {});
             return { ...withBoxBackend(status), ...info, ...(yours.has(id) ? { yours: true } : {}),
               ...(label === undefined ? {} : { name: label, personal: true }),
-              ...(entry ? membershipOf(entry, principals.list(), localeOf(req, url)) : {}) };
+              ...(entry ? membershipOf(entry, principals.list(), localeOf(req, url), organisation()) : {}) };
           });
           send(res, 200, { boxes, own: registry.box.id, backend: backend.backend, ...(kubernetes ? { namespace: backend.namespace ?? DEFAULT_NAMESPACE } : {}) });
           return;
@@ -5857,7 +5860,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               log,
             });
           } catch (error) {
-            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
+            templateFailure(error);
             return;
           }
           const { agent, pending } = imported;

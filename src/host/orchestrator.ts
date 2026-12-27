@@ -83,7 +83,7 @@ import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shap
 import { approvalsHolding, describeHolding, goalWaits, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
-import { TemplateImportAccessDenied, TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
+import { requireTemplateAccess, TemplateImportPlanner, templateSetupReady, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
 import { TemplateRecipePathStore } from "./template-recipe-paths.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
@@ -1579,9 +1579,8 @@ export class Orchestrator {
 
   async importTemplateBatch(requests: readonly TemplateImportRequest<TemplateImportOptions>[]): Promise<TemplateImportResult[]> {
     const plans = await this.templateImportPlanner.plan(requests);
-    if (plans.some(plan => plan.options.authorizeCommit !== undefined && !plan.options.authorizeCommit(plan.targetBoxId))) {
-      throw new TemplateImportAccessDenied("Template import write access is no longer available; nothing was changed.");
-    }
+    const ready = await templateSetupReady(plans, this.provider);
+    requireTemplateAccess(plans);
     const conflict = plans.find(plan => plan.versionConflict !== undefined)?.versionConflict;
     if (conflict !== undefined) throw new TemplateVersionConflict(conflict);
     const reservation = this.templateImportPlanner.reserve(plans);
@@ -1589,11 +1588,9 @@ export class Orchestrator {
     try {
       const needs = catalogDependencies(plans);
       for (const [boxId, names] of needs) await this.provisionCatalogSkills(boxId, [...names]);
-      if (needs.size && plans.some(plan => plan.options.authorizeCommit && !plan.options.authorizeCommit(plan.targetBoxId))) {
-        throw new TemplateImportAccessDenied("Template import access changed. No agent created.");
-      }
+      if (needs.size) requireTemplateAccess(plans);
       const agents = this.registerTemplateImportBatch(plans);
-      for (let index = 0; index < plans.length; index += 1) results.push(this.commitTemplateImport(plans[index]!, agents[index]!));
+      for (let index = 0; index < plans.length; index += 1) results.push(this.commitTemplateImport(plans[index]!, agents[index]!, ready));
     } catch (error) {
       if (results.length === 0) reservation.release();
       else void Promise.allSettled(results.map(result => result.settled)).then(() => reservation.release());
@@ -1646,7 +1643,7 @@ export class Orchestrator {
     return options.creatorAgentId ? createByAgent(this.registry, options.creatorAgentId, profile) : this.registry.create({ ...profile, boxId: targetBoxId });
   }
 
-  private commitTemplateImport(plan: TemplateImportPlan<TemplateImportOptions>, agent: AgentRecord): TemplateImportResult {
+  private commitTemplateImport(plan: TemplateImportPlan<TemplateImportOptions>, agent: AgentRecord, ready: boolean): TemplateImportResult {
     const { template, options, id, name, targetBoxId, recipeDir, existing: already } = plan;
     const log = options.log ?? ((line: string) => console.error(`[template] ${line}`));
     // The same share, again (INV-411 A3): the version says whether this is the same
@@ -1725,22 +1722,24 @@ export class Orchestrator {
         log(`import ${id}: could not place the recipe in the box: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       }
-      const cue = templateSetupCue({
-        template,
-        self: name, skills: skillsDir(this.boxEntryOf(agent.id)),
-        recipePath,
-        ...(options.caller?.userId !== undefined ? { createdBy: this.personName?.(this.personFor(options.caller) ?? "") ?? options.caller.userId } : {}), // a name, not the raw id (INV-2061)
-        pending,
-        // This machine's zone is the person's, near enough: the app runs where they sit.
-        known: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
-      });
-      this.templateSetups.set(agent.id, id);
-      try {
-        await this.prompt(agent.id, cue, options.caller, { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }); // model-text: cue
-      } catch (error) {
-        log(`import ${id}: setup turn failed: ${error instanceof Error ? error.message : String(error)}`);
-      } finally {
-        this.templateSetups.delete(agent.id);
+      if (ready) {
+        const cue = templateSetupCue({
+          template,
+          self: name, skills: skillsDir(this.boxEntryOf(agent.id)),
+          recipePath,
+          ...(options.caller?.userId !== undefined ? { createdBy: this.personName?.(this.personFor(options.caller) ?? "") ?? options.caller.userId } : {}), // a name, not the raw id (INV-2061)
+          pending,
+          // This machine's zone is the person's, near enough: the app runs where they sit.
+          known: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        });
+        this.templateSetups.set(agent.id, id);
+        try {
+          await this.prompt(agent.id, cue, options.caller, { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }); // model-text: cue
+        } catch (error) {
+          log(`import ${id}: setup turn failed: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          this.templateSetups.delete(agent.id);
+        }
       }
       const result = await this.reconcileTemplate(template, agent.id, id, box);
       appendLine(join(agentboxHome(), "template-imports.jsonl"), JSON.stringify({ at: new Date().toISOString(), id, agentId: agent.id, ...result }));

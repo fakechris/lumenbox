@@ -124,6 +124,9 @@ function autoForm() {
   }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
+  option(when, "once", t("ui.next.auto.time.once"));
+  var instant = field(t("ui.next.auto.onceAt"), draft.instant);
+  instant.input.type = "datetime-local";
   option(when, "", t("ui.next.auto.time.custom"));
   when.value = draft.when;
   kind.value = auto.trigger;
@@ -134,11 +137,12 @@ function autoForm() {
   var destinationLabel = pick(t("ui.next.auto.delivery.target"), destination);
   var whenLabel = pick(t("ui.next.auto.when"), when), show = function () {
     destinationLabel.hidden = kind.value === "message";
+    instant.label.hidden = kind.value !== "schedule" || when.value !== "once";
     whenLabel.hidden = kind.value !== "schedule"; custom.label.hidden = kind.value !== "schedule" || when.value !== ""; match.label.hidden = kind.value !== "message";
   };
   var remember = function () {
     Object.assign(draft, { deliver: destination.value, process: flow.input.value, owners: owners.input.value, role: role.input.value,
-      name: name.input.value, body: what.input.value, agent: who.value, when: when.value, cron: custom.input.value, match: match.input.value });
+      name: name.input.value, body: what.input.value, agent: who.value, instant: instant.input.value, when: when.value, cron: custom.input.value, match: match.input.value });
     auto.trigger = kind.value; show();
   };
   form.addEventListener("input", remember);
@@ -149,7 +153,11 @@ function autoForm() {
     if (!who.value && (!anyone || stale)) { toast(t("ui.next.auto.choose")); return; }
     var body = { name: name.input.value.trim(), body: what.input.value.trim(), triggerType: kind.value };
     if (kind.value === "schedule") {
-      body.schedule = when.value || custom.input.value.trim();
+      if (when.value === "once") {
+        var due = new Date(instant.input.value);
+        if (!(due.getTime() > Date.now())) { toast(t("ui.next.auto.future")); instant.input.focus(); return; }
+        body.schedule = "@at " + due.toISOString();
+      } else body.schedule = when.value || custom.input.value.trim();
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (error) {}
     }
     if (kind.value === "message") body.match = match.input.value.trim();
@@ -164,7 +172,7 @@ function autoForm() {
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
   cancel.addEventListener("click", function () { auto.draft = auto.problem = null; render(); });
-  [name.label, what.label, pick(t("ui.next.auto.who"), who), pick(t("ui.next.auto.starts"), kind), whenLabel, custom.label, match.label, destinationLabel,
+  [name.label, what.label, pick(t("ui.next.auto.who"), who), pick(t("ui.next.auto.starts"), kind), whenLabel, instant.label, custom.label, match.label, destinationLabel,
     flow.label, owners.label, role.label].forEach(function (node) { form.appendChild(node); });
   acts.appendChild(save); acts.appendChild(cancel); form.appendChild(acts);
   if (auto.problem) {

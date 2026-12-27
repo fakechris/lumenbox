@@ -3,6 +3,16 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.auto.time.once": ["仅一次", "Once"],
+  "ui.next.auto.onceAt": ["本地日期和时间（创建后需开启）", "Local date and time (enable after saving)"],
+  "ui.next.auto.future": ["请选择未来的日期和时间。", "Choose a future date and time."],
+  "ui.next.work.create": ["新建工作", "New work"],
+  "ui.next.work.subject": ["工作标题", "Title"],
+  "ui.next.work.details": ["要求和交付内容", "Requirements and deliverables"],
+  "ui.next.work.assignee": ["执行智能体", "Agent"],
+  "ui.next.work.unassigned": ["暂不分配", "Unassigned"],
+  "ui.next.work.recordHint": ["可先记录工作。指定智能体后，能访问其沙盒的成员也能查看这项工作。", "You can record work without assigning it. When assigned, members with access to the agent’s sandbox can also see the work."],
+  "ui.next.work.recorded": ["已记录工作 {id}", "Recorded work {id}"],
   "ui.next.msg.busyDraft": ["请先处理输入框里的草稿、引用、附件或回复，再编辑这条消息。", "Finish your draft, quote, attachment or reply before editing this message."],
   "ui.next.msg.editHint": ["已复制原文。修改后点发送，会新增一条消息，原消息保留。", "Text copied. Edit and send as a new message. The original stays in the conversation."],
   "ui.next.wtl.open": ["这件工作的时间轴", "This work on a time axis"],
@@ -893,7 +903,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.topo.filter.all": ["全部沙盒", "All sandboxes"],
   "ui.next.topo.filter.personal": ["成员沙盒", "Staff sandbox"],
   "ui.next.topo.filter.team": ["团队共享沙盒", "Team shared"],
-  "ui.next.topo.manageBoxes": ["管理沙盒与成员", "Manage sandboxes and access"],
+  "ui.next.topo.manageBoxes": ["沙盒设置", "Sandbox settings"],
+  "ui.next.topo.access": ["允许进入：{names}", "Access: {names}"],
   "ui.next.topo.handingOver": ["交接中", "Handing over"],
   "ui.next.topo.attached": ["外接机器", "Attached machine"],
   "ui.next.topo.unknown": ["未知", "Unknown"],

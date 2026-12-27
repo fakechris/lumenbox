@@ -5,6 +5,9 @@ import type { BoxEntry } from "../box/boxes.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts";
 import { AGENT_NAME_MAX_LENGTH, normalizeAgentName } from "../agents/name.ts";
 import type { BotTemplate, BundleResolution, ReconcileResult, TemplatePending } from "./template.ts";
+import { modelConfigured } from "./model-readiness.ts";
+import { effectiveProviderFor, type ProviderProfile } from "./provider.ts";
+import { profileOnly } from "./template-needs.ts";
 import { recipeDirFor, templateId } from "./template.ts";
 import { templatesDir } from "./box-paths.ts";
 import { TemplateRecipePathConflict, TemplateRecipePathStore } from "./template-recipe-paths.ts";
@@ -53,6 +56,29 @@ export interface TemplateImportPlan<T extends TemplateImportPlanningOptions = Te
   existing?: AgentRecord;
   noWrite: boolean;
   versionConflict?: string;
+}
+
+export function requireTemplateAccess(plans: readonly TemplateImportPlan<TemplateImportOptions>[]): void {
+  if (plans.some(p => p.options.authorizeCommit && !p.options.authorizeCommit(p.targetBoxId))) {
+    throw new TemplateImportAccessDenied("Template import write access is no longer available; nothing was changed.");
+  }
+}
+
+export class TemplateModelMissing extends Error {
+  readonly status = 409;
+  constructor() { super("This template needs a model to install. Configure the model and retry. Nothing was changed."); }
+}
+
+/** Check the whole batch before any writes. New personas use the installation default.
+ * Only a greeting is optional. Never stamp a recipe installed if its setup cannot run. */
+export async function templateSetupReady(plans: readonly TemplateImportPlan[], provider: ProviderProfile): Promise<boolean> {
+  const fresh = plans.filter(p => !p.noWrite && !p.existing);
+  const ready = fresh.length === 0 || await modelConfigured(provider);
+  if (!ready && fresh.some(p => !profileOnly(p.template) || p.template.gettingStarted)) throw new TemplateModelMissing();
+  for (const plan of plans) {
+    if (plan.existing && !plan.noWrite && !await modelConfigured(effectiveProviderFor(plan.existing.profile, provider))) throw new TemplateModelMissing();
+  }
+  return ready;
 }
 
 export class TemplateImportConflict extends Error {

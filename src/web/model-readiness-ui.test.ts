@@ -59,6 +59,10 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
   // While Getting started shows its model step, the sentence is there only (INV-2311): the footer is empty.
   vm.runInContext("settings.listShowsModel = true; renderModelNotice()", context);
   assert.equal(notice.hidden, true);
+  nodes.get("composer-text").value = "draft";
+  await vm.runInContext("sendMessage()", context);
+  assert.equal(nodes.get("composer-send-status").textContent, "ui.first.model.unsent");
+  assert.equal(nodes.get("composer-text").value, "draft");
   vm.runInContext("settings.listShowsModel = false; renderModelNotice()", context);
   assert.equal(notice.hidden, false);
   configured = true;

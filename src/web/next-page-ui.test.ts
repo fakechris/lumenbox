@@ -317,15 +317,22 @@ test("member Automations receives connected personal targets from a read made fo
 
 test("routine editor does not offer Anyone in an installation sandbox outside the member's reach", () => {
   const options: { text: string; value: string }[] = [], selects: { value: string }[] = [];
+  let submit!: () => void, at: { value: string } | undefined, saved: Record<string, string> | undefined;
   const node = (tag: string, _cls = "", text = "") => {
     const item = { value: "", text, hidden: false, style: {}, appendChild() {}, addEventListener() {} };
     if (tag === "option") options.push(item);
     if (tag === "select") selects.push(item);
+    if (text === "ui.next.member.create") Object.assign(item, { addEventListener: (_: string, action: () => void) => { submit = action; } });
     return item;
   };
   const context = vm.createContext({
     settings: { me: { homeAgentId: "jo-assistant" } }, boxes: { state: { connected: true } }, el: node, t: String,
-    field: () => ({ input: node("input"), label: node("label") }),
+    field: (label: string) => {
+      const input = node("input");
+      if (label === "ui.next.auto.onceAt") at = input;
+      return { input, label: node("label") };
+    },
+    postJson: (_url: string, body: Record<string,string>) => { saved = body; return new Promise(() => {}); },
   });
   vm.runInContext(NEXT_AUTO_JS, context);
   vm.runInContext(`Object.assign(auto, {
@@ -334,6 +341,11 @@ test("routine editor does not offer Anyone in an installation sandbox outside th
   }); autoForm()`, context);
   assert.ok(!options.some(item => item.text === "ui.next.auto.anyone"));
   assert.equal(selects[0]?.value, "jo-assistant");
+  selects[2]!.value = "once";
+  at!.value = "2099-01-01T10:00";
+  submit();
+  assert.equal(saved?.schedule, "@at " + new Date(at!.value).toISOString());
+  assert.equal(saved?.agentId, "jo-assistant");
 });
 
 const row = (phase: string, blocker?: string, status = "doing") => ({ status, reading: { phase, ...(blocker ? { blocker: { kind: blocker } } : {}) } });
