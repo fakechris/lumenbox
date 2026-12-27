@@ -1,7 +1,8 @@
+import { mysqlStatement } from "./org-mysql-schema.ts";
 import { createHash } from "node:crypto";
 import { dialects, type Backend } from "./org-dialects.ts";
 
-// Append only. Both dialects participate in the digest, even on a single-backend installation.
+// Append only. The checksum format below pins the dialect set for each release.
 export const changes = [
   { name: "baseline", sql: [
     "CREATE TABLE org_documents (name TEXT PRIMARY KEY, data TEXT NOT NULL)",
@@ -28,12 +29,14 @@ export const changes = [
 ];
 
 export function statements(change: typeof changes[number], backend: Backend) {
-  return change.sql.map(sql => sql.replace("{sequence}", dialects[backend].sequence));
+  const ddl = change.sql.map(sql => sql.replace("{sequence}", dialects[backend].sequence));
+  return backend === "mysql" ? ddl.map(mysqlStatement) : ddl;
 }
 // Never derive an old digest from the current driver registry. Extend this list only at
 // a new migration boundary. A new driver must supply its own verified baseline for old SQL.
 const checksumFormats: readonly { from: number; engines: readonly Backend[] }[] = [
   { from: 1, engines: ["sqlite","postgres"] },
+  { from: 4, engines: ["sqlite","postgres","mysql"] },
 ];
 
 function checksum(version: number, change: typeof changes[number]) {

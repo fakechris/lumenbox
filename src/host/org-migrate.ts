@@ -3,8 +3,8 @@ import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
 import { reserveWriter } from "../process-lock.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deepStrictEqual } from "node:assert";
 import { databaseAt, marker, OrgDatabase, streams, type OrgConfig } from "./org-db.ts";
@@ -63,14 +63,18 @@ function offline<T>(home: string, run: () => T): T {
 }
 
 function importRecords(home: string, target: Omit<OrgConfig, "installation">): void {
+    if (target.backend === "mysql") {
+      const file = target.uriPath && realpathSync(target.uriPath);
+      if (!file || file.startsWith(realpathSync(home)+sep)) throw new Error("Use a separate MySQL URI file");
+      const stat = statSync(file);
+      if (!stat.isFile() || stat.size > 16384) throw new Error("Invalid MySQL URI file");
+    }
     const source = databaseAt(home);
     if (source?.config.backend === target.backend) throw new Error("Already using this database mode");
     const config = { ...target, installation: source?.config.installation ?? randomUUID() };
     const dest = new OrgDatabase(home, config, true);
     try {
-      dest.transaction(() => {
-        if (dest.query(dest.sql.occupied).length) throw new Error("Expected an empty destination");
-        dest.initialize();
+      dest.initialize(undefined, () => {
         if (source) copyHistory(source, dest);
         for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
           const path = join(home, name);
@@ -113,7 +117,7 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
     } finally { dest.close(); }
 }
 
-/** A restored file backup must never reconnect to the live PostgreSQL database.
+/** A restored file backup must never reconnect to the live external database.
  * Keep a portable, transactionally consistent SQLite image alongside the other home files. */
 export function snapshotOrganisation(from: string, output: string): void {
   const source = databaseAt(from);

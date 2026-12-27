@@ -36,7 +36,9 @@ async function connect(): Promise<Client> {
   return connection;
 }
 
-channel.on("message", async ({ sql, values, signal, inside }) => {
+if (workerData.backend === "mysql") {
+  void import("./org-mysql.ts").then(({serveMysql}) => serveMysql(workerData));
+} else channel.on("message", async ({ sql, values, signal, inside }) => {
   let connected = false;
   try {
     // Never continue a transaction on a new connection or replay an ambiguous write.

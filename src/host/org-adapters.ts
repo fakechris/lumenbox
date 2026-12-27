@@ -23,17 +23,21 @@ function sqlite(home: string, _config: OrgConfig, create: boolean): Connection {
   } catch (error) { db.close(); throw error; }
 }
 
-class Postgres implements Connection {
+class RemoteDatabase implements Connection {
   private readonly worker: Worker;
   private readonly port: MessageChannel["port1"];
+  private readonly mysql: boolean;
   private stopped = false;
-  constructor({uriPath,installation}: OrgConfig, create: boolean, private readonly invalidate: () => void) {
-    if (!uriPath || !/^postgres(ql)?:\/\//.test(readFileSync(uriPath,"utf8").trim())) throw new Error("Invalid PostgreSQL URI file");
+  constructor(config: OrgConfig, create: boolean, private readonly invalidate: () => void) {
+    const {uriPath,installation,backend} = config;
+    this.mysql = backend === "mysql";
+    const scheme = this.mysql ? /^mysql:\/\// : /^postgres(ql)?:\/\//;
+    if (!uriPath || !scheme.test(readFileSync(uriPath,"utf8").trim())) throw new Error("Invalid database URI file");
     const { port1, port2 } = new MessageChannel();
     this.port = port1;
     const bundled = typeof ORG_PG_WORKER !== "undefined";
     this.worker = new Worker(bundled ? ORG_PG_WORKER : new URL(import.meta.url.endsWith(".ts") ? "./org-pg-worker.ts" : "./org-pg-worker.js", import.meta.url), {
-      eval: bundled, workerData: { channel: port2, uriPath, installation, create }, transferList: [port2],
+      eval: bundled, workerData: { channel: port2, uriPath, installation, create, backend }, transferList: [port2],
     });
     const failed = () => { if (!this.stopped) this.invalidate(); };
     this.worker.once("error", failed);
@@ -50,7 +54,7 @@ class Postgres implements Connection {
     if (this.stopped) throw new Error("Organisation database unavailable");
     let index = 0;
     const signal = new Int32Array(new SharedArrayBuffer(4));
-    this.port.postMessage({ sql: sql.replaceAll("?", () => "$" + ++index), values, signal, inside });
+    this.port.postMessage({ sql: this.mysql ? sql : sql.replaceAll("?", () => "$" + ++index), values, signal, inside });
     if (Atomics.wait(signal, 0, 0, 9000) === "timed-out") {
       this.invalidate();
       throw new Error("Organisation database timed out");
@@ -62,7 +66,8 @@ class Postgres implements Connection {
 }
 
 type Open = (home: string, config: OrgConfig, create: boolean, invalidate: () => void) => Connection;
-const drivers: Record<Backend, Open> = { sqlite, postgres: (_, config, create, invalidate) => new Postgres(config,create,invalidate) };
+const remote: Open = (_, config, create, invalidate) => new RemoteDatabase(config,create,invalidate);
+const drivers: Record<Backend, Open> = { sqlite, postgres:remote, mysql:remote };
 
 export function openAdapter(home: string, config: OrgConfig, create: boolean, invalidate: () => void) {
   if (!Object.hasOwn(drivers,config.backend)) throw new Error("Invalid organisation database configuration");

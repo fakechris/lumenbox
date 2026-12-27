@@ -27,6 +27,8 @@ ${item("managed",t("PostgreSQL · 在本机部署","PostgreSQL · Local containe
   t("确认后由 Docker Compose 启动独立数据库和持久卷，仅监听本机 55432 端口。","After confirmation, Docker Compose starts a dedicated database and volume on loopback port 55432."))}
 ${item("postgres",t("PostgreSQL · 连接已有实例","PostgreSQL · Existing instance"),
   t("请准备专用空数据库，在终端提供连接文件路径。无需 Docker。","Prepare a dedicated empty database. Enter the URI file path in the terminal. No Docker required."))}
+${item("mysql",t("MySQL 8 · 连接已有实例","MySQL 8 · Existing instance"),
+  t("使用独立空库，远程连接需要 TLS。请在终端提供连接文件路径。","Use an empty dedicated database. Remote connections require TLS. Enter the URI file path in the terminal."))}
 <footer><p>${t("仅用于空目录。已有组织请使用离线迁移。","Empty home only. Use offline migration for an existing organisation.")}</p>
 <button class="act-primary" disabled>${t("继续","Continue")}</button></footer></form>
 <p id="result" role="status" aria-live="polite"></p></main>

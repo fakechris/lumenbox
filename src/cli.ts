@@ -1298,8 +1298,8 @@ State:
   org-db validate           Check the schema and migration history.
   org-db upgrade            Apply pending migrations offline.
   org-db migrate sqlite     Move organisation records offline to a new SQLite database.
-  org-db migrate postgres <uri-file>
-                            Move offline to an empty PostgreSQL database. Supply a file path.
+  org-db migrate postgres|mysql <uri-file>
+                            Move offline to an empty external database. Supply a file path.
   backup [dir]              Snapshot ~/.agentbox without stopping anything.
                             Transcripts, memory, plans and skills are the only
                             things here that cannot be rebuilt.

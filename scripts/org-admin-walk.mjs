@@ -14,8 +14,9 @@ const [, , chrome, mode, third, fourth, fifth, recoveryHome] = process.argv;
 const legacy = mode === "--legacy";
 const [uri,image,socket,migration] = legacy ? [undefined,fourth,fifth,undefined] : [mode,third,fourth,fifth];
 if(legacy && !third) throw Error("Supply the previous checkout after --legacy");
-if (migration && (!uri || migration !== "migrate")) throw Error("Migration requires an empty PostgreSQL database");
+if (migration && (!uri || migration !== "migrate")) throw Error("Migration requires an empty database");
 if (image && !socket?.startsWith("unix:///")) throw Error("Supply a local Docker socket");
+const engine = uri && readFileSync(uri,"utf8").trim().startsWith("mysql://") ? "mysql" : "postgres";
 const { execFileSync } = await import("node:child_process");
 const env = hermeticEnv();
 for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
@@ -69,7 +70,7 @@ try {
   save("config.json",{personalBoxQuota:4,env:{FIXTURE_APP_ID:"app",FIXTURE_APP_SECRET:randomUUID()}});
   save("directory.json",{fixture:{source:directorySource("fixture",1,"app","feishu"),syncedAt:new Date().toISOString(),
     snapshot:{departments:[{vendorId:"10",name:"Team",parentVendorId:null}],people:["Ada","Sam"].map(name=>({vendorSubject:name,name,departmentVendorIds:["10"]}))}}});
-  const backend=uri && !migration ? {backend:"postgres",uriPath:resolve(uri)} : {backend:"sqlite"};
+  const backend=uri && !migration ? {backend:engine,uriPath:resolve(uri)} : {backend:"sqlite"};
   if(!legacy) migrateOrganisation(home, backend);
   const initial=databaseAt(home)?.document("schema");
   await boot(previous?.startWebServer);
@@ -233,7 +234,7 @@ try {
   const report=await (await admin.request.get(base+"/api/admin/storage")).json();
   assert.deepEqual(Object.keys(report).sort(),["backend","counts","schema"]);
   assert.equal(report.schema,initial??null);
-  assert.equal(report.backend,legacy?"legacy":uri&&!migration?"postgres":"sqlite");
+  assert.equal(report.backend,legacy?"legacy":uri&&!migration?engine:"sqlite");
   if(!legacy)assert.equal(report.counts.members,3);
   await checkLayout("zh","dark",360,"storage");
   await checkLayout("en","light",1280,"storage");
@@ -330,12 +331,13 @@ try {
   for(const act of ["people.delegate","people.undelegate","channel.save","model.settings","people.role","quota.default","quota.department","quota.person"]){
     await page.getByText(act,{exact:true}).first().waitFor();
   }
-  if(databaseAt(home)?.config.backend==="postgres"){
+  if(databaseAt(home)?.config.backend===engine){
     const db=databaseAt(home);
     assert.equal((await admin.request.get(base+"/readyz")).status(),200);
     assert.throws(()=>db.transaction(()=>{
       db.query("UPDATE org_boxes SET owner=? WHERE id=?","fixture:Ada",box.id);
-      db.query("SELECT pg_terminate_backend(pg_backend_pid())");
+      if(engine==="mysql") db.query("KILL CONNECTION "+Number(db.query("SELECT CONNECTION_ID() AS id")[0].id));
+      else db.query("SELECT pg_terminate_backend(pg_backend_pid())");
     }),/Organisation database query failed/);
     assert.equal((await admin.request.get(base+"/readyz")).status(),503);
     await assert.doesNotReject(async()=>{
@@ -343,10 +345,10 @@ try {
         await new Promise(resolve=>setTimeout(resolve,100));
         if((await admin.request.get(base+"/readyz")).status()===200)return;
       }
-      assert.fail("PostgreSQL readiness did not recover");
+      assert.fail(engine+" readiness did not recover");
     });
     assert.equal(db.query("SELECT owner FROM org_boxes WHERE id=?",box.id)[0].owner,"fixture:Sam");
-    console.log("PostgreSQL connection loss rolled back ownership and readiness recovered");
+    console.log(engine+" connection loss rolled back ownership and readiness recovered");
   }
   const sam=await login("Sam");
   const target=new Principals().delegationTargets().find(p=>p.name==="Sam");
@@ -379,9 +381,9 @@ try {
   } finally { rmSync(copy,{recursive:true,force:true}); }
   databaseAt(home)?.close();
   if(migration){
-    migrateOrganisation(home,{backend:"postgres",uriPath:resolve(uri)});
-    assert.equal(databaseAt(home).config.backend,"postgres");
-    console.log("Populated SQLite to PostgreSQL migration verified");
+    migrateOrganisation(home,{backend:engine,uriPath:resolve(uri)});
+    assert.equal(databaseAt(home).config.backend,engine);
+    console.log("Populated SQLite to "+engine+" migration verified");
   }
   await boot(previous?.startWebServer);
   assert.equal(records().find(x=>x.id===box.id).owner,"fixture:Sam");
