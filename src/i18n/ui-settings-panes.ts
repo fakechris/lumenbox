@@ -3,9 +3,9 @@
  */
 export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.guests.noCollection": ["仍接待访客，但无法检索任何知识集。", "Still answering guests, with no collections to search."],
-  "ui.next.screen.replace": ["{path} 已存在。替换会覆盖原文件，继续吗？", "{path} already exists. Replace it and lose the original contents?"],
+  "ui.next.screen.replace": ["{path}已存在。替换会覆盖原文件，继续吗？", "{path} already exists. Replace it and lose the original contents?"],
   "ui.next.audit.requestedMode": ["请求设置默认权限为「{mode}」", "Requested default permissions change to “{mode}”"],
-  "ui.next.team.unknownTools": ["内置工具中未找到 {names}。请确认拼写或扩展是否可用。", "Not found among built-in tools: {names}. Check spelling or extension availability."],
+  "ui.next.team.unknownTools": ["内置工具中未找到{names}。请确认拼写或扩展是否可用。", "Not found among built-in tools: {names}. Check spelling or extension availability."],
   "ui.next.team.scopeList": ["范围指定的工具（{n}）　{names}", "Tools specified by scope ({n}) · {names}"],
   "ui.next.team.scopeUnknown": ["无法读取当前权限范围，请联系管理员核对。", "Scope unavailable. Check with an administrator."],
   "ui.next.team.profileSettings": ["档案工具与审批", "Profile tools and approvals"],

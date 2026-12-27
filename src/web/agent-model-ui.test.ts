@@ -5,7 +5,7 @@ import { fakeEl, pageFunctions, type Fake } from "./testing/first-screen-page.ts
 test("agent settings keep an ordered backup list, exclude the primary and restore inheritance (INV-3323)", () => {
   const presets = ["alpha", "beta", "gamma"].map(name => ({ name, label: name, models: [] }));
   const page = pageFunctions(["modelFields", "field", "modelPicker", "modelKeySource", "labelled"], {
-    el: fakeEl, t: (key: string) => key, agentConfig: { presets, defaultProvider: "alpha" },
+    getJson: async () => ({ scopes: [] }), el: fakeEl, t: (key: string) => key, agentConfig: { presets, defaultProvider: "alpha" },
   });
   const form = page.modelFields!({ model: "one", fallbackProviders: ["beta"] });
   const change = (node: Fake, value: string) => { Object.assign(node, { value }); node.press!(); };
