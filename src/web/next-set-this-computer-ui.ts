@@ -40,7 +40,7 @@ function loadThisComputer() {
     .then(function () {
       thisComputer.reading = false;
       // The conversation shows the same folders as chips (INV-2394): redrawn there only when something changed.
-      if ((next.view === "settings" && settings.pane === "machine") || (next.view === "chat" && before !== JSON.stringify(thisComputer.view))) render();
+      if ((next.view === "settings" && (settings.pane === "machine" || settings.pane === "boxes")) || (next.view === "chat" && before !== JSON.stringify(thisComputer.view))) render();
     });
 }
 
