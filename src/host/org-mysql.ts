@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { MessagePort } from "node:worker_threads";
 import { createConnection, type Connection, type RowDataPacket } from "mysql2/promise";
+import { isLoopbackHost } from "../egress/loopback.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
 
 // Parse a small allowlist instead of passing arbitrary driver flags from the URI.
@@ -11,7 +12,7 @@ export function mysqlOptions(value: string) {
   const database = decodeURIComponent(uri.pathname.slice(1));
   const socketPath = uri.searchParams.get("socketPath") ?? undefined;
   const ca = uri.searchParams.get("ssl-ca");
-  const local = ["localhost","127.0.0.1","::1"].includes(host);
+  const local = isLoopbackHost(host);
   if (uri.protocol !== "mysql:" || !host || !uri.username || !database || database.includes("/") || uri.hash ||
       [...uri.searchParams.keys()].some(key => !["socketPath","ssl-ca"].includes(key) || uri.searchParams.getAll(key).length !== 1) ||
       (socketPath !== undefined && (!local || !isAbsolute(socketPath) || uri.port || ca !== null)) ||
