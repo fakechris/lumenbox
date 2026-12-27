@@ -49,6 +49,7 @@ export function orgAdminPage(locale: Locale, scopes?: AdminScope[]): string {
   const zh = locale === "zh";
   const title = "{{ui.org.console.title}}";
   return localizePage(`<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>${title} · {{@brand.title}}</title>
 <script>${LUMEN_THEME}</script>
 <style>
