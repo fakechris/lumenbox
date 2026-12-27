@@ -65,8 +65,8 @@ function openRun(routine, run) {
   else if (run.agentId) { chat.loadedFor = ""; openChat(run.agentId); } // read afresh: the run's turn is newer than a thread already open
 }
 /** Turns a timed task on or off: the one action behind its switch and its Pause/Turn on button. */
-function routineSwitch(routine, then, undo) {
-  postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(then, function (error) { if (undo) undo(); failed(error); });
+function routineSwitch(routine, then, undo, onError) {
+  postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(then, function (error) { if (undo) undo(); (onError || failed)(error); });
 }
 /** Whether a timed task can be started by hand: one a schedule starts. A webhook's or a message's needs what starts it. */
 function routineRunsByHand(routine) { return routine.mode !== "observe" && routine.kind !== "webhook" && routine.kind !== "message"; }

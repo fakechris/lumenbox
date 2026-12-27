@@ -520,7 +520,7 @@ function drawEntries(target, entries, between, conversation, beside) {
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
-  entries.forEach(function (entry, index) {
+  eachEntryWithLatestRoutineCards(entries, function (entry, index) {
     if (history.holds(entry)) return;
     var before = between ? between(entry) : [];
     if (before.length) { flush(); before.forEach(function (node) { target.appendChild(node); }); }

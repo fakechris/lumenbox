@@ -54,6 +54,22 @@ function refreshRoutineCards(force) {
   }
   getJson("/api/schedules").then(done, function () { done(null); });
 }
+function eachEntryWithLatestRoutineCards(entries, visit) {
+  // A single request can edit several fields separately. Each card opens the same current task.
+  var lastReceipt = new Map();
+  function routineKey(entry) {
+    var ref = entry.told && entry.routine;
+    return ref && entry.turnId && ref.boxId && ref.slug && JSON.stringify([entry.turnId, ref.boxId, ref.slug]);
+  }
+  entries.forEach(function (entry) {
+    var key = routineKey(entry);
+    if (key) lastReceipt.set(key, entry);
+  });
+  entries.forEach(function (entry, index) {
+    var key = routineKey(entry);
+    if (!key || lastReceipt.get(key) === entry) visit(entry, index);
+  });
+}
 function routineChatCard(entry) {
   var node = el("div", "msg rc-message"), card = el("button", "routine-card"), copy = el("span", "rc-copy"), title = el("b"), status = el("small"), action = el("span", "rc-open");
   var ref = entry.routine, latest;
@@ -80,15 +96,25 @@ function routineDialog(row, receipt) {
   close.setAttribute("aria-label", t("ui.next.act.close")); close.onclick = function () { dialog.close(); };
   head.appendChild(close); dialog.append(head, content, history); dialog.setAttribute("aria-label", t("ui.rc.edit"));
   history.appendChild(el("summary", "", t("ui.rc.history")));
-  history.ontoggle = function () {
-    if (!history.open || history.children.length > 1) return;
-    var list = el("div", "", t("ui.next.auto.reading")); history.appendChild(list);
+  var list = el("div"), historyPending = false, historyLoaded = false;
+  history.appendChild(list);
+  function loadHistory() {
+    if (!dialog.open || !history.open || historyPending || historyLoaded) return;
+    historyPending = true;
+    list.textContent = t("ui.next.auto.reading");
     getJson(runsPath(row, 20)).then(function (got) {
+      historyPending = false; historyLoaded = true;
       list.textContent = got.runs.length ? "" : t("ui.next.auto.noRuns");
       got.runs.forEach(function (run) { list.appendChild(sideRunRow(null, row, run)); });
       list.addEventListener("click", function (event) { if (event.target.closest("[data-opens]")) dialog.close(); });
-    }, function (error) { list.textContent = error.message; });
-  };
+    }, function (error) {
+      historyPending = false;
+      var retryHistory = el("button", "", t("ui.next.system.retry"));
+      retryHistory.onclick = loadHistory;
+      list.replaceChildren(el("small", "", error instanceof TypeError ? t("ui.rc.historyOffline") : error.message), retryHistory);
+    });
+  }
+  history.ontoggle = loadHistory;
   document.body.appendChild(dialog); dialog.onclose = function () { dialog.remove(); }; dialog.showModal();
   postJson("/api/schedules/editor", ref, undefined, { keepEdits: true }).then(function (data) {
     if (!dialog.open) return;
@@ -128,14 +154,20 @@ function routineDialog(row, receipt) {
     }
     function retry() { saving = false; changed(); }
     function busy() { saving = true; save.disabled = toggle.disabled = true; error.textContent = ""; }
-    toggle.onclick = function () { busy(); routineSwitch(Object.assign({}, row, { paused: data.paused }), saved, retry); };
+    function showWriteError(e) {
+      error.textContent = e instanceof TypeError ? t("ui.rc.writeUnknown") : e.message;
+    }
+    toggle.onclick = function () {
+      busy();
+      routineSwitch(Object.assign({}, row, { paused: data.paused }), saved, retry, showWriteError);
+    };
     save.onclick = function () {
       busy();
       postJson("/api/schedules/editor", Object.assign({}, ref, { edit: true, version: data.version, runnerId: data.runnerId, name: name.value.trim(),
         instruction: task.value, schedule: schedule(), mode: mode.value, notify: notify.value || undefined })).then(function (reply) {
           if (reply.ok) saved();
           else { error.textContent = t("ui.rc.unavailable"); retry(); }
-        }, function (e) { error.textContent = e.message; retry(); });
+        }, function (e) { showWriteError(e); retry(); });
     };
     foot.append(toggle, save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), custom, more);
     if ((receipt ? auto.chatCards.snapshot?.armed : auto.armed) !== false && row.nextRun && !data.paused && data.mode !== "off" && !row.ended) {

@@ -1232,7 +1232,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["consentHistory", "besideOwn", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["eachEntryWithLatestRoutineCards", "consentHistory", "besideOwn", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -2300,6 +2300,19 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   question.kids[0]!.press!();
   assert.equal(question.dataset.questionId, "q-12");
   assert.deepEqual(questionRoute, ["question q-12"], "the message it is about wins over both a place and its work reference");
+});
+
+test("repeated routine writes share a card only within the same turn, Box and task", () => {
+  const visit = pageFunction("eachEntryWithLatestRoutineCards", {});
+  const receipt = (turnId: string, boxId: string, slug: string) => ({ turnId, told: true, routine: { boxId, slug } });
+  const indices: number[] = [];
+  visit([
+    receipt("first", "home", "daily"), receipt("edit", "home", "daily"),
+    receipt("edit", "other", "daily"), receipt("edit", "home", "weekly"),
+    { told: true, text: "registration failed" }, receipt("edit", "home", "daily"),
+    receipt("", "home", "daily"), receipt("", "home", "daily"),
+  ], (_entry: unknown, index: number) => indices.push(index));
+  assert.deepEqual(indices, [0, 2, 3, 4, 5, 6, 7]);
 });
 
 test("a turn's process is one line saying how long it took, a teammate's messages one line saying who and how many; a click opens all of it", () => {
@@ -5180,7 +5193,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     questionWaits: () => false, noteChatJumpEntries: none, renderChatJump: none,
     renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
   };
-  const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
+  const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "eachEntryWithLatestRoutineCards", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
     "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatStay", "chatHand", "chatScrolled"], globals);
   const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 

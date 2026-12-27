@@ -2207,11 +2207,22 @@ export const STEPS = [
         const dialog = c.page.locator(".routine-editor");
         await dialog.locator("textarea").waitFor({ timeout: 4000 });
         await dialog.locator("textarea").fill("Check the weekly notes.");
+        const history = dialog.locator(":scope > details");
+        await c.page.route("**/api/schedules/runs?*", route => route.abort(), { times: 1 });
+        await history.locator("summary").click();
+        await history.getByRole("button", { name: c.t("ui.next.system.retry") }).click({ timeout: 4000 });
+        await history.getByText(c.t("ui.next.auto.noRuns")).waitFor({ timeout: 4000 });
         await dialog.locator("select").first().selectOption("0 9 * * 1-5");
         await dialog.locator(".rc-save").click();
         await dialog.waitFor({ state: "hidden", timeout: 4000 });
         const attempted = await c.api("/api/schedules/editor", { ...ref, ...original, edit: true }).then(() => "", e => e.message);
         c.refusedStale = attempted.includes("409");
+        await receipt.click();
+        await c.page.route("**/api/schedules/resume", route => route.abort(), { times: 1 });
+        await dialog.locator(".rc-switch").click();
+        await dialog.getByRole("alert").filter({ hasText: c.t("ui.rc.writeUnknown") }).waitFor({ timeout: 4000 });
+        await c.page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden", timeout: 4000 });
         const toggle = async () => {
           await receipt.click();
           await dialog.locator(".rc-switch").click({ timeout: 4000 });
@@ -2258,7 +2269,9 @@ export const STEPS = [
       const cards = c.page.locator('.thread .routine-card[title*="walk-paused-routine"]')
         .filter({ hasText: c.t("ui.next.auto.mode.chip.observe") }).filter({ hasText: c.t("ui.next.auto.time.hourly") });
       const rows = (await c.get("/api/schedules")).schedules.filter(r => r.slug === "walk-paused-routine");
+      const edited = await c.api("/api/schedules/editor", { slug: "walk-paused-routine", boxId: rows[0]?.boxId });
       return [
+        ...want(edited.instruction === "Check the hourly notes.", "the second edit in the follow-up did not land"),
         ...want(await until(c.page, async () => await cards.count() === 2, 6000), "both receipts must show the current recording-only schedule"),
         ...want(rows.length === 1 && rows[0].mode === "observe" && !rows[0].running && !rows[0].paused, "follow-up lost the recording-only routine"),
       ];
