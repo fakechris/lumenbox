@@ -70,6 +70,8 @@ try {
       drawChatModel();
     });
     const form = await box("#composer-form"), model = await box("#chat-model"), send = await box("#composer-send"), plus = await box("#composer-plus");
+    const shortcuts = await box("#side-chips"), first = await box(".side-chip:first-child");
+    assert.ok(Math.abs(first.x - form.x) <= 1 && shortcuts.y + shortcuts.height <= form.y, where + ": shortcuts must line up above the composer");
     for (const control of [plus, model, send]) {
       inside(control, form, "composer control");
       assert.ok(control.y >= composer.y + composer.height - 1 && control.y + control.height <= form.y + form.height + 1, where + ": toolbar overlaps draft or leaves form");

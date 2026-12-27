@@ -11,10 +11,11 @@
 export const NEXT_SIDE_TABS_CSS = `
 .side-tab { padding: 8px 0; }
 .screen [data-holds="1"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
-.side-chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 24px 0; border-top: 1px solid var(--border); background: var(--bg); }
-.side-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 10px;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--soft); font: inherit; font-size: 12.5px; cursor: pointer; }
-.side-chip:hover { border-color: var(--border-strong); }
+.side-chips { flex: none; display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 6px max(24px, calc(50% - 390px)) 0; }
+@media (max-width: 720px) { .side-chips { padding-inline: 14px; } }
+.side-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 4px 9px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--soft); font: inherit; font-size: 12.5px; cursor: pointer; }
+.side-chip:hover, .side-chip:focus-visible { background: var(--rail); color: var(--text); }
 .side-chip [data-state="running"] { color: var(--blue); } .side-chip [data-state="waiting"] { color: var(--warn); font-weight: 600; }
 .files-which { display: flex; gap: 6px; padding: 8px 12px; }
 .side-tab .row, .side-tab .kid { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; }
