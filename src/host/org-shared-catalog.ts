@@ -1,3 +1,4 @@
+import { readOrg, writeOrg } from "./org-db.ts";
 /**
  * Organisation Dual-Track Shared MCP & Skills Catalog (INV-2783).
  *
@@ -15,9 +16,7 @@
  *     and guides authors to `$LUMENBOX_TOOLS`.
  */
 
-import { catalogStore, readOrg, writeOrg } from "./org-db.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
 import { setAside } from "../snapshot-file.ts";
@@ -263,11 +262,10 @@ export class OrgSharedCatalogStore {
   reload(): void {
     this.data = { allowDirectMemberShare: false, items: [] };
     this.unreadable = false;
-    const db = catalogStore(this.filePath);
-    const content = db ? readOrg(this.filePath) : undefined;
-    if (content === undefined && (db || !existsSync(this.filePath))) return;
+    const content = readOrg(this.filePath);
+    if (content === undefined) return;
     let raw: Partial<SharedCatalogFile>;
-    try { raw = JSON.parse(content ?? readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>; } catch (error) {
+    try { raw = JSON.parse(content) as Partial<SharedCatalogFile>; } catch (error) {
       // Not read as an empty catalog that the next save would write over: the file is set aside first (`save`), and said.
       this.unreadable = true;
       console.error(`organisation catalog: ${this.filePath} could not be read (${error instanceof Error ? error.message : String(error)}); it is kept`);
@@ -298,12 +296,9 @@ export class OrgSharedCatalogStore {
   /** Why an item could not be cleaned, or undefined when it was. */
   cleanFailure(id: string): string | undefined { return this.notCleaned.get(id); }
   private save(): void {
-    if (catalogStore(this.filePath) && writeOrg(this.filePath, this.data)) return;
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, this.filePath);
+    writeOrg(this.filePath, this.data, () => {
+      if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
+    });
   }
 
   policy(): { allowDirectMemberShare: boolean } {

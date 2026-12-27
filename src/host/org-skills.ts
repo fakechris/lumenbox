@@ -1,4 +1,3 @@
-import { controlText, appendOrg } from "./org-db.ts";
 /**
  * The organisation's skill library (INV-2222, docs/109 §6, docs/93 §1a).
  *
@@ -37,7 +36,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { dirname, join } from "node:path";
 import { namesControlSurface } from "./control-surfaces.ts";
 import type { InstallationMode } from "./installation.ts";
-import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { ledgerLines, appendLineDurably, type LedgerKind } from "./ledger-store.ts";
 import { diffSkillFiles, type SkillFilesDiff } from "./org-skill-diff.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
 import { CREDENTIAL_PATTERNS, scanText } from "./secret-scan.ts";
@@ -279,9 +278,7 @@ export class OrgSkills {
     this.mode = deps.mode;
     this.held = deps.held ?? (() => new Map());
     const path = join(home, ORG_SKILLS_LEDGER);
-    const stored = controlText(path);
-    if (stored === undefined && !existsSync(path)) return;
-    for (const raw of (stored ?? readFileSync(path, "utf8")).split("\n")) {
+    for (const raw of ledgerLines(path)) {
       if (raw.trim() === "") continue;
       let line: unknown;
       try { line = JSON.parse(raw); } catch { continue; } // a torn final line, left by a crash mid-append
@@ -657,7 +654,7 @@ export class OrgSkills {
 
   private append(line: OrgSkillAct): void {
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
-    if (!appendOrg(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line))) appendLineDurably(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line));
+    appendLineDurably(join(this.home, ORG_SKILLS_LEDGER), JSON.stringify(line));
     this.log.push(line);
     // An offer and its decision change nothing a box holds; the publish an approval makes does.
     if (line.act !== "offer" && line.act !== "decide") this.changed();

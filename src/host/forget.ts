@@ -1,4 +1,4 @@
-import { auditLines } from "./org-db.ts";
+import { auditRecords } from "./ledger-store.ts";
 /**
  * "Forget X", done completely and said honestly (INV-757).
  *
@@ -236,10 +236,9 @@ function recapsMentioning(registry: AgentRegistry, phrase: string): string[] {
 }
 
 function linesMentioning(path: string, needle: string): number {
-  const stored = auditLines(path);
-  if (stored) return stored.filter(line => line.toLowerCase().includes(needle)).length;
-  if (!existsSync(path)) return 0;
-  return readFileSync(path, "utf8").split("\n").filter(line => line.toLowerCase().includes(needle)).length;
+  let count = 0;
+  for (const line of auditRecords(path,"current")) if (line.toLowerCase().includes(needle)) count++;
+  return count;
 }
 
 function filesMentioning(root: string, needle: string): string[] {

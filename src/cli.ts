@@ -1297,6 +1297,7 @@ State:
   org-db plan               Show pending schema migrations.
   org-db validate           Check the schema and migration history.
   org-db upgrade            Apply pending migrations offline.
+  org-db migrate personal-sqlite  Adopt local SQLite offline, preserving the existing desktop Owner.
   org-db migrate sqlite     Move organisation records offline to a new SQLite database.
   org-db migrate postgres|mysql <uri-file>
                             Move offline to an empty external database. Supply a file path.

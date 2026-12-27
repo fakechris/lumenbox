@@ -20,8 +20,7 @@ import { readOrg, writeOrg } from "./org-db.ts";
  * - An installation converted before INV-1689 (`installation.conversion` present) is an
  *   organisation and stays one; `openRoster` says so in one `upgrade:` line.
  */
-import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { tr } from "../i18n/messages.ts";
@@ -119,11 +118,7 @@ function readRoster(path: string): RosterFile {
 }
 
 function writeRoster(path: string, value: RosterFile): void {
-  if (writeOrg(path, value)) return;
-  const temp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temp, path);
-  chmodSync(path, 0o600);
+  writeOrg(path, value);
 }
 
 /**

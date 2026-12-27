@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { appendOrg, auditLines, controlText, databaseAt, marker, OrgDatabase } from "./org-db.ts";
+import { auditRecords } from "./ledger-store.ts";
+import { appendOrg, orgStream, databaseAt, marker, OrgDatabase } from "./org-db.ts";
 import { snapshotOrganisation, upgradeOrganisation } from "./org-migrate.ts";
 import { schemaPlan } from "./org-schema.ts";
 import { controls } from "./org-control.ts";
@@ -41,7 +42,7 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
     writeFileSync(path("org-shared-catalog.json"),'{');
     assert.throws(()=>upgradeOrganisation(home));
     assert.equal(schemaPlan(db).current,3);
-    assert.equal(controlText(policy),undefined);
+    assert.equal(orgStream(policy),undefined);
     writeFileSync(path("org-shared-catalog.json"),'{"items":[]}');
     upgradeOrganisation(home);
     upgradeOrganisation(home);
@@ -54,7 +55,7 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
     writeFileSync(path("org-connectors.json"),'{"items":[{"id":"stale"}]}');
     assert.deepEqual(new OrgConnectorStore(home).listAll(),[]);
     assert.deepEqual(new UsageLog(path("usage.jsonl")).since(1).map(r=>r.seq),[2]);
-    assert.deepEqual(auditLines(path("network-events.jsonl"))?.slice(0,305),network);
+    assert.deepEqual(Array.from(auditRecords(path("network-events.jsonl"),"rotated")).slice(0,305),network);
     const active = () => lastActiveByPrincipal({home,usage:path("usage.jsonl")},[{id:"member",identities:[]}]).get("member");
     assert.equal(active(),undefined);
     assert.ok(appendOrg(path("usage.jsonl"),'{"seq":3,"principal":"member","at":"2026-12-27T00:00:00Z"}'));
@@ -75,7 +76,7 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
     writeFileSync(join(copy,"organisation-db.required"),config.installation);
     const restored = databaseAt(copy)!;
     try {
-      assert.deepEqual(auditLines(join(copy,"policy.jsonl")),exported);
+      assert.deepEqual(Array.from(auditRecords(join(copy,"policy.jsonl"),"monthly")),exported);
       for (const spec of controls) for (const stream of spec.streams) assert.deepEqual(restored.lines(stream),db.lines(stream));
       assert.equal(restored.document("org-connectors.json"),'{"items":[]}');
       assert.equal(new ConfigVersions(id=>join(copy,"agents",id)).latest("a")?.n,3);

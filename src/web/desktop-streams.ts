@@ -1,4 +1,3 @@
-import { appendOrg } from "../host/org-db.ts";
 /**
  * Who is looking at a desktop, by what right, and for how long (docs/106 §5 R6, R8; INV-2204).
  *
@@ -23,7 +22,7 @@ import { appendOrg } from "../host/org-db.ts";
  */
 import { randomBytes } from "node:crypto";
 import type { Socket } from "node:net";
-import { appendLine } from "../host/jsonl.ts";
+import { appendLine } from "../host/ledger-store.ts";
 
 export type DesktopMode = "view" | "control";
 
@@ -363,7 +362,7 @@ export function desktopSessionLedger(path: string, log: (line: string) => void):
   return record => {
     try {
       const line = JSON.stringify(record);
-      if (!appendOrg(path, line)) appendLine(path, line);
+      appendLine(path, line);
     } catch (error) { log(`desktop sessions: could not record a stream ${record.event}: ${error instanceof Error ? error.message : String(error)}`); }
   };
 }

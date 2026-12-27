@@ -1,3 +1,4 @@
+import { readOrg } from "../host/org-db.ts";
 import { namedTarget } from "../identity-target.ts";
 /**
  * The watchdog as a resident service (INV-1517, docs/91): installed once, started at login,
@@ -93,7 +94,8 @@ ${envEntries}
 /** Whose token: the one named, or the installation's single admin. */
 export function principalFor(deps: Pick<InstallDeps, "home">, named?: string): string {
   const file = join(deps.home, "principals.json");
-  const people = existsSync(file) ? ((JSON.parse(readFileSync(file, "utf8")) as { principals?: { id: string; name: string; role: string }[] }).principals ?? []) : [];
+  const raw = readOrg(file);
+  const people = raw !== undefined ? ((JSON.parse(raw) as { principals?: { id: string; name: string; role: string }[] }).principals ?? []) : [];
   if (named !== undefined) {
     const match = namedTarget(people, named);
     if (match === undefined) throw new Error(`No person ${named} on this installation.`);

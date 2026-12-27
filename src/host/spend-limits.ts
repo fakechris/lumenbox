@@ -1,4 +1,3 @@
-import { controlText, appendOrg } from "./org-db.ts";
 import { OrganisationBudgets, type BudgetChange } from "./org-budgets.ts";
 /**
  * What one agent may spend on the model (INV-1615): a line for the day and a line for one wake.
@@ -33,8 +32,7 @@ import { OrganisationBudgets, type BudgetChange } from "./org-budgets.ts";
  * map bounded by recency, so a turn that has ended is dropped once enough others have spoken.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { appendLine, appendLineDurably } from "./jsonl.ts";
+import { ledgerLines, appendLine, appendLineDurably } from "./ledger-store.ts";
 import { priceOf, type Priceable, type Rates } from "./spend.ts";
 
 export interface SpendLimitConfig {
@@ -524,15 +522,13 @@ export class SpendLimits {
 
   private write(line: LedgerLine): void {
     if (!this.path) return;
-    if (appendOrg(this.path, JSON.stringify(line))) return;
+
     if (line.kind === "usage-gap" || line.kind === "reservation" || line.kind === "org-budget") appendLineDurably(this.path, JSON.stringify(line));
     else appendLine(this.path, JSON.stringify(line));
   }
 
   private restore(path: string): void {
-    const stored = controlText(path);
-    if (stored === undefined && !existsSync(path)) return;
-    for (const text of (stored ?? readFileSync(path, "utf8")).split("\n")) {
+    for (const text of ledgerLines(path)) {
       if (text.trim() === "") continue;
       try {
         const line = JSON.parse(text) as LedgerLine;

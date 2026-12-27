@@ -17,11 +17,7 @@ function read(path: string): Roster {
   return value;
 }
 function write(path: string, value: Roster): void {
-  if (writeOrg(path, value)) return;
-  const temp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
-  renameSync(temp, path);
-  chmodSync(path, 0o600);
+  writeOrg(path, value);
 }
 function live(roster: Roster, now: number): boolean {
   const state = roster.bootstrap;

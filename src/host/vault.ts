@@ -1,4 +1,4 @@
-import { controlText, appendOrg } from "./org-db.ts";
+import { ledgerText, appendPrivate } from "./ledger-store.ts";
 /**
  * The credential vault: named secrets, granted to who may use them, used only where
  * the person said they may be.
@@ -459,7 +459,7 @@ export class Vault {
     const out: Record<string, { agentId: string; agentName?: string; where: SecretUse; at: string }> = {};
     let text = "";
     try {
-      const all = controlText(this.auditPath) ?? readFileSync(this.auditPath, "utf8");
+      const all = ledgerText(this.auditPath);
       text = all.length > tailBytes ? all.slice(all.length - tailBytes) : all;
     } catch {
       return out;
@@ -494,9 +494,10 @@ export class Vault {
   private audit(entry: Record<string, unknown>): void {
     try {
       mkdirSync(dirname(this.auditPath), { recursive: true });
-      if (appendOrg(this.auditPath, JSON.stringify(entry))) return;
-      appendFileSync(this.auditPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
-      chmodSync(this.auditPath, 0o600);
+      appendPrivate(this.auditPath,JSON.stringify(entry),line => {
+        appendFileSync(this.auditPath, line+"\n", { encoding: "utf8", mode: 0o600 });
+        chmodSync(this.auditPath, 0o600);
+      });
     } catch {
       // An unwritable audit log must not stop a credential from being used or refused —
       // the decision is what matters and it has already been made. It is the one place

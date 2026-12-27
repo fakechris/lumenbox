@@ -52,10 +52,10 @@ export const otherWriters = new Map<string, string>([
   ["host/audit-cli.ts", "createWriteStream"],
   ["host/audit-export.ts", "writeFileSync:3"],
   ["host/backup.ts", "renameSync"],
-  ["host/bootstrap.ts", "renameSync:2 writeFileSync:2"],
+  ["host/bootstrap.ts", "renameSync writeFileSync"],
   ["host/format-backups.ts", "renameSync writeFileSync"],
   ["host/home-lock.ts", "writeFileSync:2"],
-  ["host/installation.ts", "renameSync writeFileSync"],
+  ["host/org-db.ts", "renameSync writeFileSync"],
   // Control plane, mobile pairing, process supervision and watchdog state live outside the orchestrator.
   ["control/main.ts", "writeFileSync"],
   ["control/store.ts", "writeFileSync"],
@@ -68,6 +68,7 @@ export const otherWriters = new Map<string, string>([
   // Raw I/O helpers. The JSONL caller is counted when its own write completes. Snapshot storage is a separate adapter.
   // The second sync cuts an unfinished last line off a ledger that refuses unreadable lines; witnessed across a restart in work-governance.test.ts (INV-3506).
   ["host/jsonl.ts", "appendFileSync appendLine fsyncSync:2 writeSync"],
+  ["host/ledger-store.ts", "appendLine appendLineDurably"],
   ["snapshot-file.ts", "fsyncSync rename renameSync writeSync"],
   // Administrative identity, consent policy, spend settings and standing grants. Distinct from request custody.
   // Offline installation selection only. org-db.test.ts checks failed imports and reopening.
@@ -80,7 +81,6 @@ export const otherWriters = new Map<string, string>([
   ["host/policy-compact.ts", "archiveSettled renameSync writeFileSync"],
   ["host/policy.ts", "appendLine appendLineDurably"],
   ["host/poppy/identity.ts", "writeFileSync"],
-  ["host/principals.ts", "renameSync writeFileSync"],
   ["host/result-check-policy.ts", "appendLineDurably"],
   ["host/routine-grants.ts", "appendLineDurably"],
   ["host/rule-subjects.ts", "writeFileSync"],
@@ -97,11 +97,8 @@ export const otherWriters = new Map<string, string>([
   ["host/this-computer.ts", "fsyncSync renameSync writeSync"],
   // Team directory, skill setup, code bundles, templates, and route configuration.
   ["host/bundles.ts", "renameSync writeFileSync"],
-  ["host/directory.ts", "renameSync writeFileSync"],
   ["host/git-credential.ts", "writeFileSync:3"],
   ["host/notify-targets.ts", "renameSync writeFileSync"],
-  ["host/org-connectors.ts", "renameSync writeFileSync"],
-  ["host/org-shared-catalog.ts", "renameSync writeFileSync"],
   ["host/org-skill-install.ts", "writeFile"],
   ["host/org-skill-setup.ts", "appendLineDurably"],
   ["host/org-skill-sync.ts", "writeFile:3"],
@@ -189,7 +186,6 @@ export const otherWriters = new Map<string, string>([
   ["web/reactions.ts", "renameSync writeFileSync"],
   ["web/routine-switch.ts", "writeFile"],
   ["web/server.ts", "writeFile writeFileSync:2"],
-  ["web/session-epochs.ts", "renameSync writeFileSync"],
   ["web/sign-in-limits.ts", "appendLine"],
   ["web/supervision-routes.ts", "renameSync writeFileSync:2"],
   ["web/upload-spool.ts", "createWriteStream"],

@@ -1,3 +1,4 @@
+import { guardRoster, installationOf } from "./installation.ts";
 import { importControls } from "./org-control-import.ts";
 import { migrations } from "./org-changes.ts";
 import { copyRelations } from "./org-relations.ts";
@@ -66,7 +67,22 @@ function offline<T>(home: string, run: () => T): T {
   finally { unlock(); }
 }
 
-function importRecords(home: string, target: Omit<OrgConfig, "installation">): void {
+/** Opt-in only. A new desktop, an undecided roster and an organisation
+ * must never be converted by the personal adoption command. */
+export function migratePersonal(directory:string):void {
+  const home = resolve(directory);
+  offline(home, () => {
+    if (databaseAt(home)) throw new Error("Storage already selected");
+    const file = JSON.parse(readFileSync(join(home,"principals.json"),"utf8"));
+    const installation = installationOf(file);
+    if (installation.mode !== "single-machine" || !installation.ownerId ||
+        !Array.isArray(file.principals) || file.principals.length !== 1) throw new Error("Expected a personal installation");
+    guardRoster(installation,file.principals);
+    importRecords(home,{backend:"sqlite"},installation.ownerId);
+  });
+}
+
+function importRecords(home: string, target: Omit<OrgConfig, "installation">, personalOwner?:string): void {
     if (target.backend === "mysql") {
       const file = target.uriPath && realpathSync(target.uriPath);
       if (!file || file.startsWith(realpathSync(home)+sep)) throw new Error("Use a separate MySQL URI file");
@@ -74,20 +90,23 @@ function importRecords(home: string, target: Omit<OrgConfig, "installation">): v
       if (!stat.isFile() || stat.size > 16384) throw new Error("Invalid MySQL URI file");
     }
     const source = databaseAt(home);
+    if (source?.document("personalOwner") !== undefined) throw new Error("Personal storage is local only");
     if (source?.config.backend === target.backend) throw new Error("Already using this database mode");
     const config = { ...target, installation: source?.config.installation ?? randomUUID() };
     const dest = new OrgDatabase(home, config, true);
     try {
       dest.initialize(undefined, () => {
+        if (personalOwner) dest.put("personalOwner",personalOwner);
         if (source) copyHistory(source, dest);
         importControls(home,source,dest,source?.activeVersion ?? 0,migrations.length);
         for (const name of ["principals.json", "session-epochs.json", "directory.json"]) {
           const path = join(home, name);
           const raw = source ? source.document(name) : existsSync(path) ? readFileSync(path, "utf8") : undefined;
+          if (raw === undefined && personalOwner && name === "principals.json") throw new Error("Missing personal roster");
           if (raw === undefined) continue;
           const parsed = JSON.parse(raw);
           if (name === "principals.json") {
-            if (!Array.isArray(parsed.principals) || (parsed.installation?.mode && parsed.installation.mode !== "organisation")) throw new Error("Organisation roster required");
+            if (!Array.isArray(parsed.principals) || (parsed.installation?.mode && parsed.installation.mode !== (personalOwner ? "single-machine" : "organisation"))) throw new Error("Organisation roster required");
             const ids = parsed.principals.map((p: { id: string }) => p.id);
             if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) throw new Error("Invalid principal IDs");
           } else if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Invalid organisation record");

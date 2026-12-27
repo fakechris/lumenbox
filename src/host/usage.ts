@@ -1,4 +1,3 @@
-import { controlText, orgStream, appendOrg } from "./org-db.ts";
 /**
  * What a turn cost, written down.
  *
@@ -26,9 +25,9 @@ export { cacheFigures, cacheKnown, cacheReadShare, isCall, isUse, type CacheFigu
 
 import { cacheStamp, type CacheStamp } from "./cache-stamp.ts";
 import { envNumber } from "../config.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { ModelCalls } from "./model-calls.ts";
-import { appendLine, readRecords, type LedgerKind } from "./jsonl.ts";
+import { ledgerLines, usageSince, maintainLedger, appendLine, readRecords, type LedgerKind } from "./ledger-store.ts";
 import { DetailArchive, detailBytes, detailDays } from "./detail-archive.ts";
 import { UsageHistory, type UsageSum } from "./usage-history.ts";
 import { TurnSources, usageLabels, type UsageLabels, type UsageSource } from "./usage-source.ts";
@@ -309,35 +308,15 @@ export class UsageLog {
 
   /** Reads the last sequence number so numbering continues across restarts. */
   private load(): void {
-    const db = orgStream(this.path);
-    if (db) {
-      // Keep the call deduplication index without materialising the ledger.
-      for (const line of db.iterate("usage.jsonl")) {
-        const { call, seq } = JSON.parse(line) as UsageRecord;
-        if (call !== undefined) this.written.set(call, seq);
-        this.nextSeq = seq + 1;
-        this.lines++;
-      }
-      return;
-    }
-    if (!existsSync(this.path)) return;
     try {
-      const lines = readFileSync(this.path, "utf8").split("\n").filter(line => line.trim() !== "");
-      this.lines = lines.length;
-      for (const line of lines) {
-        try { const { call, seq } = JSON.parse(line) as UsageRecord; if (call !== undefined) this.written.set(call, seq); } catch { /* torn: below */ }
-      }
-      for (let at = lines.length - 1; at >= 0; at--) {
-        try {
-          const record = JSON.parse(lines[at]!) as UsageRecord;
-          if (typeof record.seq === "number") {
-            this.nextSeq = record.seq + 1;
-            return;
-          }
-        } catch {
-          // A torn last line: keep looking backwards rather than restarting the sequence, which
-          // would make two records share a number and a collector silently skip one.
-        }
+      for (const line of ledgerLines(this.path)) {
+        if (!line.trim()) continue;
+        this.lines++;
+        let record: UsageRecord;
+        try { record = JSON.parse(line) as UsageRecord; } catch { continue; }
+        if (typeof record?.seq !== "number") continue;
+        if (record.call !== undefined) this.written.set(record.call,record.seq);
+        this.nextSeq = record.seq + 1;
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -359,11 +338,10 @@ export class UsageLog {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       const line = JSON.stringify(full);
-      const stored = appendOrg(this.path,line);
-      if (!stored) appendLine(this.path,line);
+      appendLine(this.path,line);
       persisted = true;
       this.lines++;
-      if (!stored && this.lines > this.compactAt) this.compact();
+      if (this.lines > this.compactAt) maintainLedger(this.path, () => this.compact());
     } catch (error) {
       // Never fail a turn over accounting. A lost record is a billing question; a failed turn is
       // the user's work.
@@ -378,25 +356,8 @@ export class UsageLog {
 
   /** Records after `afterSeq`, which is how a collector catches up. */
   since(afterSeq = 0, limit = 1000): UsageRecord[] {
-    const db = orgStream(this.path);
-    if (db && Number.isSafeInteger(afterSeq) && Number.isSafeInteger(limit) && limit >= 0) {
-      return db.query("SELECT data FROM org_usage WHERE archived=0 AND usage_seq>? ORDER BY usage_seq,seq LIMIT "+limit,String(afterSeq))
-        .map(row => JSON.parse(row.data!) as UsageRecord);
-    }
-    if (!db && !existsSync(this.path)) return [];
     try {
-      return (controlText(this.path) ?? readFileSync(this.path, "utf8"))
-        .split("\n")
-        .filter(line => line.trim() !== "")
-        .flatMap(line => {
-          try {
-            return [JSON.parse(line) as UsageRecord];
-          } catch {
-            return [];
-          }
-        })
-        .filter(record => typeof record.seq === "number" && record.seq > afterSeq)
-        .slice(0, limit);
+      return usageSince<UsageRecord>(this.path,afterSeq,limit);
     } catch (error) {
       // A whole-file read failure, not a torn line — those are skipped per line above and are the
       // normal cost of append-only.

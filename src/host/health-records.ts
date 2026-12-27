@@ -1,4 +1,4 @@
-import { auditLines } from "./org-db.ts";
+import { auditRecords } from "./ledger-store.ts";
 /**
  * What the health page counts, read off the records that already say it (docs/136): turns from `turns.jsonl`, waits for a
  * person from the policy record and the ledgers of questions, secrets and desktops, routine runs from `schedules.jsonl`.
@@ -9,9 +9,7 @@ import { auditLines } from "./org-db.ts";
  * A record that does not say how something ended leaves it unknown. It is never read as a success or as none.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
-import { archivePaths } from "./jsonl.ts";
 import type { PolicyEvent } from "./policy-events.ts";
 import { runsOf, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { FULL_ACCESS_BY } from "./tool-permissions.ts";
@@ -50,17 +48,11 @@ export interface Read<T> { facts: T[]; damaged: boolean }
 function linesOf<T>(path: string, from: number, wanted: (line: string) => boolean): { rows: T[]; damaged: boolean } {
   const month = Number.isFinite(from) ? new Date(from).toISOString().slice(0, 7) : "", rows: T[] = [];
   let damaged = false;
-  const stored = auditLines(path);
-  for (const file of stored ? [path] : [...archivePaths(path).filter(archive => archive.slice(-13, -6) >= month), path]) {
-    if (!stored && !existsSync(file)) continue;
-    let text: string;
-    try { text = stored?.join("\n") ?? readFileSync(file, "utf8"); } catch { damaged = true; continue; }
-    for (const line of text.split("\n")) {
-      if (line === "") continue;
-      if (!line.endsWith("}")) { damaged = true; continue; } // cut short, maybe before the word that says what it is
-      if (!wanted(line)) continue;
-      try { rows.push(JSON.parse(line) as T); } catch { damaged = true; }
-    }
+  for (const line of auditRecords(path,"monthly",()=>{damaged=true;},month)) {
+    if (line === "") continue;
+    if (!line.endsWith("}")) { damaged = true; continue; } // cut short, maybe before the word that says what it is
+    if (!wanted(line)) continue;
+    try { rows.push(JSON.parse(line) as T); } catch { damaged = true; }
   }
   return { rows, damaged };
 }

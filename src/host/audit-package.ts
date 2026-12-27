@@ -1,5 +1,4 @@
-import { streamName } from "./org-db.ts";
-import { control, controlLines } from "./org-control.ts";
+import { auditRecords } from "./ledger-store.ts";
 import { orgStream } from "./org-db.ts";
 /**
  * The pieces an audit package is made of and read back with (INV-2314, docs/111 §7): a ledger's lines read one at
@@ -30,13 +29,7 @@ export function ledgerSources(path: string): string[] {
 /** Every non-blank line of the sources in order, read as a stream. A blank line is no line: positions skip it. */
 export async function* streamLines(paths: readonly string[]): AsyncGenerator<string> {
   for (const path of paths) {
-    const db = orgStream(path);
-    if (db) {
-      const name = streamName(path);
-      if (control(name)) yield* controlLines(db,name,true);
-      yield* db.iterate(name);
-      continue;
-    }
+    if (orgStream(path)) { yield* auditRecords(path,"current"); continue; }
     const lines = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
     for await (const line of lines) if (line.trim() !== "") yield line;
   }

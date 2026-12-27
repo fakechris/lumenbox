@@ -1,4 +1,4 @@
-import { auditLines } from "./org-db.ts";
+import { auditRecords } from "./ledger-store.ts";
 import { namedTarget } from "../identity-target.ts";
 /**
  * The audit export (INV-433, docs/50 J4): one box, one time range, every ledger that
@@ -21,7 +21,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join, relative as relativeTo } from "node:path";
 import { FETCHED_DIRNAME, readFrontmatter, verifyKept } from "./fetched.ts";
 import { RESULTS_DIRNAME } from "./results.ts";
-import { archivedLines } from "./jsonl.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
 import { CREDENTIAL_PATTERNS, MIN_EXACT_LENGTH } from "./secret-scan.ts";
@@ -103,28 +102,12 @@ export function ledgerGaps(file: string, lines: readonly string[]): { file: stri
   return gaps;
 }
 
-function readLines(path: string): string[] {
-  const stored = auditLines(path);
-  if (stored) return stored;
-  if (!existsSync(path)) return [];
-  try {
-    return readFileSync(path, "utf8")
-      .split("\n")
-      .filter(line => line.trim() !== "");
-  } catch {
-    return [];
-  }
+function readLines(path:string, history:"current"|"monthly"|"rotated"="current"):string[] {
+  return Array.from(auditRecords(path,history,()=>{})).filter(line=>line.trim() !== "");
 }
 
-/**
- * A `record` ledger's lines, archives first, then the live file (jsonl.ts).
- *
- * A record's compaction moves settled lines aside rather than dropping them, so the live
- * file alone is only the recent tail — and an export asked for last month would have found
- * exactly the lines a compaction had already moved.
- */
 function readRecord(path: string): string[] {
-  return auditLines(path) ?? [...archivedLines(path), ...readLines(path)];
+  return readLines(path,"monthly");
 }
 
 /** Replaces every held value and every credential-shaped string; counts what it replaced. */
@@ -219,7 +202,7 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   // The rotated generation first (egress/events.ts keeps one, `.1`), then the live file: before INV-2313 a rotation
   // took the older half of the window out of every export.
   const networkEvents = join(options.home, "network-events.jsonl");
-  write("network-events.jsonl", select(auditLines(networkEvents) ?? [...readLines(`${networkEvents}.1`), ...readLines(networkEvents)], record => record.box === box.id || record.box === box.name || byAgentId(record)));
+  write("network-events.jsonl", select(readLines(networkEvents,"rotated"), record => record.box === box.id || record.box === box.name || byAgentId(record)));
   write("turns.jsonl", select(readRecord(join(options.home, "turns.jsonl")), byAgentId));
   // Every arrival at a door and what became of it (ingress.ts). Taken by time alone: an
   // arrival names no agent, because which agent it reaches is decided after it is written.

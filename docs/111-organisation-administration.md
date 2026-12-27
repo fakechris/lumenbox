@@ -444,6 +444,21 @@ The operator explicitly selects a new database with `org-db migrate` or upgrades
 one with `org-db upgrade`. Both actions target version 7. A duplicate sign-in blocks
 the upgrade. Resolve it in the original roster, then retry. No automatic identity merge occurs.
 
+### Shared storage and personal installations
+
+The same storage code handles the roster, session revocations, usage, policy, audit and
+catalog records across editions. Existing homes keep their original storage on startup.
+To adopt the same SQLite schema on an existing personal desktop, close the app and all
+writers, take a complete home backup and run `lumenbox org-db migrate personal-sqlite`
+against that home. Check `org-db validate` and `org-db status` before reopening the app.
+This command requires an existing single-machine roster with its one Owner. It preserves
+that identity and edition. It cannot move a personal home to an external database.
+The `org-db` command name and database filenames are shared across editions.
+
+Once adopted, use a compatible application version. Files left over from before adoption
+stop receiving updates. To roll back, restore the complete pre-adoption backup after
+reconciling any newer writes. Never remove selection files to force a fallback.
+
 ### Organisation control data
 
 The standard home paths below are logical ledger names once adopted. The active database
