@@ -201,6 +201,17 @@ try {
   await click(row("Staff"),"Save","channels/records");
   await row("Directory draft").waitFor();
   await open("models");
+  await page.getByLabel("Provider",{exact:true}).selectOption("custom");
+  const editor = row("Organisation default");
+  await editor.getByLabel("Custom profile").selectOption("");
+  await editor.getByLabel("Configuration name").fill("Example");
+  await editor.getByLabel("Base URL").fill("https://example.invalid/v1");
+  await editor.getByLabel("Model",{exact:true}).fill("example-model");
+  await editor.getByLabel("API Key").fill(randomUUID());
+  await click(editor,"Save","config");
+  await row("In use").getByText(/example-model/).waitFor();
+  assert.equal(await editor.getByLabel("Custom profile").inputValue(),"Example");
+  assert.equal(await editor.getByLabel("API Key").inputValue(),"");
   await page.getByLabel("Provider",{exact:true}).selectOption("openai");
   await page.getByLabel("Model",{exact:true}).fill("fixture-model");
   await page.getByLabel("API Key").fill(randomUUID());

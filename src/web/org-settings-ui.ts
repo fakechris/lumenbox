@@ -54,6 +54,12 @@ function field(r,title,value="",secret=false){
   input.spellcheck=false;input.value=value||"";
   return input;
 }
+function editorRow(title,note){
+  const r=row(title,note);r.classList.add("editor");return r;
+}
+function editorPick(r,choices,label){
+  return pick(add(r,"label",label,"field"),choices,label);
+}
 function identityView(data){
   const r=row("{{ui.org.console.public-url}}",data.publicUrlLocked?"{{ui.org.console.locked}}":"");
   const url=field(r,"URL",data.publicUrl);url.disabled=data.publicUrlLocked;
@@ -63,8 +69,8 @@ function identityView(data){
   function editor(d){
     const title=d?d.name||d.id:"{{ui.org.console.add-door}}";
     const status=d?.credentialsSet?"{{ui.org.console.present}}":"{{ui.org.console.missing}}";
-    const r=row(title,d?[d.type,d.id,status].join(" · "):"");
-    const type=pick(r,[["feishu","{{ui.org.console.feishu}}"],["dingtalk","{{ui.org.console.dingtalk}}"]],"{{ui.org.console.identity-provider}}");
+    const r=editorRow(title,d?status:"");
+    const type=editorPick(r,[["feishu","{{ui.org.console.feishu}}"],["dingtalk","{{ui.org.console.dingtalk}}"]],"{{ui.org.console.identity-provider}}");
     const id=field(r,"ID",d?.id),name=field(r,"{{ui.org.console.name}}",d?.name);
     if(d){type.value=d.type;type.disabled=id.disabled=true}
     const appId=field(r,"{{ui.org.console.app-id}}"),appSecret=field(r,"{{ui.org.console.app-secret}}","",true);
@@ -83,21 +89,24 @@ function modelsView({config:saved,effective,presets,providerSettings,customModel
   if(!effective){panel.replaceChildren();return}
   row("{{ui.org.console.running}}",[effective.label,effective.model,effective.configured?"{{ui.org.console.present}}":"{{ui.org.console.missing}}"].join(" · "));
   if(effective.locked?.length)add(panel,"p","{{ui.org.console.locked}} "+effective.locked.join(", "));
-  const r=row("{{ui.org.console.default-model}}","{{ui.org.console.model-note}}");
-  const provider=pick(r,presets.map(p=>[p.name,p.label]),"{{ui.org.console.provider}}");
+  const r=editorRow("{{ui.org.console.default-model}}","{{ui.org.console.model-note}}");
+  const provider=editorPick(r,presets.map(p=>[p.name,p.label]),"{{ui.org.console.provider}}");
   provider.value=presets.find(p=>p.name===saved.provider)?.name||effective.provider||presets[0].name;
-  const slot=pick(r,(slots||[]).map(s=>[s.name,s.name]),"{{ui.org.console.slot}}");
+  const slot=editorPick(r,(slots||[{name:"default"}]).map(s=>[s.name,s.name]).concat([["","{{ui.next.model.addCustomSlot}}"]]),"{{ui.org.console.slot}}");
   slot.value=saved.customModelSlot||"default";
-  const url=field(r,"{{ui.next.model.baseUrl}}"),wire=pick(r,[["anthropic","Anthropic"],["openai","OpenAI"]],"API");
+  const slotName=field(r,"{{ui.next.model.customSlotName}}");slotName.maxLength=64;
+  const url=field(r,"{{ui.next.model.baseUrl}}"),wire=editorPick(r,[["anthropic","Anthropic"],["openai","OpenAI"]],"API");
   const model=field(r,"{{ui.org.console.model}}"),list=add(r,"datalist");list.id="models";model.setAttribute("list",list.id);
   const key=field(r,"{{ui.org.console.key}}","",true);
+  const hint=add(r,"p","{{ui.next.model.customSlotHint}}");
   function update(){
     const p=presets.find(p=>p.name===provider.value),custom=p.name==="custom";
-    const source=custom?slots?.find(s=>s.name===slot.value)||p:p;
-    url.parentElement.hidden=wire.hidden=!custom;slot.hidden=!custom||!slot.options.length;
+    const source=custom?(slot.value?slots?.find(s=>s.name===slot.value)||p:{}):p;
+    url.parentElement.hidden=wire.parentElement.hidden=slot.parentElement.hidden=hint.hidden=!custom;
+    slotName.parentElement.hidden=!custom||!!slot.value;
     url.value=custom?source.baseUrl||"":"";wire.value=source.wire||"anthropic";
     list.replaceChildren();for(const id of p.models||[])add(list,"option").value=id;
-    model.placeholder=p.defaultModel||"";
+    model.placeholder=custom?"{{ui.next.config.modelPlaceholder}}":p.defaultModel||"";
     model.value=custom?source.model||"":providerSettings?.[p.name]?.model??(p.name===saved.modelOverridesProvider?saved.model||"":"");
     key.value="";key.placeholder=source.keyPresent?"{{ui.org.console.present}}":"{{ui.org.console.missing}}";
   }
@@ -106,10 +115,12 @@ function modelsView({config:saved,effective,presets,providerSettings,customModel
     const body={provider:provider.value,model:model.value.trim()||null};
     if(provider.value==="custom"){
       body.baseUrl=url.value.trim()||null;body.wire=wire.value;
-      if(slot.value)body.customModelSlot=slot.value;
+      body.customModelSlot=slot.value||slotName.value.trim();
+      if(!body.customModelSlot){say("{{ui.next.model.customSlotNameRequired}}",true);slotName.focus();return}
+      if(!slot.value)body.createCustomModelSlot=true;
     }else if(provider.value!==saved.modelOverridesProvider){body.baseUrl=null;body.wire=null}
     if(key.value.trim())body.key=key.value.trim();
-    return change(b,"config",body,provider.selectedOptions[0].text+" · "+model.value+"?");
+    return change(b,"config",body,[provider.selectedOptions[0].text,body.customModelSlot,model.value].filter(Boolean).join(" · ")+"?");
   },"act-primary");
 }
 `;

@@ -30,7 +30,7 @@ function home(): string {
     + line({ at: "2026-09-08T11:00:00Z", act: "personal-box.keep", by: "p-admin", box: "box-bo" }));
   writeFileSync(join(root, "desktop-sessions.jsonl"), line({ at: "2026-09-08T12:00:00Z", event: "opened", stream: "s1", person: "p-admin", box: "box-ann", display: 1, agent: "a-ann", mode: "control", by: "session" })
     + line({ at: "2026-09-08T12:30:00Z", event: "closed", stream: "s1", person: "p-admin", box: "box-ann", mode: "control", seconds: 1800, input: true, reason: "left" }));
-  writeFileSync(join(root, "vault-audit.jsonl"), line({ at: "2026-09-08T13:00:00Z", secretId: "PAYROLL_PASSWORD", agentId: "a-ann", allowed: true }));
+  writeFileSync(join(root, "vault-audit.jsonl"), line({ at: "2026-09-08T13:00:00Z", secretId: "PAYROLL_PASSWORD", agentId: "a-ann", where: "sandbox", command: PRIVATE, allowed: true }));
   writeFileSync(join(root, "sign-ins.jsonl"), line({ at: "2026-09-08T09:00:00Z", door: "dingtalk", outcome: "signed-in", address: "10.0.0.7", account: "p-bo" })
     + line({ at: "2026-09-08T09:01:00Z", door: "invite-code", outcome: "failed", address: "203.0.113.9", reason: "unknown-code" }));
   writeFileSync(join(root, "activations.jsonl"), line({ type: "told", at: "2026-09-08T08:00:00Z", by: "activation", principalId: "p-bo", delivered: true }));
@@ -53,6 +53,7 @@ test("every ledger's lines come back one way, newest first, with names and witho
     const role = page.rows.find(row => row.act === "people.role")!;
     assert.deepEqual([role.byName, role.personName, role.before, role.after, role.address, role.door], ["Admin", "Ann", "viewer", "driver", "10.0.0.5", "dingtalk"]);
     const read = page.rows.find(row => row.act === "vault.read")!;
+    assert.equal(read.secretUse, "sandbox");
     assert.deepEqual([read.byName, read.subject, read.boxName, read.ownerName], ["Ann's agent", "PAYROLL_PASSWORD", "Ann's sandbox", "Ann"]);
     assert.equal(page.rows.find(row => row.act === "approval.granted")!.subject, "Bo's agent", "a decision names the agent its request did");
     assert.deepEqual(page.kinds, ["activation", "approval", "desktop", "memory", "org-skill", "people", "personal-box", "sign-in", "token", "vault"]);

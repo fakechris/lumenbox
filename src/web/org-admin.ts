@@ -73,6 +73,11 @@ p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
 .row a,.mast>a:hover{color:var(--blue)}.row a:hover,.mast>a:hover{text-decoration:underline}
 label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px;min-width:0;color:var(--soft);font-size:var(--set-fs-meta)}
 .field input{width:100%;min-width:0;font-size:var(--set-fs-body)}.row code{flex-basis:100%;color:var(--muted)}
+.row.editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}
+.editor>span,.editor>code,.editor>.confirm,.editor>p,.editor>button{grid-column:1/-1}
+.editor>button{justify-self:end}
+.editor .field{grid-template-columns:minmax(0,1fr)}
+.editor .field :is(select,input){width:100%;min-width:0;min-height:34px;font-size:var(--set-fs-body)}
 .row [hidden]{display:none}
 .handover-preview>span{flex-basis:100%;display:grid;gap:6px;font-weight:600}
 .handover-preview summary{cursor:pointer;font-weight:400;color:var(--blue)}

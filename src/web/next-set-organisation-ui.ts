@@ -45,9 +45,11 @@ function focusOrganisationTarget(view) {
 
 function organisationAdminBlock() {
   var section = el("section", "setting"), links = el("div", "list");
+  var head = el("div", "setting-head");
+  head.appendChild(el("h2", "group", t("ui.org.admin.title")));
   if (!organisationSecurity.signedOut && !organisationSecurity.tokenError && !organisationSecurity.auditError) {
     var consoleLink = el("a", "act", t("ui.org.console.open"));
-    consoleLink.href = "/admin"; consoleLink.target = "_blank"; consoleLink.rel = "noopener"; section.appendChild(consoleLink);
+    consoleLink.href = "/admin"; consoleLink.target = "_blank"; consoleLink.rel = "noopener"; head.appendChild(consoleLink);
   }
   var entries = [
     { title: t("ui.org.admin.people"), about: t("ui.org.admin.people.about"), pane: "team", target: "org-admin-people" },
@@ -56,7 +58,7 @@ function organisationAdminBlock() {
     { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "boxes", target: "org-admin-boxes" },
     { title: t("ui.org.admin.audit"), about: t("ui.org.admin.audit.about"), pane: "audit", target: "org-admin-audit" },
   ];
-  section.appendChild(el("h2", "group", t("ui.org.admin.title")));
+  section.appendChild(head);
   section.appendChild(el("p", "why", t("ui.org.admin.about")));
   entries.forEach(function (entry) {
     var row = el("button", "row"), body = el("span", "body");

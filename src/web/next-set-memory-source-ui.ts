@@ -50,16 +50,18 @@ function memorySourceConfirm(agentId, asking) {
 function memorySourceInto(agentId, scope, line, text, item) {
   var from = line.from || [];
   if (!from.length) return;
-  var learned = el("div", "why", t("ui.next.memory.source.from", { from: from.join(", ") }));
-  text.appendChild(learned);
-  if (line.status !== "live") return;
-  var under = el("div", "memory-source-under"), acts = el("div", "acts"), asking = memorySource.asking;
+  if (line.status !== "live") {
+    text.appendChild(el("div", "why", t("ui.next.memory.source.from", { from: from.join(", ") })));
+    return;
+  }
+  var under = el("details", "memory-source-under"), acts = el("div", "acts"), asking = memorySource.asking;
+  under.appendChild(el("summary", "", t("ui.next.memory.source.manage", { n: from.length })));
   from.forEach(function (source) {
     var go = el("button", "act", t("ui.next.memory.source.withdraw", { source: source }));
     go.addEventListener("click", function () { memorySourceAsk(agentId, scope, line, source); });
     acts.appendChild(go);
   });
   under.appendChild(acts); item.appendChild(under);
-  if (asking && asking.agentId === agentId && asking.line === scope + ":" + line.version) under.appendChild(memorySourceConfirm(agentId, asking));
+  if (asking && asking.agentId === agentId && asking.line === scope + ":" + line.version) { under.open = true; under.appendChild(memorySourceConfirm(agentId, asking)); }
 }
 `;

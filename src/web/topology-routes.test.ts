@@ -96,6 +96,8 @@ test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; drive
   assert.equal(driver.body.sandboxes.length, 2);
   assert.equal(driver.body.machines.length, 1);
   assert.equal(driver.body.machines[0].id, "node-1");
+  assert.deepEqual(driver.body.machines[0].affectedMembers, []);
+  assert.equal((await call("POST /api/org-topology/machine-impact", "driver", { machineId: "node-1" })).status, 403);
 
   // 3. Admin sees full 3-pivot view including handover sandbox & machine impact preview
   const admin = await call("GET /api/org-topology", "admin");
@@ -108,7 +110,8 @@ test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; drive
   const impact = await call("POST /api/org-topology/machine-impact", "admin", { machineId: "node-1" });
   assert.equal(impact.status, 200);
   assert.equal(impact.body.affectedSandboxes.length, 2);
-  assert.ok(impact.body.affectedMembers.includes("Alice"));
+  assert.deepEqual(impact.body.affectedMembers, ["Alice", "Bob"]);
+  assert.deepEqual(admin.body.machines[0].affectedMembers, impact.body.affectedMembers);
 });
 
 // Built the way the server builds it (INV-2818): a member reads their own box and no other, and is known by the roster id

@@ -3,6 +3,7 @@
  * withdrawing that place stops, asked before it is sent. No space beside a {blank} in the Chinese.
  */
 export const UI_MEMORY_SOURCE: Record<string, readonly [string, string]> = {
+  "ui.next.memory.source.manage": ["查看或撤回学习来源（{n}）", "Review or withdraw sources ({n})"],
   "ui.next.memory.source.from": ["学自：{from}", "Learned from: {from}"],
   "ui.next.memory.source.withdraw": ["撤回来源{source}", "Withdraw source {source}"],
   "ui.next.memory.source.nothing": ["从这个来源学到的记忆都已不再使用。", "Nothing live was learned from this source."],

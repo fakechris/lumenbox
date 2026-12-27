@@ -32,6 +32,8 @@ export interface AuditRow {
   subject?: string;
   phase?: "requested" | "completed";
   requestId?: string;
+  secretUse?: "host" | "sandbox";
+  viaScope?: boolean;
   connectionId?: string;
   agentId?: string;
   fileId?: string;
@@ -121,6 +123,8 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Om
   }),
   "vault-audit.jsonl": line => ({
     act: line.allowed === false ? "vault.read-refused" : "vault.read", by: text(line.agentId), subject: text(line.secretId),
+    secretUse: line.where === "host" || line.where === "sandbox" ? line.where : undefined,
+    viaScope: line.via === "scope" ? true : undefined,
   }),
   "policy.jsonl": (line, approvals) => {
     const kind = text(line.kind) ?? "";

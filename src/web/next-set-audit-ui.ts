@@ -81,6 +81,11 @@ function auditRowLine(row) {
     row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
   var said = who + " · " + auditActWords(row.act) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
   body.appendChild(el("div", "title", said));
+  if (row.act === "vault.read" || row.act === "vault.read-refused") {
+    var use = row.secretUse === "sandbox" ? "useSandbox" : row.secretUse === "host" ? "useHost" : "useUnknown";
+    body.appendChild(el("div", "why", [t("ui.next.audit." + use), row.viaScope ? t("ui.next.audit.useScope") : "",
+      row.requestId ? "" : t("ui.next.audit.noRequest")].filter(Boolean).join(" · ")));
+  }
   (row.items || []).forEach(function (thing) { body.appendChild(el("div", "why", auditItemLine(thing))); });
   body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address,
     row.door === "local-owner" ? t("ui.next.audit.shared") : row.door, row.requestId ? t("ui.next.audit.request", { id: row.requestId.slice(0, 8) }) : "",

@@ -73,7 +73,7 @@ test("Withdraw source says what stops, that the conversation stays and that it c
     return { ok: true, own: DETAIL.own.map(item => ({ ...item, status: "retracted" })), shared: DETAIL.shared.map(item => ({ ...item, status: "retracted" })) };
   });
   await at.open();
-  assert.match(at.view.text(), /Learned from: message:region, main@2026-09-01T10:00/);
+  assert.ok(at.view.all().some(n => n.tag === "summary" && n.text().includes("Review or withdraw sources (2)")));
   assert.equal(at.view.buttons(t("ui.next.memory.source.withdraw", { source: "message:region" })).length, 2, "one per live line it taught: its own, and the shared one");
   assert.equal(at.view.buttons(t("ui.next.memory.source.withdraw", { source: "main@2026-09-01T10:00" })).length, 1);
   const older = at.view.all().find(node => node.cls === "fact" && node.text().includes("an older line"))!;

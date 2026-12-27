@@ -33,7 +33,7 @@ function loadMemoryOf(agentId) {
 function memoryLine(agentId, scope, line) {
   var item = el("div", "fact"), text = el("span", ""), acts = el("span", "acts"), id = scope + ":" + line.key + ":" + line.version;
   var state = line.status !== "live" ? t("ui.next.memory.status." + line.status) + (line.retractedBy ? " (" + line.retractedBy + ")" : "") : "";
-  var note = [line.kind, new Date(line.at).toLocaleDateString(), line.source || "", state].filter(Boolean).join(" · ");
+  var note = [line.kind, new Date(line.at).toLocaleDateString(), line.source === line.kind ? "" : line.source, state].filter(Boolean).join(" · ");
   var change = function (body, done) {
     postJson("/api/memory/change", Object.assign({ agent: agentId, scope: scope, key: line.key, version: line.version }, body)).then(function (got) {
       memory.lines = { own: got.own || [], shared: got.shared || [] }; memory.editing = ""; toast(done); render();

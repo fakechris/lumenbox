@@ -65,6 +65,10 @@ function readAudit() {
   }, function (error) { activity.auditError = error.message; render(); });
 }
 
+function auditEventVisible(event) {
+  return activity.probes || !(event.probe || (event.type === "system" && event.detail?.action === "heartbeat"));
+}
+
 function drawSandboxAuditBody(body) {
   var places = boxes.list || [];
   if (!places.some(function (place) { return place.id === activity.box; })) {
@@ -84,7 +88,7 @@ function drawSandboxAuditBody(body) {
   if (activity.next === 0 && !activity.auditError && !activity.timer) readAudit();
   if (activity.auditError) { body.appendChild(el("p", "setting-error", activity.auditError)); return; }
   if (activity.risk) body.appendChild(el("div", "needbox", t("ui.next.audit.risk")));
-  var shown = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).slice(-120).reverse();
+  var shown = activity.audit.filter(auditEventVisible).slice(-120).reverse();
   if (!shown.length) {
     body.appendChild(el("p", "empty", t(activity.next === 0 && activity.box ? "ui.next.audit.sandboxLoading" : "ui.next.audit.none")));
     return;
@@ -101,7 +105,7 @@ function drawSandboxAuditBody(body) {
 
 function renderSandboxAuditBlock() {
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
-  var shownCount = activity.audit.filter(function (event) { return activity.probes || !event.probe; }).length;
+  var shownCount = activity.audit.filter(auditEventVisible).length;
   left.appendChild(el("h2", "group", t("ui.next.audit.tab.sandbox")));
   if (!activity.auditError) left.appendChild(el("span", "chip", t("ui.next.audit.sandboxCount", { n: shownCount })));
   if (activity.risk) {

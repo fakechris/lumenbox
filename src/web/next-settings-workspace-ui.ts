@@ -166,7 +166,14 @@ a.settings-item::after { content: "↗"; }
 .memory-list > .fact { flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: var(--set-inset-pad); border: var(--set-border-card); border-radius: var(--set-radius-inset); background: var(--set-surface-card); }
 .memory-list > .fact > span:first-child { flex: 1 1 260px; min-width: 0; }
 .memory-list > .fact .why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-.memory-source-under { flex-basis: 100%; }
+.standing-grant { align-items: flex-start; overflow-wrap: anywhere; }
+.standing-grant > button { flex: none; }
+.memory-source-under { flex-basis: 100%; min-width: 0; }
+.memory-source-under summary { cursor: pointer; color: var(--soft); }
+.memory-source-under .acts { flex-direction: column; align-items: stretch; gap: 6px; }
+.memory-source-under .acts button { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.memory-list > .fact > .acts { flex-wrap: wrap; max-width: 100%; }
+.memory-list > .fact > span:first-child { overflow-wrap: anywhere; }
 .memory-item-card {
   padding: var(--set-card-pad); border: var(--set-border-card); border-radius: var(--set-radius-card);
   background: var(--set-surface-card); box-shadow: var(--set-shadow-card); display: flex; flex-direction: column; gap: 8px;
