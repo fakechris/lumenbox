@@ -9,6 +9,7 @@ export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
   "ui.next.archive.same": ["配置相同", "No differences"],
   "ui.next.archive.receipts": ["知识回执", "Knowledge receipts"],
   "ui.next.archive.drop": ["仅关闭任务，不暂停智能体", "Close task without pausing agents"],
+  "ui.next.archive.unassigned": ["这条任务尚未分配。要关闭这条记录吗？", "This task is unassigned. Close this record?"],
   "ui.next.archive.unlinked": ["无法确认哪些工作属于此任务。关闭任务不会停止正在运行的工作。", "Work cannot be reliably linked to this task. Closing it will not stop running work."],
   "ui.next.archive.closed": ["已关闭任务，未停止其他工作", "Task closed. Other work was left running."],
   "ui.next.session.backgroundNote": ["这是一件后台工作的记录。要它改方向，在主对话里说。", "This is the record of a background run. To change its direction, say so in the main conversation."],

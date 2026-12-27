@@ -274,6 +274,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.calls.prefix.notice": ["请求对比无法确定缓存是否命中", "Request comparison cannot determine a cache hit"],
   "ui.next.calls.metricCacheRead": ["缓存读取{value}", "Cache read {value}"],
   "ui.next.calls.metricCacheWrite": ["缓存写入{value}", "Cache write {value}"],
+  "ui.next.auto.modelCredentials": ["无法认证。请检查此任务使用的模型和服务凭据，修正后再运行。", "Authentication unavailable. Check the model and provider credentials for this routine before running it again."],
   "ui.next.auto.modelChoice": ["运行模型（默认跟随智能体）", "Run model (inherits from the agent by default)"],
   "ui.next.model.share": ["成员可选模型", "Models available to members"],
   "ui.next.model.shareHint": ["保存后，成员可在会话中选择这些模型，对话上下文会发给所选供应商。移除后，新回合不能再选用它。已在执行的回合不变。", "Members can choose these models in a conversation. Its context goes to the selected provider. Removing a choice applies to new turns. Running turns keep their selection."],
