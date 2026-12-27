@@ -82,9 +82,15 @@ function openMessageImage() {
       return data.items;
     });
   }
-  function unavailable() {
+  function unavailable(error) {
     if (!dialog.open) return;
-    stage(title, t("ui.next.image.unavailable"));
+    var status = error && error.status;
+    var key = status === 403 ? "denied" : status === 404 ? "changed" : "unavailable";
+    stage(title, status === 401 ? "" : t("ui.next.image." + key));
+    if (status === 401) list.append(signInAgainNotice(t("ui.next.image.signedOut")));
+    if (selected.size) list.append(el("p", "", t("ui.next.image.reapply")));
+    rows = []; selected.clear();
+    if (status === 401) return;
     actions.append(button(t("ui.next.system.retry"), load, true));
   }
   function load() {
@@ -146,7 +152,7 @@ function openMessageImage() {
         read(chosen.map(function (row) { return row.original.id; })).then(function (fresh) {
           if (fresh.length !== chosen.length || chosen.some(function (row, i) {
             return row.original.id !== fresh[i].id || row.original.kind !== fresh[i].kind || row.original.text !== fresh[i].text;
-          })) return unavailable();
+          })) return unavailable({ status: 404 });
           var link = el("a"), url = URL.createObjectURL(blob);
           link.href = url; link.download = "LumenBox.png"; dialog.append(link); link.click(); dialog.close();
           setTimeout(function () { URL.revokeObjectURL(url); }, 1000);

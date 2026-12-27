@@ -17,5 +17,9 @@ export const UI_MESSAGE_IMAGE: Record<string, readonly [string, string]> = {
   "ui.next.image.long": ["内容过长，无法生成完整图片。请少选几条或隐藏部分内容。", "The full image is too long. Select fewer messages or mask some text."],
   "ui.next.image.review": ["请检查整张图片。确认后只保存到本机，不会自动分享。", "Check the whole image. Saving downloads a local copy without sharing it."],
   "ui.next.image.save": ["确认保存 PNG", "Save PNG"],
-  "ui.next.image.unavailable": ["无法确认消息内容或当前权限。请检查网络和登录状态，重试后重新选择并再次手动遮盖敏感信息。", "Could not verify these messages or your access. Check your connection and sign-in, then retry, reselect and reapply manual masks."],
+  "ui.next.image.signedOut": ["登录已失效。请重新登录后再导出。", "Your session expired. Sign in again to export messages."],
+  "ui.next.image.denied": ["当前没有导出权限。请联系管理员确认会话访问和导出权限，恢复后再重试。", "Export is not allowed. Ask your administrator to check conversation and export access, then retry once restored."],
+  "ui.next.image.changed": ["消息已更改或不可用。请重新读取会话。", "Messages changed or are no longer available. Reload the conversation."],
+  "ui.next.image.unavailable": ["暂时无法读取消息。请检查网络连接，稍后重试。", "Messages are temporarily unavailable. Check your connection and retry."],
+  "ui.next.image.reapply": ["请重新选择消息并再次手动遮盖敏感信息。", "Reselect the messages and reapply manual masks."],
 };

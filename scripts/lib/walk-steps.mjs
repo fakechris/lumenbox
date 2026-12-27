@@ -325,15 +325,39 @@ export const STEPS = [
       let downloads = 0;
       const count = () => { downloads++; };
       page.on("download", count);
+      for (const [status, key] of [[401, "next.image.signedOut"], [404, "next.image.changed"], [503, "next.image.unavailable"]]) {
+        // A second 401 after the global sign-in reload stays on the page.
+        if (status === 401) await page.evaluate(() => sessionStorage.setItem("lumenbox.signInReload", String(Date.now())));
+        await page.route("**/api/transcript?image=1&*", route => route.fulfill({ status, json: {} }), { times: 1 });
+        await open();
+        await panel.getByText(c.t("ui." + key)).waitFor({ timeout: 5000 });
+        if (status === 401) await panel.locator('a[href="/login"]').waitFor({ timeout: 5000 });
+        if (status === 401) await page.evaluate(() => sessionStorage.removeItem("lumenbox.signInReload"));
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "detached" });
+      }
       await open(); await choose(); await page.keyboard.press("Escape");
       await panel.waitFor({ state: "detached" });
       await open(); await choose();
       const deny = "**/api/transcript?image=1&*message=*";
       await page.route(deny, route => route.fulfill({ status: 403, json: {} }), { times: 1 });
       await press("save");
-      await panel.getByText(c.t("ui.next.image.unavailable")).waitFor({ timeout: 5000 });
+      await panel.getByText(c.t("ui.next.image.denied")).waitFor({ timeout: 5000 });
+      await panel.getByText(c.t("ui.next.image.reapply")).waitFor({ timeout: 5000 });
       await panel.getByText(c.t("ui.next.system.retry"), { exact: true }).click();
       await choose();
+      const wrapped = await page.evaluate(() => {
+        const lines = [], prototype = CanvasRenderingContext2D.prototype, draw = prototype.fillText;
+        const words = ["research", "interaction", "recovery", "export"];
+        const text = words.map(word => "A".repeat(33) + " " + word).join("\n") + "\n" + "X".repeat(200);
+        try {
+          prototype.fillText = function (value, ...args) { if (args.length === 3) lines.push(value); draw.call(this, value, ...args); };
+          messageCanvas([{ kind: "agent", label: "Agent", text }]);
+        } finally { prototype.fillText = draw; }
+        return words.every(word => lines.some(line => line.includes(word))) &&
+          lines.join("") === text.replaceAll("\n", "") && lines.filter(line => line.includes("X")).length > 1;
+      });
+      if (!wrapped) throw new Error("ordinary words split or long text failed to wrap intact");
       const height = await page.evaluate(() => messageCanvas([{ kind: "agent", label: "Agent", text: "季度报告 Q4 👩‍💻\n".repeat(100) }]).height);
       if (height < 5800) throw new Error("the long bilingual message was clipped");
       const expected = await panel.locator("canvas").evaluate(node => node.toDataURL().split(",")[1]);
