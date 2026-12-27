@@ -25,6 +25,7 @@
  * One number to a line, so two pull requests that both move a number conflict on that line only.
  *
  *   node scripts/prompt-ratchet.mjs                    check (run by `npm run arch`)
+ *   node scripts/prompt-ratchet.mjs --tools            report first-request JSON bytes by tool, without writing
  *   node scripts/prompt-ratchet.mjs --write-baseline   lower ceilings to what is measured
  *   node scripts/prompt-ratchet.mjs --hint <base-ref>  what a pull request is reminded of; never fails
  */
@@ -133,9 +134,19 @@ export function evalHints(paths, rises = []) {
   return hints;
 }
 
+/** Count serialized field values, including escaping. The remainder includes
+ * names, keys, other fields and array punctuation. Never print prompt text. */
+export function toolBreakdown(tools) {
+  const bytes = value => value === undefined ? 0 : Buffer.byteLength(JSON.stringify(value));
+  const rows = tools.map(tool => ({
+    name: tool.name, description: bytes(tool.description), schema: bytes(tool.input_schema), total: bytes(tool),
+  })).sort((a, b) => b.total - a.total);
+  return { count: rows.length, bytes: bytes(tools), tools: rows };
+}
+
 /** Measures every configuration in a child process: the product is TypeScript, and must not see this shell's installation. */
-function measure() {
-  const run = spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", fileURLToPath(import.meta.url), "--measure"], {
+function measure(detail = false) {
+  const run = spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", fileURLToPath(import.meta.url), "--measure", ...(detail ? ["--tools"] : [])], {
     cwd: root, encoding: "utf8", env: hermeticEnv(), maxBuffer: 1 << 26,
   });
   const last = (run.stdout ?? "").trim().split("\n").pop() ?? "";
@@ -152,10 +163,12 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     const { promptSurface } = await import(pathToFileURL(join(root, "src/evals/surface.ts")).href);
     const measured = {};
     for (const [name, configuration] of Object.entries(CONFIGURATIONS)) {
-      const { bytes } = await promptSurface(configuration);
-      measured[name] = { stable: bytes.stable, volatile: bytes.volatile, tools: bytes.tools };
+      const { bytes, tools } = await promptSurface(configuration);
+      measured[name] = args.includes("--tools") ? toolBreakdown(tools) : { stable: bytes.stable, volatile: bytes.volatile, tools: bytes.tools };
     }
     console.log(JSON.stringify(measured));
+  } else if (args[0] === "--tools") {
+    console.log(JSON.stringify(measure(true), null, 2));
   } else if (args[0] === "--hint") {
     // Never fails: a reminder that cannot be computed is a reminder not given.
     try {

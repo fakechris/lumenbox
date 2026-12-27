@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BASELINE_FILE, evalHints, lowered, raised, slack, verify } from "./prompt-ratchet.mjs";
+import { BASELINE_FILE, evalHints, lowered, raised, slack, toolBreakdown, verify } from "./prompt-ratchet.mjs";
 
 /** What the ratchet measures of a prompt: UTF-8 bytes of each half and of the tool list as JSON. */
 const sizes = ({ stable, volatile, tools }) => ({ stable: Buffer.byteLength(stable), volatile: Buffer.byteLength(volatile), tools: Buffer.byteLength(JSON.stringify(tools)) });
@@ -73,4 +73,20 @@ test("the reminder to attach a comparison appears for a change to prompt.ts or a
   assert.deepEqual(evalHints([]), []);
   // A raised ceiling is said whatever the files were.
   assert.match(evalHints(["prompt-baseline.json"], ["single.tools rose from 10 to 20 (+10)"])[1], /was raised: single\.tools rose from 10 to 20 \(\+10\)\. The pull request description says why/);
+});
+
+test("tool details account for the same UTF-8 wire bytes without exposing content or reordering the request", () => {
+  const description = '第一行\n"second"';
+  const schema = { type: "string", description: "field text" };
+  const tools = [{ name: "short" }, { name: "long", description, input_schema: schema }];
+  const detail = toolBreakdown(tools);
+  assert.equal(detail.bytes, sizes({ ...fixture, tools }).tools);
+  assert.equal(detail.count, 2);
+  assert.deepEqual(detail.tools[0], {
+    name: "long", description: Buffer.byteLength(JSON.stringify(description)),
+    schema: Buffer.byteLength(JSON.stringify(schema)), total: Buffer.byteLength(JSON.stringify(tools[1])),
+  });
+  assert.equal(detail.tools[1].schema, 0);
+  assert.equal(tools[0].name, "short");
+  assert.doesNotMatch(JSON.stringify(detail), /第一行|field text/);
 });
