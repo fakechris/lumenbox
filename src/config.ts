@@ -9,6 +9,7 @@
  * written by a later version still loads.
  */
 
+import { environmentNumber } from "./config-number.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -977,14 +978,7 @@ export function typesafeToken(): string | undefined {
  * budget, wrong for a nice value, and meaningless for a port of zero.
  */
 export function envNumber(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) {
-    console.error(`[config] ${name}="${raw}" is not a number; using ${fallback}`);
-    return fallback;
-  }
-  return value;
+  return environmentNumber(process.env, name, fallback);
 }
 
 /** A server installation's box backend (INV-1692): `kubernetes` puts each box it provisions in a pod. */

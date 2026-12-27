@@ -14,8 +14,7 @@
  */
 
 import { reclaimControlled, stopResource, type ResourceState } from "./desktop-reclamation.ts";
-import { desktopResourceRuntime, type DesktopResourceRuntime } from "./desktop-resources.ts";
-import { envNumber } from "../config.ts";
+import { envNumber, desktopResourceRuntime, type DesktopResourceRuntime } from "./desktop-resources.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";

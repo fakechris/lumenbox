@@ -7,7 +7,7 @@
  * why the box should never be given credentials you would not hand to the model.
  */
 
-import { envNumber } from "../config.ts";
+import { envNumber } from "./desktop-resources.ts";
 import type { ChildProcess } from "node:child_process";
 import { scopedSpawn, stopSupervisor } from "./scope-supervisor.ts";
 import { createHash } from "node:crypto";

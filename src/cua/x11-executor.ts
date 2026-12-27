@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { type AxOutput, parseAxOutput } from "./ax-output.ts";
 import { deliveryOf } from "./delivery.ts";
 import { ComputerExecutionError, DesktopTargetError, isComputerWrite, targetVerdict } from "./execution.ts";
-import { envNumber } from "../config.ts";
+import { screenshotDelay } from "./display.ts";
 import { execFile } from "node:child_process";
 import { readFileSync, unlinkSync } from "node:fs";
 import { promisify } from "node:util";
@@ -135,7 +135,7 @@ const KEYMAP_SETTLE_MS = 300;
  * image is far more expensive than the wait. The cost is paid once per batch that
  * contains a screen-changing action, not per action.
  */
-export const DEFAULT_SCREENSHOT_DELAY_MS = envNumber("AGENTBOX_SETTLE_MS", 2000);
+export const DEFAULT_SCREENSHOT_DELAY_MS = screenshotDelay();
 /**
  * How long a write gets to show before its neighbourhood is compared. Most toolkits
  * repaint within a frame or two; a page reacting over the network gets a second look
