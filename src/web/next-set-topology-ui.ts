@@ -16,7 +16,11 @@ export const NEXT_SET_TOPOLOGY_CSS = `
 .topo-stat-val { font-size: var(--set-fs-kpi); font-weight: 700; }
 .topo-stat-lbl { font-size: var(--set-fs-meta); color: var(--muted); }
 .topo-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
-.topo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--set-card-gap); }
+.topo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: var(--set-card-gap); }
+.topo-card, .topo-stat { min-width: 0; overflow-wrap: anywhere; }
+.topo-card .why { white-space: normal; }
+.topo-card .acts { flex-wrap: wrap; }
+.topo-chips .chip { max-width: 100%; white-space: normal; border-radius: 12px; }
 .topo-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
 .topo-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .topo-card-title { font-weight: 600; font-size: var(--set-fs-card); display: flex; align-items: center; gap: 8px; }
@@ -74,7 +78,10 @@ function renderTopoMembers(data, admin) {
     var list = (m.personalSandboxes || []).concat(m.teamSandboxes || []);
     if (list.length) {
       var sChips = el("div", "topo-chips");
-      list.forEach(function (sb) { sChips.appendChild(el("span", "chip", sb.name + " · " + sb.machineLabel)); });
+      list.forEach(function (sb) {
+        var name = sb.name || sb.id;
+        sChips.appendChild(el("span", "chip", [name, topoMachineLabel(sb, name)].filter(Boolean).join(" · ")));
+      });
       card.appendChild(sChips);
     }
     if (admin && !m.active && pCount > 0) {
@@ -87,6 +94,10 @@ function renderTopoMembers(data, admin) {
     grid.appendChild(card);
   });
   return grid;
+}
+
+function topoMachineLabel(sb, name) {
+  return sb.machineLabel && sb.machineLabel !== name ? sb.machineLabel : "";
 }
 
 function renderTopoSandboxes(data, admin) {
@@ -108,10 +119,12 @@ function renderTopoSandboxes(data, admin) {
     var card = el("div", "topo-card");
     card.dataset.topoSandbox = sb.id;
     var head = el("div", "topo-card-head");
-    head.appendChild(el("span", "topo-card-title", sb.name || sb.id));
+    var name = sb.name || sb.id;
+    head.appendChild(el("span", "topo-card-title", name));
     head.appendChild(el("span", "chip", t(sb.kind === "team" ? "ui.next.devices.sandboxTeam" : "ui.next.devices.sandboxPersonal")));
     card.appendChild(head);
-    card.appendChild(el("p", "why", sb.machineLabel + " · " + t("ui.first.state." + (sb.state || "ready"))));
+    var state = t("ui.first.state." + (sb.state || "ready"));
+    card.appendChild(el("p", "why", [topoMachineLabel(sb, name), state].filter(Boolean).join(" · ")));
     if (sb.agentNames && sb.agentNames.length) {
       var chips = el("div", "topo-chips");
       sb.agentNames.forEach(function (a) { chips.appendChild(el("span", "chip", a)); });

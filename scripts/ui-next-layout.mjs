@@ -257,6 +257,38 @@ try {
     assert.equal(await page.locator("#view details.box-members").count(), 0);
     await backToBoxes.click();
     await checkMembershipRedraw("Boxes from settings");
+    const name = "personal-00000000-1111-4222-8333-444444444444";
+    const longName = "Atlas".repeat(14);
+    const personal = { id: name, name, machineLabel: name, kind: "personal", state: "ready", agentNames: [longName], isMine: true };
+    const team = { id: "team", name: "Shared", machineLabel: "kubernetes", kind: "team", state: "ready" };
+    await page.route("**/api/org-topology", route => route.fulfill({ json: {
+      summary: { memberCount: 2, sandboxCount: 2, teamSandboxes: 1, machineCount: 2 },
+      members: ["Alex", longName].map(id => ({ id, name: id, active: true, personalSandboxes: [personal], teamSandboxes: [team] })),
+      sandboxes: [personal, team],
+      machines: [{ id: name, label: name, backend: "attached", status: "online", sandboxCount: 1, affectedSandboxes: [personal] }],
+    } }));
+    await page.evaluate(() => {
+      settings.setup = { ...settings.setup, edition: "organisation" };
+      openSettingsPane("topology");
+    });
+    for (const pivot of ["members", "sandboxes", "machines"]) {
+      await page.locator(`[data-topo-pivot="${pivot}"]`).click();
+      const card = page.locator(".topo-card").first();
+      await card.waitFor();
+      if (pivot === "members") assert.deepEqual(await card.locator(".topo-chips .chip").allTextContents(), [name, "Shared · kubernetes"]);
+      if (pivot === "sandboxes") {
+        assert.equal(await card.locator(".topo-card-title").innerText(), name);
+        assert.ok(!(await card.locator(".why").innerText()).includes(name));
+        assert.match(await page.locator('[data-topo-sandbox="team"] .why').innerText(), /^kubernetes · /);
+      }
+      if (pivot === "machines") {
+        await card.locator("button").click();
+        await card.locator(".topo-impact").waitFor();
+      }
+      await fits("topology " + pivot);
+      assert.ok(await page.locator(".topo-grid, .topo-card, .topo-card *").evaluateAll(nodes =>
+        nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), where + ": overflowing topology " + pivot);
+    }
     await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
     await page.waitForSelector(".agent");
     const preferences = page.locator('[data-nav="settings"]');
