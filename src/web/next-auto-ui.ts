@@ -69,7 +69,7 @@ function routineSwitch(routine, then, undo) {
   postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(then, function (error) { if (undo) undo(); failed(error); });
 }
 /** Whether a timed task can be started by hand: one a schedule starts. A webhook's or a message's needs what starts it. */
-function routineRunsByHand(routine) { return routine.kind !== "webhook" && routine.kind !== "message"; }
+function routineRunsByHand(routine) { return routine.mode !== "observe" && routine.kind !== "webhook" && routine.kind !== "message"; }
 /**
  * Runs a timed task now: the one action behind "Run now" wherever it is offered (this page, the tab beside a conversation).
  * One a person turned off says to turn it on first; one the host holds may be run, which is how a person tries it again.

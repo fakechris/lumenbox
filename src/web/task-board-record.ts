@@ -30,6 +30,7 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
   const choice = choiceOf(task), wait = waitOf(task, isAgent);
   return {
     work:workRootSummary(task),
+    ...(task.origin?.kind === "user" ? { origin: { kind: "user" } } : {}),
     comparison: comparisonState(task),
     progress: summarizeTaskProgress(task, 3, access),
     id: task.id, title: task.title, status: task.status, requester: task.requester,

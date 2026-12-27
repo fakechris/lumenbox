@@ -4304,6 +4304,8 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await c.page.locator("#work-create").click();
       const form = c.page.locator("dialog.create-work");
+      c.manualHint = await form.locator(".why").evaluate(node => node.scrollWidth <= node.clientWidth + 1)
+        && !await form.locator(".setting-error").isVisible();
       await form.locator("input").fill(title);
       await form.locator("textarea").fill(title);
       await form.locator('button[type="submit"]').click();
@@ -4313,8 +4315,13 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await row.waitFor({ state: "visible", timeout: 5000 });
       c.manualRows = await row.count();
+      c.unassigned = await row.getByText(c.t("ui.next.state.unassigned"), { exact: true }).isVisible();
       await c.open();
     },
-    expect: async c => want(c.manualRows === 1, "work was lost or duplicated after reload"),
+    expect: async c => [
+      ...want(c.manualRows === 1, "work was lost or duplicated after reload"),
+      ...want(c.manualHint, "access hint clipped or empty error visible"),
+      ...want(c.unassigned, "unassigned work looks scheduled"),
+    ],
   },
 ];

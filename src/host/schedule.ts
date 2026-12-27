@@ -755,7 +755,7 @@ export class Scheduler {
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
   private opening(skill: Scheduled, agent: string, run: RunToken, check = this.checks.owed(this.key(skill))): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
-    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools));
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools), run.trigger);
     const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, this.key(skill))) ?? "";
     return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run, prior !== undefined ? `\n\n${prior}` : "");
   }
@@ -930,6 +930,7 @@ export class Scheduler {
     const skill = skills[0], key = this.key({ slug, boxId: skill?.boxId });
     if (skill === undefined) return { ok: false, reason: `No scheduled skill "${slug}".` };
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
+    if (skill.mode === "observe") return { ok: false, reason: `${skill.name} is recording only. Select “Run normally again” in Automations before running it.` };
     if (skill.paused === true) return { ok: false, reason: `${skill.name} is paused. In Automations, select Turn on beside this routine, then select Run now again.` };
     const held = this.holds.holdOf(key);
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };

@@ -902,10 +902,11 @@ test("observe mode records what would have run and runs nothing; off is never ev
   const observed: { slug: string; would: string }[] = [];
   let clock = at("2026-11-01T09:00:00Z");
   const routine = (slug: string, mode?: "off" | "observe" | "auto") => ({ slug, name: slug, path: `/${slug}`, schedule: scheduleOf("@every 30m"), deliver: "feishu:oc_1", ...(mode !== undefined ? { mode } : {}) });
+  let mode: "observe" | "auto" = "observe";
   const scheduler = new Scheduler({
-    due: async () => [routine("watch", "observe"), routine("dark", "off"), routine("live", "auto"), routine("old")],
+    due: async () => [routine("watch", mode), routine("dark", "off"), routine("live", "auto"), routine("old")],
     listeners: async () => [{ slug: "ears", name: "ears", path: "/ears", match: "deploy failed", mode: "observe" as const }, { slug: "deaf", name: "deaf", path: "/deaf", match: "deploy failed", mode: "off" as const }],
-    run: async agent => { runs.push(agent); },
+    run: async (_agent, prompt) => { runs.push(prompt); },
     observed: (slug, would) => observed.push({ slug, would }),
     defaultAgent: () => "agent-ada",
     now: () => clock,
@@ -927,6 +928,16 @@ test("observe mode records what would have run and runs nothing; off is never ev
   assert.deepEqual(by.watch, { mode: "observe", defaulted: false });
   assert.deepEqual(by.old, { mode: "auto", defaulted: true });
   assert.deepEqual(by.dark, { mode: "off", defaulted: false });
+  for (const retry of [undefined, 1]) {
+    const result = await scheduler.runNow("watch", undefined, retry);
+    assert.ok(!result.ok && result.reason.includes("Run normally again"));
+  }
+  assert.equal(runs.length, 2);
+  mode = "auto";
+  assert.ok((await scheduler.runNow("watch")).ok);
+  assert.equal(runs.length, 3);
+  assert.match(runs[2]!, /started manually/);
+  assert.match(runs[0]!, /started by a timer/);
 });
 
 test("the ledger's finished line carries the run's result when the runner says it (INV-1404)", async () => {

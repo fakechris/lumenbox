@@ -115,6 +115,10 @@ test("an Admin opens a webhook routine and sees its address; the secret only on 
 test("a routine in observe says what it would have done and offers Let it run; one that runs offers Observe; a viewer gets neither switch", async () => {
   const at = page("driver");
   at.draw(); await at.settle();
+  const watching = page("driver", {}, [{ ...ROUTINES[1], mode: "observe", modeDefaulted: false }]);
+  watching.draw(); await watching.settle();
+  assert.equal(watching.row("Daily report").buttons(t("ui.next.auto.run")).length, 0);
+  assert.equal(at.row("Daily report").buttons(t("ui.next.auto.run")).length, 1);
   assert.match(at.row("Deploy hook").text(), /Recording only/, "the row says it only records");
   assert.doesNotMatch(at.row("Daily report").text(), /Recording only|Off/);
   let view = await at.open("Deploy hook");

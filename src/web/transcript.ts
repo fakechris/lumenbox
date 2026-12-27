@@ -70,7 +70,8 @@ export function triggerOf(text: string, fromPerson: boolean): string | undefined
   const label = cue[1]!.trim();
   const known: Record<string, string> = {
     webhook: "started by a webhook",
-    scheduled: "started by a timer",
+    scheduled: text.trimStart().startsWith("[scheduled] This turn was started manually.") ? "started manually"
+      : text.trimStart().startsWith("[scheduled] This turn was retried automatically.") ? "retried automatically" : "started by a timer",
     "first run": "first run",
     resumed: "picked up after a restart",
     system: "system",

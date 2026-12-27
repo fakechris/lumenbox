@@ -130,6 +130,8 @@ header.bar .tools { margin-left: auto; display: flex; gap: 6px; }
 .create-work form, .create-work label { display: grid; gap: 10px; min-width: 0; }
 .create-work :is(input, textarea, select) { width: 100%; padding: 9px; color: inherit; background: inherit; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
 .create-work .acts { display: flex; justify-content: flex-end; gap: 8px; }
+.create-work .why, .create-work .setting-error { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.create-work .setting-error:empty { display: none; }
 .create-work::backdrop { background: #0005; }
 #work-tools { align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 #work-tools .seg { white-space: nowrap; flex: none; }

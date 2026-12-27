@@ -3,6 +3,9 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.group.unassigned": ["未分配的工作", "Unassigned work"],
+  "ui.next.state.unassigned": ["未分配", "Unassigned"],
+  "ui.next.line.unassigned": ["已记录，未安排智能体执行。", "Saved. No agent is scheduled to work on this."],
   "ui.next.auto.time.once": ["仅一次", "Once"],
   "ui.next.auto.onceAt": ["本地日期和时间（创建后需开启）", "Local date and time (enable after saving)"],
   "ui.next.auto.future": ["请选择未来的日期和时间。", "Choose a future date and time."],
