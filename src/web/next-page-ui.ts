@@ -41,6 +41,7 @@ import { NEXT_AGENT_DRAWER_CSS, NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_AUTO_HOOKS_CSS } from "./next-auto-hooks-ui.ts";
 import { NEXT_REMINDER_JS } from "./next-reminder-ui.ts";
+import { MESSAGE_IMAGE_CSS, MESSAGE_IMAGE_JS } from "./next-message-image-ui.ts";
 import { NEXT_THREAD_JS } from "./next-thread-ui.ts";
 import { NEXT_RESULT_JS } from "./next-result-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
@@ -192,6 +193,7 @@ ${LUMEN_ACTIONS}.acts { display: flex; gap: 6px; flex: none; }
 .card .foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 12px; }
 .thread { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .pin { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); width: 100%; text-align: left; }
+${MESSAGE_IMAGE_CSS}
 ${NEXT_READING_CSS}
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
 .msg-me { max-width: 84%; align-self: flex-end; padding: 10px 16px; border-radius: 18px 18px 5px 18px; white-space: pre-wrap;
@@ -723,6 +725,7 @@ ${NEXT_ACCOUNT_HTML}
     <div class="menu" id="thread-menu" hidden>
       <button id="thread-agent">{{ui.next.thread.agent}}</button>
       <button id="thread-find">{{ui.next.thread.find}}</button>
+      <button id="thread-image">{{ui.next.image.title}}</button>
       <button id="thread-export">{{ui.next.thread.export}}</button>
       <button id="thread-link">{{ui.next.thread.link}}</button>
     </div>
@@ -878,6 +881,7 @@ ${NEXT_AGENT_DRAWER_JS}
 ${FIRST_SCREEN_JS}
 ${NEXT_AUTO_JS}
 ${NEXT_REMINDER_JS}
+${MESSAGE_IMAGE_JS}
 ${NEXT_THREAD_JS}
 ${NEXT_RESULT_JS}
 ${NEXT_STOP_JS}

@@ -432,6 +432,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   decideApproval: { decision: "deny", reason: "no" },
   answerInboxItem: { action: "reject", reason: "no" },
   decideWork: { decision: "keep-open", note: "no" },
+  exportMessages: { messageIds: ["missing"] },
   sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
   sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
   issueDesktopTicket: { mode: "view" },
@@ -470,6 +471,11 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   decideApproval: (box, token) => box.call(box.op("decideApproval"), { token, id: "ap-self", body: { decision: "deny", reason: "not now" } }),
   answerInboxItem: (box, token) => box.call(box.op("answerInboxItem"), { token, id: `question:${box.questionId}`, body: { action: "answer", text: "The blue one." } }),
   decideWork: (box, token) => box.call(box.op("decideWork"), { token, body: { decision: "keep-open", note: "Not yet: the photographs are missing." } }),
+  exportMessages: async box => {
+    const token = (await box.phone()).tokens.accessToken;
+    const { items } = await (await box.call(box.op("listMessages"), { token })).json() as { items: { id: string; kind: string }[] };
+    return box.call(box.op("exportMessages"), { token, body: { messageIds: [items.find(row => row.kind === "agent")!.id] } });
+  },
   sendMessage: (box, token) => box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-sent-0001", text: "Please check the cover." } }),
   sendNow: async (box, token) => {
     await (await box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-hold-0001", text: "Hold the draft." } })).body?.cancel();

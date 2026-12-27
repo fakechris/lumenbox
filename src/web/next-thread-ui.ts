@@ -32,6 +32,7 @@ function threadStart() {
   $("find-text").addEventListener("input", function () { chat.find = $("find-text").value.trim().toLowerCase(); render(); });
   $("find-text").addEventListener("keydown", function (event) { if (event.key === "Escape") closeFind(); });
   $("find-close").addEventListener("click", closeFind);
+  $("thread-image").addEventListener("click", openMessageImage);
   $("thread-export").addEventListener("click", function () {
     var agent = next.agents[chat.agentId], name = agent ? agent.name : "";
     var link = el("a"), url = URL.createObjectURL(new Blob([threadMarkdown(conversationEntries(), name, t("ui.next.thread.you"))], { type: "text/markdown" }));

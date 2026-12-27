@@ -507,3 +507,37 @@ test("in an organisation what one member and the agent say moves that member's r
   const dee = await row("ding:dee-staff");
   assert.deepEqual([dee.unreadCount, dee.lastActivityAt === ann.lastActivityAt, dee.mine], [2, true, before], "Dee's counts the answer and stays where it was");
 });
+
+test("an image is a fresh device read of exactly the selected speech, never a replay after revocation", async t => {
+  const box = await server(t);
+  const { exportMessages } = await import("../message-export.ts");
+  const long = "季度报告 Q4 👩‍💻".repeat(3000);
+  const safe = exportMessages("main", 1, [
+    { kind: "text", role: "user", text: long + "\nname@example.org\npassword: hidden\n-----BEGIN PRIVATE KEY-----\nprivate\n-----END PRIVATE KEY-----" },
+    { kind: "text", role: "assistant", text: "step", aside: true },
+    { kind: "text", role: "assistant", text: "audit", background: true },
+  ]);
+  assert.deepEqual(safe?.items.map(row => row.text), [long + "\n•••\n•••\n•••"]);
+  const { accessToken: token, deviceId } = await box.phone();
+  const id = conversationIdOf(box.writer.id, "main");
+  const { items } = await box.read<Page<Message>>("listMessages", { token, id });
+  const first = items[0]!.id, last = items.at(-1)!.id;
+  const headers = { "idempotency-key": "same-selection" };
+  const body = { messageIds: [last, first] };
+  const select = (ids: string[], credential = token) => box.call("exportMessages", { token: credential, id, headers, body: { messageIds: ids } });
+  const preview = await select(body.messageIds);
+  assert.equal(preview.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await preview.json(), { items: [
+    { id: first, kind: "person", text: "Make the cover." },
+    { id: last, kind: "agent", text: "The blue cover is ready." },
+  ] });
+  assert.equal((await select([first, first])).status, 400);
+  assert.equal((await select([first, items[2]!.id])).status, 404);
+  assert.equal((await select([first, "missing"])).status, 404);
+  assert.equal((await select([first], await box.mint({ principalId: "dee", scopes: ["chat:read"] }))).status, 403);
+  assert.equal((await box.call("exportMessages", { token, id: conversationIdOf(box.patBot.id, "main"), body })).status, 404);
+  assert.equal((await fetch(`${box.base()}/api/devices/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: deviceId }) })).status, 200);
+  assert.equal((await select(body.messageIds)).status, 401);
+  const fresh = await box.phone();
+  assert.equal((await box.read<Page<Message>>("exportMessages", { token: fresh.accessToken, id, body })).items.length, 2);
+});
