@@ -53,6 +53,7 @@ test("a setup request needs same-origin consent and a single terminal confirmati
   const page = await (await fetch(url)).text();
   assert.match(page,/SQLite/);
   assert.match(page,/PostgreSQL/);
+  assert.match(page,/MySQL 8/);
   assert.equal((await post("https://other.invalid")).status,403);
   const first = post(origin);
   await entered.promise;
@@ -74,7 +75,7 @@ test("managed Postgres uses a separate profile, persistent storage, loopback and
   assert.doesNotMatch(yaml,/postgresql:\/\//);
   for(const port of [1,0,65536,5432.5,NaN])assert.throws(()=>postgresCompose(name,port));
   const home = tempDir("setup-invalid-");
-  for (const args of [["postgres","postgres://example.invalid"],["managed","0"],["sqlite","extra"],["mysql"]]) {
+  for (const args of [["postgres","postgres://example.invalid"],["managed","0"],["sqlite","extra"],["mysql"],["mysql","mysql://example.invalid/db"]]) {
     assert.throws(()=>installStorage(home,args));
     assert.equal(existsSync(join(home,marker)),false);
     assert.equal(existsSync(home+".postgres"),false);

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: organisation-administration
-     updated: 2026-12-26
+     updated: 2026-12-27
 -->
 # Administering an organisation: who may do what, what is recorded, and the Admin's console
 
@@ -388,6 +388,19 @@ choose exactly one command instead.
   Store the URI in a restricted file outside the home at a stable path, including any TLS
   options required by the database operator. The server must see this path on each restart.
   This choice never invokes Docker.
+- `lumenbox org-db setup mysql /run/secrets/mysql-uri` uses an existing MySQL 8 instance
+  (8.0.19 or later in the 8.x series). Provision a dedicated empty database with InnoDB,
+  16 KiB pages and a database-scoped login. Grant SELECT, INSERT, UPDATE, DELETE, CREATE,
+  INDEX and REFERENCES during installation. The first four suffice for normal operation.
+  The application never starts a MySQL service. MariaDB compatibility is unverified.
+
+Put the MySQL URI in a restricted file outside the home. For example, use
+`mysql://operator@db.example.invalid:3306/organisation` with the credentials supplied
+by your secret manager. Percent-encode special characters in the username and password.
+Remote connections use TLS with server identity verification. To use a private CA, append
+`?ssl-ca=/run/secrets/mysql-ca.pem`. Loopback TCP defaults to a local connection without
+TLS. For a local Unix socket use `mysql://operator@localhost/organisation?socketPath=/run/mysqld/mysqld.sock`.
+Other URI options are rejected. Keep the URI file available at the same path on restart.
 
 The wizard refuses an existing home, including a legacy roster or an incomplete database
 selection. If setup fails, check status before retrying. For a managed deployment, inspect
@@ -404,13 +417,14 @@ standard roster path. Choose one command before starting the server.
 ```sh
 lumenbox org-db migrate sqlite
 lumenbox org-db migrate postgres /run/secrets/organisation-database-uri
+lumenbox org-db migrate mysql /run/secrets/mysql-uri
 ```
 
-The second command expects a file readable by the server containing a PostgreSQL URI. Mount
+The external database commands expect a file containing the corresponding database URI. Mount
 it outside the home, with access restricted to the server. Use a dedicated empty database per
 installation. The importer needs schema creation rights. It reads back the imported records
 before selecting the destination. Legacy installations keep their files until migrated.
-A SQLite installation can use the second command to move to an empty PostgreSQL database.
+A SQLite installation can migrate to an empty PostgreSQL or MySQL database.
 Keep the original home and its selection files together for rollback before accepting new
 writes. After new writes, reconcile them first. Never remove the database selection files to
 switch modes.
@@ -443,8 +457,16 @@ For an upgrade, stop writers and take a coordinated backup of the home and volum
 and check that pending is empty. Restart the service using its runtime credentials.
 Version 1 remains supported. Its first upgrade registers the baseline in
 `org_schema_migrations`. Released SQL is append-only. Each entry records a checksum
-covering both dialects, its application time, duration and application version.
-The upgrade holds the home and roster locks and applies all pending changes in one
+covering the dialects defined at release time, its application time, duration and application version.
+The SQLite and PostgreSQL checksums for versions 1–3 remain unchanged. MySQL starts at
+version 3 with a separately pinned schema. MySQL commits DDL implicitly, so installation
+creates the tables before starting the transaction for imported data and migration history.
+If that transaction fails, the selected home remains on its original backend. Inspect the
+partial target and use a fresh empty database to retry. Never reuse a partially built schema.
+Long IDs that exceed index bounds fail the import without truncation. MySQL uses case-sensitive
+keys. There is no in-place MySQL upgrade from v1 or v2.
+
+For SQLite and PostgreSQL, the upgrade holds the home and roster locks and applies all pending changes in one
 transaction. After interruption, run plan again before deciding whether to retry.
 A second upgrade does nothing when current. Restore the complete pre-upgrade backup
 to return to an older application that cannot read the new version. Account for writes
@@ -452,7 +474,7 @@ since the backup first. Never edit schema markers by hand.
 
 Use `/readyz` for readiness only. It checks the selected database's schema and installation
 identity and returns HTTP 503 on failure. The server never switches backends on an outage.
-After a dropped PostgreSQL session, a subsequent request can reconnect using the current
+After a dropped PostgreSQL or MySQL session, a subsequent request can reconnect using the current
 URI file, with retries spaced from 250 ms up to 5 seconds. Use a direct PostgreSQL connection
 or session pooling. The host does not replay a failed write or resume a transaction on a new
 connection. If a commit response was lost, check ownership, membership and the audit record
@@ -463,12 +485,12 @@ The database owns the roster, directory, session epochs, activations, administra
 ledgers, personal box records and automatic provisioning outcomes. The host still needs its
 persistent home, including identities for the installation, credentials, settings, agent files,
 other ledgers and local operation locks. Run one server. A home backup carries a SQLite copy of
-the managed tables so that an isolated restore cannot write to the original PostgreSQL database.
+the managed tables so that an isolated restore cannot write to the original external database.
 Restore the other files and volumes at their original paths and verify ownership and revoked
 access before allowing sign-ins. A live home backup cannot guarantee one point in time across
 the database and volumes. Stop writers for a coordinated restore point.
 
-#### PostgreSQL recovery rehearsal
+#### PostgreSQL and MySQL recovery rehearsal
 
 1. Stop writers for a coordinated backup. Record the application version, the time of
    the last accepted write, `lumenbox org-db status` counts and `lumenbox org-db validate`.
@@ -483,7 +505,8 @@ the database and volumes. Stop writers for a coordinated restore point.
    files. A database outage by itself does not authorise a switch to a backup.
 4. To recover onto PostgreSQL, supply a new empty database and run
    `lumenbox org-db migrate postgres /run/secrets/recovery-uri` on the copy. Repeat both
-   checks in fresh processes. Expect PostgreSQL and the same counts. If migration fails,
+   checks in fresh processes. For MySQL use `lumenbox org-db migrate mysql /run/secrets/recovery-uri`
+   instead. Expect the chosen backend and the same counts. If migration fails,
    verify the active selection before retrying and inspect the destination separately.
 5. Before cutover, reconcile writes since the snapshot, restore matching volumes, check
    audit history, delegated duties, denied access for former members and sandbox ownership.

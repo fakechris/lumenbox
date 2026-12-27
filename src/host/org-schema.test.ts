@@ -5,13 +5,16 @@ import { writeFileSync } from "node:fs";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { databaseAt, marker, OrgDatabase } from "./org-db.ts";
 import { holdHome } from "./home-lock.ts";
-import { migrations } from "./org-changes.ts";
+import { createHash } from "node:crypto";
+import { changes, statements, migrations } from "./org-changes.ts";
 import { schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { upgradeOrganisation } from "./org-migrate.ts";
 
 useTempDirCleanup();
 
-test("released migrations remain immutable across both dialects", () => {
+test("released migration checksums and the MySQL v3 baseline remain immutable", () => {
+  const mysql = changes.slice(0,3).map(change => statements(change,"mysql"));
+  assert.equal(createHash("sha256").update(JSON.stringify(mysql)).digest("hex"),"c53ef27bda6625010a8432b790d2e993675f0654339aa7f929c1a6cbd15baf49");
   assert.deepEqual(migrations.map(m => m.checksum), [
     "a0ce2891dee26e51bbec8b2523ca8d72e128dbfc4e671abf36d5eb86ee0143f8",
     "a0d7ba189ac6fdd1a224f0a71b8c32a58757be6f9188741d1dfd219a5a2130db",

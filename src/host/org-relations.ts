@@ -11,7 +11,7 @@ type Member = { id: string; name: string; role: string; identities?: unknown[]; 
 export function relationalMembers(db: OrgDatabase): Member[] {
   const members = new Map<string, Member>();
   const rows = db.query(`SELECT id,name,role,data,0 AS kind,position_no AS ordinal FROM org_members
-    UNION ALL SELECT member_id,identity,CAST(incarnation AS TEXT),link_data,1,ordinal FROM org_identities
+    UNION ALL SELECT member_id,identity,CAST(incarnation AS ${db.sql.castText ?? "TEXT"}),link_data,1,ordinal FROM org_identities
     UNION ALL SELECT member_id,'','',duty,2,ordinal FROM org_admin_grants ORDER BY kind,ordinal`);
   for (const { id, name, role, data, kind } of rows) {
     if (Number(kind) === 0) {

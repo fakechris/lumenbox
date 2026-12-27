@@ -1,5 +1,5 @@
 import { relationalMembers, storeMembers, indexDirectory } from "./org-relations.ts";
-import { initializeBaseline, schemaPlan, upgradeSchema } from "./org-schema.ts";
+import { initializeBaseline, initializeMysql, prepareMysql, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { checkIdentity, identityQuery } from "./org-identity.ts";
 import { openAdapter } from "./org-adapters.ts";
 import { basename, dirname, join, resolve } from "node:path";
@@ -46,10 +46,17 @@ export class OrgDatabase {
     if (stores.get(this.home) === this) stores.delete(this.home);
     this.adapter.close();
   }
-  initialize(version?: number): void {
+  initialize(version?: number, populate?: () => void): void {
+    const mysql = this.config.backend === "mysql";
+    if (mysql) prepareMysql(this,version);
     this.transaction(() => {
-      initializeBaseline(this);
-      upgradeSchema(this, version);
+      if (mysql) initializeMysql(this);
+      else {
+        if (this.query(this.sql.occupied).length) throw new Error("Expected an empty destination");
+        initializeBaseline(this);
+        upgradeSchema(this, version);
+      }
+      populate?.();
     });
   }
   usesRelations(): boolean {
@@ -122,8 +129,13 @@ export class OrgDatabase {
     return JSON.stringify(this.query("SELECT name,data FROM org_documents WHERE name IN ('boxRevision','rosterRevision') ORDER BY name"));
   }
   saveBox(id: string, owner: string, request: string, data: string): void {
-    this.query(this.sql.box, id, owner, request, data);
-    this.put("boxRevision", crypto.randomUUID());
+    this.transaction(() => {
+      // MySQL cannot select the conflict target. Only update an existing ID.
+      if (this.config.backend === "mysql" && this.query("SELECT id FROM org_boxes WHERE id=?",id).length) {
+        this.query("UPDATE org_boxes SET owner=?,request=?,data=? WHERE id=?",owner,request,data,id);
+      } else this.query(this.sql.box, id, owner, request, data);
+      this.put("boxRevision", crypto.randomUUID());
+    });
   }
 }
 

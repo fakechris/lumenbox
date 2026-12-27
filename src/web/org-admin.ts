@@ -86,7 +86,7 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 @media(max-width:680px){body{padding:var(--set-stage-gap)}.grid{grid-template-columns:1fr}.grid a{flex-direction:row;align-items:center;justify-content:space-between}.row span{flex-basis:100%}}
 </style>
 <div class="mast"><div class="brand">{{@brand.home}}</div><b>${title}</b>
-<small>${scopes && !scopes.includes("storage") ? "" : mode === "postgres" ? "PostgreSQL" : mode === "sqlite" ? "SQLite" : "{{ui.org.console.files}}"}</small>
+<small>${scopes && !scopes.includes("storage") ? "" : mode === "mysql" ? "MySQL" : mode === "postgres" ? "PostgreSQL" : mode === "sqlite" ? "SQLite" : "{{ui.org.console.files}}"}</small>
 <a href="/">← {{ui.org.console.back}}</a></div>
 <div class="settings-shell"><aside class="settings-nav"><nav class="settings-group" aria-label="${title}"></nav></aside>
 <main class="settings-stage"><header class="settings-stage-head"><h1></h1><button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
@@ -219,7 +219,7 @@ function onboard(d,list){
   }
 }
 function storageView(data){
-  const name={legacy:"{{ui.org.console.files}}",sqlite:"SQLite",postgres:"PostgreSQL"}[data.backend];
+  const name={legacy:"{{ui.org.console.files}}",sqlite:"SQLite",postgres:"PostgreSQL",mysql:"MySQL"}[data.backend];
   row("{{ui.org.console.backend}}",name);
   if(data.counts){
     row("{{ui.org.console.schema}}",data.schema);

@@ -6,18 +6,18 @@ import { assertFreshHome, setupOrganisation } from "./org-migrate.ts";
 import { startPostgres } from "./org-managed-postgres.ts";
 import { setupPage } from "../web/org-setup-page.ts";
 
-type Mode = "sqlite" | "managed" | "postgres";
+type Mode = "sqlite" | "managed" | "postgres" | "mysql";
 type Output = (line:string) => void;
 
 export function installStorage(home: string, args: string[]) {
   const [mode, value] = args;
   return setupOrganisation(home,()=>{
     if (mode === "sqlite" && args.length === 1) return {backend:"sqlite"};
-    if (mode === "postgres" && args.length === 2 && value && !value.includes("://")) {
+    if ((mode === "postgres" || mode === "mysql") && args.length === 2 && value && !value.includes("://")) {
       const uriPath = resolve(value);
       const file = statSync(uriPath);
       if (!file.isFile() || file.size > 16384 || realpathSync(uriPath).startsWith(realpathSync(home)+sep)) throw new Error("Expected a separate URI file");
-      return {backend:"postgres",uriPath};
+      return {backend:mode,uriPath};
     }
     if (mode === "managed" && (args.length === 1 || (args.length === 2 && /^\d{4,5}$/.test(value!)))) {
       return {backend:"postgres",uriPath:startPostgres(realpathSync(home)+".postgres",Number(value ?? "55432"))};
@@ -39,7 +39,7 @@ export function chooseStorage(out: Output, confirm: (mode:Mode)=>Promise<ReturnT
         res.writeHead(200,{"content-type":"text/html; charset=utf-8"}).end(setupPage(req.url!=="/?lang=en"));
         return;
       }
-      const mode = /^\/setup\/(sqlite|managed|postgres)$/.exec(req.url ?? "")?.[1] as Mode | undefined;
+      const mode = /^\/setup\/(sqlite|managed|postgres|mysql)$/.exec(req.url ?? "")?.[1] as Mode | undefined;
       if (!mode || req.method!=="POST" || req.headers.origin!==origin || req.headers["x-setup"]!=="1") { res.writeHead(403).end(); return; }
       if (busy) { res.writeHead(409).end(); return; }
       busy = true;
@@ -63,7 +63,7 @@ export function chooseStorage(out: Output, confirm: (mode:Mode)=>Promise<ReturnT
 }
 
 export async function setupCommand(home:string,args:string[],out:Output,err:Output) {
-  const usage = "lumenbox org-db setup [sqlite | managed [port] | postgres <uri-file>]";
+  const usage = "lumenbox org-db setup [sqlite | managed [port] | postgres <uri-file> | mysql <uri-file>]";
   try { assertFreshHome(home); }
   catch { err("Existing home. Use org-db status and the offline migration procedure."); return 1; }
   try {
@@ -75,7 +75,7 @@ export async function setupCommand(home:string,args:string[],out:Output,err:Outp
         await chooseStorage(out,async mode=>{
           const answer = await input.question("Initialise "+resolve(home)+" using "+mode+"? Type "+mode+" to confirm: ");
           if (answer.trim()!==mode) throw new Error("Cancelled");
-          const path = mode==="postgres" ? await input.question("Path to the PostgreSQL URI file: ") : undefined;
+          const path = (mode==="postgres" || mode==="mysql") ? await input.question("Path to the "+mode+" URI file: ") : undefined;
           const result = installStorage(home,path===undefined?[mode]:[mode,path.trim()]);
           out(JSON.stringify(result));
           return result;

@@ -240,6 +240,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: bash scripts/org-db-ci.sh "$(command -v google-chrome)"
+      - run: bash scripts/org-mysql-ci.sh "$(command -v google-chrome)"
       - name: Check out the last server before organisation databases (v0.5.22)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

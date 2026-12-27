@@ -38,6 +38,21 @@ function record(db: OrgDatabase, version: number, elapsed: number) {
   db.query("INSERT INTO org_schema_migrations VALUES(?,?,?,?,?,?)", String(version), entry.name, entry.checksum, new Date().toISOString(), String(elapsed), packageVersion());
 }
 
+// MySQL DDL commits implicitly. Build the complete physical schema in an
+// empty destination first. A failed import leaves no selected installation.
+export function prepareMysql(db: OrgDatabase, version = migrations.length) {
+  if (version !== migrations.length) throw new Error("MySQL requires the current baseline");
+  if (db.config.backend !== "mysql" || db.query(db.sql.occupied).length) throw new Error("Expected empty MySQL database");
+  for (const change of changes) for (const sql of statements(change,"mysql")) db.query(sql);
+}
+
+export function initializeMysql(db: OrgDatabase) {
+  db.put("schema",String(migrations.length));
+  db.put("installation",db.config.installation);
+  for (const step of migrations) record(db,step.version,0);
+  schemaPlan(db);
+}
+
 /** Called only inside the same transaction as the version marker and verification. */
 export function initializeBaseline(db: OrgDatabase) {
   for (const sql of statements(changes[0]!, db.config.backend)) db.query(sql);
@@ -49,6 +64,7 @@ export function upgradeSchema(db: OrgDatabase, target = migrations.length) {
   return db.transaction(() => {
     const plan = schemaPlan(db);
     if (!Number.isInteger(target) || target < plan.current || target > plan.latest) throw new Error("Unsupported target schema");
+    if (db.config.backend === "mysql" && plan.pending.length) throw new Error("MySQL upgrades require an empty destination");
     for (const step of plan.pending) {
       if (step.version > target) break;
       const started = Date.now();
