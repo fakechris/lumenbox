@@ -493,7 +493,6 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.drawer.tab.identity": ["记忆与人设", "Identity"],
   "ui.next.drawer.tab.config": ["配置", "Config"],
   "ui.next.drawer.running": ["运行中", "Running"],
-  "ui.next.drawer.online": ["在线", "Online"],
   "ui.next.drawer.soul": ["SOUL · 人设", "SOUL · Persona"],
   "ui.next.drawer.soulEmpty": ["暂未填写人设说明。", "No persona description yet."],
   "ui.next.drawer.memory": ["MEMORY · 记忆", "MEMORY"],
@@ -810,7 +809,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.skills.undoUpdate": ["撤销上次更新", "Undo last update"],
   "ui.next.skills.undoneUpdate": ["已将{name}恢复到更新前的版本", "Restored {name} to its previous version"],
   "ui.next.skills.mergeNeedAgent": ["请先连接此沙盒的智能体，再让智能体更新。", "Connect an agent in this sandbox to update this customized skill."],
-  "ui.next.skills.mergeDraftBusy": ["已保留当前对话草稿。处理完草稿后再点击更新。", "Your existing chat draft is preserved. Finish it before starting the update."],
+  "ui.next.skills.selectAgent": ["请先选择对话中的智能体。", "Choose a chat agent first."],
+  "ui.next.skills.mergeDraftBusy": ["未填入技能提示。请选择可发送的对话并先处理已有草稿。", "Skill prompt not inserted. Choose a writable conversation and finish any existing chat draft first."],
   "ui.next.skills.agentUpdatePrompt": [
     "请使用 OrgSkills 工具将我沙盒中的本地技能「{slug}」升级到组织第{version}版：先 inspect 查看差异并 begin_update 保存备份快照，再用文件编辑工具只修改需要变动的文件以保留我的自定义改动（仅在遇到业务冲突时询问我），最后调用 finish_update 记录新版本，并向我说明改了什么、保留了什么以及可随时撤销。",
     "Use the OrgSkills tool to upgrade my local skill \"{slug}\" to organisation version {version}: run inspect and begin_update to save a backup snapshot, edit only the files that need changes in place while preserving my customizations (ask me only on genuine business conflicts), then run finish_update and summarize what changed, what was preserved, and that I can undo it anytime.",

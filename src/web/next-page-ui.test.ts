@@ -1763,7 +1763,8 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
     },
     taskRows: () => [{ id: "t1", assigneeId: "ada", title: "Draft memo" }],
     member: { id: "ada", creating: false, paused: {}, allTools: ["read_file", "bash", "web"], open: "" },
-    boxById: () => ({ id: "own", name: "Your sandbox", yours: true }),
+    boxById: () => ({ id: "own", name: "Your sandbox", yours: true, connected: false }),
+    boxesKnown: () => [], mySandboxes: () => [{ id: "own", state: "stopped" }],
     sandboxTitle: () => "Your sandbox",
     settingsPanes: () => ["mine", "memory", "doors", "skills"],
     openSettingsPane: (pane: string) => openedSettings.push(pane),
@@ -1784,6 +1785,14 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
   assert.match(serialized, /Ada/);
   assert.match(serialized, /ui\.next\.drawer\.tab\.approvals/);
   assert.match(serialized, /Careful analyst/);
+  assert.ok(serialized.includes("Your sandbox · ui.first.state.stopped"));
+  ctx.boxById = () => ({ id: "own", connected: true });
+  ctx.mySandboxes = () => [{ id: "other", state: "stopped" }, { id: "own", state: "ready" }];
+  ctx.renderMember();
+  assert.ok(flatText(inner).includes("Your sandbox · ui.first.state.ready"));
+  ctx.boxById = () => undefined;
+  ctx.renderMember();
+  assert.ok(!flatText(inner).includes("ui.first.state.ready"));
   assert.match(serialized, /ui\.next\.drawer\.memoryCount:2/);
   inner.kids.length = 0;
   vm.runInContext("renderAgentDrawerApprovals(inner, next.agents.ada)", ctx);

@@ -161,6 +161,7 @@ function renderSide() {
   if (!chat.box || !chosen(chat.box)) chat.box = preferred?.boxId || (sandboxes.length === 1 ? sandboxes[0].id : "");
   var everyone = agentsHere(), here = inTeam(everyone, teams.chosen);
   renderTeams(everyone);
+  if (typeof refreshAgentDrawerMeta === "function") refreshAgentDrawerMeta(sandboxes);
   // The agent being talked to stays the one talked to when the list is narrowed to another team.
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
   if (!chat.agentId && !chat.missingAgent) {
