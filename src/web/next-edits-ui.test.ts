@@ -331,12 +331,19 @@ test("a request answered another way leaves no times open on what it asks next, 
 
 test("clearing audit filters owns all dates and choices through draft replay", () => {
   const auditView = { from: "2025-01-01", to: "2025-01-02", person: "ann", kind: "", box: "", people: [{ id: "ann", name: "Ann" }], boxes: [], kinds: [], rows: [] };
+  const document = { activeElement: null as Node | null };
   const page = pageFunctions([...EDITS, "auditTimelineBlock", "auditDay", "auditDateField", "auditSelect"], {
-    auditView, auditExport: {}, document: { activeElement: null }, el, t: String, loadAudit() {}, render() {},
+    auditView, auditExport: {}, document, el, t: String, loadAudit() {}, render() {},
   });
   const before = page.auditTimelineBlock!();
   type(fields(before)[0]!, "ann");
   type(fields(before).at(-1)!, auditView.to);
+  document.activeElement = fields(before).at(-1)!;
+  const redraw = page.auditTimelineBlock!();
+  fields(redraw).at(-1)!.focus = () => { document.activeElement = fields(redraw).at(-1)!; };
+  page.restoreEdits!(redraw, page.keepEdits!(before));
+  assert.equal(document.activeElement, fields(redraw).at(-1));
+  document.activeElement = null;
   all(before).find(n => n.text === "ui.next.audit.clearFilters")!.press!();
   const after = page.auditTimelineBlock!();
   page.restoreEdits!(after, page.keepEdits!(before));
@@ -347,9 +354,10 @@ test("clearing audit filters owns all dates and choices through draft replay", (
 test("a folder chooser survives redraws of its own publish form only", async () => {
   const next = { keptView: null as unknown };
   const orgSkills = { from: "folder", histories: new Map() };
+  let writes = 0;
   const page = pageFunctions([...EDITS, "orgSkillPublishForm", "orgSkillPicker", "readSkillFolder", "publishOrgSkill", "keepOrgSkills", "warnOf"], {
     next, orgSkills, el, selectOf: () => el("select"), document: { activeElement: null }, t: String,
-    render() {}, toast() {}, setTimeout() {}, loadOrgSkills() {}, postJson: async () => ({ published: "notes" }),
+    render() {}, toast() {}, setTimeout() {}, loadOrgSkills() {}, postJson: async () => { writes++; return { published: "notes" }; },
   });
   const before = page.orgSkillPublishForm!();
   const picker = fields(before).find(n => n.type === "file")!;
@@ -358,7 +366,11 @@ test("a folder chooser survives redraws of its own publish form only", async () 
   assert.ok(fields(after).includes(picker));
   Object.assign(picker, { value: "notes", files: [{ name: "SKILL.md", text: async () => "notes" }] });
   all(after).find(n => n.text === "ui.next.orgSkills.publish")!.press!();
+  const pending = all(page.orgSkillPublishForm!()).find(n => n.text === "ui.next.orgSkills.publish")!;
+  assert.ok(pending.disabled);
+  pending.press!();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes, 1);
   assert.equal(picker.value, "");
   next.keptView = null;
   assert.ok(!fields(page.orgSkillPublishForm!()).includes(picker));

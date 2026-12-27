@@ -21,6 +21,8 @@ function auditWindow(fromDay, toDay) { return { from: new Date(fromDay + "T00:00
 
 function auditDateField(words, value, onChange) {
   var label = el("label", "", words), input = el("input");
+  // Restore keyboard position on redraw. Values belong to the query, which Clear can reset.
+  input.dataset.focusOnly = "1";
   input.type = "date"; input.value = value; input.max = auditDay(0);
   if (onChange) input.addEventListener("change", function () { onChange(input.value); });
   label.appendChild(input);
@@ -29,6 +31,7 @@ function auditDateField(words, value, onChange) {
 
 function auditSelect(words, value, choices, onChange) {
   var label = el("label", "", words), select = el("select");
+  select.dataset.focusOnly = "1";
   [{ id: "", name: t("ui.next.audit.any") }].concat(choices).forEach(function (choice) {
     var option = el("option", "", choice.name); option.value = choice.id; option.selected = choice.id === value; select.appendChild(option);
   });
@@ -118,8 +121,6 @@ function auditTimelineBlock() {
   if (auditView.rows === null && !auditView.loading) loadAudit(false);
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left");
   var fields = el("div", "audit-filters"), list = el("div", "setting-list");
-  // The query state also changes on Clear. Generic draft replay would put the old dates back over the new window.
-  fields.dataset.ownState = "1";
   var from = auditView.from, to = auditView.to;
   left.appendChild(el("h2", "group", t("ui.next.audit.timeline.title")));
   if (auditView.rows !== null && !auditView.error) {

@@ -69,14 +69,24 @@ function readSkillFolder(list) {
 }
 
 function publishOrgSkill(body, button, picker) {
+  if (orgSkills.publishing) return;
+  orgSkills.publishing = true;
   button.disabled = true;
+  if (picker) picker.disabled = true;
+  function release() {
+    orgSkills.publishing = false;
+    if (picker) picker.disabled = false;
+  }
   var payload = Object.assign({}, body);
   if (orgSkills.changeNote && orgSkills.changeNote.trim()) payload.note = orgSkills.changeNote.trim();
-  postJson("/api/org-skills/publish", payload).then(function (got) {
+  var prepared = body === null ? readSkillFolder(picker.files).then(function (files) { payload.files = files; },
+    function () { throw new Error(t("ui.next.orgSkills.unreadable")); }) : Promise.resolve();
+  prepared.then(function () { return postJson("/api/org-skills/publish", payload); }).then(function (got) {
+    release();
     toast(t("ui.next.orgSkills.published", { name: got.published }));
     if (picker) picker.value = "";
     orgSkills.template = null; orgSkills.changeNote = ""; keepOrgSkills(got); warnOf(got); render(); setTimeout(loadOrgSkills, 4000);
-  }, function (error) { button.disabled = false; orgSkillsRefused(error); });
+  }, function (error) { release(); button.disabled = false; orgSkillsRefused(error); });
 }
 
 // A team refresh can arrive during a native file dialog. Reuse the input only in the same pane and source.
@@ -100,8 +110,7 @@ function orgSkillPublishForm() {
     folder.multiple = true; folder.setAttribute("webkitdirectory", ""); folder.setAttribute("aria-label", t("ui.next.orgSkills.fromFolder"));
     go.addEventListener("click", function () {
       if (!folder.files || !folder.files.length) { orgSkillsRefused(new Error(t("ui.next.orgSkills.pickFolder"))); return; }
-      readSkillFolder(folder.files).then(function (files) { publishOrgSkill({ files: files }, go, folder); },
-        function () { orgSkillsRefused(new Error(t("ui.next.orgSkills.unreadable"))); });
+      publishOrgSkill(null, go, folder);
     });
     line.appendChild(folder);
   } else if (orgSkills.from === "template") {
@@ -142,6 +151,10 @@ function orgSkillPublishForm() {
       if (!orgSkills.boxSkills.length) go.disabled = true;
     } else go.disabled = true;
   }
+  if (orgSkills.publishing) {
+    go.disabled = true; from.disabled = true;
+    if (folder || file) (folder || file).disabled = true;
+  } else if (folder || file) (folder || file).disabled = false;
   line.appendChild(go);
   form.appendChild(line);
   var noteInput = el("input");
