@@ -362,6 +362,40 @@ Run `lumenbox org-db status` to check the selected backend. The legacy result me
 migration was selected. The JSON output contains no connection details. A failed database
 check exits nonzero. Check the target home before making changes.
 
+#### First installation
+
+Before starting the server, use an empty, dedicated AGENTBOX_HOME. Run
+`agentbox org-db setup` in a terminal. Open the loopback URL it prints, select storage,
+then type the selected mode into the launching terminal. On a remote host, forward the
+printed port to the same local port over SSH. The wizard expires after ten minutes without
+a choice. It accepts no credentials. After setup, check `agentbox org-db validate` and
+`agentbox org-db status`, start the server and continue at `/admin`. For unattended installs,
+choose exactly one command instead.
+
+- `agentbox org-db setup sqlite` keeps data in the home. No database container is required.
+- `agentbox org-db setup managed` requires local Docker with Compose and a host-native
+  server. The optional last argument sets the loopback port (default 55432). Only this
+  choice can pull the PostgreSQL 16 Alpine image and start a container. The separate Compose
+  project uses the postgres profile, a persistent named volume and restart unless stopped.
+  The application login owns its database without superuser or database creation rights.
+  Keep the sibling directory formed by appending `.postgres` to the resolved home path
+  private and persistent. It contains compose.yaml and the database-uri file.
+  From that directory use `docker compose --profile postgres ps`, `stop` or `start`.
+  Do not remove the volume. Back it up together with the home and sandbox volumes.
+- `agentbox org-db setup postgres /run/secrets/organisation-database-uri` uses a database
+  provided by the operator. Use a dedicated empty database with schema creation rights.
+  Store the URI in a restricted file outside the home at a stable path, including any TLS
+  options required by the database operator. The server must see this path on each restart.
+  This choice never invokes Docker.
+
+The wizard refuses an existing home, including a legacy roster or an incomplete database
+selection. If setup fails, check status before retrying. For a managed deployment, inspect
+the retained Compose project, port, database and logs. If its database is still empty and
+the application login works, select it with the existing-instance command using its
+database-uri file. Never initialise a second database to work around a failed connection.
+
+#### Existing installation
+
 For migration, stop all writers and back up the home and volumes. Use an empty organisation
 home for a new installation. With an existing installation, use its current home and the
 standard roster path. Choose one command before starting the server.

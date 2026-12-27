@@ -71,7 +71,7 @@ export function storeMembers(db: OrgDatabase, people: Member[], backfill = false
     const { id, name, role, identities, adminScopes, ...rest } = person;
     if (!replaced.has(id)) continue;
     const data = JSON.stringify({ ...rest, identities: identities && [], adminScopes: adminScopes && [] });
-    db.query("INSERT INTO org_members VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET position_no=excluded.position_no,name=excluded.name,role=excluded.role,data=excluded.data", id, String(index), name, role, data);
+    db.query(db.sql.member, id, String(index), name, role, data);
     for (const [ordinal, raw] of (identities ?? []).entries()) {
       const link = asLink(raw);
       if (!link || !Number.isSafeInteger(link.incarnation)) throw new Error("Invalid sign-in");

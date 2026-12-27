@@ -20,9 +20,9 @@ const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const version = (flag("--version") || rootPkg.version).replace(/^v/, "");
 const outDir = resolve(root, flag("--out") || "dist-npm");
 
+const cliArtifacts = ["dist/cli.js", "dist/org-pg-worker.js", "dist/catalog-data"];
 const requiredArtifacts = [
-  "dist/cli.js",
-  "dist/catalog-data",
+  ...cliArtifacts,
   "vendor/a2ui.js",
   "docker/box/boxd.cjs",
 ];
@@ -37,8 +37,7 @@ rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
 const copyList = [
-  "dist/cli.js",
-  "dist/catalog-data",
+  ...cliArtifacts,
   "dist/third-party-licenses.txt",
   "vendor",
   "docker/box/boxd.cjs",
