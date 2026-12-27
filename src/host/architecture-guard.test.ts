@@ -520,6 +520,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/jev": { acts: ["model.decision-settings"] },
   "POST /api/agents/config-versions/restore": { acts: ["agent.update"] },
   "POST /api/schedules/default-runner": { acts: ["routine.default"], via: "web/routine-model.ts" },
+  "POST /api/schedules/editor": { acts: ["routine.edit"], via: "web/routine-switch.ts" },
   "POST /api/schedules/model": { acts: ["model.routine"], via: "web/routine-model.ts" },
   // Not an Admin's alone: a person who directs both agents sets who a routine runs as, and the record keeps who did (INV-3421).
   "POST /api/schedules/runner": { ledger: "routine-runners.jsonl", writer: "host/routine-binding.ts" },

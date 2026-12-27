@@ -80,10 +80,10 @@ function routineRunNow(routine, button, then) {
   postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () { toast(t("ui.next.auto.started")); then(); }, function (error) { button.disabled = false; failed(error); });
 }
 function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
-function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function invalidateAuto() { if (auto.chatCards) auto.chatCards.at = 0; auto.read++; settings.routines = null; autoHooksForget(); }
 function reloadAuto() { invalidateAuto(); render(); }
 function installAutomations(got) {
-  auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
+  auto.armed = got.armed; auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
   auto.places = got.boxes;
   auto.targets = got.routineTargets;
   settings.routines = got.schedules || []; auto.unread = got.unread || [];
@@ -428,6 +428,11 @@ function autoRuns(routine) {
   // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
   // and, folded after those, the address and permissions that are set once.
   var box = el("div", "runs"), more = autoSettingsFold(routine);
+  if (!routine.pastOnly && routine.runnerId && (routine.kind === "schedule" || routine.kind === "once") && settings.me?.role !== "viewer") {
+    var edit = el("button", "act", t("ui.rc.edit"));
+    edit.addEventListener("click", function () { routineDialog(Object.assign({}, routine, { boxId: routine.boxId || auto.home })); });
+    box.appendChild(edit);
+  }
   if (!routine.pastOnly) autoDetailHead(box, routine);
   var picker = routineModelPicker(routine); if (picker) box.appendChild(picker);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));

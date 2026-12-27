@@ -2195,18 +2195,75 @@ export const STEPS = [
       await c.idle();
     },
     expect: async c => {
-      const receipt = c.page.locator(".thread .msg").filter({
-        hasText: c.lang === "zh" ? /walk-paused-routine.*已登记为「已暂停」/ : /walk-paused-routine.*registered as paused/,
-      });
+      const receipt = c.page.locator('.thread .routine-card[title*="walk-paused-routine"]');
+      const card = receipt.filter({ hasText: c.t("ui.next.auto.paused") });
+      await until(c.page, async () => await card.count() === 1, 4000);
+      if (await card.count() === 1 && !c.editedRoutine) {
+        const row = (await c.get("/api/schedules")).schedules.find(r => r.slug === "walk-paused-routine");
+        const ref = { slug: row.slug, boxId: row.boxId };
+        const original = await c.api("/api/schedules/editor", ref);
+        await card.scrollIntoViewIfNeeded();
+        await card.click();
+        const dialog = c.page.locator(".routine-editor");
+        await dialog.locator("textarea").waitFor({ timeout: 4000 });
+        await dialog.locator("textarea").fill("Check the weekly notes.");
+        await dialog.locator("select").first().selectOption("0 9 * * 1-5");
+        await dialog.locator(".rc-save").click();
+        await dialog.waitFor({ state: "hidden", timeout: 4000 });
+        const attempted = await c.api("/api/schedules/editor", { ...ref, ...original, edit: true }).then(() => "", e => e.message);
+        c.refusedStale = attempted.includes("409");
+        const toggle = async () => {
+          await receipt.click();
+          await dialog.locator(".rc-switch").click({ timeout: 4000 });
+          await dialog.waitFor({ state: "hidden", timeout: 4000 });
+        };
+        await toggle();
+        await receipt.filter({ hasText: c.t("ui.rc.auto") }).waitFor({ timeout: 4000 });
+        await toggle();
+        await card.waitFor({ timeout: 4000 });
+        const edited = await c.api("/api/schedules/editor", ref);
+        c.editedRoutine = edited.instruction === "Check the weekly notes." && edited.timezone === original.timezone;
+      }
+      const saved = (await c.get("/api/schedules")).schedules.find(r => r.slug === "walk-paused-routine");
       const failure = c.page.locator(".thread .msg").filter({
         hasText: c.lang === "zh" ? /walk-paused-routine.*未能确认暂停登记/ : /walk-paused-routine.*paused registration could not be verified/,
       });
       return [
         ...want(await failure.count() === 1, "the chat did not show the invalid routine's registration failure"),
-        ...want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+        ...want(await card.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+        ...want(c.refusedStale && c.editedRoutine, "the editor lost instructions or allowed stale settings to overwrite them"),
+        ...want(saved?.paused && saved.schedule === "0 9 * * 1-5", "editing in chat did not update the paused schedule"),
       ];
     },
     reload: "after the paused routine receipt",
+  },
+  {
+    name: "chat routine follow-up keeps the same task and records without running",
+    act: async c => {
+      const card = c.page.locator('.thread .routine-card[title*="walk-paused-routine"]').first();
+      await card.click({ timeout: 5000 });
+      const editor = c.page.locator(".routine-editor");
+      await editor.locator("textarea").waitFor({ timeout: 5000 });
+      await editor.locator("summary").first().click();
+      await editor.locator("select").nth(1).selectOption("observe");
+      await editor.locator(".rc-save").click();
+      await editor.waitFor({ state: "hidden" });
+      await card.click();
+      await editor.locator(".rc-switch").click();
+      await editor.waitFor({ state: "hidden" });
+      await c.send(c.lang === "zh" ? "把刚才那项改成只记录每小时的触发。" : "For that same task, record hourly triggers only.");
+      await c.idle();
+    },
+    expect: async c => {
+      const cards = c.page.locator('.thread .routine-card[title*="walk-paused-routine"]')
+        .filter({ hasText: c.t("ui.next.auto.mode.chip.observe") }).filter({ hasText: c.t("ui.next.auto.time.hourly") });
+      const rows = (await c.get("/api/schedules")).schedules.filter(r => r.slug === "walk-paused-routine");
+      return [
+        ...want(await until(c.page, async () => await cards.count() === 2, 6000), "both receipts must show the current recording-only schedule"),
+        ...want(rows.length === 1 && rows[0].mode === "observe" && !rows[0].running && !rows[0].paused, "follow-up lost the recording-only routine"),
+      ];
+    },
+    reload: "after changing the routine in chat",
   },
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",

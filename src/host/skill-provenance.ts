@@ -55,7 +55,8 @@ export class SkillProvenance {
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
   /** Told what an agent saved as a skill's own file, so the routine's runner record can follow the agent's request (routine-binding.ts). */
   routineSaved: ((input: { slug: string; agentId: string; agentName: string; content: string; born: boolean }) => void) | undefined;
-  pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+  /** Reindex a saved schedule before announcing it. True confirms registration as paused. */
+  syncSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
   /** The directories the operator indexed beyond the box's own (`skillRoots`), as the skill cache reads them. Set by whoever owns that cache. */
   indexedRoots: (() => readonly string[]) | undefined;
 

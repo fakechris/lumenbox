@@ -154,8 +154,9 @@ export function tellToolReceipt(outcome: Pick<import("./tool-outcome.ts").ToolOu
     const text = redact(receipt ? routineReceiptText(receipt, chinese) : `[${label}](${outcome.skillPreview})`);
     const at = new Date().toISOString();
     const { agentId, agentName, conversation, turnId, workId } = where;
-    heard?.said(agentId, conversation, turnId, text, receipt ? "routine-receipt" : "skill-preview", workId, undefined, callId, at);
-    emit({ type: "told", agentId, agentName, text, at });
+    const routine = receipt?.boxId && receipt.registered !== false ? { slug: receipt.slug, boxId: receipt.boxId } : undefined;
+    heard?.said(agentId, conversation, turnId, text, receipt ? "routine-receipt" : "skill-preview", workId, undefined, callId, at, routine);
+    emit({ type: "told", agentId, agentName, text, at, ...(routine ? { routine } : {}) });
   };
 }
 
@@ -166,6 +167,7 @@ function routineReceiptText({ slug, registered, destination }: NonNullable<impor
     return zh ? `定时任务 ${name} 未登记：原目录不在索引中。请改用 \`${path}\`。` :
       `Routine ${name} was not registered: that directory is not indexed. Write it to \`${path}\` instead.`;
   }
+  if (registered === undefined) return zh ? `已保存定时任务文件 ${name}。` : `Saved the routine file for ${name}.`;
   if (registered) return zh ? `定时任务 ${name} 已登记为「已暂停」。请在「定时任务」中另行开启。` :
     `Routine ${name} was registered as paused. Turn it on separately in Automations.`;
   return zh ? `已写入定时任务 ${name} 的文件，但未能确认暂停登记。请检查技能索引中的文件是否有日程错误，再到「定时任务」核验。` :

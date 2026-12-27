@@ -318,7 +318,7 @@ test("writing or editing a routine whose schedule cannot be read says the file w
     writeFile: async (at: string, content: string) => { files.set(at, content); return { path: at, bytes_written: Buffer.byteLength(content) }; },
   };
   const asked: string[] = [];
-  const skillProvenance = { noteWrite: () => "digest", pausedSchedule: async (slug: string) => { asked.push(slug); return false; } };
+  const skillProvenance = { noteWrite: () => "digest", syncSchedule: async (slug: string) => { asked.push(slug); return false; } };
   const context = { agent: { id: "a1", profile: { name: "Vera" } }, registry: {} as never, bus: {} as never, box, skillProvenance } as unknown as Parameters<typeof dispatchTool>[2];
   const routine = (schedule: string, more = "") => `---\nname: Digest\ndescription: Use when the day starts.\nschedule: ${schedule}\n${more}---\nSend the digest.\n`;
 

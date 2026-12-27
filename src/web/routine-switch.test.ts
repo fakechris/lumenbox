@@ -114,6 +114,13 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     assert.deepEqual(inbox.items.filter(item => item.kind === "routine-paused").map(item => [item.id, item.routineId]).sort(),
       [["routine-paused:daily-report", "daily-report"], ["routine-paused:daily-report@box-b", "daily-report@box-b"]]);
 
+    // The chat editor cannot reveal or replace another person's same-named routine.
+    const editor = "/api/schedules/editor", ref = { slug: "daily-report", boxId: b.id };
+    assert.equal((await press(editor, ref, "bob")).status, 404);
+    assert.equal((await press(editor, { ...ref, edit: true, instruction: "overwrite" }, "bob")).status, 404);
+    assert.equal(bFile(), routine("Daily report B"));
+    assert.equal(a(), routine("Daily report A"));
+
     // Paused on B's row: B's file says so, A's does not.
     assert.equal((await press("/api/schedules/pause", { slug: "daily-report", boxId: "box-b" })).status, 200);
     assert.match(bFile(), /^paused: true$/m);

@@ -271,6 +271,7 @@ function clearMessageQuote(key) {
 }
 
 function bubble(entry, bare) {
+  if (entry.routine && entry.told) return routineChatCard(entry);
   if (entry.aside && !entry.live) {
     var aside = el("div", "aside", entry.text), asideTime = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
     if (asideTime) aside.appendChild(asideTime);
@@ -936,7 +937,7 @@ function applyChatEvent(event) {
     chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, opening: true, messageAt: event.at }]); if (chat.live) { chat.live.text = ""; delete chat.live.at; } render();
   }
   // One thing told mid-turn stays said too, with its files, and the turn goes on below it (INV-1853).
-  else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [], messageAt: event.at }]); render(); }
+  else if (event.type === "told" && typeof event.text === "string") liveTold(event);
   else if (event.type === "tool_start") {
     chat.live = chat.live || { text: "", doing: "" };
     // What it said before the step stays where it was said (INV-2380): the record already holds it there, as it is drawn (INV-2495).

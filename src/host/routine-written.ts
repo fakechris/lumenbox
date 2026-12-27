@@ -44,16 +44,20 @@ import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
 import type { SkillProvenance } from "./skill-provenance.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 
-export async function pausedRoutineReceipt(
-  provenance: Partial<Pick<SkillProvenance, "pausedSchedule">> | undefined, slug: string | undefined, agentId: string, checkPaused: boolean, content: string, text: string,
+export async function scheduleReceipt(
+  provenance: Partial<Pick<SkillProvenance, "syncSchedule" | "boxOf">> | undefined, slug: string | undefined, agentId: string, checkPaused: boolean, path: string, content: string, text: string,
 ): Promise<ToolOutcome> {
-  if (!checkPaused || !slug || !provenance?.pausedSchedule) return { text };
+  if (!slug || !path.endsWith(`/${slug}/${SKILL_FILENAME}`)) return { text };
   const { meta } = parseSkillFile(content);
-  if (!meta.schedule?.trim() || meta.paused !== "true") return { text };
-  const registered = await provenance.pausedSchedule(slug, agentId).catch(() => false);
+  if (!meta.schedule?.trim()) return { text };
+  const boxId = provenance?.boxOf?.(agentId);
+  const registered = await provenance?.syncSchedule?.(slug, agentId).catch(() => false);
+  if (!checkPaused || meta.paused !== "true" || registered === undefined) {
+    return boxId ? { text, routineReceipt: { slug, boxId } } : { text };
+  }
   return { text: text + (registered ? " The scheduler discovered it paused; the app posted a receipt." :
     " Paused registration could not be verified. Do not report it as registered. Check the indexed file for schedule errors and retry verification in Automations."),
-    routineReceipt: { slug, registered } };
+    routineReceipt: { slug, registered, ...(boxId ? { boxId } : {}) } };
 }
 
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
