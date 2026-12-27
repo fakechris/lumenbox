@@ -92,6 +92,12 @@ try {
     await page.goto(meta.base + "/?lang=" + lang + "#spend?day=2026-05-01");
     await page.locator("#view .needbox").filter({ hasText: "2026-05-01" }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("view"), "usage");
+    await page.reload();
+    await page.locator("#view .needbox").filter({ hasText: "2026-05-01" }).waitFor();
+    await page.locator('[data-nav="settings"]').first().click({ timeout: 4000 });
+    assert.equal(new URL(page.url()).hash, "");
+    await page.goBack();
+    await page.locator("#view .needbox").filter({ hasText: "2026-05-01" }).waitFor();
     metrics.push({ lang, controls: words.length });
     await page.unrouteAll({ behavior: "wait" }); // Finish in-flight state reads before disposing their responses.
     assert.deepEqual(errors, []);

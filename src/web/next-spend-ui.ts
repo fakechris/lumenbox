@@ -446,7 +446,7 @@ function readSpendBookmark() {
     if (!linkedBill.get(key)) return false;
     spend.linked = key + "=" + encodeURIComponent(linkedBill.get(key)); return true;
   });
-  var address = new URL(location.href); address.hash = ""; address.searchParams.set("view", "usage");
+  var address = new URL(location.href); address.hash = spend.linked ? "#spend?" + spend.linked : ""; address.searchParams.set("view", "usage");
   history.replaceState(history.state, "", address.href);
   return "usage";
 }
