@@ -155,6 +155,7 @@ function renderMember() {
     }, function (error) { home.disabled = false; failed(error); });
   });
   if (isHome) inner.appendChild(el("div", "note", t("ui.next.member.isHome")));
+  else if (settings.me && agent.canChooseHome === false) inner.appendChild(el("div", "why", t("ui.next.member.homeUnavailable")));
   else if (settings.me) acts.appendChild(home);
   acts.appendChild(pause); acts.appendChild(remove);
   if (isPaused) inner.appendChild(el("div", "needbox", t("ui.next.member.pausedNote", { reason: member.paused[member.id].reason || "" })));

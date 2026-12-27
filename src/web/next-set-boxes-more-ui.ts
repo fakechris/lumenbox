@@ -64,8 +64,7 @@ function browserSitesBlock() {
 function quotaValue(text) {
   var trimmed = String(text || "").trim();
   if (trimmed === "") return { ok: true, value: null };
-  var number = Number(trimmed);
-  return Number.isInteger(number) && number >= 0 && number <= 99 ? { ok: true, value: number } : { ok: false };
+  return /^[0-9]{1,2}$/.test(trimmed) ? { ok: true, value: Number(trimmed) } : { ok: false };
 }
 
 function quotaBlock() {

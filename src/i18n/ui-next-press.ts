@@ -13,6 +13,7 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.land.open": ["打开这项工作", "Open the work"],
   "ui.next.land.report": ["报告", "the report"],
   // Which agent answers a person's direct messages in a chat channel, and the press that makes it this one (INV-2221).
+  "ui.next.member.homeUnavailable": ["请用有操作权限的成员账号登录，再选择该账号能访问的智能体接手私聊。", "Sign in as a member with driver access and choose an agent available to that account for direct messages."],
   "ui.next.member.makeHome": ["让它接手我的私聊", "Have it answer my direct messages"],
   "ui.next.member.isHome": ["你在聊天渠道里的私聊，不 @ 名字时由它接手。", "It answers your direct messages in a chat channel, when you name nobody."],
   "ui.next.member.homeSet": ["以后你的私聊由它接手。", "It answers your direct messages from now on."],

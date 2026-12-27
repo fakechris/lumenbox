@@ -94,6 +94,7 @@ function setChatTarget(agentId, conversation) {
   if (typeof need !== "undefined") { need.focusOpen = false; need.replying = ""; } // a card to reply on was the last page's: the box is this page's
   if (typeof clearChatJump === "function") clearChatJump();
   if (agentId) chat.missingAgent = false;
+  if (typeof member !== "undefined" && member.id && member.id !== agentId && !$("member").hidden) closeMember();
   chat.agentId = agentId; chat.request++;
   return true;
 }

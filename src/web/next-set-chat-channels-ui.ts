@@ -82,6 +82,8 @@ function renderDefaultAgentPicker() {
   box.appendChild(el("h2", "group", t("ui.next.chatChannels.defaultAgentTitle")));
   box.appendChild(el("p", "why", t("ui.next.chatChannels.defaultAgentDesc")));
   var agents = Object.keys((typeof next !== "undefined" && next.agents) || {}).map(function (id) { return next.agents[id]; });
+  agents = agents.filter(function (a) { return a.canChooseHome !== false; });
+  if (!agents.length) { box.appendChild(el("p", "why", t("ui.next.member.homeUnavailable"))); return box; }
   var current = (settings.me && settings.me.homeAgentId) || "";
   var options = [["", t("ui.next.chatChannels.defaultAgentUnset")]].concat(
     agents.map(function (a) { return [a.id, a.name || a.id]; })

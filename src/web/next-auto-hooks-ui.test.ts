@@ -33,7 +33,7 @@ const URL_ = "http://127.0.0.1:7777/hooks/hk_fixture01";
 const ROUTINES = [
   { slug: "deploy-hook", name: "Deploy hook", kind: "webhook", paused: false, mode: "observe", modeDefaulted: false,
     observed: [{ at: "2026-11-28T09:00:00Z", would: "run as a-7f3e for a webhook call", agent: "a-7f3e" }] },
-  { slug: "daily", name: "Daily report", kind: "schedule", paused: false, mode: "auto", modeDefaulted: true, observed: [] },
+  { slug: "daily", name: "Daily report", kind: "schedule", schedule: "0 9 * * *", paused: false, mode: "auto", modeDefaulted: true, observed: [] },
   { slug: "launch-watch", name: "Launch watch", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], nextRun: "2026-12-08T22:00:00Z",
     end: { until: "2026-12-16", maxRuns: 10, for: "t12" }, runsCounted: 3 },
   { slug: "trial-week", name: "Trial week", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [],
@@ -122,6 +122,7 @@ test("a routine in observe says what it would have done and offers Let it run; o
   assert.equal(watching.row("Daily report").buttons(t("ui.next.auto.run")).length, 0);
   assert.equal(at.row("Daily report").buttons(t("ui.next.auto.run")).length, 1);
   assert.match(at.row("Deploy hook").text(), /Recording only/, "the row says it only records");
+  assert.ok(at.row("Daily report").text().includes(t("ui.next.auto.time.daily")));
   assert.doesNotMatch(at.row("Daily report").text(), /Recording only|Off/);
   let view = await at.open("Deploy hook");
   assert.match(view.text(), /Would have run as Ada once · /, "in the reader's words, by the agent's name (INV-2398)");
@@ -132,7 +133,7 @@ test("a routine in observe says what it would have done and offers Let it run; o
   assert.deepEqual(at.posts[0], { path: "/api/schedules/mode", body: { slug: "deploy-hook", mode: "auto" } });
 
   view = await at.open("Daily report");
-  assert.match(view.text(), /Running normally \(no mode set in its file\)/);
+  assert.ok(view.text().includes(t("ui.next.auto.mode.defaulted")));
   view.press(t("ui.next.auto.mode.observe")); await at.settle();
   assert.deepEqual(at.posts[1], { path: "/api/schedules/mode", body: { slug: "daily", mode: "observe" } });
 

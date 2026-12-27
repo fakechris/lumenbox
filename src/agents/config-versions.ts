@@ -3,7 +3,7 @@
  * with when and who; "go back to this version" makes a new one and rewrites none. Each turn
  * records the version it began under, and that version is the one it runs under to its end.
  *
- * What a version holds is what a person sets about an agent: its persona, the tools it is offered
+ * What a version holds is what a person sets about an agent: its role, persona, the tools it is offered
  * ("off" is `tools`), what it asks before (`toolPermissions`, INV-1664), its provider, model,
  * fallbacks and scope — and a hash per standing file (AGENTS / SOUL / USER / HEARTBEAT) as the
  * last turn read them. Those files live in the box and are not versioned here: the hash says
@@ -35,6 +35,8 @@ export type StandingHashes = Partial<Record<"AGENTS" | "SOUL" | "USER" | "HEARTB
 
 /** What a person sets about an agent, as a version keeps it. Absent fields are the defaults. */
 export interface AgentConfig {
+  /** Absent on historical snapshots. An explicitly empty title means clear it. */
+  title?: string;
   description?: string;
   tools?: string[];
   toolPermissions?: ToolPermissions;
@@ -68,7 +70,7 @@ type Line = ({ kind: "version" } & ConfigVersion) | ({ kind: "use" } & VersionUs
 
 /** The fields of a profile a version keeps, in a fixed shape so two equal settings compare equal. */
 export function configOf(profile: {
-  description?: string; tools?: readonly string[]; toolPermissions?: ToolPermissions; provider?: string; model?: string; fallbackProviders?: readonly string[]; scopeId?: string;
+  title?: string; description?: string; tools?: readonly string[]; toolPermissions?: ToolPermissions; provider?: string; model?: string; fallbackProviders?: readonly string[]; scopeId?: string;
 }, standing?: StandingHashes): AgentConfig {
   const sorted = <T>(record: Record<string, T> | undefined) => (record === undefined ? undefined : Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b))));
   const permissions = profile.toolPermissions === undefined ? undefined : {
@@ -77,6 +79,7 @@ export function configOf(profile: {
     ...(profile.toolPermissions.fullAccess === true ? { fullAccess: true as const } : {}),
   };
   return {
+    title: profile.title ?? "",
     ...(profile.description !== undefined && profile.description !== "" ? { description: profile.description } : {}),
     ...(profile.tools !== undefined ? { tools: [...profile.tools].sort() } : {}),
     ...(permissions !== undefined && (permissions.groups !== undefined || permissions.tools !== undefined || permissions.fullAccess !== undefined) ? { toolPermissions: permissions as ToolPermissions } : {}),
@@ -105,6 +108,9 @@ export interface ConfigChange {
 export function configDiff(before: AgentConfig, after: AgentConfig): ConfigChange[] {
   const changes: ConfigChange[] = [];
   const text = (value: string | undefined, fallback: string) => (value === undefined || value === "" ? fallback : value);
+  if (before.title !== undefined && after.title !== undefined && before.title !== after.title) {
+    changes.push({ field: "role", before: text(before.title, "—"), after: text(after.title, "—") });
+  }
   if ((before.description ?? "") !== (after.description ?? "")) changes.push({ field: "persona", before: personaLine(before.description), after: personaLine(after.description) });
   if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) {
     if (before.tools === undefined || after.tools === undefined) changes.push({ field: "tools", before: before.tools === undefined ? "all" : `${before.tools.length} chosen`, after: after.tools === undefined ? "all" : `${after.tools.length} chosen` });
@@ -146,6 +152,7 @@ function personaLine(text: string | undefined): string {
 /** The fields of the profile a version restores, as `registry.update` takes them; `null` clears. Standing files are the box's and are not restored. */
 export function changesFor(config: AgentConfig) {
   return {
+    ...(config.title !== undefined ? { title: config.title } : {}),
     description: config.description ?? "",
     tools: config.tools ?? null,
     toolPermissions: config.toolPermissions ?? null,
@@ -217,8 +224,12 @@ export class ConfigVersions {
    */
   saved(agentId: string, after: Parameters<typeof configOf>[0], by: string, options: { before?: Parameters<typeof configOf>[0]; restoredFrom?: number; now?: Date } = {}): ConfigVersion {
     const now = options.now ?? new Date();
-    if (this.latest(agentId) === undefined && options.before !== undefined) this.add(agentId, configOf(options.before), "before version history", now);
-    const standing = this.latest(agentId)?.config.standing;
+    const previous = this.latest(agentId);
+    const standing = previous?.config.standing;
+    // Preserve the pre-edit role on the first save after upgrading, without rewriting history.
+    if (previous?.config.title === undefined && options.before !== undefined) {
+      this.add(agentId, configOf(options.before, standing), previous ? by : "before version history", now);
+    }
     const config = configOf(after, standing);
     const last = this.latest(agentId);
     if (last !== undefined && same(last.config, config) && options.restoredFrom === undefined) return last;

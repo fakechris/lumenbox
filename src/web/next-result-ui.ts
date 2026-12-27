@@ -227,6 +227,9 @@ function statusRow(entry) {
     fail.appendChild(said);
     var nl = String.fromCharCode(10);
     var raw = String(entry.text || "").split(nl).slice(1).join(nl).trim();
+    if (entry.what === "failed" && String(entry.text).startsWith("This turn did not finish (auth).")) {
+      said.appendChild(el("span", "why", t("ui.next.chat.ended.auth")));
+    }
     if (raw) {
       var detail = el("details", "fold");
       detail.appendChild(el("summary", "", t("ui.next.chat.ended.detail")));

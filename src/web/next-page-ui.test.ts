@@ -2633,8 +2633,10 @@ test("slash reopens with fresh skills and ignores a response from a previously s
 });
 
 test("a configuration version is said by what it changed, and a restored one by where it went back to", () => {
-  const versionLine = pageFunction("versionLine", { t: (key: string, values?: { n?: number }) => key + (values?.n ?? "") });
+  const versionField = pageFunction("versionField", { t: String });
+  const versionLine = pageFunction("versionLine", { versionField, t: (key: string, values?: { n?: number }) => key + (values?.n ?? "") });
   assert.equal(versionLine({ n: 3, changes: [{ field: "model" }, { field: "tools" }] }), "model, tools");
+  assert.equal(versionLine({ n: 2, changes: [{ field: "role" }] }), "ui.next.mine.field.responsibilities");
   assert.equal(versionLine({ n: 1, changes: [] }), "ui.next.config.first");
   assert.equal(versionLine({ n: 4, restoredFrom: 2, changes: [{ field: "model" }] }), "ui.next.config.backTo2 · model");
 });
@@ -3298,6 +3300,7 @@ test("an image is said to be current, ready, to be downloaded, or not this versi
   // A box that runs, an update that is available, and an image that has to be downloaded first (not here, or made for another platform): "to be downloaded", not "ready" (INV-2896).
   assert.deepEqual([{ runningId: "a", expectedId: "b", available: true, needsPull: true }, { runningId: "a", available: true, needsPull: true }, { runningId: "a", expectedId: "b", available: true, needsPull: false }].map(state => imageWord(state)), ["pull", "pull", "ready"]);
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+  for (const value of ["1e1", "0x10", "1.0"]) assert.deepEqual(plain(quotaValue(value)), { ok: false });
   assert.deepEqual(["", "3", "99", "100", "1.5", "-1", "two"].map(text => plain(quotaValue(text))), [{ ok: true, value: null }, { ok: true, value: 3 }, { ok: true, value: 99 }, { ok: false }, { ok: false }, { ok: false }, { ok: false }]);
 });
 

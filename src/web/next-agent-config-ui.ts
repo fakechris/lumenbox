@@ -169,9 +169,14 @@ function standingFold(agent) {
 }
 
 /** What one version changed, in a line. */
+function versionField(change) {
+  if (change.field === "role") return t("ui.next.mine.field.responsibilities");
+  if (change.field === "persona") return t("ui.next.member.persona");
+  return change.field;
+}
 function versionLine(version) {
-  var fields = (version.changes || []).map(function (change) { return change.field; });
-  return (version.restoredFrom ? t("ui.next.config.backTo", { n: version.restoredFrom }) + " · " : "") + (fields.length ? fields.join(", ") : t("ui.next.config.first"));
+  var fields = (version.changes || []).map(versionField);
+  return (version.restoredFrom ? t("ui.next.config.backTo", { n: version.restoredFrom }) + " · " : "") + (fields.length ? fields.join(", ") : t(version.n > 1 ? "ui.next.config.snapshot" : "ui.next.config.first"));
 }
 
 /** Every saved configuration, newest first; an earlier one can be gone back to. */
@@ -190,6 +195,7 @@ function historyFold(agent) {
     agentConfig.versions.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 30).forEach(function (version) {
       var line = el("div", "fact"), left = el("span", "why", "v" + version.n + " · " + new Date(version.at).toLocaleString() + " · " + agentName(version.by));
       line.appendChild(left); line.appendChild(el("span", "", versionLine(version)));
+      if (version.config && version.config.title === undefined) left.textContent += " · " + t("ui.next.config.legacyRole");
       if (version.n === agentConfig.current) left.textContent += " · " + t("ui.next.config.now");
       else {
         var back = el("button", "act", t("ui.next.config.restore"));
@@ -207,7 +213,7 @@ function historyFold(agent) {
           getJson("/api/agents/config-versions/diff?agent=" + encodeURIComponent(agent.id) + "&from=" + version.n + "&to=" + current).then(function (got) {
             compare.disabled = false; diff.replaceChildren();
             diff.appendChild(el("b", "", "v" + got.from + " → v" + got.to));
-            (got.changes || []).forEach(function (c) { diff.appendChild(el("div", "why", c.field + ": " + c.before + " → " + c.after)); });
+            (got.changes || []).forEach(function (c) { diff.appendChild(el("div", "why", versionField(c) + ": " + c.before + " → " + c.after)); });
             if (!got.changes.length) diff.appendChild(el("div", "why", t("ui.next.archive.same")));
             line.after(diff);
           }, function (error) { compare.disabled = false; failed(error); });

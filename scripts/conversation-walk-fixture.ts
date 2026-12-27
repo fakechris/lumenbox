@@ -417,6 +417,11 @@ const model = createServer((req, res) => {
     // What was said, without the host's context beside it: the task board there holds the titles of other requests.
     if (Array.isArray(body.messages)) body.messages = saidIn(body.messages);
     // Only the newest user message. The phrase stays in history after the turn, and a later turn must still be answered.
+    if (latestUserText(body).includes(WORDS[lang].modelAuth)) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "Authentication failed" } }));
+      return;
+    }
     if (latestUserText(body).includes(WORDS[lang].modelConnect)) { res.destroy(); return; }
     const ready = latestUserText(body).includes(WORDS[lang].stopPeer) ? stopPeer : Promise.resolve();
     ready.then(() => answer(body)).then(blocks => { if (!res.destroyed) respond(res, body, blocks); }, error => { res.writeHead(500); res.end(String(error)); });

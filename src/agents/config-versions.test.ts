@@ -32,7 +32,13 @@ test("each save that changes something is a version; the first save keeps what c
 
     // On disk, read back by a fresh store: the history outlives the process.
     const reread = new ConfigVersions(id => join(root, id));
-    assert.deepEqual(reread.list(agent.id).map(v => v.n), [1, 2]);
+    const role = reread.saved(agent.id, { ...after, title: "Tutor" }, "Chris");
+    assert.equal(role.n, 3);
+    assert.deepEqual(configDiff(v2.config, role.config), [{ field: "role", before: "—", after: "Tutor" }]);
+    assert.equal(registry.update(agent.id, changesFor(role.config)).profile.title, "Tutor");
+    assert.equal(registry.update(agent.id, changesFor({})).profile.title, "Tutor", "a legacy version never recorded a role");
+    assert.equal(registry.update(agent.id, changesFor(v2.config)).profile.title, "");
+    assert.deepEqual(reread.list(agent.id).map(v => v.n), [1, 2, 3]);
     assert.deepEqual(reread.get(agent.id, 2)?.config.toolPermissions, { tools: { bash: "ask" } });
   } finally { cleanup(); }
 });

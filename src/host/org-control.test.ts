@@ -36,7 +36,7 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
     writeFileSync(path("policy.2026-01.jsonl"),previous);
     const agent = path("agents/a");
     mkdirSync(agent,{recursive:true});
-    writeFileSync(join(agent,"config-versions.jsonl"),'{"kind":"version","n":3}');
+    writeFileSync(join(agent,"config-versions.jsonl"),'{"kind":"version","n":3,"config":{"standing":{"SOUL":"old"}}}');
     const network = Array.from({length:305},(_,i)=>JSON.stringify({i,host:"测试".repeat(55)}));
     writeFileSync(path("network-events.jsonl.1"),network.join("\r\n"));
     writeFileSync(path("org-connectors.json"),'{"items":[]}');
@@ -61,7 +61,9 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
     assert.equal(active(),undefined);
     assert.ok(appendOrg(path("usage.jsonl"),'{"seq":3,"principal":"member","at":"2026-12-27T00:00:00Z"}'));
     assert.equal(active(),"2026-12-27T00:00:00Z");
-    assert.equal(new ConfigVersions(id=>path("agents/"+id)).latest("a")?.n,3);
+    const history = new ConfigVersions(id=>path("agents/"+id));
+    assert.equal(history.latest("a")?.n,3);
+    history.saved("a",{title:"Teacher"},"Alex",{before:{title:"Guide"}});
     assert.equal(new ConfigVersions(id=>path("agents/"+id)).latest("b"),undefined);
     assert.equal(appendOrg(path("turns.jsonl"),"{}"),false);
     const usage = new UsageLog(path("usage.jsonl"));
@@ -80,7 +82,10 @@ test("offline v3 adoption is atomic, preserves archive boundaries and ignores st
       assert.deepEqual(Array.from(auditRecords(join(copy,"policy.jsonl"),"monthly")),exported);
       for (const spec of controls) for (const stream of spec.streams) assert.deepEqual(restored.lines(stream),db.lines(stream));
       assert.equal(restored.document("org-connectors.json"),'{"items":[]}');
-      assert.equal(new ConfigVersions(id=>join(copy,"agents",id)).latest("a")?.n,3);
+      const versions = new ConfigVersions(id=>join(copy,"agents",id)).list("a");
+      assert.deepEqual(versions.map(v=>[v.n,v.config.title,v.config.standing?.SOUL]),[
+        [3,undefined,"old"],[4,"Guide","old"],[5,"Teacher","old"]
+      ]);
     } finally { restored.close(); }
   } finally { db.close(); }
 });
