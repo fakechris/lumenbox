@@ -626,6 +626,7 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.alerts.equiv": ["未定价 Token 按折算量累计。缓存读取通常按 10% 计入，未经核实的缓存按全量计入。", "Unpriced usage is counted in token equivalents. Cache reads normally count at 10%. Unverified cache reads count in full."],
   "ui.next.alerts.empty": ["暂无用量提醒", "No usage alerts yet"],
   "ui.next.alerts.refresh": ["刷新详情", "Refresh details"],
+  "ui.next.limits.scopes": ["这里按智能体设置每日和每次唤醒的金额。紧急上限按整个安装的滚动 Token 用量计算。组织每日 Token 预算在组织管理后台「用量与预算」设置，各项限制独立生效。", "Set daily and per-wake spending per agent here. The emergency ceiling counts rolling tokens across this installation. Set daily token budgets in the organisation console under Usage and budgets. Each limit applies independently."],
   "ui.next.limits.alerts": ["默认到线只告警。可为每个智能体单独开启预算控制，花费额度和运行方式分别设置。", "Budgets alert by default. Enable spending limits per agent independently of scheduling."],
   "ui.next.limits.ceilingNote": ["紧急上限：按 token 计，滚动窗口（默认 24 小时）。默认关闭；留空即关闭。达到后模型调用被拒绝，工作停下，并通知管理员。主机上若也设了上限，以较低者为准。", "Emergency ceiling, in tokens over a rolling window (24 hours by default). Off by default; empty turns it off. When reached, model calls are refused, work stops and the admins are told. If the host also sets one, the lower applies."],
   "ui.next.limits.ceilingAll": ["整个安装的紧急上限（token）", "Emergency ceiling for the whole installation (tokens)"],

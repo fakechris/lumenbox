@@ -372,16 +372,20 @@ test("the bootstrap wizard renders one step, and never both secrets, even if a c
 
   const url = page({ canEdit: true, operatorUnlock: undefined });
   only(url, "url");
+  assert.match(url, /Step 1 of 5/);
+  assert.doesNotMatch(url, /form.requestSubmit/);
   assert.match(url, /id="url-loopback"/);
   assert.doesNotMatch(url, /id="op-unlock"|id="code"|ui-token/);
 
   const vendor = page({ canEdit: true, operatorUnlock: undefined, publicUrl: "https://org.example.test" });
   only(vendor, "vendor");
+  assert.match(vendor, /Step 2 of 5/);
   assert.match(vendor, /vendor=feishu/);
   assert.doesNotMatch(vendor, /id="cred-step"|id="code"/);
 
   const credentials = page({ canEdit: true, operatorUnlock: undefined, publicUrl: "https://org.example.test", vendor: "feishu" });
   only(credentials, "credentials");
+  assert.match(credentials, /Step 3 of 5/);
   assert.match(credentials, /https:\/\/org\.example\.test\/auth\/feishu\/callback/);
   assert.match(credentials, />Set credentials</);
   assert.doesNotMatch(credentials, /CHANNEL_ID|Add channel|id="code"/);

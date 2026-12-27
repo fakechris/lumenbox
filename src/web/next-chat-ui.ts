@@ -857,7 +857,12 @@ async function sendMessage(now) {
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
   chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend(); if (typeof chatSent === "function") chatSent();
   try {
-    if (navigator.onLine !== false && !await composerCanSend(agent)) return;
+    if (navigator.onLine !== false && !pick && !await composerCanSend(agent)) {
+      if (stillHere() && chatDraft(key) === draft && !watchOnly()) {
+        chatComposer.notices.set(key, t(canOperateInstallation() ? "ui.first.model.unsent" : "ui.first.model.askAdmin"));
+      }
+      return;
+    }
     if (!stillHere() || watchOnly() || chatDraft(key) !== draft || (chatComposer.quotes.get(key) || null) !== quote) return;
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;

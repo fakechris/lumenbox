@@ -33,6 +33,7 @@ function openSettingsPane(key) {
     model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false;
     if (model.config !== null) loadModel({ force: true, resetAll: true });
   }
+  if (key === "topology") { topoUi.data = null; topoUi.error = ""; }
   if (key === "boxes" && boxSet.config !== null) loadBoxSet();
   if (key === "machine") thisComputer.view = null; // read afresh: the switch and the list change from the app
   navigateView("settings", key);

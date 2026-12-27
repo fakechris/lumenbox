@@ -259,8 +259,8 @@ try {
     await checkMembershipRedraw("Boxes from settings");
     const name = "personal-00000000-1111-4222-8333-444444444444";
     const longName = "Atlas".repeat(14);
-    const personal = { id: name, name, machineLabel: name, kind: "personal", state: "ready", agentNames: [longName], isMine: true };
-    const team = { id: "team", name: "Shared", machineLabel: "kubernetes", kind: "team", state: "ready" };
+    const personal = { id: name, name, machineLabel: name, kind: "personal", state: "ready", agentNames: [longName], memberNames: ["Alex"], isMine: true };
+    const team = { id: "team", name: "Shared", memberNames: ["Alex", longName], machineLabel: "kubernetes", kind: "team", state: "ready" };
     await page.route("**/api/org-topology", route => route.fulfill({ json: {
       viewMode: "admin", summary: { memberCount: 2, sandboxCount: 2, teamSandboxes: 1, machineCount: 2 },
       members: ["Alex", longName].map(id => ({ id, name: id, active: true, personalSandboxes: id === "Alex" ? [personal] : [], teamSandboxes: [team] })),
@@ -283,8 +283,11 @@ try {
         if (pivot === "members") assert.deepEqual(await card.locator(".topo-chips .chip").allTextContents(), [name, "Shared · kubernetes"]);
         if (pivot === "sandboxes") {
           assert.equal(await card.locator(".topo-card-title").innerText(), name);
-          assert.ok(!(await card.locator(".why").innerText()).includes(name));
-          assert.match(await page.locator('[data-topo-sandbox="team"] .why').innerText(), /^kubernetes · /);
+          assert.ok(!(await card.locator(".why").allTextContents()).some(text => text.includes(name)));
+          assert.match(await card.locator(".why").last().innerText(), /Alex/);
+          const teamNotes = page.locator('[data-topo-sandbox="team"] .why');
+          assert.match(await teamNotes.first().innerText(), /^kubernetes · /);
+          assert.ok((await teamNotes.last().innerText()).includes(longName));
         }
         if (pivot === "machines") {
           await card.locator("button").click();

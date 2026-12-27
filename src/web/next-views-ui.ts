@@ -1,9 +1,11 @@
+import { CREATE_WORK_JS } from "./next-create-work-ui.ts";
 import { NEXT_DUTY_JS } from "./next-duty-ui.ts";
 /**
  * Cross-agent inbox and work views (INV-1825). The inbox uses /api/attention, the work list /api/tasks/list?records=user.
  */
 export const NEXT_VIEWS_JS = `
 ${NEXT_DUTY_JS}
+${CREATE_WORK_JS}
 var next = storeShowsLists({ view: "chat", layout: "list", loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false });
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
@@ -191,6 +193,7 @@ function systemWorkFoot() {
 
 function renderWork(view) {
   var system = next.records === "system";
+  $("work-create").hidden = system || !canDriveAgents();
   $("work-system").setAttribute("aria-pressed", String(system));
   if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
   if (next.search) {
@@ -884,6 +887,7 @@ function nextStart() {
     if (next.view === "chat") return;
     settings.pane = ""; writeViewAddress("chat", "");
   });
+  $("work-create").addEventListener("click", function () { createWorkDialog(); });
   $("work-find").addEventListener("input", function () { findWork($("work-find").value.trim()); });
   $("work-system").addEventListener("click", function () { showSystemWork(next.records !== "system"); });
   document.querySelectorAll("[data-layout]").forEach(function (button) {

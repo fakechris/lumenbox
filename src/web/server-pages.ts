@@ -223,11 +223,9 @@ function wizardHref(locale: Locale, extra: Record<string, string> = {}): string 
 }
 
 function wizardPlan(page: BootstrapPageInput, step: BootstrapWizardStep): BootstrapWizardStep[] {
-  if (step === "review") return ["review", "signin"];
-  if (step === "signin" || step === "env") return [step];
+  if (step === "unlock" || step === "env" || step === "signin") return [step];
   const steps: BootstrapWizardStep[] = [];
-  if (!page.canEdit) steps.push("unlock");
-  if (!hasChosenPublicUrl(page)) steps.push("url");
+  if (!page.publicUrlLocked || step === "url") steps.push("url");
   steps.push("vendor", "credentials", "review", "signin");
   return steps;
 }
@@ -241,7 +239,7 @@ function originCallback(publicUrl: string | undefined, id: string): string | und
 function urlStepJs(): string {
   return "var form=document.getElementById('url-step');if(form){" +
     "var use=document.getElementById('use-origin');if(use)use.onclick=function(){" +
-    "document.getElementById('public-url').value=location.origin;if(form.requestSubmit)form.requestSubmit();};" +
+    "var input=document.getElementById('public-url');input.value=location.origin;input.focus();};" +
     "form.onsubmit=async function(ev){ev.preventDefault();var status=document.getElementById('url-status');" +
     "status.textContent='';status.removeAttribute('data-err');this.querySelectorAll('button').forEach(function(b){b.disabled=true;});" +
     "try{var res=await fetch('/api/channels/public-url',{method:'POST',headers:{'content-type':'application/json'}," +

@@ -10,6 +10,7 @@
  *     NEVER exposes other members' private personal sandboxes, private file paths, private skills, or local devices.
  */
 
+import { teamGrant } from "../box/membership.ts";
 import { apiError } from "./api-error.ts";
 
 export interface TopologyMemberInput {
@@ -28,6 +29,7 @@ export interface TopologySandboxInput {
   machineId: string;
   machineLabel: string;
   backend: string;
+  everyone?: boolean;
   ownerId?: string;
   ownerName?: string;
   memberIds: readonly string[];
@@ -101,7 +103,7 @@ export function buildTopologyPayload(
   const sandboxesOut = visibleSandboxes.map(sb => ({
     id: sb.id,
     name: sb.name,
-    kind: sb.kind,
+    kind: sb.kind, everyone: sb.everyone,
     state: sb.state,
     machineId: sb.machineId,
     machineLabel: sb.machineLabel,
@@ -183,23 +185,26 @@ export function buildServerTopologyDeps(
   registry: { listBoxes(): readonly { id: string; name: string; kind?: string; members: "everyone" | readonly string[] }[]; list(): readonly { id: string; profile: { name: string } }[]; boxOf(id: string): { id: string } },
   mayReadBox: (id: string) => boolean,
   kubernetes: boolean,
+  statuses: () => readonly { id: string; connected: boolean }[],
 ): TopologyRouteDeps {
   const backend = () => (kubernetes ? "kubernetes" : "docker");
   return {
     isOrganisation: () => principals.installation().mode === "organisation",
     members: () => principals.list().map(p => ({ id: p.id, name: p.name || p.id, role: p.role, active: p.active !== false, teams: [] })),
     sandboxes: () => {
+      const online = new Set(statuses().filter(s => s.connected).map(s => s.id));
       const pMap = new Map(principals.list().map(p => [p.id, p]));
       const allAgents = registry.list().map(a => ({ id: a.id, name: a.profile.name, boxId: registry.boxOf(a.id).id }));
       const be = backend();
       return registry.listBoxes().map(b => {
-        const isTeam = b.members === "everyone" || b.members.length > 1;
+        const isTeam = teamGrant(b);
         const memberIds = b.members === "everyone" ? [...pMap.keys()] : [...b.members];
         const ownerId = !isTeam && memberIds.length === 1 ? memberIds[0] : undefined;
         const owner = ownerId ? pMap.get(ownerId) : undefined;
         const machineId = b.kind === "attached" ? `host:${b.id}` : `pool:${be}`;
         return {
-          id: b.id, name: b.name, kind: isTeam ? "team" : "personal", state: "ready",
+          id: b.id, name: b.name, kind: isTeam ? "team" : "personal", everyone: b.members === "everyone",
+          state: online.has(b.id) ? "ready" : "stopped",
           machineId, machineLabel: b.kind === "attached" ? b.name : be, backend: be,
           ownerId, ownerName: owner?.name || ownerId, memberIds,
           memberNames: memberIds.map(id => pMap.get(id)?.name || id),

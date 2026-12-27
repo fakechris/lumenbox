@@ -45,15 +45,20 @@ export function membersLabel(box: Pick<BoxEntry, "members">, nameOf: (principalI
   return tr("ui.access.someMembers", locale, { count: box.members.length, names: box.members.map(nameOf).join(locale === "zh" ? "、" : ", ") });
 }
 
+/** An organisation-wide grant includes future members, even before the first sign-in. */
+export function teamGrant(box: { members: "everyone" | readonly string[] }): boolean {
+  return box.members === "everyone" || box.members.length > 1;
+}
+
 /**
  * What `GET /api/boxes` says of who a box is for: its members, their label, and `shared` when more than one person
  * in the roster can enter it (INV-2420). Only then is it a team sandbox to a reader: "everyone" on an installation
  * whose one person is its owner is that person's sandbox, and the page says nothing about sharing it. Who may enter
  * is unchanged (`mayEnterBox`); this decides only what the page calls it.
  */
-export function membershipOf(box: Pick<BoxEntry, "members">, people: readonly { id: string; name: string }[], locale: Locale = "zh"): { members: BoxEntry["members"]; membersLabel: string; shared?: true } {
+export function membershipOf(box: Pick<BoxEntry, "members">, people: readonly { id: string; name: string }[], locale: Locale = "zh", organisation = false): { members: BoxEntry["members"]; membersLabel: string; shared?: true } {
   const nameOf = (id: string): string => people.find(person => person.id === id)?.name ?? id;
-  const shared = people.filter(person => mayEnterBox(box, person.id)).length > 1;
+  const shared = organisation ? teamGrant(box) : people.filter(person => mayEnterBox(box, person.id)).length > 1;
   return { members: box.members, membersLabel: membersLabel(box, nameOf, locale), ...(shared ? { shared: true as const } : {}) };
 }
 

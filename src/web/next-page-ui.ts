@@ -126,6 +126,11 @@ header.bar .tools { margin-left: auto; display: flex; gap: 6px; }
 .seg { padding: 4px 12px; border-radius: 8px; font-size: 13px; color: var(--muted); }
 .seg[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
 .view { flex: 1; overflow: auto; padding: 20px 24px 40px; }
+.create-work { background: var(--surface); color: var(--text); width: min(440px, 90vw); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
+.create-work form, .create-work label { display: grid; gap: 10px; min-width: 0; }
+.create-work :is(input, textarea, select) { width: 100%; padding: 9px; color: inherit; background: inherit; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.create-work .acts { display: flex; justify-content: flex-end; gap: 8px; }
+.create-work::backdrop { background: #0005; }
 #work-tools { align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 #work-tools .seg { white-space: nowrap; flex: none; }
 #work-tools #work-find { flex: 1 1 130px; min-width: 100px; }
@@ -736,6 +741,7 @@ ${NEXT_ACCOUNT_HTML}
       <button id="thread-link">{{ui.next.thread.link}}</button>
     </div>
     <div class="tools" id="work-tools" hidden>
+      <button class="act" id="work-create" hidden>{{ui.next.work.create}}</button>
       <input id="work-find" placeholder="{{ui.next.work.find}}" aria-label="{{ui.next.work.find}}">
       <button class="seg" id="work-system" aria-pressed="false">{{ui.next.work.system}}</button>
       <button class="seg" data-layout="list" aria-pressed="true">{{ui.next.view.list}}</button>

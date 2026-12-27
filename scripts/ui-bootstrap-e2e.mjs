@@ -98,10 +98,14 @@ try {
   assert.match(await page.locator("#url-loopback").textContent(), /cannot call it/);
   assert.equal(await page.locator("#op-unlock").count(), 0);
   assert.equal(await page.locator("#code").count(), 0);
+  assert.equal(await page.locator(".step-now").innerText(), "Step 1 of 5");
   await page.locator("#use-origin").click();
+  assert.equal(await page.locator("#public-url").inputValue(), base);
+  await page.locator("#url-step button[type='submit']").click();
 
   // Step 4: Pick DingTalk, then both of its credentials, with the exact callback.
   await page.waitForSelector('[data-step="vendor"]');
+  assert.equal(await page.locator(".step-now").innerText(), "Step 2 of 5");
   await page.locator('a[href*="vendor=dingtalk"]').click();
   await page.waitForSelector('[data-step="credentials"] #cred-step');
   assert.match(await page.locator('[data-step="credentials"]').textContent(), new RegExp(`${base}/auth/dingtalk/callback`));

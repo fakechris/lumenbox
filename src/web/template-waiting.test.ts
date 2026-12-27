@@ -16,6 +16,7 @@ import { catalogMembers } from "../host/catalog-install.ts";
 import { recipeDirFor } from "../host/template.ts";
 import { HostSandbox } from "../host/host-sandbox.ts";
 
+import { resolveProvider } from "../host/provider.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -23,7 +24,7 @@ useTempDirCleanup();
 type Reply = { created: { id: string; name: string }[]; waiting: { id: string; name: string; connectors: string[]; routines: string[] }[] };
 type RawReply = { status: number; body: Record<string, unknown> };
 
-async function served(config: Record<string, unknown>, run: (post: (path: string, body: unknown) => Promise<Reply>, raw: (path: string, body: unknown) => Promise<RawReply>, files: Map<string, string>) => Promise<void>): Promise<void> {
+async function served(config: Record<string, unknown>, run: (post: (path: string, body: unknown) => Promise<Reply>, raw: (path: string, body: unknown) => Promise<RawReply>, files: Map<string, string>) => Promise<void>, configured = true): Promise<void> {
   const home = tempDir("template-waiting-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
@@ -57,7 +58,9 @@ async function served(config: Record<string, unknown>, run: (post: (path: string
       writeFile: async (path: string, content: string) => { files.set(path, content); return { path, bytes_written: content.length }; },
     }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
     const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "waiting-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
+    const provider = resolveProvider("anthropic");
+    if (configured) provider.baseUrl = "http://127.0.0.1:1";
+    stop = await startWebServer({ provider, port: 0, host: "127.0.0.1", token: "waiting-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
     const raw = async (path: string, body: unknown): Promise<RawReply> => {
       const response = await fetch(base + path, { method: "POST", headers: { authorization: "Bearer waiting-fixture", "content-type": "application/json" }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() as Record<string, unknown> };
@@ -87,6 +90,21 @@ test("a team template made without its connector answers which connector is miss
       assert.deepEqual(lacksNothing.waiting.map(row => [row.connectors, row.routines]), lacksNothing.created.map(() => [[], []]), "a team that needs no connector waits for none");
     });
   }
+});
+
+test("without a model, a recipe team stays uncreated and profile-only agents need no greeting turn", async () => {
+  await served({}, async (post, raw) => {
+    const home = process.env.AGENTBOX_HOME!;
+    const roster = () => new AgentRegistry(join(home, "agents")).list().map(a => a.id);
+    const before = roster();
+    const blocked = await raw("/api/templates/stamp", { catalogSlug: "sales-desk" });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, "template-model-missing");
+    assert.deepEqual(roster(), before);
+    const team = await post("/api/templates/stamp", { catalogSlug: "ship" });
+    assert.ok(team.created.length > 0);
+    for (const agent of team.created) assert.ok(!existsSync(join(home, "agents", agent.id, "conversation.jsonl")));
+  }, false);
 });
 
 test("catalog install rejects a later member's unowned recipe before creating any team member", async () => {

@@ -96,7 +96,7 @@ test("the organisation hub is admin-only and its links open the existing panes a
   assert.equal(target.focused, true);
 
   for (const [title, pane, targetId] of [
-    ["ui.org.admin.boxes", "boxes", "org-admin-boxes"],
+    ["ui.org.admin.boxes", "topology", "org-access"],
     ["ui.org.admin.audit", "audit", "org-admin-audit"],
   ] as const) {
     view.button(tr(title, "en")).handlers.get("click")!();

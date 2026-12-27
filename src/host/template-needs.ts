@@ -9,6 +9,10 @@
 import { parseSkillFile, skillNeedsFrom } from "./skills.ts";
 import type { BotTemplate } from "./template.ts";
 
+export function profileOnly(template: BotTemplate): boolean {
+  return template.skills.length === 0 && template.memory.length === 0 && template.routines.length === 0;
+}
+
 /** The connectors a routine file says it needs. */
 export function routineNeeds(text: string): string[] {
   return [...(skillNeedsFrom(parseSkillFile(text).meta)?.connectors ?? [])];

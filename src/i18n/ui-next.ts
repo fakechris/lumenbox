@@ -21,7 +21,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.files.parent": ["上一级", "Parent folder"],
   "ui.next.files.download": ["下载{name}", "Download {name}"],
   "ui.next.inbox.empty": ["现在没有需要你决定的事。", "Nothing needs your decision right now."],
-  "ui.next.work.empty": ["还没有进行中的工作。在对话里交代一件事，它没在一轮内做完时会出现在这里。", "No work yet. Ask for something in a chat; it appears here when it takes more than one turn."],
+  "ui.next.work.empty": ["还没有进行中的工作。这里显示手动创建的工作和对话中需要跟进的事项。", "No work yet. Manually created work and follow-ups from conversations appear here."],
   "ui.next.group.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.group.approve": ["等你批准", "Waiting for your approval"],
   "ui.next.group.review": ["待验收", "Ready for your review"],
