@@ -448,6 +448,21 @@ test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and s
 
   view.all().find(n => n.dataset.modelTab === "advanced")!.click();
   assert.match(view.text(), /规则/);
+  const rule = ctx.model.parts[0];
+  rule.status = "overridden";
+  rule.override = { text: "retain this edit" };
+  ctx.render();
+  const editor = () => view.all().find(n => n.tag === "textarea")!;
+  assert.equal(editor().value, "retain this edit");
+  rule.override.text = "";
+  rule.status = "default-updated";
+  ctx.render();
+  assert.equal(editor().value, "");
+  assert.ok(view.all().some(n => n.tag === "pre" && n.textContent === rule.text));
+  delete rule.override;
+  rule.status = "default";
+  ctx.render();
+  assert.equal(editor().value, rule.text);
 });
 
 test("Memory pane separates agents, org review and org knowledge with explicit error and empty states", async () => {

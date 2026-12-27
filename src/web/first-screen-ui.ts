@@ -75,7 +75,7 @@ function sandboxWhy(box) {
 
 /** Carries out a press of the first screen: the act itself, or the exact place where it is done. */
 function goTo(to) {
-  if (to.pane) openSettingsPane(to.pane);
+  if (to.pane) openSettingsPane(to.pane, to.tab);
   else if (to.chat) openChat(to.chat);
   else if (to.start) startBox();
   else if (to.retry) postJson("/api/personal-boxes/retry", { id: to.retry }).then(function () { readAgain(["boxes"]); }, failed);

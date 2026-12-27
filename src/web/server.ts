@@ -109,6 +109,7 @@ import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAge
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
+import { askForTemplate } from "./template-share.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { agentModelSettings, refreshChinaModels, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelTestError, parseWireSetting, prepareModelConfigSave, sameProviderRuntime, savedModelSettings, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
@@ -5894,13 +5895,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 404, apiError("agent-none"));
             return;
           }
-          const staged = orchestrator.stagedTemplates(agent.id);
-          const sentence = staged.length === 0
-            ? "Create a template of yourself that I can share with somebody else."
-            : "Update the shared template of yourself.";
-          void orchestrator
-            .prompt(agent.id, sentence, caller, {execution: personRoot(caller.userId)})
-            .catch(error => log(`template share for ${agent.profile.name} failed: ${error instanceof Error ? error.message : String(error)}`));
+          const ready = await sendDeps.modelReady(agent.id);
+          if (refused(agent.id)) return;
+          if (ready !== true) { send(res, 409, apiError("model-not-configured")); return; }
+          const sentence = askForTemplate(orchestrator, agent.id, caller, log);
           send(res, 202, { sent: sentence });
           return;
         }
@@ -6100,9 +6098,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             `created agent ${created.profile.name} (${created.id})` +
               (caller.userId === undefined ? "" : ` for ${caller.userId}`)
           ); if (asks !== undefined && asks !== null) registry.update(created.id, { toolPermissions: asks }); registry.configVersions.saved(created.id, registry.get(created.id).profile, (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator")); // before its first turn, so that turn already asks; its version 1 (INV-1669)
-          // Its first turn, so the new agent speaks before anyone has to.
-          void orchestrator
-            .prompt(created.id, firstRunCue(caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : undefined), caller, {
+          // Creation stands on its own. Only greet when this agent has a configured model.
+          const greet = await sendDeps.modelReady(created.id).catch(() => false);
+          if (greet === true && registry.has(created.id)) void orchestrator.prompt(created.id, firstRunCue(caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : undefined), caller, {
               execution: {kind:"root",source:"template",subject:caller.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }) // model-text: cue
             .catch(error => log(`first run for ${created.profile.name} failed: ${error instanceof Error ? error.message : String(error)}`));
           send(res, 200, { id: created.id, name: created.profile.name });

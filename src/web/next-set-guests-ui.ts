@@ -85,7 +85,7 @@ function guestKnowledgeBlock() {
   var collections = data.collections || [], totalEntries = (data.knowledge || []).length;
   left.appendChild(el("h2", "group", t("ui.next.guests.knowledge")));
   left.appendChild(el("span", "chip", t("ui.next.guests.collectionCount", { n: collections.length })));
-  left.appendChild(el("span", "chip", t("ui.next.guests.entryCount", { n: totalEntries })));
+  left.appendChild(el("span", "chip", tCount("ui.next.guests.entryCount", totalEntries)));
   head.appendChild(left); box.appendChild(head);
   collections.forEach(function (collection) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), entries = (data.knowledge || []).filter(function (entry) { return (entry.collection || "general") === collection.id; });

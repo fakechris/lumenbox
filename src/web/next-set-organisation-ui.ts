@@ -213,7 +213,7 @@ function organisationAppBlock(data, connected) {
     var name = record.name && record.name !== record.id ? record.name : t("ui.next.doors." + record.type);
     section.appendChild(el("div", "why", name + " · " + t(appConnected(data, record) ? "ui.org.state.connected" : "ui.org.state.notConnected")));
   });
-  open.addEventListener("click", function () { openSettingsPane("doors"); });
+  open.addEventListener("click", function () { openSettingsPane("doors", "chat"); });
   section.appendChild(open);
   return section;
 }
@@ -265,7 +265,7 @@ function organisationActivateBlock() {
   organisationHead(section, t("ui.org.activate"), t(tree ? "ui.org.state.connected" : "ui.org.state.needsApp"), tree ? "done" : "need");
   if (tree) { section.appendChild(tree); return section; }
   var open = el("button", "act", t("ui.org.openChannels"));
-  open.addEventListener("click", function () { openSettingsPane("doors"); });
+  open.addEventListener("click", function () { openSettingsPane("doors", "chat"); });
   section.appendChild(open);
   return section;
 }

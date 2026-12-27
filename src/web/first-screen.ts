@@ -88,7 +88,7 @@ function sandboxesOf(list: readonly SandboxRow[], facts: SandboxFacts): Sandbox[
 
 /** Where a press leads: a Settings pane, a conversation, or the act itself. */
 type Destination =
-  | { pane: string } | { chat: string } | { start: true } | { retry: string } | { url: string } | { create: true } | { newAgent: true };
+  | { pane: string; tab?: "environment" | "chat" } | { chat: string } | { start: true } | { retry: string } | { url: string } | { create: true } | { newAgent: true };
 
 interface Step { key: string; done: boolean; words: string; vars?: Record<string, string>; state?: string; reason?: string; optional?: boolean; act?: { words: string; vars?: Record<string, string>; to: Destination } }
 
@@ -135,7 +135,7 @@ function gettingStartedOf(person: PersonState): Step[] {
   }
   // The region decides the mirrors and timezone inside the sandbox, so it goes before the sandbox itself.
   if (person.admin && person.region === false) {
-    steps.push({ key: "region", done: false, words: "ui.first.step.region", act: { words: "ui.first.region.choose", to: { pane: "boxes" } } });
+    steps.push({ key: "region", done: false, words: "ui.first.step.region", act: { words: "ui.first.region.choose", to: { pane: "boxes", tab: "environment" } } });
   }
   const box = person.yours;
   if (!person.readyOnce || (box && box.state !== "ready")) {
@@ -153,7 +153,7 @@ function gettingStartedOf(person: PersonState): Step[] {
     if (person.agent) steps.push({ key: "agent", done: false, words: "ui.first.step.agent", act: { words: "ui.first.talkTo", vars: { name: person.agent.name }, to: { chat: person.agent.id } } });
     else if (box && box.state === "ready") steps.push({ key: "agent", done: false, words: "ui.first.step.agent", act: { words: "ui.first.addAgent", to: { newAgent: true } } });
   }
-  if (person.admin && !person.door) steps.push({ key: "channel", done: false, optional: true, words: "ui.first.step.channel", act: { words: "ui.first.connectChannel", to: { pane: "doors" } } });
+  if (person.admin && !person.door) steps.push({ key: "channel", done: false, optional: true, words: "ui.first.step.channel", act: { words: "ui.first.connectChannel", to: { pane: "doors", tab: "chat" } } });
   return steps;
 }
 

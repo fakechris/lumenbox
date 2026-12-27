@@ -56,7 +56,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     getJson: answer,
     canOperateInstallation: () => role === "admin",
     isOrganisation: () => organisation,
-    openSettingsPane: (pane: string) => opened.push(pane),
+    openSettingsPane: (pane: string, tab?: string) => opened.push(tab ? pane + "/" + tab : pane),
     settings: { pane: "organisation", me: { id: "admin-a", name: "Synthetic admin", role }, setup: { edition: organisation ? "organisation" : "personal" } },
     document,
     next: { view: "settings" },
@@ -77,6 +77,23 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
   return { reads, opened, draw, settle, context, document, documentListeners };
 }
 
+test("a device list needing a person directs the operator to setup and recovers after sign-in", async () => {
+  const { context, settle } = page("admin", emptyTokens, emptyAudit);
+  context.settings.setup.bootstrapPending = true;
+  context.getJson = async () => { throw Object.assign(new Error("sign in"), { data: { code: "token-needs-person" } }); };
+  context.loadPhones();
+  await settle();
+  const refused = context.phonesBlock() as Node;
+  assert.ok(refused.all().some(n => n.href === "/bootstrap"));
+  assert.ok(!refused.text().includes(t("ui.next.mine.connectPhone")));
+  context.getJson = async () => ({ devices: [] });
+  context.loadPhones();
+  await settle();
+  const ready = context.phonesBlock() as Node;
+  assert.ok(!ready.all().some(n => n.href === "/bootstrap"));
+  assert.ok(ready.text().includes(t("ui.next.mine.connectPhone")));
+});
+
 test("the organisation hub is admin-only and its links open the existing panes and team sections", async () => {
   const admin = page("admin", emptyTokens, emptyAudit);
   let view = admin.draw();
@@ -87,6 +104,8 @@ test("the organisation hub is admin-only and its links open the existing panes a
   for (const title of ["ui.org.admin.people", "ui.org.admin.skills", "ui.org.admin.tokens", "ui.org.admin.boxes", "ui.org.admin.audit"]) {
     assert.ok(view.text().includes(tr(title, "en")));
   }
+  view.button(tr("ui.org.openChannels", "en")).handlers.get("click")!();
+  assert.equal(admin.opened.pop(), "doors/chat");
   view.button(tr("ui.org.admin.people", "en")).handlers.get("click")!();
   assert.deepEqual(admin.opened, ["team"]);
   assert.equal(vm.runInContext("organisationPendingTarget", admin.context), "org-admin-people");

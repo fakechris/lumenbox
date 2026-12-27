@@ -12,7 +12,13 @@ var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
 function loadPhones() {
   // A list that could not be read says so, with a way to ask again: never "no phone" when it does not know.
-  getJson("/api/devices").then(function (got) { phones.lan = got.lan; phones.devices = got.devices || []; phones.failed = ""; }, function (error) { phones.devices = []; phones.failed = error.message || String(error); })
+  getJson("/api/devices").then(function (got) {
+    phones.lan = got.lan; phones.devices = got.devices || []; phones.failed = ""; phones.needsPerson = false;
+  }, function (error) {
+    phones.devices = []; phones.failed = error.message || String(error);
+    phones.needsPerson = error.data?.code === "token-needs-person";
+    if (phones.needsPerson) phones.pairing = null;
+  })
     .then(function () { if (next.view === "settings") render(); });
   // The name phones show for this installation (INV-2751); unread, the line is simply not there.
   getJson("/api/installation").then(function (got) { phones.identity = got.identity || null; phones.organisation = !!got.installation && got.installation.mode === "organisation"; }, function () { phones.identity = null; })
@@ -82,6 +88,13 @@ function phonesBlock() {
     retry.addEventListener("click", loadPhones);
     box.appendChild(el("p", "why", t("ui.next.mine.phonesFailed", { error: phones.failed })));
     box.appendChild(retry);
+    if (phones.needsPerson) {
+      if (canOperateInstallation() && settings.setup?.bootstrapPending) {
+        var link = el("a", "act", t("ui.channels.bootstrap-pending"));
+        link.href = "/bootstrap"; box.appendChild(link);
+      } else box.appendChild(el("p", "why", t("ui.next.mine.phoneSignIn")));
+      return box;
+    }
   } else if (!phones.devices.length) box.appendChild(el("p", "empty", t("ui.next.mine.noPhones")));
   phones.devices.forEach(function (device) {
     var line = el("div", "fact"), remove = el("button", "act", t("ui.next.mine.removePhone"));

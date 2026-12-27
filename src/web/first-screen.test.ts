@@ -139,7 +139,8 @@ for (const ownerId of ["local:owner", "chat:owner"]) test(`INV-2311: the desktop
   const walked = screen.walk();
   assert.equal(walked.length, screen.steps.length, "every step has its one button");
   assert.match(steps, /Choose region \| Choose region and timezone[\s\S]+Your sandbox/);
-  assert.deepEqual(walked.find(to => to.pane === "boxes"), { pane: "boxes" });
+  assert.deepEqual(walked.find(to => to.pane === "boxes"), { pane: "boxes", tab: "environment" });
+  assert.deepEqual(walked.find(to => to.pane === "doors"), { pane: "doors", tab: "chat" });
   for (const to of walked) await assertNoRefusal(request, undefined, screen, to);
 
   const saved = await request("/api/config", undefined, { boxRegion: "cn", boxTimezone: "Asia/Shanghai" });
