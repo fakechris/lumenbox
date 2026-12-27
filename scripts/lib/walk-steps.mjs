@@ -14,6 +14,10 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+const checkApprovalStep = async c => {
+  const fold = c.page.locator(".thread details.fold").filter({ hasText: "OpsOne" }).first();
+  return want(await fold.count() > 0 && !await fold.locator(".fold-bad, li.bad").count(), "the OpsOne approval is missing or shown as a failed step");
+};
 const stopPeerTopic = "walk-stop-peer";
 /** The ledger refs of what the fixture made to read: the close proposal and the inactivity reminders (the host adds others). */
 const ownToRead = c => [c.meta.closing.id, ...(c.meta.nudged ?? []).map(task => task.id)];
@@ -1356,6 +1360,7 @@ export const STEPS = [
     },
     expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
       ...want(inc(seen.approvals[0]?.text ?? "", c.t("ui.next.card.allow.always")), "the consent card does not explain the standing option"),
+      ...await checkApprovalStep(c),
       ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`),
       // INV-2871: Needs you counts the consent, so the pill does; it was not there at all when a consent was all that waited.
       ...want(seen.pillCount === 1, `a consent waits, and the pill says ${seen.pillCount} ("${seen.needPill}")`)],
@@ -1397,7 +1402,7 @@ export const STEPS = [
         } finally { thread.remove(); }
       });
       if (!quiet) return ["expired approvals did not stay inside the work record"];
-      return [...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
+      return [...await checkApprovalStep(c), ...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
         `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(seen.approvals.length === 0, "the consent still waits")];
     },
     needs: 0,

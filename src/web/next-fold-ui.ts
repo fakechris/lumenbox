@@ -109,6 +109,11 @@ function stepLine(step, key) {
  */
 function stepsFold(steps, from, to, key, closedOf, agentId) {
   var box = el("details", "fold"), top = el("summary", ""), list = el("ul");
+  // Only the original call that stopped at the gate carries the card ID. A retry
+  // that ran on the grant can also say "asked", but its errors are real.
+  steps = steps.map(function (step) {
+    return step.isError && step.gate && step.gate.approvalId ? Object.assign({}, step, { isError: false }) : step;
+  });
   var tools = steps.filter(function (step) { return !step.note; }), bad = tools.filter(function (step) { return step.isError; }).length;
   if (box.dataset) box.dataset.foldKey = key;
   var took = workedFor(from, to), count = tCount("ui.next.chat.steps", tools.length || steps.length);

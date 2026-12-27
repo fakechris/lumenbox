@@ -44,6 +44,14 @@ test("the fold's line says how long to the second, how many steps and how many w
   const mixed = fold([{ name: "bash", detail: "a" }, { name: "bash", detail: "b", isError: true }, { note: true, text: "trying another way" }, { name: "bash", detail: "c", isError: true }], AT(0), AT(134));
   assert.deepEqual(mixed.children[0]!.children.map(node => [node.cls, node.textContent]), [["", "workedMinSec(2|14)"], ["fold-n", "steps(3)"], ["fold-bad", "stepsWrong(2)"]], "a note between steps is not a step");
   assert.equal(quick.children[0]!.children.length, 2, "nothing went wrong: nothing says so");
+  const wait = { name: "CreateAgent", gate: { verdict: "waiting", approvalId: "a1" }, isError: true };
+  const approved = { ...wait, gate: { ...wait.gate, verdict: "asked" } };
+  const failedRetry = { ...wait, gate: { verdict: "asked" }, result: "could not create agent" };
+  const after = fold([wait, approved, failedRetry], AT(0), AT(10));
+  assert.equal(after.of("fold-bad")[0]!.text(), "stepsWrong(1)");
+  assert.equal(after.of("bad").length, 1);
+  assert.match(after.of("bad")[0]!.text(), /could not create agent/);
+  assert.equal(wait.isError, true, "the model's record is unchanged");
   // Entries without times: the line says how many steps, once.
   assert.deepEqual(fold([{ name: "bash", detail: "a" }, { name: "bash", detail: "b" }], "", "").children[0]!.children.map(node => node.textContent), ["steps(2)"]);
 });
