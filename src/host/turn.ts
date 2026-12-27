@@ -1328,6 +1328,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     return recoveries;
   };
   const pressure = new RefreshPressure(record => console.error("[compaction]", JSON.stringify({ turnId, ...record })));
+  const attribution = () => { const principal = personOf(deps.caller); return principal === undefined ? {} : { principal }; };
   const meter: Meter = (kind, profile, usage) => {
     if (goal !== undefined) {
       const cost = weightedCost(meteredTokens(usage), profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
@@ -1345,12 +1346,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       conversation,
       // The same principal the turn's own rows carry: summarising a person's conversation
       // is that person's cost, and billing it to nobody made per-principal totals read low.
-      ...(personOf(deps.caller) !== undefined ? { principal: personOf(deps.caller)! } : {}),
+      ...attribution(),
     });
   };
   meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
   const billReview: Meter = (kind, profile, usage) => {
-    const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
+    const verdict = deps.spendLimits?.note({ ...attribution(), agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
       ...meteredTokens(usage) });
     if (verdict?.kind === "warn") spendWarning = verdict.text;
     else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
@@ -2433,7 +2434,7 @@ ${outcome.text}`;
       call?.end({ status: modelSignal.aborted ? "cancelled" : "failed", failure: classifyFailure(error) }, textAt);
       span?.end({ "error.type": classifyFailure(error), ...(deadline.failure ? { "agentbox.stalled": true } : {}) }, error);
       if (classifyFailure(error) === "transient" || outputProduced) {
-        const held = reserveFailedModelSpend(answering, { agentId: agent.id, agentName: agent.profile.name, workId, turnId, conversation, round }, deps.spendLimits, deps.usage, recoveries);
+        const held = reserveFailedModelSpend(answering, { ...attribution(), agentId: agent.id, agentName: agent.profile.name, workId, turnId, conversation, round }, deps.spendLimits, deps.usage, recoveries);
         if (held.verdict?.kind === "warn") spendWarning = held.verdict.text;
         else if (held.verdict !== undefined && held.verdict.kind !== "ok") spendHit ??= held.verdict;
       }
@@ -2617,7 +2618,7 @@ ${outcome.text}`;
       ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
       // Who this spend is on behalf of. Absent when no person drove it — a wake, a
       // scheduled run — which is exactly what byPrincipalSince groups separately. The roster's id (INV-3378).
-      ...(personOf(deps.caller) !== undefined ? { principal: personOf(deps.caller)! } : {}),
+      ...attribution(),
       // Recorded from what was actually used, with a fallback rather than an optional field: a
       // usage record whose model is missing cannot be priced later.
       provider: deps.provider ? answering.label : "unknown", ...(answering !== provider ? { fallbackFor: provider.label } : {}),

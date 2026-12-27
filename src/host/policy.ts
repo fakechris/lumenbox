@@ -230,7 +230,7 @@ export interface PolicyGateOptions {
    */
   spendUnavailable?: () => string | undefined;
   /** The spend lines: an Admin's emergency ceiling, and on an organisation the admins told once per window when it refuses (INV-3001, INV-3002). */
-  spendLines?: () => Pick<SpendLimits, "alertsOnly" | "rollingAlert" | "ceiling"> | undefined;
+  spendLines?: () => (Pick<SpendLimits, "alertsOnly" | "rollingAlert" | "ceiling"> & Partial<Pick<SpendLimits, "overBudget">>) | undefined;
   /** The hosts an agent's box may reach (its bundles' egressHosts), for the taint rule (INV-1309). Absent: none. */
   egressAllow?: (agentId: string) => readonly string[];
   /** Whose "ask me before every step" a call is under (ask-every-step.ts): absent, the principal named on the call. */
@@ -413,7 +413,7 @@ export class PolicyGate {
   private decideSpend(principalId?: string, agentId?: string): PolicyDecision {
     const lines = this.spendLines?.();
     return evaluateSpendBudget({ ...(lines?.alertsOnly?.() ? { alert: (scope: string, hours: number) => lines.rollingAlert(scope, hours) } : {}),
-      limits: withCeiling(this.limits, lines?.ceiling?.()), nowMs: this.now().getTime(), spentSince: this.spentSince,
+      overBudget: () => lines?.overBudget?.(principalId,this.spendUnavailable) ?? false, limits: withCeiling(this.limits, lines?.ceiling?.()), nowMs: this.now().getTime(), spentSince: this.spentSince,
       spentSincePrincipal: this.spentSincePrincipal, spentSinceAgent: this.spentSinceAgent, spendUnavailable: this.spendUnavailable,
     }, principalId, agentId);
   }

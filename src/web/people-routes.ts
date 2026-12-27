@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 /**
  * Managing the people of an installation (INV-2053, INV-2054, INV-2056, INV-2057): the People list an
  * admin reads (each person's doors, when they were last active, their personal-box quota and use),
@@ -66,6 +67,8 @@ export function claimedTwice(roster: readonly Pick<Principal, "identities">[]): 
 export interface PeopleDeps {
   principals: Principals;
   invites: InviteStore;
+  mcpTokens?: Pick<import("./mcp-tokens.ts").McpTokenStore,"heldCount"|"revokeHolder">;
+  devices?: {list(id:string): unknown[]};
   newCode: () => string;
   refusedAdmin: () => boolean;
   sessionDelegate?: () => boolean;
@@ -129,6 +132,9 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
           doors: [...new Set(person.identities.map(doorOfIdentity))].map(door => ({ door, ...(deps.doorType(door) ? { type: deps.doorType(door) } : {}) })),
           ...(active.has(person.id) ? { lastActive: active.get(person.id) } : {}),
           boxes: deps.boxesOf(person.id),
+          ...(deps.mcpTokens && deps.devices && principals.installation().mode === "organisation" ? {
+            credentials:deps.mcpTokens.heldCount(person), devices:deps.devices.list(person.id).length,
+          } : {}),
           lastAdmin: person.role === "admin" && admins === 1,
           self: person.id === self,
         })),
@@ -165,6 +171,12 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
       principals.save(roster.map(entry => entry.id === person.id ? { ...entry, identities } : entry), undefined, deps.callerId() ?? "operator"); // ends what the sign-in made (INV-3398)
       return { status: 200, body: { principals: principals.list() } };
     }
+    const plan = body.disposition as { action?:unknown; boxIds?:unknown; recipient?:unknown } | undefined;
+    const ticket = body.handover === true ? randomUUID() : undefined;
+    if (ticket && (principals.installation().mode !== "organisation" || principals.signedIn(deps.callerId() ?? "")?.id === person.id ||
+      body.previousRole !== person.role || JSON.stringify(body.previousIdentities) !== JSON.stringify(person.identities) ||
+      person.id !== body.principalId || !Array.isArray(plan?.boxIds) || !["transfer","keep"].includes(String(plan.action))))
+      return { status:409, body:{ error:"Review the member and handover again." } };
     const kept = roster.filter(entry => entry.id !== person.id);
     if (leavesNoAdmin(roster, kept)) return { status: 409, body: apiError("last-admin") };
     // The removal is written first; what becomes of their computers is written by the plan, before anything moves.
@@ -172,13 +184,28 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     let dispose: () => Promise<void>;
     try { dispose = deps.planRemoval(person, kept, body.disposition); }
     catch (error) { return { status: 409, body: { error: (error as Error).message } }; }
+    if (ticket && Array.isArray(plan?.boxIds)) {
+      const failed = unrecorded(deps.record, { act:"handover.open", phase:"requested", requestId:ticket, person:person.id,
+        ...(plan.boxIds.length && plan.action === "transfer" ? { to:String(plan.recipient) } : {}),
+        items:plan.boxIds.map(title => ({ kind:"box", title })) });
+      if (failed) return failed;
+    }
+    // End credentials bound to the roster id too. Re-activating that id must not revive an old integration.
+    if (principals.installation().mode === "organisation") {
+      try { deps.mcpTokens?.revokeHolder(person, deps.callerId() ?? "operator"); }
+      catch { return { status:503, body:{ error:"Credential revocation failed. Check the credential store and review access." } }; }
+    }
     principals.save(kept, undefined, deps.callerId() ?? "operator");
-    deps.signOut(person.id);
-    invites.dropWhere(invite => invite.principalId === person.id);
+    const ended = [person.id,...(person.aliases ?? [])];
+    for (const id of ended) deps.signOut(id);
+    invites.dropWhere(invite => !!invite.principalId && ended.includes(invite.principalId));
     deps.log(`principal removed: ${person.name} (${person.id}) by ${deps.callerId() ?? "the operator"}`);
+    // A receipt failure must never skip the already planned retention or transfer.
+    const receipt = ticket && unrecorded(deps.record, { act:"handover.revoked", phase:"completed", requestId:ticket, person:person.id });
     try { await dispose(); }
     catch (error) { return { status: 409, body: { error: (error as Error).message } }; }
-    return { status: 200, body: { principals: principals.list() } };
+    if (receipt) return receipt;
+    return { status: 200, body: { principals: principals.list(), ...(ticket ? { ticket } : {}) } };
   }
 
   // Signing one person out of everywhere (INV-537): their generation moves on, and every browser and tab they

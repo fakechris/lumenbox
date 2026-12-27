@@ -66,6 +66,7 @@ export function withCeiling(limits: PolicyLimits, admin: { budgetTokens?: number
 }
 
 export interface SpendBudgetReaders {
+  overBudget?: () => boolean;
   limits: PolicyLimits;
   /**
    * Tells the admins a ceiling refused a call, once per scope per window (INV-3001). These rolling
@@ -87,6 +88,8 @@ export function evaluateSpendBudget(
   agentId?: string
 ): { allow: true } | { allow: false; reason: string } {
   const { limits, nowMs } = readers;
+  if (readers.overBudget?.()) return { allow:false, reason:readers.spendUnavailable() !== undefined
+    ? "Daily spending cannot be measured. Contact an administrator." : "Daily organisation budget reached. Wait for the next day or contact an administrator." };
   const windowMs = Math.max(0, limits.budgetWindowHours) * 3_600_000;
   if (limits.perAgentBudgetTokens !== undefined && agentId !== undefined) {
     const mine = readers.spentSinceAgent(nowMs - windowMs, agentId);

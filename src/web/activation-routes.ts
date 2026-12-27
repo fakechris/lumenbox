@@ -375,6 +375,11 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
     return { status: 200, body: { ok: true } };
   }
 
+  if (body.previousHold !== undefined && (route === "POST /api/activations/held/confirm" || route === "POST /api/activations/held/dismiss")) {
+    const current = activations.held(source);
+    if (!current || current.at !== body.previousHold || JSON.stringify(current.people.map(p => p.subject)) !== JSON.stringify(body.subjects))
+      return { status:409, body:apiError("org-role-conflict") };
+  }
   if (route === "POST /api/activations/held/confirm") {
     const done = deps.admission.confirmHeld(source, by);
     return done === undefined ? { status: 404, body: apiError("directory-nothing-held") } : { status: 200, body: done };

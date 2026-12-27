@@ -356,6 +356,8 @@ test("a full disk: a grant is refused, a revocation waits and is written late, a
     const now = () => new Date(clock);
     const path = join(root, "administration.jsonl"), logged: string[] = [];
     // The classification is one list: taking access away revokes, a lower role revokes, everything else grants.
+    assert.equal(revokes({act:"handover.revoked"}),true);
+    assert.equal(revokes({act:"handover.open"}),false);
     assert.deepEqual(["people.sign-out", "people.sign-in-revoke", "people.remove", "box.revoke", "people.add", "vault.save"].map(act => revokes({ act })), [true, true, true, true, false, false]);
     assert.deepEqual([revokes({ act: "people.role", before: "admin", after: "driver" }), revokes({ act: "people.role", before: "viewer", after: "admin" })], [true, false]);
 
