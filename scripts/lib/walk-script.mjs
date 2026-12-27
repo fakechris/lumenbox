@@ -75,8 +75,8 @@ export const DRAWN = {
 };
 /** A card the agent draws and then moves (docs/79 §6): its one field is the person's, its first step is done by the second call. */
 export const CARD = {
-  zh: { name: "姓名", steps: ["查名单", "留座位"], entered: "米娅", made: "卡片做好了。" },
-  en: { name: "Name", steps: ["Check the list", "Hold a seat"], entered: "Mia", made: "The card is ready." },
+  zh: { confirm: "确认座位", name: "姓名", steps: ["查名单", "留座位"], entered: "米娅", made: "卡片做好了。" },
+  en: { confirm: "Confirm seat", name: "Name", steps: ["Check the list", "Hold a seat"], entered: "Mia", made: "The card is ready." },
 };
 const cardDrawn = words => ({
   surface: "walk-sign-up", data: { name: "", steps: words.steps.map((label, at) => ({ label, status: at === 0 ? "doing" : "todo" })) },
@@ -158,7 +158,10 @@ export function reply(lang, said, turn) {
   // Asked beside the turn for the drawing alone (host/diagram-repair.ts): late enough for the walk to see the first one stand by itself.
   if (has("<answer>") && has(DRAWN[lang].tooLong)) return [text(drawn(DRAWN[lang].fits), { wait: 2000 })];
   if (has(w.draw)) return [text(`${DRAWN[lang].before}\n\n${drawn(DRAWN[lang].tooLong)}`)];
-  if (has(w.card)) return rounds === 0 ? [call("ShowUI", cardDrawn(CARD[lang]))]
+  if (has(w.card)) return rounds === 0 ? [
+    call("ShowUI", { surface: "walk-confirm", lang: `root = Button(label, "confirm")\nlabel = Text(${JSON.stringify(CARD[lang].confirm)})` }, "confirmSeat"),
+    call("ShowUI", cardDrawn(CARD[lang])),
+  ]
     : rounds === 1 ? [call("ShowUI", { surface: "walk-sign-up", patch: [{ path: "/steps/0/status", value: "done" }] }, "cardMoved")] : [text(CARD[lang].made)];
   if (has(w.skillPreview)) {
     const draft = { format: "skill-share/1", slug: "walk-notes", description: "Check notes", setup: "Choose a local folder.", instructions: "Check the notes." };

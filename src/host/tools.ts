@@ -36,6 +36,8 @@ import { jobStarted, routineJobWait, foregroundOnEnd, onEndSchema, parseOnEnd } 
  */
 
 import { showUIRequiresPerson } from "./show-ui.ts";
+import { expandShowUi } from "./show-ui-lang.ts";
+import { showUi } from "./show-ui-tool.ts";
 import { showUiTool } from "./show-ui-guide.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -2358,6 +2360,11 @@ export async function dispatchTool(
     const allowed = resolveAllowedMcpTools(context.allowedMcpTools);
     if (allowed && !allowed.includes(executionTarget(name, input))) return { text: "This external tool is unavailable in the current execution context.", isError: true, outcome: "refused" };
   }
+  if (name === "ShowUI") {
+    const expanded = expandShowUi(input);
+    if ("error" in expanded) return refused(expanded.error);
+    input = expanded.input;
+  }
   const forkRefusal = isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork";
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
@@ -3083,35 +3090,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     case "AskSecret":
       return askSecretTool(context, input); // one card for secrets and settings (INV-2496, ask-secret-tool.ts)
 
-    case "ShowUI": {
-      const surface = String(input.surface ?? "").trim();
-      if (surface === "" || !/^[A-Za-z0-9_.-]{1,64}$/.test(surface)) {
-        return { text: "Give the card a short `surface` id: letters, digits, `-`, `_`, `.`, up to 64.", isError: true };
-      }
-      if (context.showUI === undefined) {
-        return { text: "There is nobody to show a card to on this run. Say it in words instead.", isError: true };
-      }
-      const shown = await context.showUI({
-        ...askedBy(context.caller),
-        agentId: context.agent.id,
-        agentName: context.agent.profile.name,
-        ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
-        surface, ...(context.work ? { work: context.work } : {}), workDir: workDir(boxOf(context)), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
-        ...(input.components !== undefined ? { components: input.components } : {}),
-        ...(input.data !== undefined ? { data: input.data } : {}),
-        ...(input.patch !== undefined ? { patch: input.patch } : {}),
-        ...(typeof input.title === "string" && input.title.trim() !== "" ? { title: input.title.trim() } : {}),
-        ...(input.close === true ? { close: true } : {}),
-      });
-      if ("error" in shown) return { text: `Not shown: ${shown.error}`, isError: true };
-      if (input.close === true) return { text: `Closed card ${surface}.` };
-      return {
-        text:
-          `Shown ${shown.where} as card ${surface}. Their presses arrive as messages like ` +
-          `[Action "<name>" on card ${surface}: {...}]. Say in one line what the card is for; ` +
-          `continue, or stop if you are waiting on it.`,
-      };
-    }
+    case "ShowUI": return showUi(input, context, workDir(boxOf(context)));
 
     case "HandOverDesktop": {
       const instruction = String(input.instruction ?? "").trim();

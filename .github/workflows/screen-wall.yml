@@ -38,6 +38,6 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
       - name: measure
         run: bash scripts/screen-wall/measure.sh

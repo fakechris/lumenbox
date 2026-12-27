@@ -51,7 +51,7 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
 
       - name: typecheck
         run: npm run typecheck
@@ -120,7 +120,7 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
 
       - name: let the test runner open a network namespace (ubuntu 24.04 restricts unprivileged userns)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
@@ -175,7 +175,7 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
 
       # Geometry is a browser fact: string tests cannot detect two controls covering each other.
       # Bounded and cached (INV-2717). This step was one command with no clock of its own, and four
@@ -238,7 +238,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
       - run: bash scripts/org-db-ci.sh "$(command -v google-chrome)"
       - run: bash scripts/org-mysql-ci.sh "$(command -v google-chrome)"
       - name: Check out the last server before organisation databases (v0.5.22)

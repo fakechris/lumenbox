@@ -73,7 +73,7 @@ jobs:
         with:
           go-version-file: src/xwatchdog/go.mod
           cache: false
-      - run: npm ci
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci
       - run: npm run build:box
       # The pinned base is public. Keep runner Docker Hub credentials out of this no-push job.
       - name: Use an isolated Docker configuration for public image pulls

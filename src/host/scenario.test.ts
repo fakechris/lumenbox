@@ -4180,6 +4180,33 @@ test("INV-1189: a tool call during the newer-message look is dropped, never run,
 
 // ── docs/79: a card the agent composed, and the press that comes back ────────────────────
 
+test("ShowUI shorthand survives a failed edit, a data update and transcript replay as ordinary components", async () => {
+  const { toDisplayEntries } = await import("../web/transcript.ts");
+  const lang = 'root = Column([table, send])\ntable = Table("/rows")\nsend = Button(label, "pick")\nlabel = Text("Pick A")';
+  const calls = [
+    { surface: "offers", lang, data: { rows: [{ plan: "A", price: 10 }] } },
+    { surface: "offers", lang: lang.slice(0, -1) },
+    { surface: "offers", patch: [{ path: "/rows/0/price", value: 8 }] },
+  ];
+  const episode = await runEpisode({
+    team: [{ name: "Shower" }], says: ["Compare offers"],
+    script: ({ round }) => calls[round] ? { call: "ShowUI", input: calls[round] } : { say: "Pick a plan." },
+  });
+  try {
+    const transcript = episode.registry.readTranscript(episode.registry.resolve("Shower").id);
+    const tools = toDisplayEntries(transcript, []).flatMap(entry => entry.kind === "tools" ? entry.tools : []);
+    assert.equal(episode.score.cards, 2, episode.score.refusals.join(" "));
+    assert.match(JSON.stringify(tools[0]?.surface), /"name":"pick"/);
+    assert.equal(tools[1]?.surface, undefined);
+    assert.match(JSON.stringify(tools[2]?.surface), /"value":8/);
+    const stored = (transcript as TranscriptEntry[]).find(entry => "kind" in entry && entry.kind === "blocks");
+    assert.ok(stored && "kind" in stored && stored.kind === "blocks");
+    const first = stored.blocks.find(block => block.type === "tool_use");
+    assert.ok(first && Array.isArray((first.input as { components?: unknown }).components));
+    assert.ok(!Object.hasOwn(first.input as object, "lang"));
+  } finally { episode.cleanup(); }
+});
+
 test("a ShowUI card is validated by the host and delivered; the press returns as a message the agent reads next turn", async () => {
   const seen: string[] = [];
   const script: Script = ({ agent, round, opened, messages }) => {

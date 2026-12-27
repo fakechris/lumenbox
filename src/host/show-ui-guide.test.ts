@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import type { ZodTypeAny } from "zod";
 import { DataContext, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
 import { surfaceCard } from "../channels/surface-card.ts";
+import { LANG_CARD } from "./show-ui-lang.ts";
 import { SHOW_UI_ITEMS } from "./show-ui-components.ts";
 import { guideGaps, LEFT_OUT_COMPONENTS, LEFT_OUT_FUNCTIONS, SHOW_UI_EXAMPLES, showUiTool } from "./show-ui-guide.ts";
 import { compileSurface, SHOW_UI_COMPONENTS, SHOW_UI_FUNCTIONS, showUiCatalog, type SurfaceRecord } from "./show-ui.ts";
@@ -212,6 +213,15 @@ test("every argument the tool describes reaches the host, and `data` or `patch` 
   const whole = await dispatchTool("ShowUI", { surface: "p", patch: [{ path: "/", value: {} }] }, context);
   assert.ok(whole.isError && /pass `data`/.test(whole.text), whole.text);
   await call({ surface: "p", close: true });
+  const lang = (showUiTool().input_schema.properties as { lang: { description: string } }).lang.description;
+  assert.ok(lang.includes(LANG_CARD));
+  const drawn = await dispatchTool("ShowUI", { surface: "p", lang: LANG_CARD }, { ...context, personCanAnswer: true });
+  assert.ok(!drawn.isError, drawn.text);
+  assert.deepEqual(seen.at(-1)?.components, SHOW_UI_EXAMPLES.card);
+  assert.ok(!("lang" in seen.at(-1)!));
   const passed = new Set(seen.flatMap(input => Object.keys(input)));
-  for (const argument of Object.keys(showUiTool().input_schema.properties as object)) assert.ok(passed.has(argument), `the tool describes \`${argument}\` and drops it`);
+  for (const argument of Object.keys(showUiTool().input_schema.properties as object)) {
+    // lang is consumed at the conversion boundary verified above.
+    if (argument !== "lang") assert.ok(passed.has(argument), `the tool describes \`${argument}\` and drops it`);
+  }
 });
