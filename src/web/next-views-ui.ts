@@ -157,7 +157,7 @@ function workCard(row, notMine) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "waitingElse", "shelved", "done"];
+var WORK_GROUPS = ["running", "you", "unassigned", "waitingElse", "shelved", "done"];
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
@@ -215,7 +215,7 @@ function renderWork(view) {
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
     var folded = name === "shelved" ? groups.older : [], notMine = name === "waitingElse" || name === "shelved";
-    if (next.layout === "list" && groups[name].length === 0 && folded.length === 0) return;
+    if ((next.layout === "list" || name === "unassigned") && groups[name].length === 0 && folded.length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
     var draw = function (row) { return next.layout === "board" ? workCard(row, notMine) : workRow(row, notMine); };
     into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + (groups[name].length + folded.length) : "")));

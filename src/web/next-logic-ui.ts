@@ -16,7 +16,8 @@ function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "paused
   return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
 }
 
-function nextStateOf(row: { status: string; receipt?: unknown; work?: { phase?: string }; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
+function nextStateOf(row: { status: string; assigneeId?: string; origin?: { kind: string };
+  receipt?: unknown; work?: { phase?: string }; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
   if (phase === "proposal") return { key: "proposal", tone: "idle" };
@@ -27,6 +28,7 @@ function nextStateOf(row: { status: string; receipt?: unknown; work?: { phase?: 
   if (phase === "review") return { key: "review", tone: "need" };
   if (phase === "checking") return { key: "checking", tone: "run" };
   if (phase === "working") return { key: "running", tone: "run" };
+  if (phase === "queued" && row.status === "open" && row.origin?.kind === "user" && !row.assigneeId) return { key: "unassigned", tone: "idle" };
   // Blocked and yet queued is one thing: the person answered and the member has not run on it (task-stage.ts, INV-3423; INV-2379).
   if (phase === "queued") return { key: row.status === "blocked" ? "answered" : "queued", tone: "run" };
   if (blocker === "handoff") return { key: "handoff", tone: "need" };
@@ -47,7 +49,7 @@ function nextStateOf(row: { status: string; receipt?: unknown; work?: { phase?: 
  * person who is not them, or nobody in particular, is "Not waiting on you": a row's word says it needs somebody, never that it is theirs.
  */
 function nextGroupOf(stateKey: string, owed = false): string {
-  if (stateKey === "paused") return "others";
+  if (stateKey === "unassigned" || stateKey === "paused") return "others";
   if (owed) return "you";
   if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
   if (stateKey === "handoff" || stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
@@ -68,9 +70,10 @@ function nextWorkGroups<R extends { id: string; status: string; reading?: { phas
  * and what was set aside over a week ago is folded. A row with no date is never folded away.
  */
 function nextWorkSections<R extends { status: string; updatedAt?: string; reading?: { phase: string } }>(groups: Record<string, R[]>, now: number): Record<string, R[]> {
-  const out: Record<string, R[]> = { running: groups.running ?? [], you: groups.you ?? [], waitingElse: [], shelved: [], older: [], done: groups.done ?? [] };
+  const out: Record<string, R[]> = { running: groups.running ?? [], you: groups.you ?? [], waitingElse: [], unassigned: [], shelved: [], older: [], done: groups.done ?? [] };
   for (const row of groups.others ?? []) {
     const key = nextStateOf(row).key;
+    if (key === "unassigned") { out.unassigned!.push(row); continue; }
     if (key !== "paused" && key !== "handoff") { out.waitingElse!.push(row); continue; }
     const at = Date.parse(row.updatedAt ?? "");
     (Number.isFinite(at) && now - at > 7 * 24 * 60 * 60 * 1000 ? out.older : out.shelved)!.push(row);

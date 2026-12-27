@@ -755,7 +755,7 @@ export class Scheduler {
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
   private opening(skill: Scheduled, agent: string, run: RunToken, check = this.checks.owed(this.key(skill))): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
-    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools));
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools), run.trigger);
     const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, this.key(skill))) ?? "";
     return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run, prior !== undefined ? `\n\n${prior}` : "");
   }
@@ -933,6 +933,7 @@ export class Scheduler {
     if (skill.paused === true) return { ok: false, reason: `${skill.name} is paused. In Automations, select Turn on beside this routine, then select Run now again.` };
     const held = this.holds.holdOf(key);
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
+    if (skill.mode === "observe") return { ok: false, reason: `${skill.name} is recording only. Select “Run normally again” in Automations before running it.` };
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key)) return { ...going, reason: this.live.faultOf(key) ?? going.reason };
     // An ended routine is closed to a run by hand too, and to a retry, but for the retry of the run that was its last by count: that is that run still.

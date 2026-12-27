@@ -57,11 +57,13 @@ export function triggerPrompt(
   work: string = DOCKER_WORK,
   deliverWhen?: "always" | "changed",
   /** What this run is offered (`routineToolScope`); `undefined` when the routine declares no allowed-tools. */
-  offered?: readonly string[]
+  offered?: readonly string[],
+  trigger: import("./routine-runs-live.ts").RunTrigger = "window"
 ): string {
   const lines = routinePromptLines(offered);
+  const source = trigger === "manual" ? "started manually" : trigger === "retry" ? "retried automatically" : "started by a timer, not by a person";
   return [
-    `[scheduled] This turn was started by a timer, not by a person. ${
+    `[scheduled] This turn was ${source}. ${
       deliver === undefined
         ? "Nobody is waiting on a reply and no one will answer a question, so do the work and record the result where it can be found later."
         : "Nobody will answer a question in the delivery chat, so handle ordinary decisions yourself — but your reply is delivered to a chat where people will read it, so write it for them."
