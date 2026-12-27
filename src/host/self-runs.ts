@@ -39,13 +39,14 @@ export function selfRuns(records: readonly RunRecord[], keyFor: (slug: string) =
   });
   return "Own recorded runs (newest first). Empty receipts do not prove no send. Read the named conversations for details. " +
     "unchanged: check found nothing new, no turn started. earlierReceipts counts older events by kind and status, not outstanding deliveries. " +
+    "sendStatuses: latest status per transport in order first recorded in this run, not business IDs. omittedSendEvents are unlinked or beyond the first eight transports. " +
     "observed: it came due in `mode: observe` and nothing ran. held: paused until a person resumes it (resumedAt when one did). ended: it is over and will not run again.\n" + JSON.stringify(rows);
 }
 
 /** A retry or a human review can add another event for the same delivery. Keep the tail in order. */
 function receiptHistory(events: RoutineRun["receipts"] = []) {
   const receipts = events.slice(-8).map(x => [x.kind, x.status]);
-  if (events.length <= 8) return { receipts };
+  if (!events.length) return { receipts };
   const counts = new Map<string, [string, string, number]>();
   let other = 0;
   for (let i = 0; i < events.length - 8; i++) {
@@ -56,7 +57,17 @@ function receiptHistory(events: RoutineRun["receipts"] = []) {
     else if (counts.size < 8) counts.set(key, [kind, status, 1]);
     else other++;
   }
-  return { receipts, earlierReceipts: [...counts.values()], omittedReceiptEvents: other || undefined };
+  // The transport is the host's correlation key. Never return it or pair a result by proximity.
+  const sends = new Map<string, string>();
+  let omittedSendEvents = 0;
+  for (const event of events) {
+    if (event.kind !== "send") continue;
+    const key = event.transport;
+    if (key && (sends.size < 8 || sends.has(key))) sends.set(key, event.status);
+    else omittedSendEvents++;
+  }
+  return { receipts, earlierReceipts: counts.size ? [...counts.values()] : undefined, omittedReceiptEvents: other || undefined,
+    sendStatuses: sends.size ? [...sends.values()] : undefined, omittedSendEvents: omittedSendEvents || undefined };
 }
 
 type Held = { at: string; outcome: "held"; code: string; by: "host" | "person"; resumedAt?: string } & Partial<Pick<RoutineRun, "ms" | "run" | "conversation" | "receipts">>;

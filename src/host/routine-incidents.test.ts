@@ -370,6 +370,7 @@ test("own history keeps an earlier refusal visible after later successful sends 
   assert.doesNotMatch(history, /private-/);
   const [run] = JSON.parse(history.split("\n")[1]!);
   assert.deepEqual(run.earlierReceipts, [["send", "pending", 1], ["send", "not-delivered", 1]]);
+  assert.deepEqual(run.sendStatuses, ["not-delivered", "delivered", "delivered", "delivered", "delivered"]);
   assert.equal(run.receipts.length, 8);
   assert.equal(calls, 5);
 });

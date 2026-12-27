@@ -85,3 +85,24 @@ test("earlier receipt counts are bounded and account for every omitted event", (
   assert.equal(run.omittedReceiptEvents, 84);
   assert.deepEqual(run.receipts[7], ["child", "status-99"]);
 });
+
+test("out-of-order receipts keep the first-seen transport order even for the same content, without leaking identifiers", () => {
+  const base = { slug: "brief", agent: "a", at: "2026-01-01T08:00:00Z", run: "r" };
+  const rows: RunRecord[] = [{ ...base, event: "started" }];
+  const send = (transport: string | undefined, status: string) => rows.push({ ...base, event: "receipt",
+    receipt: { kind: "send", id: "private", status, ...(transport ? { transport } : {}) } });
+  send("private0", "pending");
+  send("private1", "pending");
+  send("private1", "queued");
+  const short = selfRuns(rows, x => x, k => runsOf(rows, k), "a", "brief");
+  assert.deepEqual(JSON.parse(short.split("\n")[1]!)[0].sendStatuses, ["pending", "queued"]);
+  for (let i = 2; i < 10; i++) send("private" + i, "pending");
+  send("private1", "delivered");
+  send("private0", "not-delivered");
+  send(undefined, "delivered");
+  const text = selfRuns(rows, x => x, k => runsOf(rows, k), "a", "brief");
+  assert.doesNotMatch(text, /private/);
+  const [run] = JSON.parse(text.split("\n")[1]!);
+  assert.deepEqual(run.sendStatuses, ["not-delivered", "delivered", ...Array(6).fill("pending")]);
+  assert.equal(run.omittedSendEvents, 3);
+});
