@@ -3265,8 +3265,10 @@ test("a supervision run's ceilings are read strictly; 本机 is offered on a per
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(supervisionNumbers({ maxMinutes: "30", maxModelCalls: "40", budget: "" })), { maxMinutes: 30, maxModelCalls: 40, budget: "" });
   assert.deepEqual([{ maxMinutes: "0", maxModelCalls: "40", budget: "" }, { maxMinutes: "30", maxModelCalls: "1.5", budget: "" }, { maxMinutes: "30", maxModelCalls: "40", budget: "-2" }].map(form => plain(supervisionNumbers(form)).bad), ["maxMinutes", "maxModelCalls", "budget"]);
-  const panes = (shell: unknown, organisation = false) => plain(pageFunction("shellPanes", { appShell: () => shell ?? {}, isOrganisation: () => organisation })());
-  assert.deepEqual([panes(undefined), panes({ machine: {} }), panes({ machine: {}, organisations: {} }), panes(undefined, true)], [["machine"], ["machine"], ["machine", "organisations"], []]);
+  const panes = (shell: unknown, edition: "personal" | "organisation" | null = "personal") =>
+    plain(pageFunction("shellPanes", { appShell: () => shell ?? {}, settings: { setup: edition && { edition } } })());
+  assert.deepEqual(panes({ machine: {} }, null), [], "a pending setup response must not offer personal machine settings");
+  assert.deepEqual([panes(undefined), panes({ machine: {} }), panes({ machine: {}, organisations: {} }), panes(undefined, "organisation")], [["machine"], ["machine"], ["machine", "organisations"], []]);
 });
 
 test("a sandbox that is not there says why in words a person can act on: no Docker, Docker stopped, or simply not started", () => {

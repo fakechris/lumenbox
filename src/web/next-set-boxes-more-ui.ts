@@ -10,7 +10,7 @@ function loadBoxMore() {
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
   if (isOrganisation()) also("/api/quotas", function (got) { boxMore.quotas = got; });
   if (isOrganisation()) also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
-  also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
+  if (isOrganisation()) also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
   if (settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
 }
 

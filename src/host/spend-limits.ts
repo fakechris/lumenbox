@@ -231,9 +231,9 @@ export class SpendLimits {
   /** Who chose is written by the Admin route to the administration ledger before this runs. */
   setOperating(agentId: string, mode: OperatingMode | null): void {
     if (mode !== null && mode !== "continuous" && mode !== "stops") throw new Error(`operating must be "continuous" or "stops"`);
+    this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
     if (mode === null) this.operating.delete(agentId);
     else this.operating.set(agentId, mode);
-    this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
   }
 
   // A budget controls spend only. It never changes scheduling, stalls or approval policy.
@@ -264,8 +264,8 @@ export class SpendLimits {
       if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a whole number of tokens above 0`);
       ceiling[key] = value;
     }
-    this.emergency = ceiling;
     this.write({ kind: "ceiling", at: this.now().toISOString(), ceiling });
+    this.emergency = ceiling;
     return this.ceiling();
   }
 
@@ -322,15 +322,16 @@ export class SpendLimits {
 
   /** A person sets an agent's lines; null goes back to the defaults. Each line must be a positive number. */
   setLimits(agentId: string, limits: Partial<SpendLimitConfig> | null): SpendLimitConfig {
-    if (limits === null) this.limits.delete(agentId);
-    else {
+    if (limits !== null) {
       for (const [key, value] of Object.entries(limits)) {
         if (!(key in DEFAULT_SPEND_LIMITS)) throw new Error(`Unknown limit ${key}`);
         if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error(`${key} must be a positive number`);
       }
-      this.limits.set(agentId, { ...(this.limits.get(agentId) ?? {}), ...limits });
     }
-    this.write({ kind: "limits", at: this.now().toISOString(), agentId, limits: limits === null ? null : this.limits.get(agentId) ?? {} });
+    const next = limits === null ? null : { ...this.limits.get(agentId), ...limits };
+    this.write({ kind: "limits", at: this.now().toISOString(), agentId, limits: next });
+    if (next === null) this.limits.delete(agentId);
+    else this.limits.set(agentId, next);
     return this.limitsOf(agentId);
   }
 

@@ -51,7 +51,12 @@ export async function auditExportRoute(route: string, url: URL, res: ServerRespo
   if (route === "GET /api/audit") {
     const query: AuditQuery = {};
     for (const key of ["person", "box", "kind", "from", "to", "before"] as const) { const value = url.searchParams.get(key); if (value) query[key] = value; }
-    if ((query.from !== undefined && Number.isNaN(Date.parse(query.from))) || (query.to !== undefined && Number.isNaN(Date.parse(query.to)))) { deps.send(400, apiError("audit-window")); return true; }
+    const { from, to } = query;
+    if (from !== undefined || to !== undefined) {
+      // Searches may specify just one bound. Validate it without narrowing the query.
+      try { exportWindow(from ?? to ?? "", to ?? from ?? ""); }
+      catch { deps.send(400, apiError("audit-window")); return true; }
+    }
     const limit = Number(url.searchParams.get("limit"));
     if (limit > 0) query.limit = limit;
     deps.send(200, await deps.timeline!(query));

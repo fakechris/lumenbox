@@ -181,6 +181,17 @@ test("limits are validated and persisted; null returns to the defaults; today's 
     assert.throws(() => limits.setLimits("vic", { nope: 1 } as never), /Unknown limit nope/);
     assert.equal(limits.setLimits("vic", { perDay: 50 }).perDay, 50);
     assert.equal(harness({ path, clock }).limits.limitsOf("vic").perDay, 50);
+    limits.setOperating("vic", "stops");
+    limits.setCeiling({ budgetTokens: 1000 });
+    rmSync(path);
+    mkdirSync(path);
+    assert.throws(() => limits.setLimits("vic", null));
+    assert.throws(() => limits.setOperating("vic", null));
+    assert.throws(() => limits.setCeiling({ budgetTokens: 2000 }));
+    assert.equal(limits.limitsOf("vic").perDay, 50);
+    assert.equal(limits.operatingOf("vic"), "stops");
+    assert.equal(limits.ceiling().budgetTokens, 1000);
+    rmSync(path, { recursive: true });
     assert.deepEqual(limits.setLimits("vic", null), DEFAULT_SPEND_LIMITS);
     assert.deepEqual(harness({ path, clock }).limits.limitsOf("vic"), DEFAULT_SPEND_LIMITS);
     const rows = todaysRows([
