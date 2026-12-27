@@ -27,7 +27,7 @@ class Postgres implements Connection {
   private readonly worker: Worker;
   private readonly port: MessageChannel["port1"];
   private stopped = false;
-  constructor({uriPath,installation}: OrgConfig, create: boolean) {
+  constructor({uriPath,installation}: OrgConfig, create: boolean, private readonly invalidate: () => void) {
     if (!uriPath || !/^postgres(ql)?:\/\//.test(readFileSync(uriPath,"utf8").trim())) throw new Error("Invalid PostgreSQL URI file");
     const { port1, port2 } = new MessageChannel();
     this.port = port1;
@@ -35,10 +35,13 @@ class Postgres implements Connection {
     this.worker = new Worker(bundled ? ORG_PG_WORKER : new URL(import.meta.url.endsWith(".ts") ? "./org-pg-worker.ts" : "./org-pg-worker.js", import.meta.url), {
       eval: bundled, workerData: { channel: port2, uriPath, installation, create }, transferList: [port2],
     });
-    this.worker.on("error", () => { this.stopped = true; });
+    const failed = () => { if (!this.stopped) this.invalidate(); };
+    this.worker.once("error", failed);
+    this.worker.once("exit", failed);
     this.worker.unref();
   }
   close() {
+    if (this.stopped) return;
     this.stopped = true;
     this.port.close();
     void this.worker.terminate();
@@ -49,7 +52,7 @@ class Postgres implements Connection {
     const signal = new Int32Array(new SharedArrayBuffer(4));
     this.port.postMessage({ sql: sql.replaceAll("?", () => "$" + ++index), values, signal, inside });
     if (Atomics.wait(signal, 0, 0, 9000) === "timed-out") {
-      this.close();
+      this.invalidate();
       throw new Error("Organisation database timed out");
     }
     const answer = receiveMessageOnPort(this.port)?.message;
@@ -58,12 +61,12 @@ class Postgres implements Connection {
   }
 }
 
-type Open = (home: string, config: OrgConfig, create: boolean) => Connection;
-const drivers: Record<Backend, Open> = { sqlite, postgres: (_, config, create) => new Postgres(config,create) };
+type Open = (home: string, config: OrgConfig, create: boolean, invalidate: () => void) => Connection;
+const drivers: Record<Backend, Open> = { sqlite, postgres: (_, config, create, invalidate) => new Postgres(config,create,invalidate) };
 
-export function openAdapter(home: string, config: OrgConfig, create: boolean) {
+export function openAdapter(home: string, config: OrgConfig, create: boolean, invalidate: () => void) {
   if (!Object.hasOwn(drivers,config.backend)) throw new Error("Invalid organisation database configuration");
-  const connection = drivers[config.backend](home,config,create);
+  const connection = drivers[config.backend](home,config,create,invalidate);
   const sql = dialects[config.backend];
   let inside = false;
   const query = (statement: string, ...values: string[]) => connection.query(statement,values,inside);

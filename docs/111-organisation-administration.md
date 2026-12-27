@@ -369,7 +369,8 @@ Before starting the server, use an empty, dedicated AGENTBOX_HOME. Run
 then type the selected mode into the launching terminal. On a remote host, forward the
 printed port to the same local port over SSH. The wizard expires after ten minutes without
 a choice. It accepts no credentials. After setup, check `lumenbox org-db validate` and
-`lumenbox org-db status`, start the server and continue at `/admin`. For unattended installs,
+`lumenbox org-db status`, start the server, create the first administrator at `/bootstrap`,
+then open `/admin`. For unattended installs,
 choose exactly one command instead.
 
 - `lumenbox org-db setup sqlite` keeps data in the home. No database container is required.

@@ -53,9 +53,24 @@ try {
   assert.equal(JSON.parse(db.document("session-epochs.json")).one,7);
   assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id='member'")[0].duty,"audit");
   assert.equal(db.query("SELECT identity FROM org_identities WHERE member_id='member'")[0].identity,"door:member");
-  db.query("DELETE FROM org_schema_migrations WHERE version=1");
-  assert.throws(()=>schemaPlan(db),/history mismatch/);
+  // Lose the worker before COMMIT. A new lookup must check the installation
+  // again and must not continue or replay the interrupted transaction.
+  assert.throws(() => db.transaction(() => {
+    db.query("UPDATE org_sessions SET epoch=8 WHERE principal='one'");
+    const wait = Atomics.wait;
+    try {
+      Atomics.wait = () => "timed-out";
+      db.query("SELECT 1");
+    } finally { Atomics.wait = wait; }
+  }), /timed out/);
+  const reopened = databaseAt(home);
+  assert.notEqual(reopened, db);
+  assert.equal(JSON.parse(reopened.document("session-epochs.json")).one, 7);
   db.close();
+  assert.equal(databaseAt(home), reopened);
+  reopened.query("DELETE FROM org_schema_migrations WHERE version=1");
+  assert.throws(()=>schemaPlan(reopened),/history mismatch/);
+  reopened.close();
   console.log("PostgreSQL PASS adoption, rollback, retry and history verification");
 } finally {
   source.close();

@@ -36,7 +36,7 @@ export class OrgDatabase {
   readonly sql;
   constructor(readonly home: string, readonly config: OrgConfig, create = false) {
     if (!config.installation) throw new Error("Missing installation id");
-    this.adapter = openAdapter(home,config,create);
+    this.adapter = openAdapter(home,config,create,() => this.close());
     this.query = this.adapter.query;
     this.transaction = this.adapter.transaction;
     this.sql = this.adapter.sql;

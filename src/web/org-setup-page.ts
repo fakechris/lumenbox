@@ -43,7 +43,7 @@ form.onsubmit=async event=>{
     if(!response.ok)throw Error();
     const data=await response.json();
     form.hidden=true;document.querySelector("h1").textContent="${t("组织数据库已就绪","Organisation database ready")}";
-    result.textContent=data.backend+" · Schema v"+data.current+" · ${t("校验通过。请启动组织服务，登录 /admin 继续配置。","Verified. Start the server and sign in at /admin to continue.")}";
+    result.textContent=data.backend+" · Schema v"+data.current+" · ${t("校验通过。启动组织服务后，先在 /bootstrap 创建首位管理员，再进入 /admin。","Verified. Start Server, create the first administrator at /bootstrap, then open /admin.")}";
   }catch{
     result.setAttribute("role","alert");
     result.textContent="${t("未确认初始化成功。请查看终端提示，先核对存储状态。","Setup was not confirmed. Check the terminal and storage status before retrying.")}";
