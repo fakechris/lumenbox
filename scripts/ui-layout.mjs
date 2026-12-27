@@ -52,6 +52,14 @@ try {
     for (const path of ["/app/jev-settings.js", "/app/supervision.js"]) {
       assert.equal((await context.request.get(meta.base + path)).status(), 404);
     }
+    await page.route("**/api/schedules", route => route.abort(), { times: 1 });
+    await page.locator('[data-chip="routines"]').click();
+    const retry = page.locator("#screen-body button.act").filter({ hasText: lang === "zh" ? "重试" : "Retry" });
+    await retry.waitFor();
+    assert.match(await page.locator("#screen-body").innerText(), /定时任务|timed tasks/);
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/schedules") && r.ok()), retry.click()]);
+    await retry.waitFor({ state: "detached" });
+    await page.locator("#screen-close").click();
     const sent = [];
     const reply = (glob, json) => page.route("**/api/" + glob, route => {
       if (route.request().method() === "POST") sent.push(route.request().postDataJSON());

@@ -1,5 +1,6 @@
 /** One session in the middle of the page (INV-3299): what its pages and the tabs beside them say. */
 export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
+  "ui.next.screen.schedulesFailed": ["未能读取定时任务，请重试。", "Could not load timed tasks. Try again."],
   "ui.next.archive.recordings": ["历史录像", "Recordings"],
   "ui.next.archive.missing": ["这条消息已不在当前记录中", "This message is no longer in the record"],
   "ui.next.archive.bill": ["历史链接统计", "Linked usage summary"],

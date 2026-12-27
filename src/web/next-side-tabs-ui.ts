@@ -190,7 +190,13 @@ function sideRunsRead(routine, key) {
 
 function routinesTab(agent) {
   var pane = el("div", "side-tab"), visit = sideRoutinesRead(agent), rows = sideRoutines(agent);
-  if (!settings.routines) { pane.appendChild(el("p", "note", t(visit.failed ? "ui.next.chat.readFailed" : "ui.next.auto.reading"))); return pane; }
+  if (visit.failed) {
+    var retry = el("button", "act", t("ui.next.system.retry"));
+    retry.addEventListener("click", function () { if (screen2.sideRead === visit) screenTab("routines"); });
+    pane.appendChild(el("p", "note", t("ui.next.screen.schedulesFailed"))); pane.appendChild(retry);
+    return pane;
+  }
+  if (!settings.routines) { pane.appendChild(el("p", "note", t("ui.next.auto.reading"))); return pane; }
   if (!rows.length) pane.appendChild(el("p", "note", t("ui.next.overview.noRoutines")));
   rows.forEach(function (routine) { pane.appendChild(sideRoutineRow(agent, routine)); });
   pane.appendChild(el("p", "note", t("ui.next.screen.routinesHint", { name: agent.name })));

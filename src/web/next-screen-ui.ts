@@ -596,6 +596,7 @@ function screenStart() {
 }
 /** A tab pressed: what was open in it is still there. The one already shown, pressed again, goes back to its own list. */
 function screenTab(tab) {
+  if (tab === "routines" && screen2.sideRead && screen2.sideRead.failed) screen2.sideRead = null;
   if (tab === screen2.tab && screen2.open) {
     besideStack(chat.agentId, tab).length = 0;
     if (tab === "files" && screen2.preview) { screen2.via = null; closeScreenFile(); return; }
