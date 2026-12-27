@@ -9,6 +9,7 @@ import { checkIdentity, identityQuery } from "./org-identity.ts";
 const { channel, uriPath, installation, create } = workerData as {
   channel: MessagePort; uriPath: string; installation: string; create: boolean;
 };
+let versionPin: string | undefined;
 let client: Client | undefined;
 let retryAt = 0, delay = 250;
 
@@ -20,7 +21,7 @@ function discard(connection: Client) {
   void connection.end().catch(() => {});
 }
 
-async function connect(): Promise<Client> {
+async function connect(expected?: string): Promise<Client> {
   const connectionString = readFileSync(uriPath, "utf8").trim();
   if (!/^postgres(ql)?:\/\//.test(connectionString)) throw new Error();
   const connection = new Client({
@@ -31,19 +32,19 @@ async function connect(): Promise<Client> {
   connection.on("error", () => discard(connection));
   await connection.connect();
   // Creation is one offline transaction, without an identity until initialization.
-  if (!create) checkIdentity((await connection.query(identityQuery)).rows, installation);
+  if (!create) versionPin = checkIdentity((await connection.query(identityQuery)).rows, installation, expected ?? versionPin);
   delay = 250;
   return connection;
 }
 
 if (workerData.backend === "mysql") {
   void import("./org-mysql.ts").then(({serveMysql}) => serveMysql(workerData));
-} else channel.on("message", async ({ sql, values, signal, inside }) => {
+} else channel.on("message", async ({ sql, values, signal, inside, expected }) => {
   let connected = false;
   try {
     // Never continue a transaction on a new connection or replay an ambiguous write.
     if (!client && (inside || Date.now() < retryAt)) throw new Error();
-    const connection = client ?? await connect();
+    const connection = client ?? await connect(expected);
     connected = true;
     const result = await connection.query(sql, values);
     if (sql === "COMMIT" && result.command !== "COMMIT") throw new Error();

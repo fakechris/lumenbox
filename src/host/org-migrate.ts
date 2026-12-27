@@ -5,7 +5,7 @@ import { copyHistory, schemaPlan, upgradeSchema } from "./org-schema.ts";
 import { HOME_LOCK_FILE } from "./home-lock.ts";
 import { reserveWriter } from "../process-lock.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deepStrictEqual } from "node:assert";
@@ -66,13 +66,37 @@ function offline<T>(home: string, run: () => T): T {
   finally { unlock(); }
 }
 
+// The UUID-named configuration is written only after the verified import commits.
+// A missing marker alone is never permission to adopt an arbitrary database.
+function resumeSelection(home: string, target: Omit<OrgConfig, "installation">): boolean {
+  const required = join(home, "organisation-db.required");
+  const path = join(home, marker);
+  if (existsSync(path) || !existsSync(required)) return false;
+  const installation = readFileSync(required, "utf8");
+  const pending = readdirSync(home).filter(name =>
+    name.startsWith(marker + ".") && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(name.slice(marker.length + 1))
+  ).map(name => join(home, name)).filter(file => {
+    if (!lstatSync(file).isFile()) return false;
+    const config = JSON.parse(readFileSync(file, "utf8")) as OrgConfig;
+    return config.installation === installation && config.backend === target.backend && config.uriPath === target.uriPath;
+  });
+  if (pending.length !== 1) throw new Error("Missing or ambiguous pending organisation database configuration");
+  const db = new OrgDatabase(home, { ...target, installation });
+  try { schemaPlan(db); } finally { db.close(); }
+  renameSync(pending[0]!, path);
+  return true;
+}
+
 function importRecords(home: string, target: Omit<OrgConfig, "installation">): void {
-    if (target.backend === "mysql") {
+    if (target.backend !== "sqlite") {
       const file = target.uriPath && realpathSync(target.uriPath);
-      if (!file || file.startsWith(realpathSync(home)+sep)) throw new Error("Use a separate MySQL URI file");
+      if (!file || file.startsWith(realpathSync(home)+sep) || resolve(target.uriPath!).startsWith(home+sep)) {
+        throw new Error("Use a separate database URI file outside the home");
+      }
       const stat = statSync(file);
-      if (!stat.isFile() || stat.size > 16384) throw new Error("Invalid MySQL URI file");
+      if (!stat.isFile() || stat.size > 16384) throw new Error("Invalid database URI file");
     }
+    if (resumeSelection(home, target)) return;
     const source = databaseAt(home);
     if (source?.config.backend === target.backend) throw new Error("Already using this database mode");
     const config = { ...target, installation: source?.config.installation ?? randomUUID() };

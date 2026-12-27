@@ -18,6 +18,42 @@ export function control(name: string) {
 
 export type ControlEntry = [string,string,boolean];
 
+// Keep UTC timestamps with whole-second precision as supplied. Unknown dates
+// always participate in budget checks. Keep the original JSON untouched.
+function usageTime(at: unknown) {
+  const ms = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(ms)) return "";
+  const iso = new Date(ms).toISOString();
+  if (iso.length !== 24) return "";
+  return at === iso.replace(".000Z", "Z") ? String(at) : iso;
+}
+
+export function validateUsage(r: Record<string, unknown>, previous = 0) {
+  if (!Number.isSafeInteger(r.seq) || Number(r.seq) <= previous || r.seq === Number.MAX_SAFE_INTEGER) {
+    throw new Error("Invalid or non-increasing usage sequence");
+  }
+  for (const key of ["inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens"]) {
+    if (r[key] !== undefined && (!Number.isSafeInteger(r[key]) || Number(r[key]) < 0)) throw new Error("Invalid usage counters");
+  }
+  return Number(r.seq);
+}
+
+export function upgradeUsage(db: OrgDatabase) {
+  let cursor = "0", previous = 0;
+  for (;;) {
+    const rows = db.query("SELECT seq,usage_seq,occurred_at,data FROM org_usage WHERE archived=0 AND seq>? ORDER BY seq LIMIT 256", cursor);
+    for (const row of rows) {
+      cursor = String(row.seq);
+      const record = JSON.parse(row.data!);
+      previous = validateUsage(record,previous);
+      if (previous !== Number(row.usage_seq)) throw new Error("Usage cursor mismatch");
+      const time = usageTime(record.at);
+      if (row.occurred_at !== time) db.query("UPDATE org_usage SET occurred_at=? WHERE seq=?",time,cursor);
+    }
+    if (rows.length < 256) return;
+  }
+}
+
 function project([name,data,archived]: ControlEntry) {
   const spec = control(name);
   if (!spec) throw new Error("Unknown organisation stream");
@@ -29,10 +65,9 @@ function project([name,data,archived]: ControlEntry) {
   let columns = "stream,archived,occurred_at,event_kind,subject_key";
   if (name === "usage.jsonl") {
     columns += ",usage_seq,input_tokens,output_tokens";
-    for (const n of [r.seq,r.inputTokens ?? 0,r.outputTokens ?? 0]) {
-      if (!Number.isSafeInteger(n)) throw new Error("Invalid usage counters");
-      args.push(String(n));
-    }
+    validateUsage(r);
+    args[2] = usageTime(r.at);
+    args.push(String(r.seq), String(r.inputTokens ?? 0), String(r.outputTokens ?? 0));
   }
   args.push(data);
   return { table:spec.table,columns,args };

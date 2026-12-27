@@ -1,3 +1,4 @@
+import { verifyReconnect } from "./org-reconnect.mjs";
 // Build a released v3 installation in a dedicated empty test database.
 import assert from "node:assert/strict";
 import { mkdirSync,writeFileSync } from "node:fs";
@@ -38,5 +39,6 @@ try {
   assert.equal(db.lines("usage.jsonl").length,1);
   assert.equal(db.lines("org-knowledge.jsonl").length,1);
   assert.equal(db.document("controlPreparation"),undefined);
+  await verifyReconnect(db);
   console.log("PASS MySQL v3 offline upgrade, interruption and retry");
 } finally { db.close(); }

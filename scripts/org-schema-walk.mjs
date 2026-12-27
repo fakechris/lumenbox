@@ -1,3 +1,4 @@
+import { verifyReconnect } from "./org-reconnect.mjs";
 /** Disposable PostgreSQL only. Exercise the upgrade path separately from a new installation. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -53,6 +54,7 @@ try {
   assert.equal(JSON.parse(db.document("session-epochs.json")).one,7);
   assert.equal(db.query("SELECT duty FROM org_admin_grants WHERE member_id='member'")[0].duty,"audit");
   assert.equal(db.query("SELECT identity FROM org_identities WHERE member_id='member'")[0].identity,"door:member");
+  await verifyReconnect(db);
   // Lose the worker before COMMIT. A new lookup must check the installation
   // again and must not continue or replay the interrupted transaction.
   assert.throws(() => db.transaction(() => {
