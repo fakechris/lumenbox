@@ -28,7 +28,7 @@ export function lastReport(task: Pick<Task, "history" | "createdAt">, limit = 70
 /** An assignment can receive a turn after a dependency clears without gaining
  * a controllable root. Share the fact of that binding, never its private id. */
 export function taskWorkView(task: Task) {
-  return { work: workRootSummary(task), hasWorkBinding: workOf(task) !== undefined };
+  return { work: workRootSummary(task), boundWithoutRoot: !task.workRoot && workOf(task) !== undefined ? true : undefined };
 }
 
 export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAgent?: (id: string) => boolean) {
