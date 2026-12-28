@@ -30,23 +30,39 @@ function chooseTeam(name) {
 /** The control above the agent list. Hidden when no agent here is in a team. */
 function renderTeams(agents) {
   var holder = $("teams"), names = teamsOf(agents);
+  if (teams.renaming && names.indexOf(teams.chosen) < 0) teams.renaming = false;
+  if (teams.renaming && holder.querySelector("input")) return; // Keep the live edit through background redraws.
   holder.replaceChildren();
   holder.hidden = names.length === 0;
   if (holder.hidden) return;
   if (teams.renaming) {
     var input = el("input"), save = el("button", "act", t("ui.next.settings.save"));
+    var cancel = el("button", "", t("ui.next.act.cancel"));
+    function stopRename() { teams.renaming = false; render(); }
+    cancel.addEventListener("click", stopRename);
     input.value = teams.chosen;
+    input.setAttribute("aria-label", t("ui.next.team.rename"));
+    input.addEventListener("keydown", function (event) {
+      if (event.isComposing || save.disabled) return;
+      if (event.key === "Escape") { event.stopPropagation(); stopRename(); }
+      if (event.key === "Enter") save.click();
+    });
     save.addEventListener("click", function () {
       var to = input.value.trim();
       if (!to || to === teams.chosen) { teams.renaming = false; render(); return; }
+      save.disabled = cancel.disabled = input.disabled = true;
       postJson("/api/teams/rename", { from: teams.chosen, to: to }).then(function () {
         teams.renaming = false; teams.chosen = "";
         // The server writes a team's name its own way (lower case, hyphens): the one it now is, is chosen.
         var written = to.toLowerCase().replace(/\\s+/g, "-");
         refresh().then(function () { chooseTeam(teamsOf(agentsHere()).filter(function (name) { return name.toLowerCase() === written; })[0] || ""); });
-      }, failed);
+      }, function (error) {
+        save.disabled = cancel.disabled = input.disabled = false;
+        failed(error);
+        input.focus();
+      });
     });
-    holder.appendChild(input); holder.appendChild(save); input.focus();
+    holder.appendChild(input); holder.appendChild(save); holder.appendChild(cancel); input.focus();
     return;
   }
   var pick = el("select"), option = function (value, text) { var node = el("option", "", text); node.value = value; node.selected = value === teams.chosen; pick.appendChild(node); };

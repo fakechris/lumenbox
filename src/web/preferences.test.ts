@@ -65,8 +65,11 @@ test("the routes: /api/me carries the preferences, a post changes them, and a re
     assert.deepEqual(again.preferences, { groupBy: "az", team: "media" });
 
     // A rename with nobody in the team is refused with the reason, not a 500.
-    const rename = await fetch(`${base}/api/teams/rename`, { method: "POST", headers, body: JSON.stringify({ from: "media", to: "content" }) });
+    const rename = await fetch(`${base}/api/teams/rename?lang=en`, { method: "POST", headers, body: JSON.stringify({ from: "media", to: "content" }) });
     assert.equal(rename.status, 400);
+    const zh = await fetch(`${base}/api/teams/rename?lang=zh`, { method: "POST", headers, body: JSON.stringify({ from: "media", to: "content" }) });
+    assert.equal(zh.status, 400);
+    assert.match(((await zh.json()) as { error: string }).error, /没有智能体属于“media”/);
     assert.match(((await rename.json()) as { error: string }).error, /No agent is in a team called "media"/);
   } finally {
     stop?.();
