@@ -423,7 +423,7 @@ function closePanel() {
 }
 
 var panelTimer = 0;
-function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(panelTimer); panelTimer = setTimeout(loadPanel, 500); } }
+function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(panelTimer); panelTimer = setTimeout(function () { if (panel.taskId === taskId) loadPanel(); }, 500); } }
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
   $("scrim").addEventListener("click", function (event) {

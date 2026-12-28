@@ -291,6 +291,9 @@ export function nextFire(schedule: Schedule, after: Date, lastRun: Date | undefi
     if (lastRun !== undefined || after.getTime() - schedule.at >= ONCE_GRACE_MS) return undefined;
     return new Date(Math.max(schedule.at, after.getTime()));
   }
+  // The scheduler still checks this minute, even if the page opened partway
+  // through it. Once accounted for, isDue rules it out for previews too.
+  if (isDue(schedule, after, lastRun, timezone)) return after;
   // Minute by minute from the next whole minute, jumping a day or an hour at a time when
   // the day or the hour cannot match — a year is the horizon, as a yearly cron needs.
   const horizon = after.getTime() + 366 * 86_400_000;
@@ -327,13 +330,14 @@ export function upcomingFires(schedule: Schedule, now: Date, lastRun: Date | und
   return out;
 }
 
-export function describeSchedule(schedule: Schedule): string {
-  if (schedule.at !== undefined) return `once, at ${new Date(schedule.at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+export function describeSchedule(schedule: Schedule, language: "en" | "zh" = "en"): string {
+  const zh = language === "zh";
+  if (schedule.at !== undefined) return `${zh ? "仅一次，" : "once, at "}${new Date(schedule.at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
   if (schedule.everyMs !== undefined) {
     const minutes = Math.round(schedule.everyMs / 60_000);
-    if (minutes % 1440 === 0) return `every ${minutes / 1440} day(s)`;
-    if (minutes % 60 === 0) return `every ${minutes / 60} hour(s)`;
-    return `every ${minutes} minute(s)`;
+    if (minutes % 1440 === 0) return zh ? `每 ${minutes / 1440} 天` : `every ${minutes / 1440} day(s)`;
+    if (minutes % 60 === 0) return zh ? `每 ${minutes / 60} 小时` : `every ${minutes / 60} hour(s)`;
+    return zh ? `每 ${minutes} 分钟` : `every ${minutes} minute(s)`;
   }
 
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -344,12 +348,12 @@ export function describeSchedule(schedule: Schedule): string {
     // one that surprises people.
     parts.push(
       schedule.hours === undefined
-        ? "every minute"
-        : `every minute of ${schedule.hours.map(hour => `${pad(hour)}:00`).join(", ")}`
+        ? (zh ? "每分钟" : "every minute")
+        : zh ? schedule.hours.map(hour => `${pad(hour)} 时的每一分钟`).join("、") : `every minute of ${schedule.hours.map(hour => `${pad(hour)}:00`).join(", ")}`
     );
   } else if (schedule.hours === undefined) {
     parts.push(
-      schedule.minutes.length === 1
+      zh ? "每小时的第 " + schedule.minutes.join("、") + " 分钟" : schedule.minutes.length === 1
         ? `every hour at :${pad(schedule.minutes[0]!)}`
         : `every hour at ${schedule.minutes.map(minute => `:${pad(minute)}`).join(", ")}`
     );
@@ -357,19 +361,19 @@ export function describeSchedule(schedule: Schedule): string {
     const times = schedule.hours.flatMap(hour =>
       schedule.minutes!.map(minute => `${pad(hour)}:${pad(minute)}`)
     );
-    parts.push(`at ${times.join(", ")}`);
+    parts.push(zh ? times.join("、") : `at ${times.join(", ")}`);
   }
 
   if (schedule.daysOfWeek !== undefined) {
     const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    parts.push(`on ${schedule.daysOfWeek.map(day => names[day]).join(", ")}`);
+    parts.push(zh ? schedule.daysOfWeek.map(day => "周" + "日一二三四五六"[day]).join("、") : `on ${schedule.daysOfWeek.map(day => names[day]).join(", ")}`);
   }
   if (schedule.daysOfMonth !== undefined) {
-    parts.push(`on day ${schedule.daysOfMonth.join(", ")} of the month`);
+    parts.push(zh ? schedule.daysOfMonth.join("、") + " 日" : `on day ${schedule.daysOfMonth.join(", ")} of the month`);
   }
   if (schedule.months !== undefined) {
     const names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    parts.push(`in ${schedule.months.map(month => names[month]).join(", ")}`);
+    parts.push(zh ? schedule.months.join("、") + " 月" : `in ${schedule.months.map(month => names[month]).join(", ")}`);
   }
-  return parts.join(" ");
+  return (zh ? parts.reverse() : parts).join(" ");
 }

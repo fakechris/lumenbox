@@ -207,6 +207,7 @@ test("a rehearsal ending updates the matching row even without a webhook or a ne
   assert.ok(at.row("Daily report").text().includes(t("ui.next.auto.outcome.running")));
   assert.equal(at.reason({ outcome: "failed", reason: "Could not resolve authentication method. Expected one of apiKey" }), t("ui.next.auto.modelCredentials"));
   assert.equal(at.reason({ outcome: "failed", reason: "offline" }), "offline");
+  assert.equal(at.reason({ outcome: "observed", agentName: "Ada", reason: "would have: run as a-7f3e" }), t("ui.next.auto.observedAs", { name: "Ada" }));
   assert.equal(at.posts.length, 0);
 });
 

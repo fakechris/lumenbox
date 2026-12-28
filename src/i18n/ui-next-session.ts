@@ -31,7 +31,7 @@ export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
   "ui.next.screen.sayNoModel": ["消息未发送。请先在设置中配置可用模型。", "No model is available yet, so this was not sent. Connect a model in Settings first."],
   "ui.next.session.whole": ["查看定时任务的完整对话", "Read this timed task's whole conversation"],
   "ui.next.screen.out": ["派出的工作", "Sent out"],
-  "ui.next.screen.routinesHint": ["选择定时任务可查看运行记录，点击一条记录可查看详情。要调整时间或内容，请告诉{name}。", "Open a timed task to see each time it ran; open a run to read what it did. To change when it runs or what it does, tell {name}."],
+  "ui.next.screen.routinesHint": ["选择定时任务可查看运行记录，点击一条记录可查看详情。有编辑权限时，可在「定时任务」中调整时间或内容，也可以告诉{name}。", "Open a timed task to see each time it ran; open a run to read what it did. With edit access, change the schedule or instructions in Automation, or tell {name}."],
   "ui.next.screen.routineOn": ["启用{name}", "Turn on {name}"],
   "ui.next.screen.routineOff": ["停用{name}", "Turn off {name}"],
   "ui.next.session.askedNote": ["这里记录了{name}处理同事请求的过程。如需调整任务，请在主对话中说明。", "This is the record of what {name} did about a teammate's request. To change its direction, say so in the main conversation."],

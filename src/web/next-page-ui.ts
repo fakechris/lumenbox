@@ -186,7 +186,7 @@ h2.group:first-child { margin-top: 0; }
    expects, a raised outline for the others, red outline for what cannot be undone. Chips stay flat and borderless. */
 ${LUMEN_ACTIONS}.acts { display: flex; gap: 6px; flex: none; }
 .empty { color: var(--muted); padding: 48px 0; text-align: center; max-width: 880px; }
-.board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px; align-items: start; }
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; align-items: start; align-content: start; }
 .col { background: var(--rail); border-radius: 14px; padding: 12px; }
 .col h2.group { margin: 0 0 10px; }
 .card { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 8px; }

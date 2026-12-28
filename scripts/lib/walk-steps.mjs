@@ -4482,12 +4482,19 @@ export const STEPS = [
       await c.page.locator('[data-nav="work"]').click();
       await row.waitFor({ state: "visible", timeout: 5000 });
       c.manualRows = await row.count();
-      await row.getByText(title, { exact: true }).first().click({ timeout: 5000 });
+      await c.page.locator('[data-layout="board"]').click();
+      const card = c.page.locator("#view .board .card").filter({ hasText: title });
+      await card.click({ timeout: 5000 });
       await c.page.locator("#panel").waitFor({ state: "visible", timeout: 5000 });
       const panel = c.page.locator("#panel");
       await panel.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
       await panel.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).click({ timeout: 5000 });
       await panel.getByRole("button", { name: c.t("ui.next.archive.drop") }).waitFor({ timeout: 5000 });
+      c.boardFits = await card.evaluate(node => {
+        const view = document.querySelector("#view").getBoundingClientRect(), rect = node.getBoundingClientRect();
+        return rect.left >= view.left && rect.right <= view.right + 1;
+      });
+      await c.page.locator('[data-layout="list"]').click();
       c.manualCloseOnly = !await panel.getByText(c.t("ui.wc.pauseSelected")).count();
       await panel.getByRole("button", { name: c.t("ui.wc.back"), exact: true }).click({ timeout: 5000 });
       await c.page.locator('[data-nav="auto"]').click({ timeout: 5000 });
@@ -4506,7 +4513,7 @@ export const STEPS = [
       await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
       const assigned = c.page.locator("#view [data-work]").filter({ hasText: second });
       await assigned.getByText(c.t("ui.next.state.assigned"), { exact: true }).waitFor({ timeout: 5000 });
-      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned"), { exact: true }).isVisible();
+      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned", { id: await assigned.getAttribute("data-work") }), { exact: true }).isVisible();
       c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
       await c.page.locator("#agent-new").click({ timeout: 5000 });
       await c.page.locator("#member").waitFor({ state: "visible", timeout: 5000 });
@@ -4519,6 +4526,7 @@ export const STEPS = [
       ...want(c.oneDrawer && c.restoredWork, "the agent drawer competes with the work panel or loses it on Escape"),
       ...want(c.assignmentExplained, "assignment without a dispatch looks queued"),
       ...want(c.newRecordSelected, "the previous task is still actionable after creating another"),
+      ...want(c.boardFits, "the selected column is outside the board beside the open panel"),
       ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),
       ...want(c.panelClosed, "work actions remain over an unrelated view"),

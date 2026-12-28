@@ -4002,6 +4002,11 @@ test("a row's one line: what the member asks of the person, else what it says it
   const mia = { id: "mia", name: "Mia", title: "Operations", running: true, facts: { unreadCount: 0, now: { text: said, at: ago(2), conversation: "main", taskId: "t1" } as Record<string, unknown> } };
   const working = { id: "t1", assigneeId: "mia", conversation: "main", status: "doing", title: "Reconcile October", updatedAt: ago(30), reading: { phase: "working", reason: "working" } };
   const other = { ...working, id: "t5", title: "Renewal notices" };
+  const manual = { ...other, origin: { kind: "user" }, status: "open", reading: { phase: "queued" } };
+  for (const status of ["open", "doing", "done", "dropped"]) {
+    const row = { ...manual, blockers: [{ id: "t1", status }] };
+    assert.equal(reasonOf(row), ["done", "dropped"].includes(status) ? "ui.next.line.assigned(t5)" : "ui.next.line.blocker.dependency");
+  }
   page.agents = { mia }; page.rows = [working, other];
   // Working, and it said what on: its words, on the row of the work its turn is on and nowhere else.
   assert.deepEqual([memberLine(mia), reasonOf(working), reasonOf(other)], [said, said, "ui.next.line.reason.working"]);

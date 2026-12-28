@@ -8,11 +8,22 @@
  */
 import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
 
-export const NEXT_AUTO_JS = `
-var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "", runs: null, trigger: "schedule", read: 0, poll: 0 };
+export const ROUTINE_CADENCE_JS = `
+function routineCadence(row) {
+  var preset = AUTO_TIMES.find(function (pair) { return pair[1] === row.schedule; });
+  if (preset) return t("ui.next.auto.time." + preset[0]);
+  if (row.schedule === "@hourly") return t("ui.next.auto.time.hourly");
+  if (row.describedZh && /^zh(-|$)/i.test(document.documentElement.lang)) return row.describedZh;
+  return row.described || row.schedule || "";
+}
+
 // minute hour day month weekday, as the scheduler reads it
 var AUTO_TIMES = [["hourly", "0 * * * *"], ["daily", "0 9 * * *"], ["weekdays", "0 9 * * 1-5"], ["monday", "0 9 * * 1"]];
+`;
 
+export const NEXT_AUTO_JS = `
+var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "", runs: null, trigger: "schedule", read: 0, poll: 0 };
+${ROUTINE_CADENCE_JS}
 /** A routine's runs: its slug in its box, as two boxes may each have a routine of one slug (INV-2756). */
 function autoKey(row) { return row.boxId && row.boxId !== auto.home ? row.slug + "@" + row.boxId : row.slug; }
 function autoGroups(routines) {
@@ -317,6 +328,7 @@ function runWhen(at) {
 /** A run's outcome in words a person reads; a result with no words of its own is shown as recorded. */
 function runReason(run) {
   if (run.outcome === "unreported") return "";
+  if (run.outcome === "observed") return run.agentName ? t("ui.next.auto.observedAs", { name: run.agentName }) : t("ui.next.auto.mode.chip.observe");
   if (run.outcome === "failed" && /^(Could not resolve authentication method[.]|No credential for )/.test(run.reason || "")) return t("ui.next.auto.modelCredentials");
   return run.reason;
 }
@@ -636,8 +648,7 @@ function renderAuto(view) {
     if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
     if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes, age: routine.oldestPushMs == null ? "—" : Math.floor(routine.oldestPushMs / 1000) })));
-    var preset = AUTO_TIMES.find(function (pair) { return pair[1] === routine.schedule; });
-    var cadence = preset ? t("ui.next.auto.time." + preset[0]) : routine.described || routine.schedule || "";
+    var cadence = routineCadence(routine);
     body.appendChild(el("div", "why", [cadence, when].filter(Boolean).join(" · ")));
     if (routine.process) body.appendChild(el("div", "why", [routine.process.role, routine.runnerId ? ownerName(routine.runnerId) : t("ui.next.auto.unconfirmedRunner")].filter(Boolean).join(" · ")));
     if (routine.process || routine.lastResult || routine.running || routine.hold) {
