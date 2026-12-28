@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { A2uiMessage } from "../host/show-ui-catalog.ts";
 import type { ChannelAdapter, InboundMessage } from "./manager.ts";
 import { CHAT_CARD_BUTTONS, buttonText, surfaceCard, surfaceText, type SurfaceCardState } from "./surface-card.ts";
@@ -26,7 +26,7 @@ export class SurfaceReplies {
     const byText = !adapter.postSurfaceCard || card.buttons.length > CHAT_CARD_BUTTONS || card.needsForm;
     let code: string | undefined;
     if (byText && input.draw && card.buttons.length && !card.needsForm) {
-      do { code = randomUUID().slice(0, 8); } while (this.posted.has(code));
+      do { code = randomBytes(4).toString("hex"); } while (this.posted.has(code));
     }
     if (code) {
       // Session-local, like the chat route. A restart or eviction requires a fresh card, never a guess at the last question.
