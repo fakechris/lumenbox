@@ -38,19 +38,36 @@ export interface DeviceRouteDeps {
    * turn phone access on. Absent in an organisation, which pairs through its public address.
    */
   lan?: { ownerId: string; state: string; change(enabled: boolean): Promise<ApiError | undefined> };
+  relaySettings?: { ownerId: string; url: string | null; connected: boolean; locked: boolean; set(url: string | null): Promise<ApiError | undefined> };
   relay?: { on: false } | { on: true; pair(pairing: PairingFor, by: string): { link: string; expiresAt: string; qrSvg: string } | ApiError };
 }
 
 type Answer = { status: number; body: unknown };
 
 export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise<Answer | undefined> {
-  if (route !== "POST /api/devices/lan" && route !== "GET /api/devices" && route !== "POST /api/devices/pairing" && route !== "POST /api/devices/remove") return undefined;
+  if (
+    route !== "POST /api/devices/lan" &&
+    route !== "POST /api/devices/relay" &&
+    route !== "GET /api/devices" &&
+    route !== "POST /api/devices/pairing" &&
+    route !== "POST /api/devices/remove"
+  ) return undefined;
   // Nobody signed in is the installation's one Admin (INV-1681), as for tokens.
   const me = deps.userId === undefined ? soleAdmin(deps.principals.list()) : deps.principals.isKnown(deps.userId) ? deps.principals.resolve(deps.userId).id : undefined;
   if (me === undefined) return { status: 400, body: apiError("token-needs-person", { admins: deps.principals.list().filter(person => person.role === "admin").length }) };
 
   const lan = deps.role === "admin" && deps.lan?.ownerId === me ? deps.lan : undefined;
-  if (route === "GET /api/devices") return { status: 200, body: { devices: deps.devices.list(me), ...(lan ? { lan: lan.state } : {}) } };
+  const relaySettings = deps.role === "admin" && deps.relaySettings?.ownerId === me ? deps.relaySettings : undefined;
+  if (route === "GET /api/devices") {
+    return {
+      status: 200,
+      body: {
+        devices: deps.devices.list(me),
+        ...(lan ? { lan: lan.state } : {}),
+        ...(relaySettings ? { relay: { url: relaySettings.url, connected: relaySettings.connected, locked: relaySettings.locked } } : {}),
+      },
+    };
+  }
 
   if (route === "POST /api/devices/remove") {
     const body = await deps.readJson().catch(() => undefined);
@@ -68,6 +85,18 @@ export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise
     if (typeof body?.enabled !== "boolean") return { status: 400, body: apiError("body-invalid") };
     const error = await lan.change(body.enabled);
     return error ? { status: 503, body: error } : { status: 200, body: { enabled: body.enabled } };
+  }
+  if (route === "POST /api/devices/relay") {
+    if (!relaySettings) return { status: 403, body: apiError("phone-lan-owner") };
+    const body = await deps.readJson().catch(() => undefined);
+    if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
+    if (body.url !== null && typeof body.url !== "string") return { status: 400, body: apiError("body-invalid") };
+    const error = await relaySettings.set(body.url);
+    if (error) {
+      const status = error.code === "phone-relay-env-locked" ? 409 : error.code === "phone-relay-invalid" || error.code === "phone-relay-too-long" ? 400 : 503;
+      return { status, body: error };
+    }
+    return { status: 200, body: { url: relaySettings.url, connected: relaySettings.connected, locked: relaySettings.locked } };
   }
   if (lan && lan.state !== "on") return { status: 503, body: apiError(lan.state === "offline" ? "phone-lan-network" : "phone-lan-off") };
   const pairing: PairingFor = deps.userId === undefined
