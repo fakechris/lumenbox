@@ -22,7 +22,6 @@ import { NEXT_SESSION_JS } from "./next-session-ui.ts";
 import { NEXT_SIDE_FIT_JS } from "./next-side-fit-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
-import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
 
 /** One function's source out of a page script, by name. */
@@ -590,7 +589,7 @@ async function questioned() {
     } },
   });
   const fromPage = (name: string) => source(script, name);
-  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"].map(name => source(NEXT_VIEWS_JS, name)).join("\n") + fromPage("postJson"), p.context);
+  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"].map(fromPage).join("\n") + fromPage("postJson"), p.context);
   p.run("editsStart()"); p.run(OPEN);
   await p.answer({ entries: [{ kind: "text", role: "assistant", text: "Which region?" }], cursor: "e:1" });
   const box = () => p.body.querySelector("textarea")!, send = () => p.body.of("act-primary")[0]!;
