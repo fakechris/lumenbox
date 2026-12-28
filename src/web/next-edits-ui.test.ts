@@ -434,3 +434,43 @@ test("scope drafts and tool validation follow the scope through a team redraw an
   assert.equal(page.editSentBy!(tools.dataset.editKey, { id: "b" }), false);
   assert.equal(page.editSentBy!(tools.dataset.editKey, { scopes: team.scopes }), true);
 });
+
+test("a limit survives a redraw before typing and before blur, without committing on redraw or moving to another row", () => {
+  const document: { activeElement: Node | null } = { activeElement: null };
+  const next: { keptView: unknown } = { keptView: null };
+  const page = pageFunctions([...EDITS, "limitField"], { document, next });
+  const saves: string[] = [];
+  function field(key: string) {
+    const events: Record<string, () => void> = {};
+    const node = Object.assign(el("input"), {
+      value: "20", selectionStart: 0, selectionEnd: 0,
+      focus() { document.activeElement = node; },
+      setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; },
+    });
+    node.addEventListener = (name, handler) => { events[name] = handler; };
+    page.limitField!(node, key, () => saves.push(key + "=" + node.value));
+    return { node, events };
+  }
+  const first = field("ada:day"), second = field("ada:day"), last = field("ada:day"), other = field("bob:day");
+  const view = el("div");
+  view.appendChild(first.node);
+  first.node.focus();
+  first.node.setSelectionRange(0, 2);
+  const selected = page.keepEdits!(view);
+  view.replaceChildren(second.node);
+  page.restoreEdits!(view, selected);
+  assert.equal(document.activeElement, second.node);
+  assert.equal(second.node.selectionEnd, 2);
+  assert.equal(second.node.dataset.edited, undefined);
+  type(second.node, "8");
+  next.keptView = page.keepEdits!(view);
+  second.events.change!();
+  second.events.blur!();
+  view.replaceChildren(other.node, last.node);
+  page.restoreEdits!(view, next.keptView);
+  next.keptView = null;
+  assert.deepEqual(saves, []);
+  assert.deepEqual([other.node.value, last.node.value], ["20", "8"]);
+  last.events.blur!();
+  assert.deepEqual(saves, ["ada:day=8"]);
+});

@@ -4,6 +4,8 @@
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.group.unassigned": ["未分配的工作", "Unassigned work"],
+  "ui.next.state.assigned": ["已指派", "Assigned"],
+  "ui.next.line.assigned": ["已记录指派，尚未确认启动。请在对话中确认模型配置并交代任务编号。", "Assignment saved. Start unconfirmed. Check the model in chat and give the agent the task ID."],
   "ui.next.state.unassigned": ["未分配", "Unassigned"],
   "ui.next.line.unassigned": ["已记录，未安排智能体执行。", "Saved. No agent is scheduled to work on this."],
   "ui.next.auto.time.once": ["仅一次", "Once"],
@@ -808,8 +810,10 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.skills.updatedFast": ["已更新{name}至组织第{version}版（可随时撤销）", "Updated {name} to organisation version {version} (undo anytime)"],
   "ui.next.skills.viewChanges": ["查看变化", "View changes"],
   "ui.next.skills.hideChanges": ["收起变化", "Hide changes"],
-  "ui.next.skills.undoUpdate": ["撤销上次更新", "Undo last update"],
-  "ui.next.skills.undoneUpdate": ["已将{name}恢复到更新前的版本", "Restored {name} to its previous version"],
+  "ui.next.skills.undoUpdate": ["恢复本地备份", "Restore local backup"],
+  "ui.next.skills.restoreVersion": ["恢复备份 v{version}", "Restore backup v{version}"],
+  "ui.next.skills.confirmRestore": ["要用备份（{backup}）替换{name}的本地内容吗？当前内容将成为下一份备份。", "Replace the local contents of {name} with the backup ({backup})? The current contents will become the next backup."],
+  "ui.next.skills.undoneUpdate": ["已将{name}恢复至备份（{backup}）", "Restored {name} from backup ({backup})"],
   "ui.next.skills.mergeNeedAgent": ["请先连接此沙盒的智能体，再让智能体更新。", "Connect an agent in this sandbox to update this customized skill."],
   "ui.next.skills.selectAgent": ["请先选择对话中的智能体。", "Choose a chat agent first."],
   "ui.next.skills.mergeDraftBusy": ["未填入技能提示。请选择可发送的对话并先处理已有草稿。", "Skill prompt not inserted. Choose a writable conversation and finish any existing chat draft first."],

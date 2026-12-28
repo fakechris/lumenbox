@@ -16,7 +16,7 @@ function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "paused
   return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
 }
 
-function nextStateOf(row: { status: string; assigneeId?: string; origin?: { kind: string };
+function nextStateOf(row: { status: string; assigneeId?: string; workRoot?: unknown; origin?: { kind: string };
   receipt?: unknown; work?: { phase?: string }; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
@@ -28,7 +28,9 @@ function nextStateOf(row: { status: string; assigneeId?: string; origin?: { kind
   if (phase === "review") return { key: "review", tone: "need" };
   if (phase === "checking") return { key: "checking", tone: "run" };
   if (phase === "working") return { key: "running", tone: "run" };
-  if (phase === "queued" && row.status === "open" && row.origin?.kind === "user" && !row.assigneeId) return { key: "unassigned", tone: "idle" };
+  if (phase === "queued" && row.status === "open" && row.origin?.kind === "user" && !row.workRoot && !row.work) {
+    return { key: row.assigneeId ? "assigned" : "unassigned", tone: "idle" };
+  }
   // Blocked and yet queued is one thing: the person answered and the member has not run on it (task-stage.ts, INV-3423; INV-2379).
   if (phase === "queued") return { key: row.status === "blocked" ? "answered" : "queued", tone: "run" };
   if (blocker === "handoff") return { key: "handoff", tone: "need" };
@@ -49,7 +51,7 @@ function nextStateOf(row: { status: string; assigneeId?: string; origin?: { kind
  * person who is not them, or nobody in particular, is "Not waiting on you": a row's word says it needs somebody, never that it is theirs.
  */
 function nextGroupOf(stateKey: string, owed = false): string {
-  if (stateKey === "unassigned" || stateKey === "paused") return "others";
+  if (stateKey === "unassigned" || stateKey === "assigned" || stateKey === "paused") return "others";
   if (owed) return "you";
   if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
   if (stateKey === "handoff" || stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";

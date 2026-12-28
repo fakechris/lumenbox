@@ -261,7 +261,7 @@ export const UI_TASK_FOCUS: Record<string, readonly [string, string]> = {
   "ui.wc.title": ["停止这件工作", "Stop this work"],
   "ui.wc.back": ["返回", "Back"],
   "ui.wc.open": ["停止这件工作…", "Stop this work…"],
-  "ui.wc.legacy": ["这条历史任务缺少可靠的协作关联。请明确选择需要持久暂停的智能体；这会暂停所选智能体的全部工作。系统不会猜测后代任务。", "This historical task has no reliable collaboration links. Select the agents to pause. This pauses all their work; descendants will not be guessed."],
+  "ui.wc.legacy": ["这项任务缺少可靠的协作关联。请明确选择需要持久暂停的智能体；这会暂停所选智能体的全部工作。系统不会猜测后代任务。", "This task has no reliable collaboration links. Select the agents to pause. This pauses all their work; descendants will not be guessed."],
   "ui.wc.queueWarning": ["旧消息仍会保留，恢复前请先审查。未关联的外部会话需要另行核实。", "Old messages remain queued. Review before resuming; unlinked external sessions need verification."],
   "ui.wc.pauseSelected": ["暂停所选智能体", "Pause selected agents"],
   "ui.wc.members": ["涉及的智能体：", "Agents:"],
