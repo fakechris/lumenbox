@@ -123,6 +123,23 @@ function cacheInsights() {
       }));
     body.appendChild(el("p","why",t("ui.cache.cost-per-work-uses-current")));
     var tracks=[current,previous].filter(Boolean), metrics={hit:hit,first:t("ui.cache.first-call-hit"),miss:miss,unit:t("ui.cache.miss-turn"),cost:t("ui.cache.cost-work")};
+    var sources={person:t("ui.cache.person"), job:t("ui.cache.job"), schedule:t("ui.cache.schedule"), fork:terms.fork,
+      teammate:t("ui.cache.teammate"), resume:t("ui.cache.resume"), goal:t("ui.cache.goal"),
+      integration:t("ui.cache.integration"), host:t("ui.cache.host"), unknown:terms.unknown, later:terms.later, helper:terms.helper};
+    var rows=[];
+    Object.keys(sources).forEach(function(source){
+      tracks.forEach(function(b){
+        var part=b.parts.find(function(p){return p.key==="cause:"+source;});
+        if (!part || !part.calls) return;
+        var name=el("div","",sources[source]); name.appendChild(el("small","",cacheLabel(b.key)));
+        rows.push([name,fmt(part.calls),fmt(Math.round(part.input/part.calls)),
+          part.knownCalls===part.calls?fmt(Math.round(part.miss/part.calls)):na,pct(part.hit),pct(part.coverage),fmt(part.input)]);
+      });
+    });
+    if (rows.length) {
+      cacheTable([t("ui.cache.by-cause"),count,t("ui.cache.input-call"),t("ui.cache.miss-call"),hit,coverage,t("ui.cache.all-input")],rows);
+      body.appendChild(el("p","why",t("ui.cache.cause-note")));
+    }
     var timeline=el("div","usage-line");
     timeline.appendChild(usageSelect("cache-metric",t("ui.cache.hourly"),metric,Object.keys(metrics).map(function(k){return {value:k,label:metrics[k]};}),function(k){metric=k;cacheDraw();}));
     tracks.forEach(function(b,i){

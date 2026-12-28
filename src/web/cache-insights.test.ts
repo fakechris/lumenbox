@@ -108,3 +108,25 @@ test("a rotated start and its result join across a custom call ledger", async ()
   const labels = r.builds[0]!.parts.map(b => b.key);
   assert.ok(labels.includes("prefix:first") && labels.includes("reduction:trim"));
 });
+
+test("opening triggers reconcile across rotation, missing links and partial metering", async () => {
+  const home = tempDir("insights-");
+  const rows = ["person","job","schedule","host","job","person","unsupported"].map((kind,i) =>
+    row({ call:String(i), turnId:kind+i, conversation:i===3?"fork/example":"main", requestPhase:"first", prefixChange:"first",
+      ...(i===4 && {metering:"cache_unknown",cacheReadTokens:0}) }));
+  const starts = rows.map((r,i) => ({ id:r.call, agentId:i===5?"other":r.agentId, conversation:r.conversation,
+    turnId:r.turnId, cause:{kind:r.turnId!.slice(0,-1),id:"private-id"} }));
+  const file = join(home,"usage.jsonl.calls.jsonl");
+  writeFileSync(file+".previous", starts.slice(0,4).map(x=>JSON.stringify(x)).join("\n"));
+  writeFileSync(file, starts.slice(4).map(x=>JSON.stringify(x)).join("\n"));
+  const report = await insights(home,snapshot([...rows,row({requestPhase:"later"}),row({kind:"select"}),row({turnId:"old"})]));
+  const b = report.builds[0]!, parts = b.parts.filter(p=>p.key.startsWith("cause:"));
+  assert.deepEqual(Object.fromEntries(parts.map(p=>[p.key,p.calls])), {
+    "cause:person":1,"cause:job":2,"cause:schedule":1,"cause:fork":1,"cause:later":1,"cause:helper":1,"cause:unknown":3,
+  });
+  for (const k of ["calls","input","known","read","miss"] as const) assert.equal(parts.reduce((n,p)=>n+p[k],0),b[k]);
+  const job = parts.find(p=>p.key==="cause:job")!;
+  assert.equal(job.knownCalls,1);
+  assert.equal(job.coverage,100/120);
+  assert.doesNotMatch(JSON.stringify(report),/private-id|cause:unsupported|cause:other/);
+});
