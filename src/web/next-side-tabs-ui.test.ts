@@ -153,7 +153,7 @@ test("the schedules are read once for the tab, and an agent with no timed task s
   await answer({ schedules: SCHEDULES });
   pane = run<Node>(`routinesTab({ id: "iris", name: "Iris" })`);
   assert.match(pane.text(), /这个智能体没有定时任务/);
-  assert.match(pane.text(), /跟 Iris 说/);
+  assert.match(pane.text(), /请告诉 Iris/);
 });
 
 test("the work sent out lists every background run, from whichever conversation sent it, and each opens beside the conversation", async () => {
@@ -162,7 +162,7 @@ test("the work sent out lists every background run, from whichever conversation 
   let pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   assert.deepEqual(asked, ["/api/conversations?agent=sec&limit=200"]);
   assert.match(pane.text(), /正在读取/);
-  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  assert.doesNotMatch(pane.text(), /暂无派出的工作/);
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number before it is known");
 
@@ -187,7 +187,7 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.equal(asked.length, 2);
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2, "the rows stay while they are read again");
   await answer({ conversations: [] });
-  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
+  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /暂无派出的工作/, "read and empty: now it may be said");
 });
 
 test("what the conversation asked of teammates is listed with the work sent out, counted with it, and opens where the teammate took it up", async () => {
@@ -208,11 +208,11 @@ test("what the conversation asked of teammates is listed with the work sent out,
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 共 3 项", "two background runs and one request");
   // The conversation not read yet, or not readable: what it asked is unknown, which is not "none" and not a number.
-  for (const [state, said] of [[`chat.loadedFor = ""`, /正在读这个对话派给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /没能读到这个对话/]] as const) {
+  for (const [state, said] of [[`chat.loadedFor = ""`, /正在加载本对话中发给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /无法读取本对话/]] as const) {
     run(state);
     const unread = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text();
     assert.match(unread, said);
-    assert.doesNotMatch(unread, /它没有派出去的工作/);
+    assert.doesNotMatch(unread, /暂无派出的工作/);
     run(`sideTabCounts({ id: "sec" })`);
     assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number while it is not known");
   }
@@ -230,7 +230,7 @@ test("a run that starts while the list is being read is not lost: the list is re
   assert.equal(asked.length, 1, "not a second read on top of the first");
   await answer({ conversations: [] }); // the old answer
   assert.equal(asked.length, 2, "one more read for what changed meanwhile");
-  assert.doesNotMatch(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "an answer that a change has overtaken is not said as how things are");
+  assert.doesNotMatch(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /暂无派出的工作/, "an answer that a change has overtaken is not said as how things are");
   await answer({ conversations: TALKS });
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2);
   assert.equal(asked.length, 2, "and no read after that without a reason");
@@ -243,6 +243,6 @@ test("a read of the work sent out that failed says so, with a way to read again,
   await new Promise(resolve => setImmediate(resolve));
   const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   assert.match(pane.text(), /offline/);
-  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  assert.doesNotMatch(pane.text(), /暂无派出的工作/);
   assert.equal(pane.all().filter(node => node.tag === "button").length, 1, "one press reads it again");
 });
