@@ -82,6 +82,7 @@ test("durable admission orders cannot reactivate an older root after a crash; re
     const { tasks, task } = setup(path, false);
     const a = tasks.progress.reserve(task.id, "work-a", "new")!, b = tasks.progress.reserve(task.id, "work-b", "new")!;
     const input = { taskId: task.id, agentId: "a", boxId: "box", conversation: "chat", turnId: "t", executionId: "e", role: "executor" as const };
+    assert.equal(taskBoardRecord(tasks.get(task.id)!).hasWorkBinding, false, "reservation alone is not an attempt");
     assert.ok(tasks.progress.open({ ...input, admission: a, workId: "work-a" }));
     assert.ok(tasks.progress.open({ ...input, admission: b, workId: "work-b" }));
     tasks.progress.reserve(task.id, "never-admitted", "new");
@@ -89,6 +90,10 @@ test("durable admission orders cannot reactivate an older root after a crash; re
     assert.equal(restarted.progress.open({ ...input, admission: a, workId: "work-a" }), undefined);
     assert.ok(restarted.progress.open({ ...input, admission: b, workId: "work-b" }));
     assert.equal(restarted.get(task.id)!.progress!.active!.workId, "work-b");
+    const row = taskBoardRecord(restarted.get(task.id)!);
+    assert.equal(row.hasWorkBinding, true);
+    assert.equal(row.work, undefined, "a bound turn alone cannot offer control of a root");
+    assert.doesNotMatch(JSON.stringify(row), /work-b/);
     const messages = [a, b].map(progressAdmission => ({ id: progressAdmission.id, taskBinding: { taskId: task.id, role: "executor", progressAdmission } })) as InboundMessage[];
     for (const inbound of [messages, [...messages].reverse()]) assert.equal(admittedTaskBinding({ agentId: "a", conversation: "chat", tasks: restarted, inbound })!.progressAdmission!.id, b.id);
     const prior = restarted.get(task.id)!;

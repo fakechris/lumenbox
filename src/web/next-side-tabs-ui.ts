@@ -148,7 +148,9 @@ function sideRunRow(agent, routine, run) {
 function sideRoutineRow(agent, routine) {
   var key = autoKey(routine), opened = screen2.sideOpen === key, box = el("div", "");
   var row = el("div", "row"), open = el("button", "open"), toggle = el("button", "switch");
-  var next = routine.paused || routine.ended ? t("ui.next.auto.paused") : routine.nextRun ? t(routine.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(routine.nextRun) }) : t("ui.next.auto.event");
+  var timing = routineTiming(routine);
+  var next = timing.chip || routine.mode === "off" ? "" : routine.paused ? t("ui.next.auto.paused") :
+    timing.due ? t(routine.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(timing.due) }) : t("ui.next.auto.event");
   open.type = "button"; open.setAttribute("aria-expanded", String(opened));
   open.appendChild(el("div", "title", routine.name || routine.slug));
   var mode = autoModeChip(routine);
@@ -161,7 +163,7 @@ function sideRoutineRow(agent, routine) {
   });
   toggle.type = "button"; toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-checked", String(!routine.paused));
   toggle.setAttribute("aria-label", t(routine.paused ? "ui.next.screen.routineOn" : "ui.next.screen.routineOff", { name: routine.name || routine.slug }));
-  toggle.hidden = !!routine.ended || (typeof watchOnly === "function" && watchOnly());
+  toggle.hidden = timing.closed || (typeof watchOnly === "function" && watchOnly());
   toggle.addEventListener("click", function () {
     toggle.disabled = true;
     routineSwitch(routine, function () { invalidateAuto(); renderScreen(); }, function () { toggle.disabled = false; });

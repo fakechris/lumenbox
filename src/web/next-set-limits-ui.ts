@@ -99,6 +99,7 @@ function adminAlertOptions(box, notices) {
 // emits change on blur for that value. Commit on a real departure, never on redraw.
 function limitField(input, key, save) {
   input.dataset.editKey = "limit:" + key;
+  if (!save) return; // A grouped form commits explicitly, never on blur.
   var restored = false;
   input.afterDraftRestore = function () { restored = true; };
   function commit() {
@@ -115,10 +116,10 @@ function limitField(input, key, save) {
 
 // One write acknowledges only the submitted value, even while another limit on this agent is edited.
 function saveLimit(input, request, reload) {
-  var submitted = input.value;
+  var submitted = new Map([].concat(input).map(function (node) { return [node.dataset.editKey, node.value]; }));
   request.then(function () { toast(t("ui.next.settings.saved2")); }, failed).finally(function () {
     document.querySelectorAll("#view [data-edit-key]").forEach(function (current) {
-      if (current.dataset.editKey === input.dataset.editKey && current.value === submitted) delete current.dataset.edited;
+      if (submitted.get(current.dataset.editKey) === current.value) delete current.dataset.edited;
     });
     (reload || loadLimits)();
   });

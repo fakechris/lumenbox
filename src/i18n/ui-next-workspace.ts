@@ -5,7 +5,8 @@
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.group.unassigned": ["未分配的工作", "Unassigned work"],
   "ui.next.state.assigned": ["已指派", "Assigned"],
-  "ui.next.line.assigned": ["已记录指派，尚未确认启动。请在对话中确认模型配置并交代任务编号{id}。", "Assignment saved. Start unconfirmed. Check the model in chat and give the agent task ID {id}."],
+  "ui.next.line.assigned": ["已记录指派。请在对话中核对模型配置和任务 {id} 的进展。", "Assignment saved. Check the model and the progress of task {id} in chat."],
+  "ui.next.line.assignedBound": ["任务 {id} 已有工作记录。继续前请先在对话中核对结果。", "Task {id} has work on record. Check the outcome in chat before continuing."],
   "ui.next.state.unassigned": ["未分配", "Unassigned"],
   "ui.next.line.unassigned": ["工作编号{id}，未安排智能体执行。", "Task ID {id}. No agent is scheduled to work on this."],
   "ui.next.auto.time.once": ["仅一次", "Once"],

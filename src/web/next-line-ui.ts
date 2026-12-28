@@ -74,7 +74,9 @@ function reasonOf(row, notMine) {
   var state = nextStateOf(row).key;
   if ((state === "unassigned" || state === "assigned") && !row.ask && !row.waitingOn) {
     if ((row.blockers || []).some(liveDependency)) return t("ui.next.line.blocker.dependency");
-    return state === "assigned" ? t("ui.next.line.assigned", { id: row.id }) : t("ui.next.line.unassigned", { id: row.id });
+    if (state === "unassigned") return t("ui.next.line.unassigned", { id: row.id });
+    // A binding survives a failed attempt. It does not establish liveness or permission to retry.
+    return t(row.hasWorkBinding ? "ui.next.line.assignedBound" : "ui.next.line.assigned", { id: row.id });
   }
   var pause = goalPauseOf(row);
   if (pause) return t("ui.tf.pause." + pause);

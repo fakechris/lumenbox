@@ -30,9 +30,10 @@ export const ROUTINE_CHAT_JS = `
 
 function routineCardStatus(row, armed) {
   var when = routineCadence(row);
-  var state = row.ended ? t("ui.rc.ended") : row.paused ? t("ui.next.auto.paused") : row.mode === "off" ? t("ui.next.auto.mode.chip.off") :
+  var timing = routineTiming(row);
+  var state = timing.chip ? t(timing.chip) : row.paused ? t("ui.next.auto.paused") : row.mode === "off" ? t("ui.next.auto.mode.chip.off") :
     row.mode === "observe" ? t("ui.next.auto.mode.chip.observe") : t("ui.rc.auto");
-  var due = armed && !row.paused && !row.ended && row.mode !== "off" && row.nextRun;
+  var due = armed && timing.due;
   return [armed ? "" : t("ui.rc.disabled"), state, when, row.running && t("ui.next.auto.outcome.running"),
     row.bufferedWindows && t("ui.next.auto.buffered", { n: row.bufferedWindows }),
     due && t(row.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(due) })].filter(Boolean).join(" · ");
@@ -124,11 +125,11 @@ function routineDialog(row, receipt) {
     input(name, t("ui.next.auto.name"), data.name); input(task, t("ui.next.auto.what"), data.instruction); input(custom, t("ui.next.auto.time.custom"), data.schedule);
     var times = AUTO_TIMES.map(function (pair) { return [pair[1], t("ui.next.auto.time." + pair[0])]; });
     if (data.schedule === "@hourly") times[0][0] = data.schedule;
-    var once = /^@at\\s+(.+)$/i.exec(data.schedule), instant = el("input");
+    var instant = el("input");
     instant.type = "datetime-local";
     instant.step = "any";
     instant.setAttribute("aria-label", t("ui.rc.localTime"));
-    var at = once && new Date(once[1]);
+    var at = Number.isFinite(data.onceAt) && new Date(data.onceAt);
     if (at && Number.isFinite(at.getTime())) {
       instant.value = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
     }
@@ -188,8 +189,9 @@ function routineDialog(row, receipt) {
           else { error.textContent = t("ui.rc.unavailable"); retry(); }
         }, function (e) { showWriteError(e); retry(); });
     };
-    foot.append(toggle, save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), instantLabel, custom, more);
-    if ((receipt ? auto.chatCards.snapshot?.armed : auto.armed) !== false && row.nextRun && !data.paused && data.mode !== "off" && !row.ended) {
+    if (!routineTiming(data).closed) foot.append(toggle);
+    foot.append(save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), instantLabel, custom, more);
+    if ((receipt ? auto.chatCards.snapshot?.armed : auto.armed) !== false && row.nextRun && !data.paused && data.mode !== "off" && !data.ended) {
       var due = el("small", "", t(data.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(row.nextRun) }));
       content.insertBefore(due, more);
     }

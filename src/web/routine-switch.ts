@@ -10,6 +10,7 @@
  */
 
 import type { Orchestrator } from "../host/orchestrator.ts";
+import { parseSchedule } from "../host/schedule-time.ts";
 import { skillsDir } from "../host/box-paths.ts";
 import { versionOf } from "../host/files.ts";
 import { unrecorded } from "./admin-act.ts";
@@ -113,7 +114,9 @@ export async function routineEditor(host: Orchestrator, access: EditorAccess, bo
   if (!file?.content || file.truncated) return { status: 409, body: apiError("routine-unreadable", { slug }) };
   const content = file.content, parsed = parseSkillFile(content), version = versionOf(content);
   if (!parsed.meta.schedule || parsed.meta.schedule !== row.schedule) return stale;
+  const timing = parseSchedule(parsed.meta.schedule);
   if (body.edit === undefined) return { status: 200, body: {
+    onceAt: "schedule" in timing ? timing.schedule.at : undefined, ended: row.ended,
     version, name: row.name, instruction: parsed.body, schedule: row.schedule, runnerId: row.runnerId,
     notify: parsed.meta.deliver_when, mode: row.mode, paused: row.paused, timezone: row.timezone,
   } };

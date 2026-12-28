@@ -108,7 +108,8 @@ function autoHookBlock(routine) {
 
 /** The mode as a chip on the row, when it is not the plain "runs". */
 function autoModeChip(routine) {
-  if (routine.ended) return el("span", "chip", t(routine.ended.code === "missed" ? "ui.next.auto.missed.chip" : "ui.next.auto.end.chip"));
+  var timing = routineTiming(routine);
+  if (timing.chip) return el("span", "chip", t(timing.chip));
   if (routine.mode !== "observe" && routine.mode !== "off") return null;
   return el("span", "chip", t("ui.next.auto.mode.chip." + routine.mode));
 }

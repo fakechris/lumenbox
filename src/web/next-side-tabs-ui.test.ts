@@ -128,12 +128,17 @@ test("Run now on the tab is the timed tasks page's own: offered for what a sched
     { slug: "word", name: "听到消息", kind: "message", runnerId: "sec" },
     { slug: "record", name: "只登记", kind: "schedule", runnerId: "sec", mode: "observe" },
     { slug: "off", name: "已停用的", kind: "schedule", runnerId: "sec", paused: true },
+    { slug: "ended", name: "完结", kind: "schedule", runnerId: "sec", ended: { code: "max_runs" } },
     { slug: "held", name: "主机暂停的", kind: "schedule", runnerId: "sec", paused: true, hold: { reason: "failed twice" } },
   ];
   run(`screen2.sideRead = { agentId: "sec", read: auto.read }`);
   const opened = (slug: string) => { run(`screen2.sideOpen = "${slug}"; screen2.sideRuns = { key: "${slug}", rows: [], failed: false }`); return run<Node>(`routinesTab({ id: "sec", name: "Mia" })`); };
   assert.equal(opened("hook").of("act").length, 0, "a webhook's task is started by its webhook: the server refuses a run by hand, so none is offered");
   assert.equal(opened("word").of("act").length, 0);
+  const ended = opened("ended").of("row").find(row => row.text().includes("完结"))!;
+  assert.equal(ended.of("act").length, 0);
+  assert.match(ended.text(), /已结束/);
+  assert.doesNotMatch(ended.text(), /已暂停/);
   assert.equal(opened("record").of("act").length, 0);
   assert.ok(opened("record").of("chip").some(node => node.textContent === "只记录，不运行"));
 
