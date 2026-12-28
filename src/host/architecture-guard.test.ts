@@ -582,7 +582,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/provider/rests/retry": { not: "tries a rested provider again now" },
   "POST /api/calibration/label": { not: "labels a judge's sample" },
   "POST /api/tasks/archive": { not: "files finished work away" },
-  "POST /api/teams/rename": { not: "a team's name" },
+  "POST /api/teams/rename": { acts: ["agent.update"], via: "web/agent-audit.ts" },
   "POST /api/restart": { not: "restarts the server; changes nobody's authority" },
   "POST /api/supervision/test": { not: "tries the supervisor's connection" },
   "POST /api/supervision/runs": { not: "starts a supervision run" },

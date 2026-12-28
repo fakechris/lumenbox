@@ -74,7 +74,7 @@ function reasonOf(row, notMine) {
   var state = nextStateOf(row).key;
   if ((state === "unassigned" || state === "assigned") && !row.ask && !row.waitingOn) {
     if ((row.blockers || []).some(function (link) { return link.status !== "done" && link.status !== "dropped"; })) return t("ui.next.line.blocker.dependency");
-    return state === "assigned" ? t("ui.next.line.assigned", { id: row.id }) : t("ui.next.line.unassigned");
+    return state === "assigned" ? t("ui.next.line.assigned", { id: row.id }) : t("ui.next.line.unassigned", { id: row.id });
   }
   var pause = goalPauseOf(row);
   if (pause) return t("ui.tf.pause." + pause);

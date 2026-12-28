@@ -57,11 +57,16 @@ test("renaming a team changes every member at once, or refuses and says why (INV
   const root = tempDir("agentbox-tags-rename-");
   try {
     const registry = new AgentRegistry(root);
+    const seen: string[][] = [];
+    registry.onRosterChange(box => seen.push([box, ...registry.list().flatMap(r => r.profile.tags ?? [])]));
     const a = registry.create({ name: "a", boxId: registry.box.id, tags: ["media", "ops"] });
     const b = registry.create({ name: "b", boxId: registry.box.id, tags: ["media"] });
     const c = registry.create({ name: "c", boxId: registry.box.id, tags: ["infra"] });
 
+    assert.equal(seen.length, 3);
+    seen.length = 0;
     const renamed = registry.renameTeam("Media", "Content Team");
+    assert.deepEqual(seen, [[registry.box.id, "content-team", "ops", "content-team", "infra"]]);
     assert.deepEqual(renamed, { renamed: [a.id, b.id] });
     assert.deepEqual(registry.get(a.id).profile.tags, ["content-team", "ops"], "other teams on the member stay");
     assert.deepEqual(registry.get(b.id).profile.tags, ["content-team"]);
@@ -75,6 +80,11 @@ test("renaming a team changes every member at once, or refuses and says why (INV
     assert.match((registry.renameTeam("infra", "infra") as { refused: string }).refused, /already the team's name/);
     assert.match((registry.renameTeam("infra", "!!!") as { refused: string }).refused, /not a usable team name/);
     assert.deepEqual(registry.get(c.id).profile.tags, ["infra"], "a refused rename changes nothing");
+    assert.equal(seen.length, 1);
+    registry.update(c.id, { tags: ["new"] });
+    registry.remove(c.id, { archive: true });
+    assert.equal(seen.length, 3);
+    assert.ok(seen[1]!.includes("new") && !seen[2]!.includes("new"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

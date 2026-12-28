@@ -34,7 +34,8 @@ import { guardMemoryCandidate } from "../host/memory-guard.ts"; import type { To
 import { BOX_RECORD_FILENAME, ensureBoxRecord, type BoxRecord } from "../box/identity.ts";
 import { BOXES_FILENAME, type BoxEntry, ensureBoxes, saveBoxes } from "../box/boxes.ts";
 import { DEFAULT_CONTAINER } from "../box/docker.ts";
-import { normaliseTags, MAX_TAG_CHARS, renameRefusal } from "./team-names.ts";
+import { Notifier } from "../host/notifier.ts";
+import { normaliseTags, renameMembers, type PrepareRename } from "./team-names.ts";
 export { normaliseTags, MAX_TAGS, MAX_TAG_CHARS } from "./team-names.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -577,6 +578,10 @@ export class AgentRegistry {
     return join(this.dirFor(agentId), MEMORY_FILENAME);
   }
 
+  private readonly roster = new Notifier<string>(error => console.warn("roster listener failed", error));
+  onRosterChange(listener: (boxId: string) => void) { return this.roster.on(listener); }
+  private rosterChanged(profile: AgentProfile) { this.roster.notify(profile.boxId ?? this.box.id); }
+
   /**
    * Writes a profile atomically.
    *
@@ -584,13 +589,15 @@ export class AgentRegistry {
    * profile.json would see invalid JSON — and the agent directory is read on
    * every prompt assembly, so that window gets hit.
    */
-  private writeProfile(agentId: string, profile: AgentProfile): void {
+  private writeProfile(agentId: string, profile: AgentProfile, batch?: Set<string>): void {
     const dir = this.dirFor(agentId);
     mkdirSync(dir, { recursive: true });
     const path = join(dir, PROFILE_FILENAME);
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
     writeFileSync(temp, `${JSON.stringify(profile, null, 2)}\n`, "utf8");
     renameSync(temp, path);
+    if (batch) batch.add(profile.boxId ?? this.box.id);
+    else this.rosterChanged(profile);
   }
 
   /**
@@ -601,30 +608,14 @@ export class AgentRegistry {
    * is written; the writes are per-file temp-and-rename; and should one fail part-way, the
    * profiles already written are put back before the error is reported.
    */
-  renameTeam(from: string, to: string): { renamed: string[] } | ReturnType<typeof renameRefusal> {
-    const [source] = normaliseTags([from]);
-    const [target] = normaliseTags([to]);
-    if (source === undefined) return renameRefusal("team-source", { name: from });
-    if (target === undefined) return renameRefusal("team-target", { name: to, max: MAX_TAG_CHARS });
-    if (source === target) return renameRefusal("team-unchanged", { name: source });
-    const members = this.list().filter(record => (record.profile.tags ?? []).includes(source));
-    if (members.length === 0) return renameRefusal("team-missing", { name: source });
-    if (this.list().some(record => (record.profile.tags ?? []).includes(target))) {
-      return renameRefusal("team-conflict", { name: target });
-    }
-    const written: { id: string; before: AgentProfile }[] = [];
+  renameTeam(from: string, to: string, prepare?: PrepareRename) {
+    const boxes = new Set<string>();
     try {
-      for (const record of members) {
-        const before = { ...record.profile };
-        const tags = (record.profile.tags ?? []).map(tag => (tag === source ? target : tag));
-        this.writeProfile(record.id, { ...record.profile, tags });
-        written.push({ id: record.id, before });
-      }
-    } catch (error) {
-      for (const { id, before } of written) this.writeProfile(id, before);
-      return renameRefusal("team-rollback", { at: written.length + 1, total: members.length, why: error instanceof Error ? error.message : String(error) });
+      return renameMembers(this.list(), from, to, (id, profile) => this.writeProfile(id, profile, boxes), prepare);
+    } finally {
+      // Readers see the final state, including any recovery after a failed write.
+      for (const box of boxes) this.roster.notify(box);
     }
-    return { renamed: members.map(record => record.id) };
   }
 
   has(agentId: string): boolean {
@@ -896,6 +887,7 @@ export class AgentRegistry {
 
     if (!options.archive) {
       rmSync(dir, { recursive: true, force: true });
+      this.rosterChanged(record.profile);
       return {};
     }
 
@@ -907,6 +899,7 @@ export class AgentRegistry {
       `${record.profile.name.replace(/[^\p{L}\p{N}._-]+/gu, "_")}-${stamp}-${agentId.slice(0, 8)}`
     );
     renameSync(dir, dest);
+    this.rosterChanged(record.profile);
     return { archivedTo: dest };
   }
 

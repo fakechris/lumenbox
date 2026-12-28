@@ -102,6 +102,24 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     assert.doesNotMatch(JSON.stringify(changes), /Reviewer|Newbie/);
     assert.equal(changes[3].before, "north");
     assert.equal(changes[3].after, "south, night-shift");
+    const other = await call("/api/agents", { name: "Second", tags: ["south"] });
+    const rename = (to: string) => call("/api/teams/rename", { from: "south", to });
+    assert.equal((await rename("night-shift")).status, 400);
+    const savedLedger = readFileSync(ledger);
+    rmSync(ledger); mkdirSync(ledger);
+    assert.equal((await rename("海·港")).status, 503);
+    assert.deepEqual(registry.get(String(other.data.id)).profile.tags, ["south"]);
+    rmSync(ledger, { recursive: true }); writeFileSync(ledger, savedLedger);
+    const renamed = await rename("海·港");
+    assert.equal(renamed.data.team, "海港");
+    const batch = readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line)).slice(-4);
+    assert.equal(new Set(batch.map(row => row.requestId)).size, 1);
+    for (const id of [made.data.id, other.data.id]) {
+      const lines = batch.filter(row => row.agentId === id);
+      assert.deepEqual(lines.map(row => [row.act, row.phase]), [["agent.update", "requested"], ["agent.update", "completed"]]);
+      assert.equal(lines[1].before, id === made.data.id ? "south, night-shift" : "south");
+      assert.equal(lines[1].after, registry.get(String(id)).profile.tags!.join(", "));
+    }
     assert.deepEqual((await readAgent()).fallbackProviders, ["deepseek", "minimax"]);
     for (const invalid of [["unknown-choice"], ["openai"], ["deepseek", "deepseek"], ["deepseek", "minimax", "glm", "kimi"]]) {
       assert.equal((await update({ fallbackProviders: invalid })).status, 400);

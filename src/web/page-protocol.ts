@@ -77,6 +77,7 @@ export type PageEvent =
   | SurfaceEvent
   | { type: "task_execution"; taskId: string; revision: string }
   | ForkUpdateEvent
+  | { type: "roster_changed"; boxId: string }
   | { type: "task_changed"; taskId: string; revision: string }
   /** A comment thread on a delivered file or a card changed (INV-3346): the page reads it again, through its own access. */
   | { type: "comments_changed"; id: string; taskId?: string; agentId?: string; conversation?: string }
@@ -143,6 +144,7 @@ export const PAGE_EVENT_IDS = {
   fork_update: { ids: ["agentId", "conversation"] },
   reaction: { ids: ["agentId", "conversation"] },
   box_setup: { ids: [] }, activation_progress: { ids: [] },
+  roster_changed: { ids: ["boxId"] },
   box_status: { ids: ["boxId"] },
   approval_pending: { ids: ["agentId", "id"] }, approval_settled: { ids: ["agentId", "id"] },
   secret_requested: { ids: ["agentId", "waitId"] },

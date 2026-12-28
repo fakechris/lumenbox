@@ -410,8 +410,9 @@ test("a library change retires in-flight catalog, health and comparison reads", 
 
 test("scope drafts and tool validation follow the scope through a team redraw and removal", () => {
   const team = { scopes: [{ id: "a", name: "North" }, { id: "b", name: "South" }], allTools: ["read_file"] };
+  let confirmed = false;
   const page = pageFunctions([...EDITS, "listOf", "scopesBlock", "labelled", "editSentBy"], {
-    team, document: { activeElement: null }, t: String, render() {},
+    team, window: { confirm: () => confirmed }, document: { activeElement: null }, t: String, render() {},
     el(tag: string, cls: string, text: string) {
       const node = el(tag, cls, text);
       if (tag === "p") Object.defineProperty(node, "textContent", { writable: true, value: text });
@@ -422,7 +423,12 @@ test("scope drafts and tool validation follow the scope through a team redraw an
   type(fields(before)[1]!, "write_file");
   type(fields(before)[5]!, "typo");
   const kept = page.keepEdits!(before);
-  team.scopes.shift();
+  const remove = all(before).find(n => n.textContent === "ui.next.doors.remove")!;
+  remove.press!();
+  assert.equal(team.scopes.length, 2);
+  assert.equal(fields(before)[1]!.value, "write_file");
+  confirmed = true; remove.press!();
+  assert.deepEqual(Array.from(team.scopes, s => s.id), ["b"]);
   const after = page.scopesBlock!();
   page.restoreEdits!(after, kept);
   const tools = fields(after)[1]!;

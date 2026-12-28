@@ -124,8 +124,17 @@ function routineDialog(row, receipt) {
     input(name, t("ui.next.auto.name"), data.name); input(task, t("ui.next.auto.what"), data.instruction); input(custom, t("ui.next.auto.time.custom"), data.schedule);
     var times = AUTO_TIMES.map(function (pair) { return [pair[1], t("ui.next.auto.time." + pair[0])]; });
     if (data.schedule === "@hourly") times[0][0] = data.schedule;
-    times.push(["", t("ui.next.auto.time.custom")]);
-    var when = selectOf(times, times.some(function (pair) { return pair[0] === data.schedule; }) ? data.schedule : "");
+    var once = /^@at\\s+(.+)$/i.exec(data.schedule), instant = el("input");
+    instant.type = "datetime-local";
+    instant.step = "any";
+    instant.setAttribute("aria-label", t("ui.rc.localTime"));
+    var at = once && new Date(once[1]);
+    if (at && Number.isFinite(at.getTime())) {
+      instant.value = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
+    }
+    var original = instant.value;
+    times.push(["once", t("ui.next.auto.time.once")], ["", t("ui.next.auto.time.custom")]);
+    var when = selectOf(times, original ? "once" : times.some(function (pair) { return pair[0] === data.schedule; }) ? data.schedule : "");
     var modes = [["auto", t("ui.rc.auto")], ["observe", t("ui.next.auto.mode.chip.observe")]];
     if (data.mode === "off") modes.push(["off", t("ui.next.auto.mode.chip.off")]);
     var mode = selectOf(modes, data.mode), notify = selectOf([["", t("ui.rc.default")], ["changed", t("ui.rc.changed")], ["always", t("ui.rc.always")]], data.notify || "");
@@ -136,10 +145,18 @@ function routineDialog(row, receipt) {
     var place = (places || []).find(function (item) { return item.id === row.boxId; });
     more.append(el("small", "", [agent && agent.name, place && place.name, row.deliver, data.timezone].filter(Boolean).join(" · ")), el("small", "", receipt));
     var saving = false, save = el("button", "rc-save", t("ui.next.settings.save")), toggle = el("button", "rc-switch", t(data.paused ? "ui.app.turn-on" : "ui.next.auto.pause"));
-    function schedule() { return when.value || custom.value.trim(); }
+    function schedule() {
+      if (when.value !== "once") return when.value || custom.value.trim();
+      // Preserve the exact original instant (including a repeated local hour)
+      // when the person only edits the instructions.
+      if (original && original === instant.value) return data.schedule;
+      var date = new Date(instant.value);
+      return Number.isFinite(date.getTime()) ? "@at " + date.toISOString() : "";
+    }
+    var instantLabel = labelled(t("ui.rc.localTime"), instant);
     function changed() {
       if (saving) return;
-      custom.hidden = !!when.value;
+      custom.hidden = !!when.value; instantLabel.hidden = when.value !== "once";
       if (due) due.hidden = schedule() !== data.schedule || mode.value !== data.mode;
       var dirty = name.value !== data.name || task.value !== data.instruction || schedule() !== data.schedule || mode.value !== data.mode || notify.value !== (data.notify || "");
       save.disabled = !dirty || !name.value.trim() || !task.value.trim() || !schedule();
@@ -161,6 +178,9 @@ function routineDialog(row, receipt) {
       routineSwitch(Object.assign({}, row, { paused: data.paused }), saved, retry, showWriteError);
     };
     save.onclick = function () {
+      if (when.value === "once" && schedule() !== data.schedule && !(new Date(instant.value).getTime() > Date.now())) {
+        error.textContent = t("ui.next.auto.future"); instant.focus(); return;
+      }
       busy();
       postJson("/api/schedules/editor", Object.assign({}, ref, { edit: true, version: data.version, runnerId: data.runnerId, name: name.value.trim(),
         instruction: task.value, schedule: schedule(), mode: mode.value, notify: notify.value || undefined })).then(function (reply) {
@@ -168,7 +188,7 @@ function routineDialog(row, receipt) {
           else { error.textContent = t("ui.rc.unavailable"); retry(); }
         }, function (e) { showWriteError(e); retry(); });
     };
-    foot.append(toggle, save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), custom, more);
+    foot.append(toggle, save); content.replaceChildren(name, task, labelled(t("ui.rc.repeat"), when), instantLabel, custom, more);
     if ((receipt ? auto.chatCards.snapshot?.armed : auto.armed) !== false && row.nextRun && !data.paused && data.mode !== "off" && !row.ended) {
       var due = el("small", "", t(data.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(row.nextRun) }));
       content.insertBefore(due, more);
