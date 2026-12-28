@@ -164,3 +164,30 @@ test("a routine's detail reads: what it is, what waits on a person, its last run
   assert.deepEqual(waiting.slice(0, 3), ["HEAD", "fact", tr("ui.next.auto.latest", "en")], "a receipt waiting to be confirmed stands before the runs, and only when there is one");
   assert.equal(waiting.at(-1), "FOLD");
 });
+
+test("a completed summary retires late running history on the page and in the sidebar", async () => {
+  const context = world("en");
+  const requests: ((data: unknown) => void)[] = [];
+  const timers: (() => void)[] = [];
+  Object.assign(context, {
+    render() {}, screen2: { sideRuns: { key: "watch", rows: [] } },
+    getJson: () => new Promise(resolve => requests.push(resolve)),
+    setTimeout(fn: () => void) { timers.push(fn); return timers.length; },
+  });
+  const run = (source: string) => vm.runInContext(source, context);
+  run(`next.view = "auto"; var row = { slug: "watch", running: true };
+    installAutomations({ schedules: [row] }); auto.open = "watch";
+    screen2.sideRuns = { key: "watch", rows: [] };
+    followRuns(row); followRuns(row);`);
+  assert.equal(requests.length, 1);
+  run(`row = { slug: "watch", running: false, lastResult: { run: "r1", result: "failed" } };
+    installAutomations({ schedules: [row] }); followRuns(row);`);
+  assert.equal(run("screen2.sideRuns"), null);
+  requests[1]!({ runs: [{ run: "r1", outcome: "failed" }] });
+  await Promise.resolve();
+  requests[0]!({ runs: [{ run: "r1", outcome: "running" }] });
+  await Promise.resolve();
+  assert.equal(run("auto.runs.runs[0].outcome"), "failed");
+  run("followRuns(row); followRuns(row)");
+  assert.equal(timers.length, 1);
+});

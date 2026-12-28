@@ -177,6 +177,7 @@ function sideRoutineRow(agent, routine) {
     bar.appendChild(now); box.appendChild(bar);
   }
   var runs = screen2.sideRuns && screen2.sideRuns.key === key ? screen2.sideRuns : null;
+  if (!runs) sideRunsRead(routine, key);
   if (!runs || runs.rows === null) box.appendChild(el("p", "kid-note", t(runs && runs.failed ? "ui.next.chat.readFailed" : "ui.next.auto.reading")));
   else if (!runs.rows.length) box.appendChild(el("p", "kid-note", t("ui.next.auto.noRuns")));
   else runs.rows.forEach(function (run) { box.appendChild(sideRunRow(agent, routine, run)); });

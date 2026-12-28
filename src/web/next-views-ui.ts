@@ -725,6 +725,7 @@ function installState(got) {
   boxes.state = got.box || null;
   boxes.starting = !!(boxes.state && boxes.state.starting);
   member.allTools = got.allTools || [];
+  if (member.syncPause) member.syncPause();
   // An agent named in the address, or remembered, decides which computer is shown; one this person can no
   // longer see is not where they are (INV-2064).
   chat.defaultId = got.defaultChatAgentId;

@@ -313,7 +313,7 @@ import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
 import { adminReport, isAdminReport, usageFeed } from "./admin-reports.ts"; import { turnCallsOf, usageWorld } from "./usage-report-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
-import { agentAudit, readToolList } from "./agent-audit.ts";
+import { agentAudit, agentProfilePatch, profileChanged, readToolList } from "./agent-audit.ts";
 import {
   handleMcpRequest,
   type McpServerTool,
@@ -2316,6 +2316,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   providerRests.on(event => { const text = restNotice(event); log(text); reportToAdmins(text); }); // once when a plan runs out, once when it is back (INV-1577)
   const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, {
               execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string, agentId?: string, detail?: import("../host/spend-limits.ts").SpendNotice) => { adminAlerts.publish(text, agentId, detail); broadcast({ type: "error", adminOnly: true, boxId: registry.box.id, message: text }); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisation, ledger: () => todaysRows(orchestrator.usage.today(new Date()), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => principals.byId(id)?.name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
+  agentPauses.onChange(id => broadcast({ type: "roster_changed", boxId: registry.boxOf(id).id }));
   spendLimits.trackUsage(orchestrator.usage, { enabled:organisation, people:() => principals.list(), departments:directoryDepartments, membership:directoryQuotaContext });
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.byId(id)?.role === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
@@ -5372,6 +5373,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "GET /api/state") {
+          const position = events.cursor; // The roster precedes the asynchronous waits and the flight snapshot.
           const visible = registry.list().filter(record => mayReadBox(registry.boxOf(record.id).id));
           // Since local midnight, because "what did today cost" is the question a
           // person glancing at the top bar is asking.
@@ -5411,7 +5413,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
                   ? undefined
                   : await dockerEnvironmentForPage(),
             },
-            allTools: ALL_TOOLS,
+            position, allTools: ALL_TOOLS,
             // Every box this installation drives, own first (docs/30). An agent's row names its
             // box and its desktop path is on that box.
             boxes: orchestrator.boxStatus().filter(box => mayReadBox(box.id)).map(withBoxBackend),
@@ -5425,6 +5427,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
                 id: record.id,
                 name: record.profile.name,
                 title: record.profile.title ?? "",
+                pause: callerRole === "admin" ? agentPauses.pauseOf(record.id) : undefined,
                 canChooseHome: !!recipient && roleAtLeast(callerRole, "driver") && mayEnterBox(boxEntry, recipient.id),
                 description: record.profile.description,
                 boxId: boxEntry.id,
@@ -6173,22 +6176,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin", before);
           if (models.refused) { send(res, models.status, models.refused); return; }
+          if (profileChanged(before, body.expected)) { send(res, 409, apiError("agent-edit-conflict")); return; }
           const change = audit.update(agentId, body);
           if (audit.change(change)) return;
-          const updated = registry.update(agentId, {
-            ...models,
-            ...(typeof body.name === "string" && body.name.trim() !== ""
-              ? { name: body.name.trim() }
-              : {}),
-            ...(typeof body.title === "string" ? { title: body.title.trim() } : {}),
-            ...(typeof body.description === "string" ? { description: body.description } : {}),
-            ...(tools !== undefined
-              ? { tools: tools === null || tools.length >= ALL_TOOLS.length ? null : tools }
-              : {}),
-            ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
-            ...(typeof body.scopeId === "string" ? { scopeId: body.scopeId === "" ? null : body.scopeId } : {}),
-            ...(asks !== undefined ? { toolPermissions: asks } : {}), // INV-1578, INV-1664
-          });
+          const updated = registry.update(agentId, { ...models, ...agentProfilePatch(body, tools, ALL_TOOLS.length, asks) });
           log(`updated agent ${updated.profile.name} (${agentId}) from the UI`); registry.configVersions.saved(agentId, updated.profile, actorName(), { before }); // a save is a version (INV-1669)
           audit.change(change, true);
           send(res, 200, { id: agentId, name: updated.profile.name });

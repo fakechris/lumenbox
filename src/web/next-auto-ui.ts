@@ -22,7 +22,7 @@ var AUTO_TIMES = [["hourly", "0 * * * *"], ["daily", "0 9 * * *"], ["weekdays", 
 `;
 
 export const NEXT_AUTO_JS = `
-var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "", runs: null, trigger: "schedule", read: 0, poll: 0 };
+var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "", runs: null, trigger: "schedule", read: 0, history: null };
 ${ROUTINE_CADENCE_JS}
 /** A routine's runs: its slug in its box, as two boxes may each have a routine of one slug (INV-2756). */
 function autoKey(row) { return row.boxId && row.boxId !== auto.home ? row.slug + "@" + row.boxId : row.slug; }
@@ -94,10 +94,21 @@ function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeU
 function invalidateAuto() {
   if (auto.chatCards) auto.chatCards.at = 0;
   clearTimeout(auto.statusPoll); auto.statusPoll = null;
+  auto.history = null; auto.runs = null;
   auto.read++; auto.snapshot = null; settings.routines = null; autoHooksForget();
 }
 function reloadAuto() { invalidateAuto(); render(); }
 function installAutomations(got) {
+  // History is a second read. Retire it when the corresponding run changes,
+  // including a run which starts and finishes between two polls.
+  var old = settings.routines || [];
+  function changed(key) {
+    var matches = function (row) { return autoKey(row) === key; };
+    var stamp = function (row) { return row && JSON.stringify([row.kind, row.running, row.lastRun, row.lastResult]); };
+    return stamp(old.find(matches)) !== stamp((got.schedules || []).find(matches));
+  }
+  if (auto.open && changed(auto.open)) { auto.history = null; auto.runs = null; }
+  if (typeof screen2 !== "undefined" && screen2.sideRuns && changed(screen2.sideRuns.key)) screen2.sideRuns = null;
   auto.snapshot = JSON.stringify(got);
   auto.armed = got.armed; auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
   auto.places = got.boxes;
@@ -447,6 +458,30 @@ function routineModelPicker(routine) {
   });
   return labelled(t("ui.next.auto.modelChoice"), picker);
 }
+// One outstanding read or deadline per open history. A redraw cannot
+// postpone the poll and a response from a retired read cannot replace it.
+function followRuns(routine) {
+  var key = autoKey(routine), held = auto.history;
+  if (held && held.key === key && held.runs === auto.runs) return;
+  var owner = auto.history = { key: key, runs: auto.runs };
+  function current() { return auto.history === owner && auto.open === key && next.view === "auto"; }
+  function read() {
+    if (!current() || auto.draft) { if (auto.history === owner) auto.history = null; return; }
+    getJson(runsPath(routine)).then(function (got) {
+      if (!current()) return;
+      auto.history = null; auto.runs = got;
+      if (!auto.draft) render();
+    }, function (error) {
+      if (!current()) return;
+      if (!auto.runs) failed(error);
+      owner.timer = setTimeout(read, 3000);
+    });
+  }
+  if (!auto.runs) { read(); return; }
+  var busy = (auto.runs.runs || []).some(function (run) { return run.outcome === "running"; });
+  owner.timer = setTimeout(read, busy ? 3000 : 15000);
+}
+
 function autoRuns(routine) {
   // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
   // and, folded after those, the address and permissions that are set once.
@@ -459,19 +494,12 @@ function autoRuns(routine) {
   if (!routine.pastOnly) autoDetailHead(box, routine);
   var picker = routineModelPicker(routine); if (picker) box.appendChild(picker);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
+  followRuns(routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
-    getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
     if (more) box.appendChild(more);
     return box;
   }
-  // An open history follows the runs as they land: sooner while one is running (INV-2036).
-  var busy = (auto.runs.runs || []).some(function (run) { return run.outcome === "running"; });
-  clearTimeout(auto.poll);
-  auto.poll = setTimeout(function () {
-    if (auto.open !== autoKey(routine) || next.view !== "auto" || auto.draft) return;
-    getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine) && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
-  }, busy ? 3000 : 15000);
   if (auto.runs.isolationRun && canDriveAgents()) {
     var cutRun = auto.runs.isolationRun, verify = el("button", "act", t("ui.next.auto.stoppedVerified"));
     box.appendChild(el("p", "why", t("ui.next.auto.isolationCheck") + " " + cutRun));
@@ -669,7 +697,7 @@ function renderAuto(view) {
     open.appendChild(el("span", "who", initial(routine.runnerId ? ownerName(routine.runnerId) : routine.name)));
     open.appendChild(body);
     open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) && auto.kind === routine.kind ? "" : autoKey(routine);
-      auto.kind = routine.kind; auto.review = null; auto.runs = null; autoHooksHide(); render(); });
+      auto.kind = routine.kind; auto.review = null; auto.history = null; auto.runs = null; autoHooksHide(); render(); });
     row.appendChild(open);
     var modeChip = autoModeChip(routine);
     if (modeChip) row.appendChild(modeChip);

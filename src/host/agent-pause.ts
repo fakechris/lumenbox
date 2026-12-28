@@ -12,6 +12,7 @@
 
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { Notifier } from "./notifier.ts";
 import { clearPause, readPause, writePause, type Pause } from "../agents/pause.ts";
 
 export interface AgentPauseDeps {
@@ -64,10 +65,20 @@ export class AgentPauses {
     return readPause(this.deps.dirFor(agentId));
   }
 
-  barrier(ids: string[], by: string, reason: string): void { for (const id of ids) if (!this.pauseOf(id)) writePause(this.deps.dirFor(id), { by, reason, at: (this.deps.now?.() ?? new Date()).toISOString() }); }
+  private readonly changes = new Notifier<string>(error => this.deps.log("Pause listener failed: " + String(error)));
+  onChange(listener: (agentId: string) => void) { return this.changes.on(listener); }
+
+  private mark(id: string, by: string, reason: string) {
+    writePause(this.deps.dirFor(id), { by, reason, at: (this.deps.now?.() ?? new Date()).toISOString() });
+    this.changes.notify(id);
+  }
+
+  barrier(ids: string[], by: string, reason: string): void {
+    for (const id of ids) if (!this.pauseOf(id)) this.mark(id, by, reason);
+  }
 
   async pause(agentId: string, by: string, reason: string): Promise<PauseResult> {
-    writePause(this.deps.dirFor(agentId), { by, at: (this.deps.now?.() ?? new Date()).toISOString(), reason });
+    this.mark(agentId, by, reason);
     return this.stopPaused(agentId, by, reason);
   }
 
@@ -75,7 +86,7 @@ export class AgentPauses {
     const paused: string[] = [], failures: {agentId:string;error:string}[] = [];
     // All selected agents are durably barred before the first asynchronous cleanup begins.
     for (const id of new Set(agentIds)) {
-      try { if (!this.pauseOf(id)) writePause(this.deps.dirFor(id), {by,at:(this.deps.now?.() ?? new Date()).toISOString(),reason}); paused.push(id); }
+      try { if (!this.pauseOf(id)) this.mark(id, by, reason); paused.push(id); }
       catch (error) { failures.push({agentId:id,error:error instanceof Error ? error.message : String(error)}); }
     }
     afterBarrier?.(paused);
@@ -110,6 +121,7 @@ export class AgentPauses {
     const pause = this.pauseOf(agentId);
     if (pause === undefined) return false;
     clearPause(this.deps.dirFor(agentId));
+    this.changes.notify(agentId);
     this.deps.receipt(`agent:${agentId}`, "resumed", `${by}; paused since ${pause.at} by ${pause.by}`);
     const since = pause.at ? Math.max(1, Math.round(((this.deps.now?.() ?? new Date()).getTime() - Date.parse(pause.at)) / 60_000)) : undefined;
     await this.deps.tell(agentId, `<host_notification source="pause">${by} resumed you${since !== undefined ? ` after about ${since} minute${since === 1 ? "" : "s"}` : ""}; ${pause.by} had paused you${pause.reason ? ` (${pause.reason})` : ""}. Stop requests were sent for known background jobs; verify any unconfirmed jobs before continuing. Messages people sent you meanwhile come with this note; teammates' follow after. Read them before picking anything else back up.</host_notification>`);

@@ -42,6 +42,7 @@ test("installation and organisation are an admin's; a person's own access is the
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
   try {
+    new AgentRegistry(join(home, "agents")).create({ name: "Pause subject" });
     stop = await startWebServer({
       port: PORT,
       host: "127.0.0.1",
@@ -92,6 +93,18 @@ test("installation and organisation are an admin's; a person's own access is the
       }
     }
     const get = async (path: string, headers: HeadersInit) => (await fetch(BASE + path, { headers })).json();
+    const first = (await get("/api/state", ui)).agents[0].id;
+    const pause = (operation: string) => fetch(BASE + "/api/agents/" + operation, {
+      method: "POST", headers: ui, body: JSON.stringify({ id: first, reason: "admin-only-pause" }),
+    });
+    assert.equal((await pause("pause")).status, 200);
+    assert.equal((await get("/api/state", ui)).agents[0].pause.reason, "admin-only-pause");
+    for (const jar of [dana, vic]) {
+      assert.equal(await status("/api/agents/resume", jar, { id: first }), 403);
+      assert.doesNotMatch(JSON.stringify(await get("/api/state", { cookie: jar })), /admin-only-pause/);
+    }
+    assert.equal((await pause("resume")).status, 200);
+    assert.equal((await get("/api/state", ui)).agents[0].pause, undefined);
     const providerUrl = "http://127.0.0.1:1/installation-provider";
     writeFileSync(join(home, "config.json"), JSON.stringify({ provider: "custom", baseUrl: providerUrl }));
     assert.equal((await get("/api/config", ui)).config.baseUrl, providerUrl);

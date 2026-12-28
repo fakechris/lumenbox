@@ -376,3 +376,19 @@ test("an off-page dependency change updates the visible row and panel without ad
   await p.elapse();
   assert.deepEqual(w.out(), []);
 });
+
+test("a flight snapshot taken after the roster cannot acknowledge an intervening member edit", async () => {
+  const p = page();
+  p.event({ type: "roster_changed", boxId: "shared" });
+  await p.elapse();
+  p.event({ type: "roster_changed", boxId: "shared" });
+  p.reads.shift()!.resolve({ position: "e1:1", agents: [{ id: "ada", name: "Earlier" }], flight: { cursor: "e1:2", turns: [], stalled: [] } });
+  await tick();
+  assert.equal(p.run('storeListStale(store, "state")'), true);
+  await p.elapse();
+  assert.deepEqual(p.asked(), ["/api/state"]);
+  p.reads.shift()!.resolve({ position: "e1:2", agents: [{ id: "ada", name: "Now" }], flight: { cursor: "e1:2", turns: [], stalled: [] } });
+  await tick(); await p.elapse();
+  assert.equal(p.run("next.agents.ada.name"), "Now");
+  assert.deepEqual(p.asked(), []);
+});
