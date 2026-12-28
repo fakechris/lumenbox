@@ -433,13 +433,20 @@ try {
     const page = await admin.newPage();
     const row = { key: "1 @ abcdef1", firstSeen: Date.now(), start: Date.now(), end: Date.now(), calls: 1, read: 90,
       input: 100, known: 100, knownCalls: 1, roots: 2, cost: 2, hit: 0.9, coverage: 1, miss: 10, inferred: 0, writes: 0 };
-    const parts = ["phase:first", "hour:1", "cohort:example", "prefix:across/history"].map(key => ({ ...row, key }));
+    const parts = ["cause:job", "phase:first", "hour:1", "cohort:example", "prefix:across/history"].map(key => ({ ...row, key }));
+    const baseline = { input: 50, known: 50, hit: 0.8, read: 40, miss: 10 };
     await page.route("**/api/cache-insights*", route => route.fulfill({ json: { builds: [
-      { ...row, parts }, { ...row, key: "0 @ abcdef0", parts: parts.map(p => ({ ...p, hit: 0.8, read: 80, miss: 20 })) },
+      { ...row, parts }, { ...row, ...baseline, key: "0 @ abcdef0", parts: parts.map(p => ({ ...p, ...baseline })) },
     ] } }));
     await page.goto(meta.base + "/?lang=" + lang + "&view=usage");
     await page.locator(".cache-report summary").click();
     await page.selectOption("#cache-group", "cohort");
+    const sources = page.locator(".cache-report table").nth(1);
+    assert.match(await sources.innerText(), lang === "zh" ? /每次未命中/ : /Misses per call/);
+    assert.match(await sources.innerText(), lang === "zh" ? /后台回调/ : /Job callback/);
+    assert.deepEqual(await sources.locator("td:nth-child(4)").allTextContents(), ["10", "10"]);
+    assert.deepEqual(await sources.locator("td:nth-child(3)").allTextContents(), ["100", "50"]);
+    assert.deepEqual(await sources.locator("td:nth-child(5)").allTextContents(), ["90.00%", "80.00%"]);
     assert.match(await page.locator(".cache-report").innerText(), lang === "zh" ? /90\.00% 对比 80\.00% · Δ 10\.00 个百分点/ : /90\.00% vs 80\.00% · Δ 10\.00 pp/);
     await page.selectOption("#cache-base", "");
     assert.equal(await page.locator("#cache-base").inputValue(), "");

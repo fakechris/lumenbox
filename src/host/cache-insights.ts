@@ -65,7 +65,18 @@ function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | 
 function finish(b: Bucket) {
   return { ...b, turns: b.turns.size, roots: b.roots.size, hit: b.known ? b.read / b.known : null, coverage: b.input ? b.known / b.input : null };
 }
-export type Filters = { prefix?: Map<string, Partial<ReturnType<typeof observation>>>; rates?: Rates; phase?: string; routine?: string; deployment?: string; scope?: string; from?: number; to?: number; model?: string; provider?: string };
+// Only join the opening call itself. An earlier turn or a routine's conversation
+// cannot tell us whether a person or a callback initiated this request.
+function category(row: Row, phase: string, scope: string, causes?: Map<string, string>) {
+  if (phase === "helper") return row.kind ? "helper" : "unknown";
+  if (phase === "later" && !row.requestPhase && !row.turnId && "round" in row && row.round === 0) return "unknown";
+  if (phase !== "first") return phase;
+  const cause = "call" in row && row.call ? causes?.get(row.call) : undefined;
+  if (cause === "host" && scope === "fork") return "fork";
+  return cause ?? "unknown";
+}
+export type Filters = { causes?: Map<string, string>;
+  prefix?: Map<string, Partial<ReturnType<typeof observation>>>; rates?: Rates; phase?: string; routine?: string; deployment?: string; scope?: string; from?: number; to?: number; model?: string; provider?: string };
 export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filters: Filters = {}) {
   const groups = new Map<string, Map<string, Bucket>>(), seen = new Set<string>();
   let invalidDates = 0, coarse = 0;
@@ -110,7 +121,7 @@ export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filter
       band].join(" · ");
     let group = groups.get(key);
     if (!group) { group = new Map(); groups.set(key, group); }
-    for (const label of ["total", "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
+    for (const label of ["total", "cause:" + category(row, phase, scope, filters.causes), "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
       "scope:" + scope, "kind:" + (row.kind ?? "other"), "policy:" + policy, "deployment:" + deployment,
       "gap:" + gap, "reduction:" + reduction, "prefix:" + prefix, ...(band ? ["cohort:" + cohort] : []), "hour:" + hour, ...(phase === "first" ? ["openingHour:" + hour, "opening:" + opening] : []),
       ...(routine ? ["routine:" + routine] : []), ...(row.labels?.experiment ? ["experiment:" + row.labels.experiment + "/" + (row.labels.arm ?? "?")] : [])]) {
@@ -134,15 +145,26 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
   let incomplete = false;
   const calls = ledger + ".calls.jsonl";
   const missing = new Set(snapshot.rows.flatMap(r => !r.prefixChange && r.kind === "turn" && r.call ? [r.call] : []));
+  const openings = new Map<string, UsageRecord>(), causes = new Map<string, string>();
+  for (const r of snapshot.rows) {
+    if (r.call && r.turnId && r.conversation && (r.requestPhase === "first" ||
+        (!r.requestPhase && r.kind === "turn" && r.round === 0))) openings.set(r.call, r);
+  }
   const archived = new DetailArchive(calls + ".detail");
-  if (missing.size) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
-    if (!missing.size) break;
+  if (missing.size || openings.size) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
+    if (!missing.size && !openings.size) break;
     if (!existsSync(path)) continue;
     try {
       for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
-        if (!line.includes('"prefix"') && !line.includes('"reductions"')) continue;
+        if (!(openings.size && line.includes('"cause"')) && !(missing.size && (line.includes('"prefix"') || line.includes('"reductions"')))) continue;
         try {
           const row = JSON.parse(line);
+          const owner = openings.get(row.id);
+          if (owner && row.agentId === owner.agentId && row.turnId === owner.turnId && row.conversation === owner.conversation) {
+            const kind = row.cause?.kind;
+            if (["person","job","schedule","teammate","resume","goal","integration","host"].includes(kind)) causes.set(row.id, kind);
+            openings.delete(row.id);
+          }
           if (!missing.has(row.id)) continue;
           const info = prefix.get(row.id) ?? {};
           if (row.context?.reductions) info.contextReduction = observation(undefined, row.context.reductions).contextReduction;
@@ -153,5 +175,5 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
       }
     } catch { incomplete = true; }
   }
-  return { ...aggregate(snapshot, found, { ...filters, prefix }), damaged: damaged || incomplete || snapshot.damaged };
+  return { ...aggregate(snapshot, found, { ...filters, prefix, causes }), damaged: damaged || incomplete || snapshot.damaged };
 }
