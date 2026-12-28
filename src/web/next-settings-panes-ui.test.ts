@@ -619,7 +619,7 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
 test("only a deliberate scope selection changes the binding, even if the admin read fails", async () => {
   let refused = true;
   const ctx = vm.createContext(baseCtx({
-    field: (_name: string, value: string) => ({ input: { value }, label: el("label") }),
+    field: (_name: string, value: string) => { const input = el("input"), label = el("label"); input.value = value; label.appendChild(input); return { input, label }; },
     modelPicker: () => ({ row: el("label"), fill() {} }),
     getJson: async () => {
       if (refused) throw new Error("admin only");
@@ -639,6 +639,8 @@ test("only a deliberate scope selection changes the binding, even if the admin r
   await settle();
   assert.match(form.scopeHint.text(), /read_file, list_dir/);
   assert.ok(!("scopeId" in form.value()));
+  form.teams[0].children[0].value = "青禾站， 补货复核, , 夜班";
+  assert.deepEqual(Array.from(form.value().tags), ["青禾站", "补货复核", "夜班"]);
   const select = form.teams[1].children[0];
   select.value = "";
   select.handlers.get("change")();

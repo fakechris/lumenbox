@@ -84,7 +84,7 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     assert.equal(registry.list().length, count);
     rmSync(ledger, { recursive: true });
     if (prior) writeFileSync(ledger, prior);
-    const made = await call("/api/agents", { name: "Newbie", provider: "openai", model: "primary", fallbackProviders: ["deepseek", "minimax"] });
+    const made = await call("/api/agents", { name: "Newbie", tags: ["north"], provider: "openai", model: "primary", fallbackProviders: ["deepseek", "minimax"] });
     assert.equal(made.status, 200);
     assert.equal(boxOf(made.data.id), registry.box.id, "no sandbox named: the person's own");
     const readAgent = async () => {
@@ -93,13 +93,15 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     };
     const update = (changes: object) => call("/api/agents/update", { id: made.data.id, ...changes });
     assert.deepEqual((await readAgent()).fallbackProviders, ["deepseek", "minimax"]);
-    assert.equal((await update({ title: "Reviewer" })).status, 200);
+    assert.equal((await update({ title: "Reviewer", tags: ["South", "south", "Night shift"] })).status, 200);
     const changes = readFileSync(join(home, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.agentId === made.data.id);
     assert.deepEqual(changes.map(row => [row.act, row.phase]), [["agent.create","requested"],["agent.create","completed"],["agent.update","requested"],["agent.update","completed"]]);
     assert.ok(changes.every(row => row.by === "operator" && row.door === "local-owner" && row.connectionId && row.box === registry.box.id && row.requestId));
     assert.equal(changes[0].requestId, changes[1].requestId);
     assert.notEqual(changes[1].requestId, changes[2].requestId);
     assert.doesNotMatch(JSON.stringify(changes), /Reviewer|Newbie/);
+    assert.equal(changes[3].before, "north");
+    assert.equal(changes[3].after, "south, night-shift");
     assert.deepEqual((await readAgent()).fallbackProviders, ["deepseek", "minimax"]);
     for (const invalid of [["unknown-choice"], ["openai"], ["deepseek", "deepseek"], ["deepseek", "minimax", "glm", "kimi"]]) {
       assert.equal((await update({ fallbackProviders: invalid })).status, 400);

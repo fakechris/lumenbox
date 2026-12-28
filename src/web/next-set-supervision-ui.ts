@@ -8,8 +8,19 @@ var supervision = { data: null, error: "", runs: null, runsError: "", runsLimit:
 
 function loadSupervision() {
   clearTimeout(supervision.timer);
-  getJson("/api/supervision").then(function (got) { supervision.data = got; supervision.error = ""; }, function (error) { supervision.data = {}; supervision.error = (error && error.message) || String(error); })
-    .then(function () { if (next.view === "settings") render(); });
+  var request = supervision.request = {};
+  getJson("/api/supervision").then(function (got) {
+    if (supervision.request !== request) return;
+    supervision.data = got; supervision.error = "";
+  }, function (error) {
+    if (supervision.request !== request) return;
+    supervision.data = {}; supervision.error = (error && error.message) || String(error);
+  }).then(function () {
+    if (supervision.request !== request) return;
+    supervision.loading = false;
+    if (next.view === "settings") render();
+  });
+  supervision.loading = true;
   loadSupervisionRuns();
 }
 function loadSupervisionRuns() {
@@ -180,7 +191,7 @@ function renderSupervisionPane(view) {
     return;
   }
   if (active === "watchdog") {
-    if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadSupervision(); return; }
+    if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!supervision.loading) loadSupervision(); return; }
     if (supervision.error) { view.appendChild(el("p", "setting-error", supervision.error)); return; }
     supervisionFormCards().forEach(function (card) { view.appendChild(card); });
     view.appendChild(supervisionRuns());

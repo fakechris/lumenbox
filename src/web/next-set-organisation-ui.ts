@@ -285,7 +285,7 @@ function renderOrganisationPane(view) {
   if (!canOperateInstallation() || !isOrganisation()) return;
   if (typeof organisationAdminBlock === "function") view.appendChild(organisationAdminBlock());
   if (typeof organisationSecurityBlock === "function") view.appendChild(organisationSecurityBlock());
-  if (!doors.data) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadDoors(); return; }
+  if (!doors.data) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!doors.loading) loadDoors(); return; }
   if (doors.error) view.appendChild(el("p", "why", doors.error));
   var data = doors.data, connected = organisationApps(data).some(function (record) { return appConnected(data, record); });
   [organisationAppBlock(data, connected), organisationAddressBlock(data), organisationActivateBlock()].forEach(function (block) { view.appendChild(block); });

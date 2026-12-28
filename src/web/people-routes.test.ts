@@ -142,6 +142,9 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     assert.equal((await people()).people.find(row => row.id === ada.id)?.lastAdmin, true);
     const oldFeishu = "removed-feishu:ou_ada";
     assert.equal((await post("/api/channels/records", { id: "removed-feishu", type: "feishu" })).status, 200);
+    const conflict = await post("/api/channels/records?lang=zh", { id: "removed-feishu", type: "dingtalk" });
+    assert.equal(conflict.status, 400);
+    assert.match(((await conflict.json()) as { error: string }).error, /另选标识/);
     roster.reload();
     roster.save(roster.list().map(person => person.id === ada.id ? { ...person, identities: [...person.identities, oldFeishu] } : person));
     assert.equal((await post("/api/channels/records/remove", { id: "removed-feishu" })).status, 200);

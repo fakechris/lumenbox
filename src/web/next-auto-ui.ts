@@ -176,7 +176,8 @@ function autoForm() {
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
   cancel.addEventListener("click", function () { auto.draft = auto.problem = null; render(); });
-  [name.label, what.label, pick(t("ui.next.auto.who"), who), pick(t("ui.next.auto.starts"), kind), whenLabel, instant.label, custom.label, match.label, destinationLabel,
+  [name.label, what.label, pick(t("ui.next.auto.who"), who), el("p", "note", t("ui.next.auto.runnerHint")),
+    pick(t("ui.next.auto.starts"), kind), whenLabel, instant.label, custom.label, match.label, destinationLabel,
     flow.label, owners.label, role.label].forEach(function (node) { form.appendChild(node); });
   acts.appendChild(save); acts.appendChild(cancel); form.appendChild(acts);
   if (auto.problem) {
@@ -608,16 +609,22 @@ function renderAuto(view) {
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;
   // One agent's routines at a time, when more than one agent has any (INV-3243). The open routine is always kept in the list.
-  var owners = settings.routines.map(function (routine) { return routine.agent || ""; }).filter(function (name, index, all) { return name && all.indexOf(name) === index; });
+  function ownerKey(routine) { return routine.runnerId || routine.agent || ""; }
+  function ownerName(id) { return (next.agents && next.agents[id] || {}).name || id; }
+  var owners = settings.routines.map(ownerKey).filter(function (name, index, all) { return name && all.indexOf(name) === index; });
   if (owners.length > 1) {
     var who = el("select", "auto-owner"), any = el("option", "", t("ui.next.team.all"));
     any.value = ""; who.appendChild(any);
-    owners.forEach(function (name) { var option = el("option", "", name); option.value = name; who.appendChild(option); });
+    owners.forEach(function (id) {
+      var name = ownerName(id), duplicate = owners.some(function (other) { return other !== id && ownerName(other) === name; });
+      var option = el("option", "", duplicate ? name + " · " + id : name);
+      option.value = id; who.appendChild(option);
+    });
     who.value = owners.indexOf(auto.agent) >= 0 ? auto.agent : "";
     who.setAttribute("aria-label", t("ui.next.auto.who"));
     who.addEventListener("change", function () { auto.agent = who.value; render(); });
     view.appendChild(who);
-    if (who.value) routines = routines.filter(function (routine) { return routine.agent === who.value || autoKey(routine) === auto.open; });
+    if (who.value) routines = routines.filter(function (routine) { return ownerKey(routine) === who.value || autoKey(routine) === auto.open; });
   }
   var expanded = false;
   autoGroups(routines).forEach(function (routine) {
@@ -632,7 +639,7 @@ function renderAuto(view) {
     var preset = AUTO_TIMES.find(function (pair) { return pair[1] === routine.schedule; });
     var cadence = preset ? t("ui.next.auto.time." + preset[0]) : routine.described || routine.schedule || "";
     body.appendChild(el("div", "why", [cadence, when].filter(Boolean).join(" · ")));
-    if (routine.process) body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));
+    if (routine.process) body.appendChild(el("div", "why", [routine.process.role, routine.runnerId ? ownerName(routine.runnerId) : t("ui.next.auto.unconfirmedRunner")].filter(Boolean).join(" · ")));
     if (routine.process || routine.lastResult || routine.running || routine.hold) {
       var last = routine.lastResult, phase = routine.running ? t("ui.next.auto.outcome.running") : routine.hold ? routine.hold.reason : "";
       if (phase) body.appendChild(el("div", "why", phase));
@@ -650,7 +657,7 @@ function renderAuto(view) {
       count: routine.outstandingReports.count, when: runWhen(routine.outstandingReports.at)
     })));
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));
-    open.appendChild(el("span", "who", initial(routine.agent || routine.name)));
+    open.appendChild(el("span", "who", initial(routine.runnerId ? ownerName(routine.runnerId) : routine.name)));
     open.appendChild(body);
     open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) && auto.kind === routine.kind ? "" : autoKey(routine);
       auto.kind = routine.kind; auto.review = null; auto.runs = null; autoHooksHide(); render(); });
