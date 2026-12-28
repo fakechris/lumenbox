@@ -11,9 +11,11 @@ export const NEXT_MANAGE_JS = `
 var manage = { section: "running", search: "", offset: 0, archive: false, data: null, error: "", pending: null, result: null, operation: null, timer: 0 };
 var MANAGE_SECTIONS = ["running", "future", "history", "members"];
 
-function loadManage() {
+/** Reads the list. From a draw (drawn) it does not ask again what it is already asking: only a new choice or a write is a new question. */
+function loadManage(drawn) {
   var query = "section=" + manage.section + "&offset=" + manage.offset + (manage.archive ? "&archive=1" : "");
   if (manage.search) query += "&search=" + encodeURIComponent(manage.search);
+  if (drawn && readAsking(slotIn(manage, "read"), "/api/work-management?" + query)) return;
   // The list of the section, page and search now chosen (page-read.ts): an earlier choice's answer is dropped.
   readLatest(slotIn(manage, "read"), "/api/work-management?" + query, function (got) { manage.data = got; manage.error = ""; }, function (error) { manage.data = null; manage.error = error.message; })
     .then(function (outcome) { if (outcome !== "old" && next.view === "system") render(); });
@@ -58,7 +60,7 @@ function managePending() {
 }
 
 function manageBody(body) {
-  if (manage.data === null && !manage.error) { body.appendChild(el("p", "why", t("ui.next.auto.reading"))); loadManage(); return; }
+  if (manage.data === null && !manage.error) { body.appendChild(el("p", "why", t("ui.next.auto.reading"))); loadManage(true); return; }
   if (manage.error) { body.appendChild(el("p", "why", manage.error)); return; }
   var data = manage.data, counts = data.counts || {}, tabs = el("div", "acts"), find = el("input");
   MANAGE_SECTIONS.forEach(function (name) {

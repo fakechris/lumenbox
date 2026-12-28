@@ -25,6 +25,7 @@ function page() {
   const run = context as unknown as {
     readSlot(): ReadSlot;
     readLatest(slot: ReadSlot, path: string, onGot: (got: unknown) => void, onError: (error: Error) => void): Promise<string>;
+    readAsking(slot: ReadSlot, path: string): boolean;
     writeLatest(slot: ReadSlot, request: Promise<unknown>, end: WriteEnd): Promise<string>;
   };
   return { ...run, waiting, hold };
@@ -93,4 +94,16 @@ test("a write to a list read under filters is never taken in: the list is read a
   const refused = writeLatest(slot, hold("POST /list/discard"), { failed: error => { told.push(error.message); }, again: () => { reads++; } });
   waiting[1]!.refuse(new Error("no")); await settle();
   assert.deepEqual([await refused, reads, told, waiting.length], ["failed", 1, ["no"], 2], "the caller decides what a refusal reads again; nothing is sent again");
+});
+
+test("a slot says what it is asking until that answer arrives: the same question need not be asked again, another address or a later moment is a new one", async () => {
+  const { readSlot, readLatest, readAsking, waiting } = page(), slot = readSlot();
+  assert.equal(readAsking(slot, "/list?days=7"), false, "nothing asked yet");
+  void readLatest(slot, "/list?days=7", () => {}, () => {});
+  assert.deepEqual([readAsking(slot, "/list?days=7"), readAsking(slot, "/list?days=1")], [true, false]);
+  void readLatest(slot, "/list?days=1", () => {}, () => {});
+  waiting[0]!.answer("seven days, late"); await settle();
+  assert.deepEqual([readAsking(slot, "/list?days=7"), readAsking(slot, "/list?days=1")], [false, true], "the earlier answer arriving does not end the later asking");
+  waiting[1]!.refuse(new Error("down")); await settle();
+  assert.equal(readAsking(slot, "/list?days=1"), false, "a failure ends it too: the next draw may ask again");
 });

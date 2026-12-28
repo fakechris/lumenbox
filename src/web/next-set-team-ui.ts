@@ -28,10 +28,13 @@ function loadPeople() {
   return readLatest(slotIn(team, "read:people"), "/api/people", keepPeople, function (error) {
     team.people = team.people || []; team.error = error.message;
   }).then(function (outcome) {
-    if (outcome !== "got") return;
-    if (team.installation.mode !== "organisation") { team.waits = []; return; }
-    return readLatest(slotIn(team, "read:waits"), "/api/policy", function (policy) { team.waits = policy.operationalWaits || []; }, function () {});
-  }).then(function () { if (next.view === "settings") render(); });
+    if (outcome !== "got") return outcome;
+    if (team.installation.mode !== "organisation") { team.waits = []; return outcome; }
+    return readLatest(slotIn(team, "read:waits"), "/api/policy", function (policy) { team.waits = policy.operationalWaits || []; }, function () {}).then(function () { return outcome; });
+  }).then(function (outcome) {
+    // A read a later one replaced changed nothing: drawing for it would only start the next, and none would ever arrive.
+    if (outcome !== "old" && next.view === "settings") render();
+  });
 }
 
 function loadTeam() {
@@ -501,7 +504,7 @@ function teamAutoTab() {
 
 /** Activating members from the directory is in Settings → Organisation (next-set-organisation-ui.ts, INV-2311). */
 function renderTeamPane(view) {
-  if (team.people === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadTeam(); return; }
+  if (team.people === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(team, "read:people"), "/api/people")) loadTeam(); return; }
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "setting-error", team.error)); return; }
   watchTeamInvite();

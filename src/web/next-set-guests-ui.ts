@@ -213,7 +213,7 @@ function guestAuditBlock() {
 }
 
 function renderGuestsPane(view) {
-  if (guests.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadGuests(); return; }
+  if (guests.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(guests.read, "/api/guests")) loadGuests(); return; }
   if (guests.error) { view.appendChild(el("p", "setting-error", guests.error)); return; }
   if (!guests.data.available) {
     var empty = el("section", "setting");

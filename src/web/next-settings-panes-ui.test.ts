@@ -936,3 +936,36 @@ test("a list read again while its first read is on its way shows the later answe
     }
   }
 });
+
+test("a pane drawn again and again while its first read is on its way asks once, and takes that answer in; another choice asks anew (INV-3831)", async () => {
+  // Team: each read that ends draws the pane, as other parts of the page do while it waits.
+  let view = new FakeNode("div"), draws = 0;
+  const team = heldRequests();
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "team", me: { role: "admin" } }, toast() {}, failed() {}, removing: {}, getJson: team.hold, postJson: team.hold,
+    render: () => { draws++; view = new FakeNode("div"); vm.runInContext("renderTeamPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, ctx);
+  for (let turn = 0; turn < 4; turn++) { ctx.render(); await settle(); }
+  assert.equal(team.sent.filter(request => request.path === "/api/people").length, 1, "four draws, one read of the people");
+  for (const request of team.sent.filter(other => other.path !== "/api/people")) request.answer({});
+  await settle();
+  assert.equal(team.sent.filter(request => request.path === "/api/people").length, 1, "the other reads ending draw the pane; it still waits for the one read");
+  const before = draws;
+  team.sent.find(request => request.path === "/api/people")!.answer({ people: [], installation: { mode: "personal" } }); await settle();
+  assert.ok(draws > before && vm.runInContext("team.people !== null", ctx), "the answer is taken in and drawn");
+
+  // Guests and work management: the same, and a new section is a new question while the old one is on its way.
+  const guest = heldRequests();
+  const guestCtx = vm.createContext(baseCtx({ next: { view: "settings", agents: {} }, settings: { pane: "guests" }, toast() {}, failed() {}, getJson: guest.hold, postJson: guest.hold, render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, guestCtx);
+  for (let turn = 0; turn < 3; turn++) vm.runInContext("renderGuestsPane(view)", Object.assign(guestCtx, { view: new FakeNode("div") }));
+  assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests"]);
+  const work = heldRequests();
+  const workCtx = vm.createContext(baseCtx({ next: { view: "system" }, toast() {}, failed() {}, getJson: work.hold, postJson: work.hold, render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_MANAGE_JS, workCtx);
+  for (let turn = 0; turn < 3; turn++) vm.runInContext("manageBody(view)", Object.assign(workCtx, { view: new FakeNode("div") }));
+  vm.runInContext("manage.section = 'history'; manageBody(view); manageBody(view); loadManage();", workCtx);
+  assert.deepEqual(work.sent.map(request => request.path.replace(/&offset=0$/, "")), ["/api/work-management?section=running", "/api/work-management?section=history", "/api/work-management?section=history"],
+    "one read per section drawn, and one more for the read a write asks for");
+});
