@@ -317,6 +317,8 @@ export async function phoneAccess(address: string | undefined, options: Options)
           ownerId,
           get url() { return relayAddressOf(relayUrl) ?? null; },
           get connected() { return Boolean(relayUrl && relay?.upstreamConnected()); },
+          get state() { return relayUrl ? (relay?.upstreamState() ?? "connecting") : "off"; },
+          get error() { return relayUrl ? relay?.upstreamError() : undefined; },
           get locked() { return Boolean(relayConfig?.locked()); },
           set: setRelayUrl,
         }

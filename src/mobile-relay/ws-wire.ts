@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
+import tls from "node:tls";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -221,19 +222,28 @@ export async function connectWebSocket(
     maxFrameBytes?: number;
     maxOutboundQueueBytes?: number;
     timeoutMs?: number;
+    ca?: string | Buffer | readonly (string | Buffer)[];
   },
 ): Promise<MinimalWebSocket> {
   const url = new URL(wsUrl);
-  if (url.protocol !== "ws:") {
-    throw new Error(`connectWebSocket supports ws:// in local runtime; got ${url.protocol}`);
+  if (url.protocol !== "ws:" && url.protocol !== "wss:") {
+    throw new Error(`connectWebSocket supports ws:// and wss://; got ${url.protocol}`);
   }
-  const port = url.port ? Number(url.port) : 80;
+  const isTls = url.protocol === "wss:";
+  const port = url.port ? Number(url.port) : isTls ? 443 : 80;
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const key = randomBytes(16).toString("base64");
   const expectedAccept = createHash("sha1").update(key + WS_GUID).digest("base64");
 
   return new Promise<MinimalWebSocket>((resolve, reject) => {
-    const sock = net.createConnection({ host, port });
+    const sock: net.Socket | tls.TLSSocket = isTls
+      ? tls.connect({
+          host,
+          port,
+          ...(net.isIP(host) === 0 ? { servername: host } : {}),
+          ...(options?.ca !== undefined ? { ca: options.ca as string | Buffer | Array<string | Buffer> } : {}),
+        })
+      : net.createConnection({ host, port });
     let settled = false;
     let buf = Buffer.alloc(0);
 
@@ -246,7 +256,7 @@ export async function connectWebSocket(
 
     sock.setTimeout(options?.timeoutMs ?? 5_000, () => fail(new Error("WebSocket connect timeout")));
     sock.once("error", fail);
-    sock.once("connect", () => {
+    sock.once(isTls ? "secureConnect" : "connect", () => {
       sock.setTimeout(0);
       const pathAndQuery = `${url.pathname || "/"}${url.search}`;
       const extraHeaders = Object.entries(options?.headers ?? {})
