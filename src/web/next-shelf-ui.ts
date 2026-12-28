@@ -206,11 +206,15 @@ function templateFileBody(name, size, text, base64) {
   return zip ? { archive: base64 } : { template: text };
 }
 
-/** Reads what was chosen or pasted and shows what it holds; nothing is made until Import is pressed. */
-function readIncoming(body) {
+function previewOf(body) { return postJson("/api/templates/preview", body, undefined, { keepEdits: true }); }
+/**
+ * Shows what the chosen file or pasted text holds; nothing is made until Import is pressed. The request is everything
+ * from the choice on (reading the file included), so the choice made last is the one shown whichever file was read first.
+ */
+function readIncoming(request) {
   shelf.reading = true; shelf.importName = null; shelf.importError = ""; renderMember();
   // What is shown and imported is the file chosen last (page-read.ts): an earlier file's preview arriving late is dropped.
-  askLatest(slotIn(shelf, "incomingRead"), "preview", postJson("/api/templates/preview", body, undefined, { keepEdits: true }),
+  askLatest(slotIn(shelf, "incomingRead"), "preview", request,
     function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
     .then(function (outcome) { if (outcome === "old") return; shelf.reading = false; if (member.creating && member.way === "import") renderMember(); });
 }
@@ -256,18 +260,20 @@ function importBlock() {
   file.addEventListener("change", function () {
     var chosen = file.files[0], reader = new FileReader();
     if (!chosen) return;
-    reader.onload = function () {
-      var bytes = new Uint8Array(reader.result), binary = "", decoded = "";
-      for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-      try { decoded = new TextDecoder().decode(bytes); } catch (error) { decoded = ""; }
-      var body = templateFileBody(chosen.name, chosen.size, decoded, btoa(binary));
-      if (body.problem) { shelf.importError = body.problem; renderMember(); return; }
-      readIncoming(body);
-    };
-    reader.readAsArrayBuffer(chosen);
+    readIncoming(new Promise(function (ready, refuse) {
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result), binary = "", decoded = "";
+        for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        try { decoded = new TextDecoder().decode(bytes); } catch (error) { decoded = ""; }
+        var body = templateFileBody(chosen.name, chosen.size, decoded, btoa(binary));
+        if (body.problem) refuse(new Error(body.problem)); else ready(body);
+      };
+      reader.onerror = function () { refuse(reader.error || new Error(chosen.name)); };
+      reader.readAsArrayBuffer(chosen);
+    }).then(previewOf));
   });
   read.disabled = shelf.reading;
-  read.addEventListener("click", function () { if (!text.value.trim()) { text.focus(); return; } readIncoming({ template: text.value }); });
+  read.addEventListener("click", function () { if (!text.value.trim()) { text.focus(); return; } readIncoming(previewOf({ template: text.value })); });
   box.appendChild(el("p", "why", t("ui.next.new.choose")));
   [file, text, read].forEach(function (node) { box.appendChild(node); });
   if (shelf.reading) box.appendChild(el("p", "why", t("ui.next.auto.reading")));

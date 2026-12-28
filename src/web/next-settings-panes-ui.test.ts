@@ -1017,11 +1017,60 @@ test("a template preview shown is the file chosen last, and none once the person
   const { sent, hold } = heldRequests();
   const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, member: { creating: true, way: "import" }, renderMember() {}, toast() {}, failed() {}, getJson: hold, postJson: hold }));
   vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SHELF_JS, ctx);
-  vm.runInContext("readIncoming({ template: 'first file' }); readIncoming({ template: 'second file' })", ctx);
+  vm.runInContext("readIncoming(previewOf({ template: 'first file' })); readIncoming(previewOf({ template: 'second file' }))", ctx);
   sent[1]!.answer({ name: "second" }); await settle();
   sent[0]!.answer({ name: "first" }); await settle();
   assert.deepEqual([vm.runInContext("shelf.incoming.name", ctx), vm.runInContext("shelf.reading", ctx)], ["second", false]);
-  vm.runInContext("readIncoming({ template: 'third file' }); readDrop(slotIn(shelf, 'incomingRead')); shelf.incoming = null", ctx);
+  vm.runInContext("readIncoming(previewOf({ template: 'third file' })); readDrop(slotIn(shelf, 'incomingRead')); shelf.incoming = null", ctx);
   sent[2]!.answer({ name: "third" }); await settle();
   assert.equal(vm.runInContext("shelf.incoming", ctx), null, "a preview nobody is waiting for is not shown");
+});
+
+test("two files chosen one after the other: the one chosen last is shown, whichever was read from disk first (INV-3831, batch 2)", async () => {
+  const { sent, hold } = heldRequests(), readers: { onload(): void; result: ArrayBuffer }[] = [];
+  class FileReader { result = new ArrayBuffer(0); onload = () => {}; readAsArrayBuffer() { readers.push(this); } }
+  const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, member: { creating: true, way: "import" }, renderMember() {}, toast() {}, failed() {}, getJson: hold,
+    postJson: (path: string, body: { template: string }) => hold(body.template), FileReader, TextDecoder, btoa, Promise, memberTargetReady: () => true }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SHELF_JS, ctx);
+  for (const name of ["first.json", "second.json"]) {
+    vm.runInContext(`var file = importBlock().all().filter(function (n) { return n.id === 'template-file'; })[0]; file.files = [{ name: '${name}', size: 20 }]; file.handlers.get('change')()`, ctx);
+  }
+  // The second file is read from disk before the first, and its preview answers last.
+  for (const at of [1, 0]) { readers[at]!.result = new TextEncoder().encode(JSON.stringify({ file: at })).buffer as ArrayBuffer; readers[at]!.onload(); await settle(); }
+  assert.deepEqual(sent.map(request => request.path), ['{"file":1}', '{"file":0}'], "both previews asked, the later choice's first");
+  sent[1]!.answer({ name: "first" }); await settle();
+  sent[0]!.answer({ name: "second" }); await settle();
+  assert.deepEqual([vm.runInContext("shelf.incoming.name", ctx), vm.runInContext("shelf.reading", ctx)], ["second", false]);
+});
+
+test("two saves at once are read again on their own; if that read fails what was held stays, the person is told, and the pane answers again (INV-3831, batch 2)", async () => {
+  const button = "function (n) { return n.tag === 'button' && n.className === 'act-primary'; }";
+  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; globals?: Record<string, unknown> }[] = [
+    { name: "browser sites", script: NEXT_SET_BOXES_MORE_JS, before: "boxMore.sites = { mark: 'held', sites: [] }", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", held: "boxMore.sites.mark" },
+    // The pane's own read of everything is still on its way (the configuration has not answered): the judge is read again all the same.
+    { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.config = {}; model.jev = { mark: 'held', keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }; model.loading = true",
+      press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", held: "model.jev.mark",
+      globals: { refreshModelReadiness() {}, agentConfig: { presets: null }, modelReadiness: { agent: "" } } },
+    { name: "skill consents", script: NEXT_SET_ORG_SKILLS_JS, before: "myConsents.data = { mark: 'held', boxes: [{ boxId: 'b', name: 'B', skills: [{ slug: 's', version: 1, state: 'waiting', lines: ['installs a tool'] }] }] }",
+      press: `consentBlock().all().filter(${button})[0].click()`, readPath: "/api/org-skills/consents/mine", held: "myConsents.data.mark" },
+  ];
+  for (const one of cases) {
+    for (const answered of [true, false]) {
+      const { sent, hold } = heldRequests(), told: string[] = [];
+      let draws = 0;
+      const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "", me: { role: "admin" } }, toast() {}, failed(error: Error) { told.push(error.message); }, render() { draws++; },
+        getJson: (path: string) => hold("GET " + path), postJson: (path: string) => hold("POST " + path), ...one.globals }));
+      vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+      vm.runInContext(one.before, ctx);
+      vm.runInContext(one.press, ctx); vm.runInContext(one.press, ctx); await settle();
+      sent[0]!.answer({ mark: "first save" }); sent[1]!.answer({ mark: "second save" }); await settle();
+      assert.deepEqual(sent.map(request => request.path).slice(2), ["GET " + one.readPath], `${one.name}: read again once, after both saves`);
+      const before = draws;
+      if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [] }); else sent[2]!.refuse(new Error("unreachable"));
+      await settle();
+      assert.equal(vm.runInContext(one.held, ctx), answered ? "what the server holds" : "held", `${one.name}: ${answered ? "the read again is shown" : "what was held stays"}`);
+      assert.deepEqual(told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
+      assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
+    }
+  }
 });

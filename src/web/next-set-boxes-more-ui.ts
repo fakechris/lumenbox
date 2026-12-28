@@ -9,10 +9,15 @@ var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: 
 /** Each thing here is read whole, through its own slot (page-read.ts): a late answer never replaces a later one, or what a save left. */
 function boxMoreSlot(path) { return boxMore.reads[path] || (boxMore.reads[path] = readSlot()); }
 function readQuotas() { readLatest(boxMoreSlot("/api/quotas"), "/api/quotas", function (got) { boxMore.quotas = got; if (next.view === "settings") render(); }, function () {}); }
-function readBrowserSites() { readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; if (next.view === "settings") render(); }, function () {}); }
+function readBrowserSites(afterSaves) {
+  readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; if (next.view === "settings") render(); }, function (error) {
+    // Read again after saves whose answers were not taken in: the person is told, and the block is drawn afresh so its controls answer again.
+    if (afterSaves === true) { failed(error); render(); }
+  });
+}
 /** A change to the browser's sites, which answers with the whole list: taken in, or read again if another change was on its way. */
 function writeBrowserSites(body, refused) {
-  writeLatest(boxMoreSlot("/api/browser-sites"), postJson("/api/browser-sites", body), { whole: function (got) { boxMore.sites = got; render(); }, again: readBrowserSites, failed: refused || failed });
+  writeLatest(boxMoreSlot("/api/browser-sites"), postJson("/api/browser-sites", body), { whole: function (got) { boxMore.sites = got; render(); }, again: function () { readBrowserSites(true); }, failed: refused || failed });
 }
 function loadBoxMore(organisationOnly) {
   var also = function (path, keep) { readLatest(boxMoreSlot(path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };

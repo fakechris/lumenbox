@@ -467,7 +467,12 @@ function orgOfferRow(offer) {
  */
 var myConsents = { data: null };
 /** What this person has agreed to, read whole through its slot (page-read.ts) and answered whole by each choice. */
-function readMyConsents() { readLatest(slotIn(myConsents, "read"), "/api/org-skills/consents/mine", function (got) { myConsents.data = got; render(); }, function () { myConsents.data = false; }); }
+function readMyConsents() {
+  readLatest(slotIn(myConsents, "read"), "/api/org-skills/consents/mine", function (got) { myConsents.data = got; render(); }, function (error) {
+    // Nothing held yet: the block stays away. Something held (a read again after choices): it stays, and the person is told.
+    if (myConsents.data) { failed(error); render(); } else myConsents.data = false;
+  });
+}
 function consentBlock() {
   if (myConsents.data === null) {
     myConsents.data = false;

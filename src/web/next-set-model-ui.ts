@@ -15,6 +15,14 @@ var model = {
   tab: "provider", auxErrors: {},
 };
 
+/** The judge's settings read again on their own, whatever else the pane is reading: after saves whose answers were not taken in, or one refused. */
+function readJudge() {
+  readLatest(slotIn(model, "read:jev"), "/api/jev", function (got) { model.jev = got; if (next.view === "settings" && model.config !== null) render(); }, function (error) {
+    // What is held stays and is drawn again: a choice the server never took does not stay on screen.
+    failed(error); if (next.view === "settings" && model.config !== null) render();
+  });
+}
+
 function loadModel(options) {
   var opts = options || {}, force = !!(opts.force || opts.resetAll || opts.resetDraft || opts.resetMainAt !== undefined || opts.resetDefaultsAt !== undefined);
   if (!force && model.loading) return;
@@ -664,7 +672,7 @@ function judgeBlock() {
     pick.addEventListener("change", function () {
       change[point.point] = pick.value;
       writeLatest(slotIn(model, "read:jev"), postJson("/api/jev", { points: change }), {
-        whole: function (got) { model.jev = got; }, again: loadModel, done: function () { toast(t("ui.next.settings.saved2")); }, failed: function (error) { failed(error); loadModel(); } });
+        whole: function (got) { model.jev = got; }, again: readJudge, done: function () { toast(t("ui.next.settings.saved2")); }, failed: function (error) { failed(error); readJudge(); } });
     });
     box.appendChild(labelled(point.label, pick));
   });
@@ -672,7 +680,7 @@ function judgeBlock() {
   keep.addEventListener("click", function () {
     if (!key.value.trim()) { key.focus(); return; }
     writeLatest(slotIn(model, "read:jev"), postJson("/api/jev", { key: key.value.trim() }), {
-      whole: function (got) { model.jev = got; }, again: loadModel, done: function () { key.value = ""; toast(t("ui.next.settings.saved2")); render(); }, failed: failed });
+      whole: function (got) { model.jev = got; }, again: readJudge, done: function () { key.value = ""; toast(t("ui.next.settings.saved2")); render(); }, failed: failed });
   });
   row.appendChild(key); row.appendChild(keep); box.appendChild(row);
   return box;
