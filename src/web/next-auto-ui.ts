@@ -9,7 +9,20 @@
 import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
 
 export const ROUTINE_CADENCE_JS = `
+// An end replaces the switch state. A missed one-shot can still be started
+// by hand under the existing scheduler rules, unlike a terminal limit.
+function routineTiming(row) {
+  var missed = row.ended && row.ended.code === "missed";
+  return {
+    chip: row.ended ? (missed ? "ui.next.auto.missed.chip" : "ui.next.auto.end.chip") : "",
+    closed: !!row.ended && !missed,
+    due: !row.ended && !row.paused && row.mode !== "off" && row.nextRun
+  };
+}
+
 function routineCadence(row) {
+  // The scheduler resolves @at, including a wall time with no explicit offset.
+  if (Number.isFinite(row.onceAt)) return t("ui.next.auto.time.once") + " · " + runWhen(row.onceAt);
   var preset = AUTO_TIMES.find(function (pair) { return pair[1] === row.schedule; });
   if (preset) return t("ui.next.auto.time." + preset[0]);
   if (row.schedule === "@hourly") return t("ui.next.auto.time.hourly");
@@ -80,7 +93,7 @@ function routineSwitch(routine, then, undo, onError) {
   postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(then, function (error) { if (undo) undo(); (onError || failed)(error); });
 }
 /** Whether a timed task can be started by hand: one a schedule starts. A webhook's or a message's needs what starts it. */
-function routineRunsByHand(routine) { return routine.mode !== "observe" && routine.kind !== "webhook" && routine.kind !== "message"; }
+function routineRunsByHand(routine) { return !routineTiming(routine).closed && routine.mode !== "observe" && routine.kind !== "webhook" && routine.kind !== "message"; }
 /**
  * Runs a timed task now: the one action behind "Run now" wherever it is offered (this page, the tab beside a conversation).
  * One a person turned off says to turn it on first; one the host holds may be run, which is how a person tries it again.
@@ -669,7 +682,9 @@ function renderAuto(view) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t(routine.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(routine.nextRun) }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
+    var timing = routineTiming(routine);
+    var when = timing.due ? t(routine.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(timing.due) }) :
+      routine.paused || timing.chip || routine.mode === "off" ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
     if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
@@ -701,11 +716,12 @@ function renderAuto(view) {
     row.appendChild(open);
     var modeChip = autoModeChip(routine);
     if (modeChip) row.appendChild(modeChip);
-    row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
+    if (!timing.chip) row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
     toggle.addEventListener("click", function () { routineSwitch(routine, function () { if (routine === created) auto.createdSlug = ""; reloadAuto(); }); });
     run.addEventListener("click", function () { routineRunNow(routine, run, function () { auto.runs = null; reloadAuto(); }); });
     if (routineRunsByHand(routine)) acts.appendChild(run);
-    acts.appendChild(toggle); row.appendChild(acts);
+    if (!timing.closed) acts.appendChild(toggle);
+    row.appendChild(acts);
     list.appendChild(row);
     if (!expanded && auto.open === autoKey(routine) && (!auto.kind || auto.kind === routine.kind)) { expanded = true; auto.kind = routine.kind; list.appendChild(autoRuns(routine)); }
   });

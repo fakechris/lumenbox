@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { ROUTINE_CHAT_JS } from "./next-routine-chat-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -190,4 +191,28 @@ test("a completed summary retires late running history on the page and in the si
   assert.equal(run("auto.runs.runs[0].outcome"), "failed");
   run("followRuns(row); followRuns(row)");
   assert.equal(timers.length, 1);
+});
+
+test("an ended schedule has one status across list and chat, while a missed window can still be recovered", () => {
+  for (const lang of ["zh", "en"] as const) {
+    const ctx = world(lang), view = new Node("div");
+    const row = { slug: "sample", name: "Check", kind: "once", mode: "auto", ended: { code: "max_runs" },
+      onceAt: Date.parse("2031-01-01T04:30:00Z"), described: "server time" };
+    Object.assign(ctx, { view, initial: () => "", row });
+    const run = (code: string) => vm.runInContext(code, ctx);
+    run(ROUTINE_CHAT_JS);
+    run("boxes.state.connected = true; settings.routines = [row]; renderAuto(view)");
+    const labels = view.all().map(node => node.textContent);
+    assert.ok(labels.includes(tr("ui.next.auto.end.chip", lang)));
+    for (const key of ["ui.next.auto.on", "ui.next.auto.run", "ui.next.auto.pause"]) assert.ok(!labels.includes(tr(key, lang)));
+    const local = run("runWhen(row.onceAt)");
+    assert.ok(view.text().includes(local));
+    assert.ok(run("routineCardStatus(row, true)").includes(local));
+    assert.equal(run("routineRunsByHand(row)"), false);
+    row.ended.code = "missed";
+    assert.equal(run("routineRunsByHand(row)"), true);
+    row.mode = "observe";
+    assert.equal(run("routineRunsByHand(row)"), false);
+    assert.ok(run("routineCardStatus({...row, ended: null, paused: true}, true)").includes(local));
+  }
 });

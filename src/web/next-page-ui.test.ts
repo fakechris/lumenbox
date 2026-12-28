@@ -4009,6 +4009,7 @@ test("a row's one line: what the member asks of the person, else what it says it
   for (const status of ["open", "doing", "done", "dropped"]) {
     const row = { ...manual, blockers: [{ id: "t1", status }] };
     assert.equal(reasonOf(row), ["done", "dropped"].includes(status) ? "ui.next.line.assigned(t5)" : "ui.next.line.blocker.dependency");
+    assert.equal(reasonOf({ ...row, boundWithoutRoot: true }), ["done", "dropped"].includes(status) ? "ui.next.line.assignedBound(t5)" : "ui.next.line.blocker.dependency");
   }
   page.agents = { mia }; page.rows = [working, other];
   // Working, and it said what on: its words, on the row of the work its turn is on and nowhere else.

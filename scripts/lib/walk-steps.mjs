@@ -4584,7 +4584,9 @@ export const STEPS = [
       await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
       const assigned = c.page.locator("#view [data-work]").filter({ hasText: second });
       await assigned.getByText(c.t("ui.next.state.assigned"), { exact: true }).waitFor({ timeout: 5000 });
-      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned", { id: await assigned.getAttribute("data-work") }), { exact: true }).isVisible();
+      const id = await assigned.getAttribute("data-work");
+      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned", { id }), { exact: true }).isVisible()
+        && !await assigned.getByText(c.t("ui.next.line.assignedBound", { id }), { exact: true }).count();
       c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
       await c.page.locator("#agent-new").click({ timeout: 5000 });
       await c.page.locator("#member").waitFor({ state: "visible", timeout: 5000 });

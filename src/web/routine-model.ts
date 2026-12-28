@@ -59,7 +59,7 @@ export async function schedulePage(host: Orchestrator, access: Access, admin: bo
   const choices = new Map<string, ReturnType<typeof chatModels>>();
   const schedules = rows.map(row => {
     const parsed = row.schedule && parseSchedule(row.schedule);
-    return parsed && "schedule" in parsed ? { ...row, describedZh: describeSchedule(parsed.schedule, "zh") } : row;
+    return parsed && "schedule" in parsed ? { ...row, onceAt: parsed.schedule.at, describedZh: describeSchedule(parsed.schedule, "zh") } : row;
   }).map(row => {
     if (!admin || !row.runnerId || !access.canDrive(row.runnerId)) return row;
     const agent = registry.tryGet(row.runnerId);

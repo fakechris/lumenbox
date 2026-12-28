@@ -480,3 +480,31 @@ test("a limit survives a redraw before typing and before blur, without committin
   last.events.blur!();
   assert.deepEqual(saves, ["ada:day=8"]);
 });
+
+test("a grouped limit keeps focus before typing and only acknowledges the submitted fields and values", async () => {
+  const view = el("div");
+  const document = { activeElement: null as Node | null, querySelectorAll: () => fields(view) };
+  const page = pageFunctions([...EDITS, "limitField", "saveLimit"], { document, toast() {}, failed: assert.fail, t: String });
+  function pair(root: Node) {
+    return ["exchanges", "minutes"].map(key => {
+      const node = el("input");
+      node.focus = () => { document.activeElement = node; };
+      page.limitField!(node, "guest:" + key);
+      root.appendChild(node);
+      return node;
+    });
+  }
+  const old = el("div");
+  pair(old)[0]!.focus();
+  const [count, duration] = pair(view);
+  count!.value = "4";
+  page.restoreEdits!(view, page.keepEdits!(old));
+  assert.equal(document.activeElement, count);
+  assert.equal(count!.value, "4", "focus alone must not replace the server value");
+  type(count!, "3"); type(duration!, "10");
+  const settled = new Promise<void>(resolve => page.saveLimit!([count, duration], Promise.resolve(), resolve));
+  type(duration!, "25");
+  await settled;
+  assert.equal(count!.dataset.edited, undefined);
+  assert.equal(duration!.dataset.edited, "1");
+});

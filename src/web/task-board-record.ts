@@ -6,7 +6,7 @@ import type { Task } from "../host/tasks.ts";
 import { comparisonState, fileChecks } from "../host/delivery-evidence.ts";
 import { type DeliveryPart, parseDelivery } from "../host/delivery-report.ts";
 import { askOf, splitAsk } from "../host/person-ask.ts";
-import { receiptOf } from "../host/person-word.ts";
+import { receiptOf, workOf } from "../host/person-word.ts";
 import { choiceOf, waitOf } from "../host/task-meaning.ts";
 import { BOOKKEEPERS } from "../host/review-settle.ts";
 import { DOCKER_WORK } from "../host/box-paths.ts";
@@ -25,11 +25,17 @@ export function lastReport(task: Pick<Task, "history" | "createdAt">, limit = 70
   const parts = parseDelivery(said?.note)?.parts.map(part => ({ key: part.key, text: preview(part.text, Math.ceil(limit / 2))! }));
   return said ? { at: said.at, by: said.by, note: preview(splitAsk(said.note).rest, limit)!, ...(parts ? { parts } : {}) } : undefined;
 }
+/** An assignment can receive a turn after a dependency clears without gaining
+ * a controllable root. Share the fact of that binding, never its private id. */
+export function taskWorkView(task: Task) {
+  return { work: workRootSummary(task), boundWithoutRoot: !task.workRoot && workOf(task) !== undefined ? true : undefined };
+}
+
 export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAgent?: (id: string) => boolean) {
   const last = task.history.at(-1), report = lastReport(task), ask = askOf(task), receipt = receiptOf(task, isAgent);
   const choice = choiceOf(task), wait = waitOf(task, isAgent);
   return {
-    work:workRootSummary(task),
+    ...taskWorkView(task),
     ...(task.origin?.kind === "user" ? { origin: { kind: "user" } } : {}),
     comparison: comparisonState(task),
     progress: summarizeTaskProgress(task, 3, access),
