@@ -11,6 +11,13 @@
  */
 export const NEXT_FORK_CSS = `
 .fork-strip { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fork-strip .fork-chip { border: solid var(--border); border-width: 1px 0; border-radius: 0; padding: 12px 6px 12px 2px; background: transparent; color: var(--soft); }
+.fork-strip .fork-chip:hover { background: var(--rail); }
+.fork-strip .fork-chip-title { font-size: 14px; font-weight: 600; line-height: 22px; color: var(--text); }
+.fork-strip .fork-chip[data-status] .fork-chip-badge { background: none; font-size: 13px; font-weight: 400; }
+.fork-strip .fork-chip[data-status="done"] .fork-chip-badge::before { content: "✓"; border: 1px solid; border-radius: 50%; display: inline-grid; place-items: center; width: 12px; height: 12px; font-size: 10px; margin-right: 6px; }
+.fork-strip .fork-chip[data-status="done"] .fork-chip-dot { width: 11px; height: 9px; margin: 0 5px 4px 0; border: 1px solid; border-radius: 1px; background: none; position: relative; }
+.fork-strip .fork-chip[data-status="done"] .fork-chip-dot::after { content: ""; position: absolute; width: 7px; height: 6px; top: 4px; left: 5px; border: 1px solid; background: var(--bg); }
 .fork-chip { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 11px; border-radius: 10px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; transition: border-color .15s, background .15s; }
 .fork-chip:hover { border-color: var(--accent); background: var(--bg); }
@@ -160,7 +167,7 @@ function renderForkChip(fork, open, lastStep) {
       ? forkDoingText(fork.doing)
       : display.reason || (fork.scope && fork.scope !== fork.title ? fork.scope : "");
   if (lastStep) sub = lastStep;
-  if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
+  if (sub && (display.status !== "done" || lastStep)) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
   btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
   besideMark(btn);

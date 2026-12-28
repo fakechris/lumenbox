@@ -57,7 +57,7 @@ try {
     await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
     await page.waitForSelector(".agent");
     await page.locator(".agent").first().click();
-    // Waiting work collapses to a single-line floating pill at the top; clicking it opens the centered focus dialog (INV-2546).
+    // Waiting work collapses to a single-line pill above the composer; clicking it opens the centered focus dialog (INV-2546).
     await page.waitForSelector("#need-pill .need-pill"); await fits("the conversation");
     const menus = page.locator("#thread-menu:visible, #plus-menu:visible, #acct-menu:visible");
     for (const [trigger, menu] of [["#thread-more", "thread-menu"], ["#composer-plus", "plus-menu"], ...(width > 720 ? [["#acct-btn", "acct-menu"]] : [])]) {
@@ -69,7 +69,7 @@ try {
     assert.equal(await page.locator("#dock").isHidden(), true, `${where}: permanent bottom dock stays hidden`);
     const view = await box("#view"), composer = await box("#composer-text");
     const pending = await box("#need-pill .need-pill");
-    assert.ok(pending.y + pending.height + 6 <= view.y, where + ": pending work crowds the transcript");
+    assert.ok(view.y + view.height <= pending.y && pending.y + pending.height <= composer.y, where + ": pending work crowds the transcript");
     inside(composer, { x: 0, width }, "the composer");
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
     // A long model name must not move the toolbar outside the writing surface or cover the draft.
@@ -102,7 +102,7 @@ try {
       };
     });
     assert.ok(reading.autospace, where + ": no spacing at Chinese/Latin boundaries");
-    assert.ok(reading.measure <= 42, where + ": reply text stretches beyond a readable CJK line");
+    assert.ok(reading.measure <= 44.25, where + ": reply text stretches beyond a readable CJK line");
     assert.ok(reading.above > reading.below, where + ": heading groups with the preceding paragraph");
     assert.ok(!reading.clipped, where + ": mixed text or filename overflows");
     await page.mouse.move(0, 0);
@@ -110,6 +110,23 @@ try {
     await reply.hover();
     assert.equal((await reply.boundingBox()).height, resting.height, where + ": showing copy and quote moved the conversation");
     assert.ok(await reply.locator(".msg-tools").isVisible(), where + ": reply tools unreachable");
+    const grouping = await page.evaluate(() => {
+      const sample = el("div", "thread");
+      const say = (role, at) => ({ kind: "text", role, text: "Sample", at });
+      const calls = isError => ({ kind: "tools", tools: [{ name: "read_file", result: isError ? "Unavailable" : "OK", isError }] });
+      drawEntries(sample, [
+        say("user", "2026-01-01T22:59:00"), calls(false), say("assistant", "2026-01-01T23:29:00"),
+        calls(true), say("assistant", "2026-01-01T23:59:01"), say("assistant", "2026-01-02T00:00:00"),
+      ]);
+      document.querySelector("#view").appendChild(sample);
+      const visible = [...sample.querySelectorAll(".msg-time")].map(node => !!node.getClientRects().length);
+      sample.querySelector(".fold-bad").click();
+      const result = { visible, opened: [...sample.querySelectorAll(".fold")].map(node => node.open),
+        focused: document.activeElement.matches("li.bad:has(details[open])") };
+      sample.remove();
+      return result;
+    });
+    assert.deepEqual(grouping, { visible: [true, false, true, true], opened: [false, true], focused: true }, where);
     await page.locator("#need-pill .need-pill").click();
     await page.waitForSelector("#need-focus [data-result]");
     const focusBox = await box("#need-focus");

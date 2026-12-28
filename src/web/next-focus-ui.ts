@@ -3,7 +3,7 @@ import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
  * The centered focus decision popover, and how a checklist in a message is drawn (INV-2546, docs/115).
  *
  * Instead of pinning a permanent 160–200 px dock box above the composer whenever anything waits,
- * the conversation keeps a single-line floating pill at the top ("<agent> · N needs you").
+ * the conversation keeps a single-line pill above the composer ("<agent> · N needs you").
  * Pressing it (or picking an item from the sidebar's inline pending list) lands on the message the
  * item is about (next-land-ui.ts, INV-2739); the centered focus card — 1/N paging, Esc dismiss and
  * automatic "Replying to" binding on the composer — opens from beside that message, from a checklist
@@ -13,7 +13,7 @@ import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
  * "Addressed") with per-item strikethrough as each decision is settled.
  */
 export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
-.need-pill-bar { display: flex; justify-content: center; padding: 6px 14px 9px; border-bottom: 1px solid var(--border); flex: none; min-width: 0; }
+.need-pill-bar { display: flex; justify-content: center; padding: 6px 14px 9px; border-top: 1px solid var(--border); flex: none; min-width: 0; }
 .need-pill-bar[hidden] { display: none; }
 .need-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 8px; border-radius: 999px; }
 .need-pill { background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 4px 14px rgba(0,0,0,.08); font-size: 13px; }
@@ -107,7 +107,7 @@ function focusBack(from) {
   if (to && to.focus) to.focus();
 }
 
-/** Top single-line floating pill + centered focus decision popover replacing the permanent dock box (INV-2546). */
+/** Above-composer single-line floating pill + centered focus decision popover replacing the permanent dock box (INV-2546). */
 function renderFocusNeed(agent) {
   var pillBar = $("need-pill"), scrim = $("need-scrim"), modal = $("need-focus");
   if (!pillBar || !scrim || !modal) return false;

@@ -847,7 +847,7 @@ test("a reply of files alone is heard when the record holds those files, not bec
 });
 
 test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {
-  const handedFiles = pageFunction("handedFiles", { el: fakeEl, next: { agents: { ada: { boxId: "box-2" } } }, chat: { agentId: "ada" }, t: (key: string) => key, bytes: (n: number) => `${n} B` });
+  const handedFiles = pageFunction("handedFiles", { fileTypeIcon: () => fakeEl("span", "file-type-icon"), el: fakeEl, next: { agents: { ada: { boxId: "box-2" } } }, chat: { agentId: "ada" }, t: (key: string) => key, bytes: (n: number) => `${n} B` });
   const list = handedFiles({ handed: [
     { path: "/home/box/work/chats/main/inbox/shot.png", name: "shot.png", mimeType: "image/png", sizeBytes: 9 },
     { path: "/home/box/work/chats/main/inbox/plan.txt", name: "plan.txt", mimeType: "text/plain", sizeBytes: 5 },
@@ -856,8 +856,8 @@ test("a person's bubble draws what it carried: a picture as a thumbnail, a file 
   const [picture, card, chatFile] = list.kids as [Fake & { className?: string }, Fake, Fake];
   assert.equal(picture.href, "/api/file?boxId=box-2&path=%2Fhome%2Fbox%2Fwork%2Fchats%2Fmain%2Finbox%2Fshot.png", "the agent's own sandbox, by the route that checks who may read it");
   assert.deepEqual([picture.className, (picture.kids[0] as Fake & { src?: string }).src], ["pic", picture.href], "a thumbnail of the picture");
-  assert.deepEqual(card.kids.map(kid => kid.text), ["plan.txt", "5 B"]);
-  assert.deepEqual([chatFile.href, chatFile.kids.map(kid => kid.text)], [undefined, ["from-a-chat.pdf"]], "a path the page cannot open is named, not linked");
+  assert.deepEqual(card.kids.slice(1).map(kid => kid.text), ["plan.txt", "5 B"]);
+  assert.deepEqual([chatFile.href, chatFile.kids.slice(1).map(kid => kid.text)], [undefined, ["from-a-chat.pdf"]], "a path the page cannot open is named, not linked");
 });
 
 // INV-2421: the only way to stop was "Stop this turn" beside the working line, and a press changed nothing until the turn
@@ -2338,8 +2338,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const thread = fakeEl("div", "thread");
   drawEntries(thread, entries);
   const said = (node: Fake): string => node.text + node.kids.map(said).join("");
-  assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[0]!.text) : node.text),
-    ["Fix the export time zone.", "Looking now.", "ui.next.chat.workedMinSec(7|48)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
+  assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[1]!.text) : node.text),
+    ["Fix the export time zone.", "Looking now.", "· ui.next.chat.workedMinSec(7|48)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
     "opening reply stays a standalone bubble (INV-2794); both runs of steps between it and the closing reply are one fold; the teammate's two messages one more");
   const [steps, peer] = thread.kids.filter(node => node.cls === "fold");
   assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test") || said(node).includes("one failing")), "no step input or unshown aside is drawn outside its fold");
@@ -2412,11 +2412,11 @@ test("workedFor and split folds around teammate replies", () => {
     { kind: "tools", at: "2026-11-20T09:13:00Z", tools: [{ name: "bash" }] },
     { kind: "text", role: "assistant", text: "Done.", at: "2026-11-20T09:15:00Z" },
   ]);
-  assert.deepEqual(split.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[0]!.text) : node.text),
-    ["Asked Bob.", "ui.next.chat.with(Bob|1)", "ui.next.chat.worked(2)", "the card", "ui.next.chat.worked(3)", "Done."], "not the ten minutes waiting for Bob, and not the first run twice");
+  assert.deepEqual(split.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[1]!.text) : node.text),
+    ["Asked Bob.", "ui.next.chat.with(Bob|1)", "· ui.next.chat.worked(2)", "the card", "· ui.next.chat.worked(3)", "Done."], "not the ten minutes waiting for Bob, and not the first run twice");
   const untimed = fakeEl("div", "thread");
   drawEntries(untimed, [{ kind: "tools", tools: [{ name: "bash" }, { name: "read_file" }] }, { kind: "text", role: "assistant", text: "done" }]);
-  assert.equal(untimed.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
+  assert.equal(untimed.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.executed(ui.next.chat.steps(2))", "a run nobody timed (a live one) still says how many steps");
   const work = fakeEl("div", "thread");
   const expired = Array.from({ length: 28 }, (_, i) => ({ kind: "consent", decision: i % 2 ? "expired" : "withdrawn", id: "a" + i, detail: "step-" + i }));
   drawEntries(work, [
@@ -2429,9 +2429,9 @@ test("workedFor and split folds around teammate replies", () => {
   // INV-2398: "1 steps", "1 turns": one is said as one wherever English says it differently.
   const one = fakeEl("div", "thread");
   drawEntries(one, [{ kind: "tools", tools: [{ name: "bash" }] }, { kind: "text", role: "assistant", text: "done" }]);
-  assert.equal(one.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.stepsOne(1)");
+  assert.equal(one.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.executed(ui.next.chat.stepsOne(1))");
   const fill = (key: string, n: number, locale: "en" | "zh") => MESSAGES[locale][key]!.replace("{n}", String(n));
-  assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1步"]);
+  assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1 步"]);
   // A question put to the person is recorded with its delivery as the call's result; the card waited for "no result" and so
   // never showed after the turn (INV-2382). Asked and not refused, it is the question; the person speaking next answers it.
   const question = { name: "AskUser", question: { question: "Which template?" }, result: "Asked in the app. Your turn ends here." };
@@ -5369,6 +5369,7 @@ test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrol
     next: { agents: { ada: { id: "ada", name: "Ada" } } },
     el: fakeEl,
     workedFor: () => "2s",
+    t: (key: string) => key,
     tCount: (_k: string, n: number) => `${n} steps`,
     clip: (s: string) => s,
     fold: pageFunction("fold", { el: fakeEl, document: { createTextNode: (t: string) => fakeEl("#text", "", t) } }),
