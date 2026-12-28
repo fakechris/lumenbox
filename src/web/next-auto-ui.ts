@@ -13,7 +13,7 @@ function routineCadence(row) {
   var preset = AUTO_TIMES.find(function (pair) { return pair[1] === row.schedule; });
   if (preset) return t("ui.next.auto.time." + preset[0]);
   if (row.schedule === "@hourly") return t("ui.next.auto.time.hourly");
-  if (row.describedZh && document.documentElement.lang === "zh") return row.describedZh;
+  if (row.describedZh && /^zh(-|$)/i.test(document.documentElement.lang)) return row.describedZh;
   return row.described || row.schedule || "";
 }
 

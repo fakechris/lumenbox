@@ -60,7 +60,7 @@ function page() {
   const context = vm.createContext({
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: keyof typeof tabs) => tabs[id],
     t: (key: string, args?: Record<string, string>) => tr(key, "zh", args), String,
-    document: { documentElement: { lang: "zh" } }, settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
+    document: { documentElement: { lang: "zh-CN" } }, settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
     chat: { agentId: "sec", conversation: "main", loadedFor: "sec", readFailed: "", topicsFor: "sec", conversations: TALKS },
     autoKey: (row: { slug: string }) => row.slug, runsPath: (row: { slug: string }, limit: number) => `/runs?slug=${row.slug}&limit=${limit}`,
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
