@@ -3210,6 +3210,15 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(find(shown, item => item.tag === "pre")!.textContent, longContent.slice(0, 200000) + "\n…");
   assert.equal(shown.kids[1]!.kids.find(item => item.tag === "a" && item.href?.endsWith("&download=1"))!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt&download=1");
 
+  longPreview.ui.loadFiles("/work/reports");
+  longPreview.listings[1]!.resolve({ root: "/work", path: "/work/reports", entries: [] });
+  await settle();
+  assert.equal(longPreview.screen2.text, null, "a returning tab cannot keep a removed file's bytes");
+  longPreview.ui.previewBlock();
+  longPreview.contents[1]!.resolve({ ok: false, status: 404, text: async () => JSON.stringify({ code: "file-not-found" }) });
+  await settle();
+  assert.equal(longPreview.screen2.previewFailure, "file-not-found");
+  assert.equal(find(longPreview.ui.previewBlock(), item => item.tag === "a"), undefined);
   const race = makeHarness();
   race.ui.openSandboxFile("/work/reports/preview-47.md");
   race.chat.agentId = "bea"; race.ui.loadFiles("/work");

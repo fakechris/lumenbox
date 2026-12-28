@@ -476,6 +476,7 @@ test("Memory pane separates agents, org review and org knowledge with explicit e
   const ctx = vm.createContext(baseCtx({
     next: { view: "settings" },
     settings: { pane: "memory", me: { role: "admin" } },
+    isOrganisation: () => true,
     canOperateInstallation: () => true,
     getJson: (path: string) => {
       if (path === "/api/memory") return Promise.resolve({ agents: [{ agentId: "ada", agentName: "Ada", boxId: "b1", live: 2, retracted: 0, held: 0 }], boxes: [{ id: "b1", name: "Box 1" }] });
@@ -497,6 +498,11 @@ test("Memory pane separates agents, org review and org knowledge with explicit e
 
   view.all().find(n => n.dataset.memoryTab === "org")!.click();
   assert.match(view.text(), /组织知识库暂无条目/);
+  assert.match(view.text(), /供全组织使用/);
+  ctx.memory.open = "ada"; ctx.memory.lines = { own: [], shared: [] };
+  assert.match(ctx.agentMemoryBlock().text(), /原对话仍保留/);
+  ctx.memory.lines = { error: "unavailable" };
+  assert.doesNotMatch(ctx.agentMemoryBlock().text(), /原对话仍保留/);
   let late!: (value: unknown) => void;
   const read = ctx.getJson;
   ctx.getJson = (path: string) => path === "/api/memory" ? new Promise(done => { late = done; }) : read(path);

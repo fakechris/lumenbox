@@ -103,6 +103,7 @@ function agentMemoryBlock() {
       var body = el("div", "fold-body");
       if (!memory.lines) body.appendChild(el("p", "empty", t("ui.next.auto.reading")));
       else if (memory.lines.error) body.appendChild(el("p", "setting-error", memory.lines.error));
+      else if (!(memory.lines.own || []).length && !(memory.lines.shared || []).length) body.appendChild(el("p", "empty", t("ui.next.memory.emptyAgent")));
       else [["own", t("ui.next.memory.own")], ["shared", t("ui.next.memory.shared")]].forEach(function (pair) {
         var lines = memory.lines[pair[0]] || [];
         if (!lines.length) return;
@@ -152,7 +153,11 @@ function orgItemsBlock() {
   left.appendChild(el("h2", "group", t("ui.next.memory.org", { n: items.length })));
   head.appendChild(left); box.appendChild(head);
   if (memory.itemsError) { box.appendChild(el("p", "setting-error", t("ui.next.memory.orgFailed", { error: memory.itemsError }))); return box; }
-  if (!items.length) { box.appendChild(el("p", "empty", t("ui.next.memory.noOrgItems"))); return box; }
+  if (!items.length) {
+    box.appendChild(el("p", "empty", t("ui.next.memory.noOrgItems")));
+    if (isOrganisation() && canOperateInstallation()) box.appendChild(el("p", "why", t("ui.next.memory.startOrg")));
+    return box;
+  }
   var list = el("div", "setting-list");
   items.forEach(function (item) {
     var line = el("div", "memory-item-card"), text = el("div", ""), acts = el("div", "acts"), under = el("div", "under"), may = item.may || {};

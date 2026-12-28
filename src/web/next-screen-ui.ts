@@ -31,6 +31,7 @@ function loadFiles(dir, recoverPreviewParent) {
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.preview = ""; screen2.text = null; screen2.previewReady = false;
     screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false; dir = "";
   }
+  if (screen2.preview) selectScreenFile(screen2.preview);
   screen2.dir = dir; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = true;
   var known = boxById(box);
   if (known && known.connected === false) screen2.loading = false;
@@ -443,6 +444,8 @@ function renderScreen() {
   if (turned) {
     screen2.turns++;
     if (screen2.drawnKey) screen2.folds[screen2.drawnKey] = keepEdits(body).open;
+    // A desktop edit can replace or remove the file while its tab is away. Retain the path, never the old bytes.
+    if (key && screen2.tab === "files" && screen2.filesOf === "all" && screen2.preview && !besideTop(agent)) selectScreenFile(screen2.preview);
     screen2.drawnKey = key; screen2.seek = key && screen2.at[key] ? { top: screen2.at[key], until: Date.now() + 2000 } : null;
     if (key) body.scrollTop = 0;
   }
