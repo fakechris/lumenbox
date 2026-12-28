@@ -55,16 +55,17 @@ function loadConversations(id, offset) {
 }
 
 /** Everything said with the agent, here and in its topics, in time order: what search looks through and export writes. */
-function conversationEntries() {
-  if (!sessionIsMain()) return chat.entries.slice(); // a topic opened in the middle is searched and exported as itself (next-session-ui.ts)
+function conversationEntries(exportsByTopic) {
+  var main = exportsByTopic ? exportsByTopic.get(chat.conversation) : chat.entries;
+  if (!sessionIsMain()) return main.slice(); // a topic opened in the middle is searched and exported as itself (next-session-ui.ts)
   var blocks = chat.conversations.concat(chat.topicExtra).filter(function (row) { return row.id !== chat.conversation; }).map(function (row) {
-    var door = doorOf(row.id), state = chat.topics[row.id];
-    var said = state && state.entries ? state.entries.map(function (entry) { return marked(entry, door, row.id); }) : [{ kind: "text", role: "user", text: row.firstLine || "", source: door || undefined }]
+    var door = doorOf(row.id), state = chat.topics[row.id], entries = exportsByTopic ? exportsByTopic.get(row.id) : state && state.entries;
+    var said = entries ? entries.map(function (entry) { return marked(entry, door, row.id); }) : [{ kind: "text", role: "user", text: row.firstLine || "", source: door || undefined }]
       .concat(row.lastReply ? [{ kind: "text", role: "assistant", text: row.lastReply.text }] : []);
     return { at: topicTime(row), entries: said };
   }).sort(function (x, y) { return x.at.localeCompare(y.at); });
   var out = [];
-  chat.entries.forEach(function (entry) {
+  main.forEach(function (entry) {
     var at = entry.at || entry.to || entry.from;
     while (at && blocks.length && blocks[0].at < String(at)) out = out.concat(blocks.shift().entries);
     out.push(entry);
