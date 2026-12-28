@@ -11,7 +11,14 @@
  * Every fold here is a <details> with a key, so what a person opened stays open across the page's redraws (keepEdits).
  */
 export const NEXT_FOLD_CSS = `
-.fold > summary .fold-n, .fold > summary .fold-bad { margin-left: 8px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11.5px; color: var(--muted); }
+.fold > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; list-style: none; line-height: 20px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before, .fork-strip .fork-chip::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); flex: none; }
+.fold[open] > summary::before { transform: rotate(135deg); }
+.fold-bad { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: none; border: 0; color: var(--warn); font: inherit; }
+.fold-bad:hover { text-decoration: underline; }
+.fold-bad::before { content: "⚠︎"; font: 16px/1 system-ui; }
+.fold li.bad:focus { outline: 2px solid var(--warn); outline-offset: 2px; }
 .fold li > details > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; }
 .fold li > details > summary::-webkit-details-marker { display: none; }
 .fold li > details > summary .step-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -116,16 +123,38 @@ function stepsFold(steps, from, to, key, closedOf, agentId) {
   var tools = steps.filter(function (step) { return !step.note; }), bad = tools.filter(function (step) { return step.isError; }).length;
   if (box.dataset) box.dataset.foldKey = key;
   var took = workedFor(from, to), count = tCount("ui.next.chat.steps", tools.length || steps.length);
-  top.appendChild(el("span", "", took || count));
-  if (took && tools.length) top.appendChild(el("span", "fold-n", count));
-  if (bad) top.appendChild(el("span", "fold-bad", tCount("ui.next.chat.stepsWrong", bad)));
+  top.appendChild(el("span", "fold-n", tools.length ? t("ui.next.chat.executed", { count: count }) : tCount("ui.next.chat.notes", steps.length)));
+  if (took) top.appendChild(el("span", "", "· " + took));
+  if (bad) {
+    var warning = el("button", "fold-bad", tCount("ui.next.chat.stepsWrong", bad));
+    warning.type = "button";
+    warning.onclick = function (event) {
+      event.preventDefault();
+      box.open = true;
+      var failed = list.querySelector("li.bad");
+      if (!failed) return;
+      var detail = failed.querySelector("details");
+      if (detail) detail.open = true;
+      failed.tabIndex = -1;
+      failed.focus({ preventScroll: true });
+      failed.scrollIntoView({ block: "nearest" });
+    };
+    box.onkeydown = function (event) {
+      if (event.key !== "Escape" || !box.open) return;
+      event.stopPropagation();
+      box.open = false;
+      top.focus();
+    };
+    top.appendChild(warning);
+  }
   box.appendChild(top);
   // A step whose approval lapsed or was withdrawn is said as that (consentHistory, next-dock-ui.ts), in place of what it would have run.
   var closed = function (step) { return closedOf ? closedOf(step) : null; };
   var line = function (step, index) {
     var ended = closed(step), said;
     if (!ended || ended.approval) return stepLine(ended ? Object.assign({}, step, { result: ended.approval }) : step, key + ":" + (step.toolUseId || index));
-    said = el("li", ""); said.appendChild(el("b", "", (step.phrase && step.phrase["{{@locale}}"]) || ended.head)); said.appendChild(el("span", "", " " + ended.text)); // in the reader's words, as any step is
+    said = el("li", step.isError ? "bad" : "");
+    said.appendChild(el("b", "", (step.phrase && step.phrase["{{@locale}}"]) || ended.head)); said.appendChild(el("span", "", " " + ended.text)); // in the reader's words, as any step is
     return said;
   }, at = 0;
   while (at < steps.length) {

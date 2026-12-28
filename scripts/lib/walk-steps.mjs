@@ -1348,7 +1348,7 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "a \"Please do\" request: top floating pill opens the focused card",
+    name: "a \"Please do\" request: composer pill opens the focused card",
     act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.parked = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.s.parkNote.split("\n")[0].split(/[：:]\s*/)[1]), `the entry does not show the request: ${JSON.stringify(seen.dock?.text)}`),
       ...["ui.next.need.done", "ui.next.need.reply", "ui.next.act.snooze"].flatMap(key => want(!!seen.dock && inc(seen.dock.text, c.t(key)), `no "${c.t(key)}" button on the card`)),
@@ -1700,7 +1700,9 @@ export const STEPS = [
       // person stays on the step they were reading and is not made to follow the end. A short window, so the fold can be read
       // with more below it.
       const size = c.page.viewportSize();
-      await c.page.setViewportSize({ width: size.width, height: 560 });
+      // Measure and scroll in the same compact composer layout (<= 500px).
+      const shortHeight = 460;
+      await c.page.setViewportSize({ width: size.width, height: shortHeight });
       try {
         const place = () => c.page.evaluate(key => {
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
@@ -1708,12 +1710,14 @@ export const STEPS = [
         }, c.foldKey);
         c.foldKey = await fold.evaluate(node => node.dataset.foldKey);
         // As short as it takes for the view to stop 40 px into the fold with room below it to be reading, not at the end.
-        const room = await c.page.evaluate(key => {
+        const room = await c.page.evaluate(async key => {
+          await document.fonts.ready;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
           const below = view.scrollHeight - (view.scrollTop + node.getBoundingClientRect().top - view.getBoundingClientRect().top);
           return below - 40 - 160 - view.clientHeight;
         }, c.foldKey);
-        if (room < 0) await c.page.setViewportSize({ width: size.width, height: Math.max(320, Math.floor(560 + room)) });
+        if (room < 0) await c.page.setViewportSize({ width: size.width, height: Math.max(320, Math.floor(shortHeight + room)) });
         await c.page.waitForTimeout(100);
         await c.page.evaluate(key => {
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
@@ -1837,7 +1841,7 @@ export const STEPS = [
           return left >= 0 && right <= document.documentElement.clientWidth;
         }));
         // Measured in the page in one go: the list is redrawn as the turn moves, and a handle resolved before a redraw measured nothing.
-        c.sendNowTarget = await actions.evaluateAll(buttons => buttons.at(-1)?.getBoundingClientRect().height ?? 0);
+        c.sendNowTarget = await c.page.evaluate(() => [...document.querySelectorAll(".unread-mark .send-now")].at(-1)?.getBoundingClientRect().height ?? 0);
         await actions.last().click();
         const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
         await until(c.page, async () => {
@@ -1956,6 +1960,11 @@ export const STEPS = [
           }
           await outgoingSummary.press("Enter");
           c.consecutiveDisclosureUpperOpen = await until(c.page, () => outgoingTime.evaluate(node => node.open), 5000, 50);
+          const reply = assistantTime.locator("..");
+          await reply.focus();
+          c.groupedTime = !await assistantSummary.isVisible();
+          await reply.locator(".msg-clock").press("Enter");
+          c.exactShown = await assistantTime.locator(".msg-time-exact").isVisible();
           await assistantSummary.scrollIntoViewIfNeeded();
           const target = await assistantSummary.evaluate(node => {
             const rect = node.getBoundingClientRect();
@@ -1963,18 +1972,19 @@ export const STEPS = [
             return { x, y, top: rect.top + window.scrollY, hit: hit ? hit.tagName.toLowerCase() + "." + String(hit.className) : "none" };
           });
           await c.page.mouse.click(target.x, target.y);
-          c.consecutiveDisclosureLowerOpen = await until(c.page, () => assistantTime.evaluate(node => node.open), 5000, 50);
+          c.consecutiveDisclosureLowerClosed = await until(c.page, () => assistantTime.evaluate(node => !node.open), 5000, 50);
           c.consecutiveDisclosureTargetHit = target.hit;
           c.consecutiveDisclosureActive = await c.page.evaluate(() => {
             const node = document.activeElement;
             return node ? node.tagName.toLowerCase() + "." + String(node.className) : "none";
           });
+          await reply.locator(".msg-clock").press("Enter");
           const afterDisclosure = await assistantTime.evaluate(node => {
             const rect = node.querySelector("summary").getBoundingClientRect();
             return { open: node.open, top: rect.top + window.scrollY };
           });
           c.consecutiveDisclosureShift = afterDisclosure.top - target.top;
-          c.consecutiveDisclosureStable = c.consecutiveDisclosureUpperOpen && c.consecutiveDisclosureLowerOpen && Math.abs(c.consecutiveDisclosureShift) < 1;
+          c.consecutiveDisclosureStable = c.consecutiveDisclosureUpperOpen && c.consecutiveDisclosureLowerClosed && Math.abs(c.consecutiveDisclosureShift) < 1;
         } finally { await c.page.setViewportSize(viewport); }
       } finally { await c.page.unroute(pattern, delayed); }
     },
@@ -1994,7 +2004,8 @@ export const STEPS = [
         ...want(c.queuedDisclosureOpen, "the queued-message transcript refresh closed its focused timestamp disclosure"),
         ...want(c.takenInFocusPreserved, "keyboard focus left the message's timestamp disclosure when the turn took the message in"),
         ...want(c.takenInDisclosureOpen, "the message's opened timestamp disclosure closed when the turn took the message in"),
-        ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
+        ...want(c.groupedTime && c.exactShown, "reply must keep exact time behind its action"),
+        ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerClosed + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
         ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
         ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),
       ];

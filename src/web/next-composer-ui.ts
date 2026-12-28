@@ -103,7 +103,7 @@ function drawChatModel() {
     pick.appendChild(label);
   }
   var model = got && got.model || "…";
-  if (got && got.configured === false) add("", t("ui.first.model.none"));
+  if (got && got.configured === false) add("", t("ui.next.session.pageModel"));
   else if (label && CSS.supports("appearance", "base-select")) {
     // selectedcontent clones the option. Show the action in the menu and the current model when closed.
     var inherit = el("option", "");
@@ -123,7 +123,7 @@ function drawChatModel() {
 function renderModelNotice() {
   var notice = modelReadiness.notice;
   if (!notice) {
-    notice = modelReadiness.notice = el("div");
+    notice = modelReadiness.notice = el("div", "model-notice");
     notice.setAttribute("role", "status");
     $("composer").prepend(notice);
   }

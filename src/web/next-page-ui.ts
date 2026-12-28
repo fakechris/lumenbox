@@ -198,8 +198,8 @@ ${LUMEN_ACTIONS}.acts { display: flex; gap: 6px; flex: none; }
 ${MESSAGE_IMAGE_CSS}
 ${NEXT_READING_CSS}
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
-.msg-me { max-width: 84%; align-self: flex-end; padding: 10px 16px; border-radius: 18px 18px 5px 18px; white-space: pre-wrap;
-  color: var(--text); background: color-mix(in srgb, var(--text) 6%, var(--bg)); }
+.msg-me { max-width: 84%; align-self: flex-end; padding: 11px 16px; border-radius: 18px 18px 5px 18px; white-space: pre-wrap;
+  color: var(--text); background: #f1f2f4; }
 html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .msg-time { font-variant-numeric: tabular-nums; display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: right; white-space: nowrap; }
 .msg-time > summary { cursor: pointer; font-weight: inherit; }
@@ -251,6 +251,9 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .livebar .live-text { -webkit-background-clip: text; background-clip: text; color: transparent; animation: live-shimmer 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
+.model-notice:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; max-width: 780px; margin: 0 auto 10px; }
+.model-notice .why { overflow-wrap: anywhere; }
+.model-notice .act { margin: 0; }
 .composer form {
   max-width: 780px; margin: 0 auto; padding: 4px 9px 9px; border-radius: 21px;
   background: var(--surface); border: 1px solid var(--border);
@@ -504,7 +507,7 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #17181b; }
 .msg-tools { display: none; gap: 4px; margin-top: 6px; }
 .msg-unsent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--warn); color: var(--warn); font-size: 12.5px; }
 .msg-unsent[data-state="sent"], .msg-unsent[data-state="discarded"] { border-top-color: var(--border-strong); color: var(--muted); }
-.msg-me:is(:hover,:focus-within,:has(> .msg-time[open])) .msg-tools { display: flex; }
+.msg-me:is(:hover,:focus-within,:has(.msg-time[open])) .msg-tools { display: flex; }
 .msg-tools button { border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; padding: 3px 7px; }
 .msg-tools button:hover { color: var(--text); background: var(--rail); }
 /* Keep a reply's time and actions on one baseline without shifting the next message on hover. */
@@ -667,6 +670,11 @@ ${NEXT_BESIDE_SAY_CSS}
   .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
+@media (max-height: 500px) {
+  body[data-view="chat"] :is(.need-pill-bar,.side-chips,.composer) { padding-block: 3px; }
+  .model-notice:not([hidden]) { margin-bottom: 5px; }
+  #composer-text { min-height: 36px; max-height: 16dvh; padding-block: 5px; }
+}
 @media (max-width: 400px) {
   .thread { container-type: inline-size; }
   .msg-me.unread { margin-bottom: 30px; }
@@ -755,7 +763,6 @@ ${NEXT_ACCOUNT_HTML}
     </div>
   </header>
   <div class="localband" id="local-band" hidden></div>
-  <div class="need-pill-bar" id="need-pill" hidden></div>
   <div class="find" id="find" hidden>
     <input id="find-text" placeholder="{{ui.next.thread.findPlaceholder}}" aria-label="{{ui.next.thread.find}}">
     <span class="why" id="find-count"></span>
@@ -765,6 +772,7 @@ ${NEXT_ACCOUNT_HTML}
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
   <div class="side-chips" id="side-chips" role="group" aria-label="{{ui.next.screen.chips}}" hidden></div>
+  <div class="need-pill-bar" id="need-pill" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>

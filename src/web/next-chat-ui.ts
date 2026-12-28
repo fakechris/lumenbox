@@ -1,3 +1,4 @@
+import { NEXT_TIME_JS } from "./next-reading-ui.ts";
 import { NEXT_JOURNEYS_JS } from "./next-journeys-ui.ts";
 import { MENTION_NEXT } from "./mention-ui.ts";
 import { requestControlNames } from "../host/request-controls.ts";
@@ -60,65 +61,7 @@ function agentOwes(agent) {
   });
 }
 
-function messageTime(at, entry) {
-  if (typeof at !== "string" || !at || !Number.isFinite(Date.parse(at))) return null;
-  var date = new Date(at), age = nextAgo(date.toISOString(), Date.now());
-  var relative = t("ui.next.time." + age.key, { n: age.n });
-  var exact = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short"
-  }).format(date);
-  var detail = el("details", "msg-time"), summary = el("summary", "msg-time-summary");
-  // A person's message is drawn from the page's own copy while it is sent, from the queue while it waits unread and from
-  // the record once a turn took it in. It is one message throughout, so its fold is named by its id and the time shown,
-  // which those three share: named by what only one of them carries, an opened time closed and lost focus at each change (INV-2681).
-  var own = entry !== undefined && entry.role === "user" && entry.causedBy && entry.causedBy.length > 0;
-  if (entry !== undefined) detail.dataset.foldKey = "message-time:" + JSON.stringify(own ? ["user", entry.causedBy, date.toISOString()] : [
-    entry.role || "", entry.causedBy || [], entry.messageId || entry.id || "", entry.turnId || "",
-    entry.executionId || "", entry.textThrough === undefined ? "" : entry.textThrough,
-    entry.messageAt !== undefined ? entry.messageAt : entry.at || ""
-  ]);
-  var node = el("time", "msg-time-relative", relative);
-  node.setAttribute("datetime", date.toISOString());
-  node.setAttribute("title", exact);
-  summary.setAttribute("aria-label", relative + ", " + exact);
-  summary.appendChild(node);
-  detail.appendChild(summary);
-  if (entry && entry.role === "assistant" && entry.answeredBy) {
-    exact += " · " + (entry.fallbackFrom ? t("ui.next.session.switched", { name: entry.answeredBy, from: entry.fallbackFrom }) : entry.answeredBy);
-    detail.dataset.answeredBy = entry.answeredBy;
-  }
-  detail.appendChild(el("span", "msg-time-exact", exact));
-  if (entry && entry.turnId) {
-    var calls = el("button", "quiet", t("ui.next.calls.open")), records = el("div", "call-records");
-    calls.type = "button"; records.hidden = true;
-    calls.onclick = function () { showModelCalls(calls, entry, entry.agentId); };
-    detail.appendChild(calls); detail.appendChild(records);
-  }
-  return detail;
-}
-
-function refreshMessageTimes(now) {
-  if (typeof document === "undefined" || next.view !== "chat") return;
-  document.querySelectorAll("time.msg-time-relative").forEach(function (node) {
-    var at = node.getAttribute("datetime"), parsed = Date.parse(at || "");
-    if (!Number.isFinite(parsed)) return;
-    var age = nextAgo(new Date(parsed).toISOString(), now), relative = t("ui.next.time." + age.key, { n: age.n });
-    node.textContent = relative;
-    if (node.parentElement) node.parentElement.setAttribute("aria-label", relative + ", " + node.title);
-  });
-}
-
-function refreshVisibleMessageTimes() {
-  if (typeof document !== "undefined" && !document.hidden) refreshMessageTimes(Date.now());
-}
-
-if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-  document.addEventListener("visibilitychange", refreshVisibleMessageTimes);
-}
-
-if (typeof window !== "undefined" && typeof window.setInterval === "function") {
-  window.setInterval(function () { refreshMessageTimes(Date.now()); }, 60000);
-}
+${NEXT_TIME_JS}
 
 /** One agent's row in the sidebar. */
 function agentRow(agent) {
@@ -230,6 +173,12 @@ function messageTools(entry, time) {
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
   if (entry.sidePoint && !watchOnly()) tool(t("ui.next.msg.branch"), function () { openSidechat(entry); });
   if (!entry.agentId || !/^(routine\\/|sidechat-)/.test(entry.conversation)) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); sideAway(); $("composer-text").focus(); });
+  if (time && entry.role === "assistant") {
+    var clockButton = el("button", "msg-clock", t("ui.next.msg.time"));
+    clockButton.type = "button";
+    clockButton.onclick = function () { time.open = !time.open; };
+    bar.appendChild(clockButton);
+  }
   if (entry.turnId && time) tool(t("ui.next.calls.details"), function () { toggleReplyCalls(time); });
   if (!entry.agentId && entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
   return bar;
@@ -324,7 +273,12 @@ function bubble(entry, bare) {
   else node.textContent = entry.text;
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
   if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId);
-  if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
+  var footer = node;
+  if (entry.role === "user" && entry.handed && entry.handed.length) {
+    footer = el("div", "msg-files");
+    footer.appendChild(handedFiles(entry));
+    node.appendChild(footer);
+  }
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
   if (entry.answers) {
     var quote = el("button", "quote", t("ui.next.chat." + (entry.answers.what === "returned" ? "returnedOn" : "answeredOn"), { title: clip(entry.answers.title, 80) }));
@@ -356,7 +310,7 @@ function bubble(entry, bare) {
     renderEntityPills(node, entry.text);
   }
   var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
-  if (at) node.appendChild(at);
+  if (at) footer.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry, at));
   if (!bare && entry.sidePoint) sidechatLinks(node, entry);
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
@@ -513,7 +467,7 @@ function drawEntries(target, entries, between, conversation, beside) {
   var who = beside ? beside.agentId : chat.agentId;
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
-  var history = consentHistory(entries), beforeEntries = target.lastChild;
+  var history = consentHistory(entries), beforeEntries = target.lastChild, previousMessage;
   function flush(until) {
     if (steps.length === 0) return;
     target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step, beside && who)); // next-fold-ui.ts
@@ -567,7 +521,10 @@ function drawEntries(target, entries, between, conversation, beside) {
     }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
-    if (entry.kind === "text") target.appendChild(history.reply(entry, drawnSaid(entry))); // next-land-ui.ts
+    if (entry.kind === "text") {
+      target.appendChild(history.reply(entry, drawnSaid(entry, previousMessage)));
+      previousMessage = entry;
+    }
     else if (entry.kind === "peer") {
       var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
       target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index), beside && who));
@@ -620,7 +577,7 @@ function renderThread(view) {
   var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId && sessionHolds(row); }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   // A request put to somebody else is read here, not answered (INV-3422): it stays a pin, as it is in any other conversation.
   var asking = mine.filter(function (row) { return row.status === "blocked" && row.mayAnswer !== false && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
-  // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
+  // Waiting items show via the composer pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(), made = deliveredAmong(); placeDock(agent ? needDock(agent) : null, agent);
   var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {

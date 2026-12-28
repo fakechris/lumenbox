@@ -30,8 +30,14 @@ main.dropping::after {
   border-radius: 14px; background: color-mix(in srgb, var(--surface) 88%, transparent); font-size: 15px; z-index: 40; pointer-events: none;
 }
 .msg-me .handed { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 6px; } .msg-me .handed:first-child { margin-top: 0; }
-.msg-me .handed a { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,.14); color: inherit; text-decoration: none; font-size: 12.5px; max-width: 260px; }
-.msg-me .handed a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .msg-me .handed a .sz { opacity: .75; flex: none; }
+.msg-me .handed a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; font-size: 13px; line-height: 20px; max-width: 100%; }
+.msg-me .handed a:hover { text-decoration: underline; }
+.msg-me .handed .file-type-icon { flex: none; width: 16px; height: 16px; }
+.msg-me .handed .file-type-icon--pdf { color: var(--bad); }
+.msg-files { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.msg-files .handed { min-width: 0; max-width: 100%; }
+.msg-files .msg-time { margin: 0 0 0 auto; }
+.msg-me .handed a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .msg-me .handed a .sz { color: var(--muted); flex: none; }
 .msg-me .handed a.pic { padding: 0; background: none; } .msg-me .handed img { display: block; max-width: 180px; max-height: 140px; border-radius: 8px; }
 `;
 
@@ -161,7 +167,11 @@ function handedFiles(entry) {
     if (here) { link.href = "/api/file?" + (boxId ? "boxId=" + encodeURIComponent(boxId) + "&" : "") + "path=" + encodeURIComponent(file.path); link.target = "_blank"; link.rel = "noopener"; }
     link.title = t("ui.attach.open", { name: file.name });
     if (picture && here) { link.className = "pic"; var img = el("img"); img.src = link.href; img.alt = file.name; img.loading = "lazy"; link.appendChild(img); }
-    else { link.appendChild(el("span", "", file.name)); if (file.sizeBytes !== undefined) link.appendChild(el("span", "sz", bytes(file.sizeBytes))); }
+    else {
+      link.appendChild(fileTypeIcon(file.name, "file"));
+      link.appendChild(el("span", "", file.name));
+      if (file.sizeBytes !== undefined) link.appendChild(el("span", "sz", bytes(file.sizeBytes)));
+    }
     list.appendChild(link);
   });
   return list;

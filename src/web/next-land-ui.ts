@@ -155,8 +155,12 @@ function entryKey(entry) {
   return (entry.turnId ? "t:" + entry.turnId : "r:" + (entry.role || "")) + ":" + (entry.at || "") + ":" + sum.toString(36);
 }
 /** A message as drawn in the thread: what it is known by, its turn, and — the one a press landed on — marked, with the way to its card. */
-function drawnSaid(entry) {
+function drawnSaid(entry, previous) {
   var said = bubble(entry);
+  if (previous && entry.role === "assistant") {
+    var before = new Date(previous.messageAt ?? previous.at), now = new Date(entry.messageAt ?? entry.at);
+    if (Math.abs(now - before) <= 30 * 60000 && now.toDateString() === before.toDateString()) said.dataset.grouped = "1";
+  }
   said.dataset.entryKey = entryKey(entry);
   if (entry.turnId) said.dataset.turn = entry.turnId;
   if (!entry.anchored) return said;

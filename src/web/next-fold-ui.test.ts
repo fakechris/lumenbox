@@ -39,10 +39,10 @@ test("the fold's line says how long to the second, how many steps and how many w
   const { context } = page();
   const fold = (steps: unknown[], from: string, to: string) => (context.stepsFold as (...args: unknown[]) => Node)(steps, from, to, "k");
   const quick = fold([{ name: "bash", detail: "date" }], AT(0), AT(3)), slow = fold([{ name: "bash", detail: "npm test" }], AT(0), AT(50));
-  assert.equal(quick.children[0]!.children[0]!.textContent, "workedSeconds(3)");
-  assert.equal(slow.children[0]!.children[0]!.textContent, "workedSeconds(50)", "three seconds and fifty are told apart");
+  assert.equal(quick.children[0]!.children[1]!.textContent, "· workedSeconds(3)");
+  assert.equal(slow.children[0]!.children[1]!.textContent, "· workedSeconds(50)", "three seconds and fifty are told apart");
   const mixed = fold([{ name: "bash", detail: "a" }, { name: "bash", detail: "b", isError: true }, { note: true, text: "trying another way" }, { name: "bash", detail: "c", isError: true }], AT(0), AT(134));
-  assert.deepEqual(mixed.children[0]!.children.map(node => [node.cls, node.textContent]), [["", "workedMinSec(2|14)"], ["fold-n", "steps(3)"], ["fold-bad", "stepsWrong(2)"]], "a note between steps is not a step");
+  assert.deepEqual(mixed.children[0]!.children.map(node => [node.cls, node.textContent]), [["fold-n", "executed(steps(3))"], ["", "· workedMinSec(2|14)"], ["fold-bad", "stepsWrong(2)"]], "a note between steps is not a step");
   assert.equal(quick.children[0]!.children.length, 2, "nothing went wrong: nothing says so");
   const wait = { name: "CreateAgent", gate: { verdict: "waiting", approvalId: "a1" }, isError: true };
   const approved = { ...wait, gate: { ...wait.gate, verdict: "asked" } };
@@ -53,7 +53,7 @@ test("the fold's line says how long to the second, how many steps and how many w
   assert.match(after.of("bad")[0]!.text(), /could not create agent/);
   assert.equal(wait.isError, true, "the model's record is unchanged");
   // Entries without times: the line says how many steps, once.
-  assert.deepEqual(fold([{ name: "bash", detail: "a" }, { name: "bash", detail: "b" }], "", "").children[0]!.children.map(node => node.textContent), ["steps(2)"]);
+  assert.deepEqual(fold([{ name: "bash", detail: "a" }, { name: "bash", detail: "b" }], "", "").children[0]!.children.map(node => node.textContent), ["executed(steps(2))"]);
 });
 
 test("four or more steps in a row that only look are one line; fewer, or one that failed among them, are not", () => {
