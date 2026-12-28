@@ -4925,7 +4925,8 @@ test("inline parallel worker pills and the head over a background run's own page
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
   runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
   sandbox.entryKey = pageFunction("entryKey", {}); // what a message is known by (next-land-ui.ts, 04-F7)
-  const visibleText = sandbox.forkVisibleText as (value: string) => string;
+  const visibleText = sandbox.forkVisibleText as (value: string, streaming?: boolean) => string;
+  for (const bit of ["HA", "HANDOFF:", 'HANDOFF: {"status":"do']) assert.equal(visibleText("Findings\n" + bit, true), "Findings");
   assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
   assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
   assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}'), "Findings");
@@ -5045,6 +5046,7 @@ test("inline parallel worker pills and the head over a background run's own page
   const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};
   const base = { status: "stuck", reason: "unstated" };
   assert.equal(show({ ...base, handoff: { status: "unstated" } }).reason, "ui.next.fork.noVerdict");
+  assert.equal(show({ ...base, returned: true, handoff: { status: "unstated" } }).reason, "ui.next.fork.returnedHint");
   assert.equal(show({ ...base, handoff: { status: "partial" } }).status, "partial");
   assert.equal(show({ ...base, handoff: { status: "blocked", detail: "missing input" } }).reason, "missing input");
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
@@ -5057,6 +5059,13 @@ test("inline parallel worker pills and the head over a background run's own page
   // A record that is no later does not bring a run back from having ended; a resume, which is later, does.
   update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:02Z" });
   assert.equal(show(chat.forks[1]).reason, "ui.next.fork.noVerdict", "a read that left before the event and landed after it changes nothing");
+  const report = { ...base, id: "pw-2", handoff: { status: "unstated" }, lastAt: "2026-12-03T10:00:03Z", stepsCount: 3 };
+  update({ ...report, returned: true, stepsCount: 4 });
+  update(report);
+  assert.equal(show(chat.forks[1]).status, "returned", "a read from before the commit in the same millisecond stays behind it");
+  update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:07Z" });
+  update({ ...report, lastAt: "2026-12-03T10:00:08Z", stepsCount: 6 });
+  assert.equal(show(chat.forks[1]).status, "unstated", "a new report must have its own return");
   update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:09Z" });
   assert.equal(show(chat.forks[1]).reason, undefined);
   // A run known only as a row of a list offers nothing to do: what stopping it does is said from its whole record.

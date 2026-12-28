@@ -112,6 +112,8 @@ export interface ForkChild {
   taskId?: string;
   status: ForkStatus;
   handoff?: { status: string; detail?: string };
+  /** The latest report is durably the parent's, even if the child left completion unspecified. */
+  returned?: true;
   /** The handoff's status word when it reported anything other than done, or the tool the fence refused. */
   reason?: string;
   lastAt: string;
@@ -152,7 +154,7 @@ export function forkEventsPath(ledgerPath = pendingWorkPath()): string {
   return join(dirname(ledgerPath), "fork-events.jsonl");
 }
 
-function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason" | "waitingFor" | "waitingApprovalId" | "handoff"> {
+function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason" | "waitingFor" | "waitingApprovalId" | "handoff" | "returned"> {
   const cancelled = steps.find(step => step.event === "fork.cancelled");
   if (cancelled !== undefined) return { status: "cancelled", ...(cancelled.detail !== undefined ? { reason: cancelled.detail } : {}) };
   if (steps.some(step => step.event === "fork.dropped")) return { status: "dropped" };
@@ -170,6 +172,7 @@ function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason
     if (reported !== undefined) {
       return {
         status: "stuck",
+        ...(reported.status === "unstated" && events.lastIndexOf("fork.merged") > lastReportedIdx ? { returned: true as const } : {}),
         handoff: { status: reported.status ?? "unstated", ...(reported.detail ? { detail: reported.detail } : {}) },
         reason: reported.detail !== undefined ? `${reported.status}: ${reported.detail}` : reported.status ?? "unstated",
       };
@@ -464,9 +467,10 @@ export class ForkEvents {
       ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
     });
     fork.lastAt = event.at;
-    const { status, reason, waitingFor, waitingApprovalId, handoff } = statusOf(fork.steps);
+    const { status, reason, waitingFor, waitingApprovalId, handoff, returned } = statusOf(fork.steps);
     fork.status = status;
     if (handoff) fork.handoff = handoff; else delete fork.handoff;
+    if (returned) fork.returned = true; else delete fork.returned;
     if (reason !== undefined) fork.reason = reason; else delete fork.reason;
     if (waitingFor !== undefined) fork.waitingFor = waitingFor; else delete fork.waitingFor;
     if (waitingApprovalId !== undefined) fork.waitingApprovalId = waitingApprovalId; else delete fork.waitingApprovalId;

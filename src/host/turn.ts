@@ -127,7 +127,7 @@ import { RefreshPressure } from "./refresh-pressure.ts";
 import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
-import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
+import { closingParts, reviewQuotes } from "./answer-quotes.ts"; import { NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { DIAGRAM_REPAIR_MS, repairDiagrams } from "./diagram-repair.ts"; import { closeDiagrams } from "./diagram.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
@@ -743,8 +743,8 @@ export type Meter = ((
   usage: Anthropic.Message["usage"]
 ) => void) & { scope?: Aside };
 
-/** Asks for a corrected drawing beside the turn (diagram-repair.ts): no tools and no conversation, over at `until`. */
-async function redrawDiagram(prompt: string, client: Anthropic, profile: ProviderProfile, bill: Meter, until: AbortSignal): Promise<string> {
+/** Reviews isolated excerpts or drawings beside the turn: no tools and no conversation, over at `until`. */
+async function reviewExcerpt(prompt: string, client: Anthropic, profile: ProviderProfile, bill: Meter, until: AbortSignal): Promise<string> {
   const response = await observeAside(bill.scope, "review", profile, () => client.messages.create({
     model: profile.model, max_tokens: Math.min(8192, profile.maxTokens), ...effortConfig(profile, "review"), messages: [{ role: "user", content: prompt }],
   }, { signal: until }), until);
@@ -1373,9 +1373,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       }
     }
   };
-
-  /** The quote gate fires at most once: it is a check, not a negotiation. */
-  let quotesChecked = false;
 
   let ended = false, endedHow: string | undefined, yieldedToPerson = false;
   let stoppedBy: GoalTurnReport["stopReason"], keptForPerson = false; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
@@ -2174,10 +2171,10 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false, outcomeOnly = false;
-  /** One request for a corrected drawing: inside the turn's call and spending limits, over at a stop or a deadline. */
-  const redraw = (prompt: string): Promise<string> | undefined =>
+  /** A review request: inside the turn's call and spending limits, over at a stop or a deadline. */
+  const review = (prompt: string, timeout = DIAGRAM_REPAIR_MS): Promise<string> | undefined =>
     audit || signal.aborted || step.pending || spendHit !== undefined || budget.call() === "hit" ? undefined
-      : redrawDiagram(prompt, client, answering, billReview, AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(DIAGRAM_REPAIR_MS)]));
+      : reviewExcerpt(prompt, client, answering, billReview, AbortSignal.any([signal, step.stepSignal, AbortSignal.timeout(timeout)]));
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -2802,35 +2799,6 @@ ${outcome.text}`;
         ...made(),
       } satisfies TranscriptEntry, conversation);
 
-      // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
-      // quotation marks is checked against what this turn actually read, before the person
-      // sees it. Once per turn, and silent when every quote is the source's own wording —
-      // a gate that speaks on success is a gate people stop reading.
-      //
-      // It runs here rather than after delivery because the useful moment is while the
-      // sentence can still be reworded. What it says is never an accusation: a quote that
-      // is not found may be a paraphrase, a translation, or a quote from something read in
-      // an earlier turn, and the wording says so.
-      if (finalText.trim() && !quotesChecked && keptThisTurn.length > 0) {
-        quotesChecked = true;
-        const report = checkQuotes(finalText, readKeptSources(keptThisTurn));
-        const line = quoteReportLine(report);
-        if (line !== undefined) {
-          console.error(
-            `[conduct] ${agent.profile.name}: quote gate — ${report.exact} exact, ${report.near} near, ${report.notLocated} not found`
-          );
-          fileDraft();
-          messages.push({
-            role: "user",
-            content:
-              `${line}\n\nFix the quotation marks, not the finding: if a sentence is your wording ` +
-              `rather than the source's, say it without the marks. ${NOT_YET_SEEN}`,
-          });
-          finishing = false; sentBack = finalText;
-          continue;
-        }
-      }
-
       // The delivery gate (INV-692): whatever sits in this chat's outbox is posted when the turn ends, so it is
       // checked while it can still be fixed — a .docx that is markdown, a zip cut off, JSON that does not
       // parse, a template left unfilled. Silent when every file is fine; twice per turn at most. Delivery holds
@@ -2891,8 +2859,10 @@ ${outcome.text}`;
       if (finalText.trim() || pendingBrief) {
         const suffix = notice.suffix(confirmationPending, chinese,
           delegation.incomplete(pendingBrief, gap, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
-        const held = answerAfterSendBack(sentBack, finalText);
-        const answer = (quietGoal ? held : closeDiagrams(await repairDiagrams(held, redraw, line => console.error(`[conduct] ${agent.profile.name}: ${line}`)))) + suffix;
+        const { body, marker } = closingParts(sentBack, finalText, isForkConversation(conversation));
+        const held = !quietGoal && keptThisTurn.length ? await reviewQuotes(body, readKeptSources(keptThisTurn), chinese, prompt => review(prompt, 12_000)) : body;
+        const drawn = quietGoal ? held : closeDiagrams(await repairDiagrams(held, review, line => console.error(`[conduct] ${agent.profile.name}: ${line}`)));
+        const answer = drawn + suffix + (marker ? "\n" + marker : "");
         if (!executionCheck.current()) throw new TurnAborted();
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();

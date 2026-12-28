@@ -264,6 +264,8 @@ function besideApply(layer, event, cursor) {
     if (!live) live = layer.live = { text: "", doing: "" };
     if (!live.at) live.at = event.at;
     live.text = (live.text || "") + event.delta; besideSoon(); return;
+  } else if (kind === "retrying" && live && event.discardPartial) {
+    live.text = ""; delete live.at;
   } else if (kind === "tool_start") {
     besideSaid(layer, { aside: true, live: true });
     layer.live = { text: "", doing: forkDoingText(event.phrase) || event.tool || "", step: true, turnId: live && live.turnId, executionId: live && live.executionId };
@@ -277,6 +279,7 @@ function besideApply(layer, event, cursor) {
 /** What it was saying stays said until the record that holds it is read. */
 function besideSaid(layer, more) {
   var text = layer.live && String(layer.live.text || "").trim();
+  if (text && sessionIsBackground(layer.conversation)) text = forkVisibleText(text, true);
   if (text) layer.entries = layer.entries.concat([Object.assign({ kind: "text", role: "assistant", text: text, messageAt: layer.live.at, agentId: layer.agentId, conversation: layer.conversation }, more)]);
 }
 /** Words as they come are drawn at most once a frame, and only they are: the record above keeps its folds and what the reader selected. */
@@ -299,7 +302,8 @@ function besideLive(layer) {
   var box = el("div", "beside-live"), live = layer.live, agent = next.agents[layer.agentId] || {};
   box.dataset.besideLive = "1"; box.hidden = !live;
   if (!live) return box;
-  if (live.text) box.appendChild(bubble({ role: "assistant", text: live.text, messageAt: live.at, agentId: layer.agentId, conversation: layer.conversation }, true));
+  var words = sessionIsBackground(layer.conversation) ? forkVisibleText(live.text, true) : live.text;
+  if (words) box.appendChild(bubble({ role: "assistant", text: words, messageAt: live.at, agentId: layer.agentId, conversation: layer.conversation }, true));
   var bar = el("div", "livebar");
   bar.appendChild(el("span", "dot"));
   bar.appendChild(el("span", "live-text", storeStopping(store, layer.agentId, layer.conversation) ? t("ui.next.chat.stopping")

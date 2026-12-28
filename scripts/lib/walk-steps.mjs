@@ -3432,11 +3432,11 @@ export const STEPS = [
       await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
       const pairTask = (await sent())[0]; // read here: opening a run's own page leaves this conversation's list of runs behind
       const missing = c.page.locator(".thread .fork-chip").filter({ has: c.page.locator(".fork-chip-title", { hasText: / B$/ }) }).first();
-      await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.unstated") }).waitFor({ timeout: 15000 });
+      await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.returned") }).waitFor({ timeout: 15000 });
       c.missingReason = await missing.locator(".fork-chip-sub").innerText();
       await missing.click();
       const pane = c.page.locator(".fork-pane");
-      await pane.getByText(c.t("ui.next.fork.noVerdict"), { exact: true }).waitFor({ timeout: 10000 });
+      await pane.getByText(c.t("ui.next.fork.returnedHint"), { exact: true }).waitFor({ timeout: 10000 });
       // What is said about it is said to the agent that sent it: the press goes to that conversation with the opening words drafted.
       await pane.getByRole("button", { name: c.t("ui.next.fork.followUp") }).click();
       c.closedMissing = await c.page.evaluate(() => chat.conversation === "main") && (await c.page.locator("#composer-text").inputValue()) !== "";
@@ -3467,8 +3467,8 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
-      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.noVerdict"), "a run that ended without a verdict must lead back to the conversation that sent it, with the follow-up drafted"),
-      ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.unstated") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
+      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.returnedHint"), "a run that ended without a verdict must lead back to the conversation that sent it, with the follow-up drafted"),
+      ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.returned") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
       ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
       ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
       ...want(c.pairInspector === c.pairChips?.[0]?.title, `the run did not open on its own page: "${c.pairInspector}"`),

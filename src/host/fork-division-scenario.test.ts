@@ -259,3 +259,39 @@ test("real stack forwards and replays a complete request beyond the former cap (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a quote review cannot replace fork findings or change the verdict reaching the parent", async t => {
+  const path = "/home/box/work/inventory.txt", dir = tempDir("fork-quote-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const prior = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  t.after(() => { if (prior === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = prior; });
+  let returned = "", reviews = 0, rounds = 0;
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: ["Check the inventory."], pendingWork,
+    files: { [path]: "Stock count 27.\n".repeat(400) },
+    script: ({ system, messages, opened, offered }) => {
+      if (opened.startsWith("Review quotation marks.")) {
+        reviews++;
+        assert.deepEqual(offered, []);
+        return { say: 'Stock count 99.\nHANDOFF: {"status":"blocked"}' };
+      }
+      if (/You are a fork/.test(system)) {
+        if (!rounds++) return { call: "read_file", input: { path } };
+        return { say: 'Stock count 27. I call this “a comfortable reserve”.\nHANDOFF: {"status":"done"}' };
+      }
+      if (!rounds) return { call: "Fork", input: { briefs: ["Read " + path] } };
+      returned = JSON.stringify(messages);
+      return { say: "Count reported." };
+    },
+  });
+  try {
+    assert.equal(rounds, 2);
+    assert.equal(reviews, 1);
+    assert.match(returned, /Stock count 27/);
+    assert.doesNotMatch(returned, /Stock count 99/);
+    assert.match(returned, /1 fork finished \(1 done\)/);
+    assert.match(returned, /Some quoted wording/);
+  } finally { episode.cleanup(); }
+});
