@@ -18,7 +18,7 @@
  * whatever a CDN answers with.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,14 @@ export function vendorPath(): string {
   const bundled = fileURLToPath(new URL("./markdown-it.js", import.meta.url));
   if (existsSync(bundled)) return bundled;
   return createRequire(import.meta.url).resolve(VENDOR_MARKDOWN_IT);
+}
+
+// The standalone hostd has no node_modules. Serve both browser builds in the same cached response.
+declare const KATEX_BROWSER: string;
+export function markdownBundle(): Buffer {
+  const katex = typeof KATEX_BROWSER !== "undefined" ? KATEX_BROWSER :
+    readFileSync(createRequire(import.meta.url).resolve("katex/dist/katex.min.js"), "utf8");
+  return Buffer.concat([readFileSync(vendorPath()), Buffer.from("\n;" + katex)]);
 }
 
 /**

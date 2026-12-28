@@ -15,7 +15,10 @@ const worker = await build({
   absWorkingDir: root, entryPoints: ["src/host/org-pg-worker.ts"], bundle: true, write: false, platform: "node", target: "node22", format: "cjs",
 });
 await build({
-  define: { ORG_PG_WORKER: JSON.stringify(worker.outputFiles[0].text) },
+  define: {
+    ORG_PG_WORKER: JSON.stringify(worker.outputFiles[0].text),
+    KATEX_BROWSER: JSON.stringify(readFileSync(fileURLToPath(import.meta.resolve("katex/dist/katex.min.js")), "utf8")),
+  },
   absWorkingDir: root, entryPoints: ["src/cli.ts"], outfile: join(out, "hostd.mjs"),
   bundle: true, platform: "node", target: "node22", format: "esm", logLevel: "info",
   banner: { js: [

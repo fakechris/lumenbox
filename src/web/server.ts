@@ -418,7 +418,7 @@ import { startHandOverClear } from "../host/hand-over-clear.ts";
 import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
-import { a2uiPath, vendorPath } from "./markdown.ts";
+import { a2uiPath, markdownBundle } from "./markdown.ts";
 import { conversationsForPage, markSidechats, sideReference } from "./sidechat.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
@@ -3439,7 +3439,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         if (route === "GET /vendor/markdown-it.js") {
           try {
-            vendorScript ??= readFileSync(vendorPath());
+            vendorScript ??= markdownBundle();
             res.writeHead(200, {
               "content-type": "application/javascript; charset=utf-8",
               "content-length": vendorScript.length,
