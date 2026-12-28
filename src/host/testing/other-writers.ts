@@ -59,6 +59,7 @@ export const otherWriters = new Map<string, string>([
   ["control/main.ts", "writeFileSync"],
   ["control/store.ts", "writeFileSync"],
   ["mobile-relay/pairing.ts", "renameSync writeFileSync"],
+  ["mobile-relay/relay-stats.ts", "renameSync writeFileSync"],
   ["supervision/main.ts", "appendLine writeFileSync"],
   ["supervision/queue.ts", "renameSync:4 writeFileSync:3"],
   ["supervision/token.ts", "writeFileSync"],

@@ -7,11 +7,13 @@
  * limits, bounds per-socket queued bytes, and sheds load under memory pressure.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type net from "node:net";
 import { isCanonicalX25519PublicKey } from "./noise.ts";
 import { fromBase64Url } from "./pairing.ts";
+import { RELAY_DASHBOARD_HTML } from "./relay-dashboard-html.ts";
+import { parseStatsWindow, RelayStats } from "./relay-stats.ts";
 import { type MinimalWebSocket, upgradeServerSocket } from "./ws-wire.ts";
 
 const MAX_ROUTE_ID_LENGTH = 128;
@@ -66,6 +68,17 @@ class PerIpRateLimiter {
   }
 }
 
+export interface RelayAdminOptions {
+  readonly host?: string;
+  readonly port: number;
+  readonly token?: string;
+  readonly statsFile?: string;
+  readonly version?: string;
+  readonly sampleIntervalMs?: number;
+  readonly persistIntervalMs?: number;
+  readonly onWarn?: (message: string) => void;
+}
+
 export interface RelayServerOptions {
   readonly trustedProxies?: readonly string[];
   readonly maxConnectionsPerIpPerMinute?: number;
@@ -75,13 +88,48 @@ export interface RelayServerOptions {
   readonly memoryWatermarkBytes?: number;
   readonly memoryUsageBytes?: () => number;
   readonly now?: () => number;
+  readonly stats?: RelayStats;
+  readonly admin?: RelayAdminOptions;
 }
 
 export interface RunningRelayServer {
   readonly server: http.Server;
   readonly port: number;
   readonly url: string;
+  readonly adminUrl?: string;
+  readonly stats?: RelayStats;
   close(): Promise<void>;
+}
+
+function tokensEqual(presented: string, expected: string): boolean {
+  const a = createHash("sha256").update(presented).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+function isAdminAuthorized(req: http.IncomingMessage, expectedToken: string): boolean {
+  const headerToken = req.headers["x-admin-token"];
+  if (typeof headerToken === "string" && tokensEqual(headerToken, expectedToken)) {
+    return true;
+  }
+  const auth = req.headers.authorization;
+  if (typeof auth === "string") {
+    if (auth.startsWith("Bearer ")) {
+      return tokensEqual(auth.slice(7), expectedToken);
+    }
+    if (auth.startsWith("Basic ")) {
+      try {
+        const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
+        const colon = decoded.indexOf(":");
+        if (colon >= 0) {
+          return tokensEqual(decoded.slice(colon + 1), expectedToken);
+        }
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
@@ -144,6 +192,22 @@ export async function startRelayServer(
   const hosts = new Map<string, HostSlot>();
   const allSockets = new Set<MinimalWebSocket>();
   const underMemoryPressure = (): boolean => watermarkBytes > 0 && readMemory() >= watermarkBytes;
+  const ownsStats = !options?.stats && Boolean(options?.admin);
+  const stats =
+    options?.stats ??
+    (options?.admin
+      ? new RelayStats({
+          version: options.admin.version,
+          now,
+          readMemory,
+          readSocketCount: () => allSockets.size,
+          statsFile: options.admin.statsFile,
+          sampleIntervalMs: options.admin.sampleIntervalMs,
+          persistIntervalMs: options.admin.persistIntervalMs,
+          onWarn: options.admin.onWarn,
+        })
+      : undefined);
+  if (ownsStats) stats?.startTimers();
 
   const server = http.createServer((req, res) => {
     if (req.url === "/health") {
@@ -163,11 +227,13 @@ export async function startRelayServer(
 
   server.on("upgrade", (req, socket, head) => {
     if (underMemoryPressure() || allSockets.size >= maxTotalSockets) {
+      stats?.recordError("errors503");
       socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
       return;
     }
     const clientIp = extractClientIp(req, trustedProxies);
     if (!rateLimiter.allow(clientIp)) {
+      stats?.recordError("errors429");
       socket.end("HTTP/1.1 429 Too Many Requests\r\n\r\n");
       return;
     }
@@ -184,6 +250,7 @@ export async function startRelayServer(
 
     ws.onText((text) => {
       if (underMemoryPressure()) {
+        stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
         return;
       }
@@ -191,11 +258,13 @@ export async function startRelayServer(
       if (role === "unassigned") {
         const init = parseJsonObject(text);
         if (!init) {
+          stats?.recordError("errorsProtocol");
           ws.close(4001, "Invalid routing JSON");
           return;
         }
         const routeId = typeof init.routeId === "string" ? init.routeId : "";
         if (!routeId || routeId.length > MAX_ROUTE_ID_LENGTH || !/^[A-Za-z0-9_-]+$/.test(routeId)) {
+          stats?.recordError("errorsProtocol");
           ws.close(4001, "Invalid routeId");
           return;
         }
@@ -207,8 +276,10 @@ export async function startRelayServer(
           const slot: HostSlot = { routeId, ws, sessions: new Map() };
           boundSlot = slot;
           hosts.set(routeId, slot);
+          stats?.registerHost(ws, routeId, () => slot.sessions.size);
           ws.sendText(JSON.stringify({ type: "host_registered", routeId }));
           ws.onClose(() => {
+            stats?.unregister(ws);
             if (hosts.get(routeId) === slot) hosts.delete(routeId);
             for (const clientWs of slot.sessions.values()) {
               clientWs.sendText(JSON.stringify({ type: "host_offline", routeId }));
@@ -222,6 +293,7 @@ export async function startRelayServer(
         if (init.type === "client_connect") {
           const slot = hosts.get(routeId);
           if (!slot?.ws.isOpen) {
+            stats?.recordError("errorsOffline");
             ws.sendText(JSON.stringify({ type: "relay_error", reason: "host_offline" }));
             ws.close(4004, "Host offline");
             return;
@@ -230,9 +302,11 @@ export async function startRelayServer(
           boundSlot = slot;
           clientSessionId = `s_${randomBytes(8).toString("base64url")}`;
           slot.sessions.set(clientSessionId, ws);
+          stats?.registerSession(ws, clientSessionId);
           slot.ws.sendText(JSON.stringify({ type: "session_open", sessionId: clientSessionId }));
           ws.sendText(JSON.stringify({ type: "client_connected", sessionId: clientSessionId }));
           ws.onClose(() => {
+            stats?.unregister(ws);
             slot.sessions.delete(clientSessionId);
             if (slot.ws.isOpen) {
               slot.ws.sendText(JSON.stringify({ type: "session_close", sessionId: clientSessionId }));
@@ -241,6 +315,7 @@ export async function startRelayServer(
           return;
         }
 
+        stats?.recordError("errorsProtocol");
         ws.close(4001, "Expected host_register or client_connect");
         return;
       }
@@ -248,11 +323,13 @@ export async function startRelayServer(
       if (role === "client" && boundSlot) {
         if (!clientHandshakeDone) {
           if (!validateHandshakeEnvelopeText(text)) {
+            stats?.recordError("errorsProtocol");
             ws.close(4003, "Invalid handshake public key or envelope");
             return;
           }
           clientHandshakeDone = true;
         }
+        stats?.recordUpstream(ws, boundSlot.ws, Buffer.byteLength(text, "utf8"));
         boundSlot.ws.sendText(
           JSON.stringify({ type: "session_text", sessionId: clientSessionId, payload: text }),
         );
@@ -262,6 +339,7 @@ export async function startRelayServer(
       if (role === "host" && boundSlot) {
         const env = parseJsonObject(text);
         if (!env) {
+          stats?.recordError("errorsProtocol");
           ws.close(4001, "Invalid host envelope");
           return;
         }
@@ -270,9 +348,11 @@ export async function startRelayServer(
         if (!target) return;
         if (env.type === "session_text" && typeof env.payload === "string") {
           if (!validateHandshakeEnvelopeText(env.payload)) {
+            stats?.recordError("errorsProtocol");
             target.close(4003, "Invalid responder handshake envelope");
             return;
           }
+          stats?.recordDownstream(ws, target, Buffer.byteLength(env.payload, "utf8"));
           target.sendText(env.payload);
         } else if (env.type === "session_reject") {
           boundSlot.sessions.delete(sid);
@@ -283,11 +363,13 @@ export async function startRelayServer(
 
     ws.onBinary((bytes) => {
       if (underMemoryPressure()) {
+        stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
         return;
       }
       if (role === "client" && boundSlot) {
         if (!clientHandshakeDone) {
+          stats?.recordError("errorsProtocol");
           ws.close(4003, "Binary frame before Noise handshake");
           return;
         }
@@ -296,6 +378,7 @@ export async function startRelayServer(
         wrapped[0] = sidBytes.byteLength;
         wrapped.set(sidBytes, 1);
         wrapped.set(bytes, 1 + sidBytes.byteLength);
+        stats?.recordUpstream(ws, boundSlot.ws, bytes.byteLength);
         boundSlot.ws.sendBinary(wrapped);
       } else if (role === "host" && boundSlot) {
         if (bytes.byteLength < 2) return;
@@ -303,21 +386,94 @@ export async function startRelayServer(
         if (bytes.byteLength < 1 + sidLen) return;
         const sid = Buffer.from(bytes.subarray(1, 1 + sidLen)).toString("ascii");
         const target = boundSlot.sessions.get(sid);
-        if (target) target.sendBinary(bytes.subarray(1 + sidLen));
+        if (target) {
+          const payload = bytes.subarray(1 + sidLen);
+          stats?.recordDownstream(ws, target, payload.byteLength);
+          target.sendBinary(payload);
+        }
       }
     });
   });
 
   await new Promise<void>((resolve) => server.listen(port, host, resolve));
   const addr = server.address() as net.AddressInfo;
+
+  let adminServer: http.Server | undefined;
+  let adminUrl: string | undefined;
+  if (options?.admin && stats) {
+    const adminHost = options.admin.host?.trim() || "127.0.0.1";
+    const adminToken = options.admin.token ?? "";
+    adminServer = http.createServer((req, res) => {
+      const parsedUrl = new URL(req.url ?? "/", "http://relay-admin");
+      if (parsedUrl.pathname === "/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (parsedUrl.pathname === "/ready") {
+        const overloaded = underMemoryPressure() || allSockets.size >= maxTotalSockets;
+        res.writeHead(overloaded ? 503 : 200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: overloaded ? "unready" : "ready" }));
+        return;
+      }
+      if (adminToken && !isAdminAuthorized(req, adminToken)) {
+        res.writeHead(401, {
+          "content-type": "application/json",
+          "www-authenticate": 'Basic realm="lumenbox-relay"',
+          "cache-control": "no-store",
+        });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (parsedUrl.pathname === "/" || parsedUrl.pathname === "/dashboard") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy":
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+        });
+        res.end(RELAY_DASHBOARD_HTML);
+        return;
+      }
+      if (parsedUrl.pathname === "/api/stats") {
+        const windowKey = parseStatsWindow(parsedUrl.searchParams.get("window"));
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(stats.snapshot(windowKey)));
+        return;
+      }
+      if (parsedUrl.pathname === "/metrics") {
+        res.writeHead(200, {
+          "content-type": "text/plain; version=0.0.4; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.end(stats.renderPrometheusMetrics());
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found" }));
+    });
+    await new Promise<void>((resolve) => adminServer!.listen(options.admin!.port, adminHost, resolve));
+    const adminAddr = adminServer.address() as net.AddressInfo;
+    const displayAdminHost = adminHost.includes(":") && !adminHost.startsWith("[") ? `[${adminHost}]` : adminHost;
+    adminUrl = `http://${displayAdminHost}:${adminAddr.port}`;
+  }
+
   return {
     server,
     port: addr.port,
     url: `ws://${host}:${addr.port}/ws`,
+    ...(adminUrl ? { adminUrl } : {}),
+    ...(stats ? { stats } : {}),
     close: () =>
       new Promise<void>((resolve) => {
+        if (ownsStats) stats?.stop();
         for (const ws of allSockets) ws.close(1001, "Server shutting down");
-        server.close(() => resolve());
+        const finishMain = () => server.close(() => resolve());
+        if (adminServer) {
+          adminServer.close(() => finishMain());
+        } else {
+          finishMain();
+        }
       }),
   };
 }

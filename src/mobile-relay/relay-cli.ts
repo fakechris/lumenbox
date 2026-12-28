@@ -15,6 +15,10 @@ export interface RelayCliConfig {
   readonly maxConnectionsPerIpPerMinute: number;
   readonly maxTotalSockets: number;
   readonly memoryWatermarkBytes: number;
+  readonly adminHost: string;
+  readonly adminPort: number | null;
+  readonly adminToken: string;
+  readonly statsFile: string;
 }
 
 export const RELAY_CLI_HELP = `Usage: lumenbox-relay [options]
@@ -28,12 +32,21 @@ Options:
   --max-conn-per-ip <num>     Max WebSocket upgrades per IP per minute (default: 120, env: RELAY_MAX_CONN_PER_IP_PER_MIN)
   --max-sockets <num>         Max concurrent WebSocket connections (default: 10000, env: RELAY_MAX_SOCKETS)
   --max-memory-mb <num>       Load-shed RSS watermark in MiB, 0 disables (default: 0, env: RELAY_MAX_MEMORY_MB)
+  --admin-host <addr>         Dashboard bind address (default: 127.0.0.1, env: RELAY_ADMIN_HOST)
+  --admin-port <num>          Enable dashboard & /metrics on a separate port (env: RELAY_ADMIN_PORT)
+  --admin-token <token>       Require token (Basic/Bearer/X-Admin-Token) for dashboard & /metrics (env: RELAY_ADMIN_TOKEN)
+  --stats-file <path>         Optional RRD ring-buffer JSON file for history across restarts (env: RELAY_STATS_FILE)
   -h, --help                  Show this help message
   -v, --version               Show version
 
 Health endpoints:
   GET /health                 Liveness probe (200 OK)
   GET /ready                  Readiness probe (200 ready / 503 overloaded)
+
+Admin dashboard endpoints (when --admin-port is set):
+  GET /                       Cacti-style HTML/SVG monitoring dashboard
+  GET /api/stats?window=1h    RRD JSON snapshot (1h | 24h | 7d | 30d)
+  GET /metrics                Prometheus metrics exposition
 
 Security:
   Terminate TLS in front of this process (Caddy, Nginx, Cloudflare Tunnel, etc.) so
@@ -72,6 +85,12 @@ export function parseRelayCliArgs(
   );
   let maxTotalSockets = parseIntInRange(env.RELAY_MAX_SOCKETS ?? "10000", "RELAY_MAX_SOCKETS", 1, 1_000_000);
   let maxMemoryMb = parseIntInRange(env.RELAY_MAX_MEMORY_MB ?? "0", "RELAY_MAX_MEMORY_MB", 0, 1_048_576);
+  let adminHost = env.RELAY_ADMIN_HOST?.trim() || "127.0.0.1";
+  let adminPort: number | null = env.RELAY_ADMIN_PORT?.trim()
+    ? parseIntInRange(env.RELAY_ADMIN_PORT, "RELAY_ADMIN_PORT", 0, 65_535)
+    : null;
+  let adminToken = env.RELAY_ADMIN_TOKEN ?? "";
+  let statsFile = env.RELAY_STATS_FILE?.trim() || "";
 
   const requireValue = (flag: string, i: number): string => {
     const val = argv[i + 1];
@@ -79,13 +98,27 @@ export function parseRelayCliArgs(
     return val;
   };
 
+  const makeConfig = (action: RelayCliConfig["action"]): RelayCliConfig => ({
+    action,
+    host,
+    port,
+    trustedProxies: [...new Set(trustedProxies)],
+    maxConnectionsPerIpPerMinute,
+    maxTotalSockets,
+    memoryWatermarkBytes: maxMemoryMb * 1024 * 1024,
+    adminHost,
+    adminPort,
+    adminToken,
+    statsFile,
+  });
+
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help") {
-      return { action: "help", host, port, trustedProxies, maxConnectionsPerIpPerMinute, maxTotalSockets, memoryWatermarkBytes: maxMemoryMb * 1024 * 1024 };
+      return makeConfig("help");
     }
     if (arg === "-v" || arg === "--version") {
-      return { action: "version", host, port, trustedProxies, maxConnectionsPerIpPerMinute, maxTotalSockets, memoryWatermarkBytes: maxMemoryMb * 1024 * 1024 };
+      return makeConfig("version");
     }
     const eq = arg.indexOf("=");
     const flag = eq >= 0 ? arg.slice(0, eq) : arg;
@@ -121,20 +154,26 @@ export function parseRelayCliArgs(
       case "--max-memory-mb":
         maxMemoryMb = parseIntInRange(takeValue(), "--max-memory-mb", 0, 1_048_576);
         break;
+      case "--admin-host":
+        adminHost = takeValue().trim();
+        if (!adminHost) throw new Error("--admin-host cannot be empty");
+        break;
+      case "--admin-port":
+        adminPort = parseIntInRange(takeValue(), "--admin-port", 0, 65_535);
+        break;
+      case "--admin-token":
+        adminToken = takeValue();
+        break;
+      case "--stats-file":
+        statsFile = takeValue().trim();
+        if (!statsFile) throw new Error("--stats-file cannot be empty");
+        break;
       default:
         throw new Error(`Unknown option: ${arg}`);
     }
   }
 
-  return {
-    action: "serve",
-    host,
-    port,
-    trustedProxies: [...new Set(trustedProxies)],
-    maxConnectionsPerIpPerMinute,
-    maxTotalSockets,
-    memoryWatermarkBytes: maxMemoryMb * 1024 * 1024,
-  };
+  return makeConfig("serve");
 }
 
 export async function runRelayCli(
@@ -173,11 +212,29 @@ export async function runRelayCli(
     maxConnectionsPerIpPerMinute: config.maxConnectionsPerIpPerMinute,
     maxTotalSockets: config.maxTotalSockets,
     memoryWatermarkBytes: config.memoryWatermarkBytes,
+    ...(config.adminPort !== null
+      ? {
+          admin: {
+            host: config.adminHost,
+            port: config.adminPort,
+            token: config.adminToken || undefined,
+            statsFile: config.statsFile || undefined,
+            version,
+            onWarn: (message: string) => stderr(`warn: ${message}`),
+          },
+        }
+      : {}),
   };
   const relay = await startRelayServer(config.port, config.host, serverOptions);
   const displayHost = config.host.includes(":") && !config.host.startsWith("[") ? `[${config.host}]` : config.host;
   stdout(`lumenbox-relay ${version} listening on ${relay.url}`);
   stdout(`health: http://${displayHost}:${relay.port}/health | ready: http://${displayHost}:${relay.port}/ready`);
+  if (relay.adminUrl) {
+    stdout(`dashboard: ${relay.adminUrl}/ | metrics: ${relay.adminUrl}/metrics`);
+    if (!isLoopbackHost(config.adminHost) && !config.adminToken) {
+      stderr("warn: admin dashboard is bound to a non-loopback address without --admin-token");
+    }
+  }
   if (!isLoopbackHost(config.host)) {
     stdout("note: terminate TLS in front of this port so remote clients connect via wss://");
   }
