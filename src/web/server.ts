@@ -6447,6 +6447,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
     await recover();
     phones = await phoneAccess(mobileRelayAddress(), { installation: () => principals.installation(), desktopLocal: options.desktop === true && isLoopbackHost(host), publicUrl: configuredPublicUrl,
+      relayConfig: {
+        locked: () => configCredentialSource("AGENTBOX_MOBILE_RELAY") === "environment",
+        save: url => { saveConfig({ env: { AGENTBOX_MOBILE_RELAY: url } }); reapplyConfigEnv(loadConfig()); },
+      },
       home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log,
       connection: socket => server.emit("connection", socket) });
   } catch (error) {

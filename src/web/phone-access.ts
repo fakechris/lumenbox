@@ -13,7 +13,8 @@ import {
   tailscaleNetworks,
 } from "../mobile-relay/direct-discovery.ts";
 import { apiError } from "./api-error.ts";
-import { pairingRelay, phoneRelayFor, startPhoneRelay, type PhoneRelay, type PhoneRelayDeps } from "./phone-relay.ts";
+import { pairingRelay, phoneRelayFor, relayAddressOf, startPhoneRelay, type PhoneRelay, type PhoneRelayDeps } from "./phone-relay.ts";
+import { PHONE_QR_MAX_BYTES } from "./qr.ts";
 
 export { localNetworks };
 
@@ -22,12 +23,19 @@ type Options = Omit<PhoneRelayDeps, "relayUrl"> & {
   installation(): Installation;
   desktopLocal: boolean;
   publicUrl(): string | undefined;
+  relayConfig?: { locked(): boolean; save(url: string | null): void };
   networks?: typeof localNetworks;
   tailscale?: (magicDns?: string) => DirectNetwork[];
   readMagicDns?: () => Promise<string | undefined>;
   mdns?: typeof startMdnsAdvertiser;
   watchIntervalMs?: number;
 };
+
+/** Rough maximum length check before saving a relay URL so QR pairing links still fit. */
+function relayFitsInQr(relayUrl: string): boolean {
+  const sample = `lumenbox://pair#hostPub=${"x".repeat(43)}&relay=${encodeURIComponent(relayUrl)}&route=host_${"x".repeat(16)}&pairSecret=${"x".repeat(55)}`;
+  return Buffer.byteLength(sample) <= PHONE_QR_MAX_BYTES;
+}
 
 function bindHostOf(nets: readonly DirectNetwork[]): string {
   return nets.length > 0 && nets.every(n => isLoopbackPeer(n.address)) ? nets[0]!.address : "0.0.0.0";
@@ -46,6 +54,7 @@ export async function phoneAccess(address: string | undefined, options: Options)
     installation,
     desktopLocal,
     publicUrl,
+    relayConfig,
     networks = localNetworks,
     tailscale = options.networks ? () => [] : (magicDns?: string) => tailscaleNetworks(undefined, magicDns),
     readMagicDns = options.networks ? async () => undefined : () => readTailscaleMagicDns(),
@@ -54,13 +63,15 @@ export async function phoneAccess(address: string | undefined, options: Options)
     ...deps
   } = options;
 
-  let relay: PhoneRelay | undefined = phoneRelayFor(installation().mode, address, deps);
+  let relayUrl = address?.trim() || undefined;
+  let relay: PhoneRelay | undefined = phoneRelayFor(installation().mode, relayUrl, deps);
   const path = join(deps.home, "phone-lan.json");
-  const lanEligible = () => desktopLocal && installation().mode === "single-machine" && !address && !publicUrl()?.trim();
-  const relayDirectEligible = () => desktopLocal && installation().mode === "single-machine" && !!relay && !!address;
+  const relayConfigurable = () => desktopLocal && installation().mode === "single-machine" && !publicUrl()?.trim();
+  const lanEligible = () => relayConfigurable() && !relayUrl;
+  const relayDirectEligible = () => relayConfigurable() && !!relay && !!relayUrl;
 
   let saved: Binding | undefined;
-  if (lanEligible()) {
+  if (relayConfigurable()) {
     try {
       const value: Binding = JSON.parse(readFileSync(path, "utf8"));
       if (Number.isInteger(value.port) && value.port >= 1024 && value.port <= 65535) saved = value;
@@ -227,7 +238,7 @@ export async function phoneAccess(address: string | undefined, options: Options)
     syncMdns(port, relay.routeId, nets);
   }
 
-  if (saved) {
+  if (!relayUrl && saved) {
     try {
       if (await openLan(true)) deps.log("Phone LAN access unavailable; retry in Phones");
     } catch { deps.log("Could not restore phone access; retry in Phones"); }
@@ -253,9 +264,43 @@ export async function phoneAccess(address: string | undefined, options: Options)
     }).catch(() => apiError("phone-lan-start"));
   }
 
+  function setRelayUrl(raw: string | null) {
+    return enqueue(async () => {
+      if (!relayConfigurable() || stopped) return apiError("phone-lan-owner");
+      if (relayConfig?.locked()) return apiError("phone-relay-env-locked");
+      const trimmed = raw?.trim() ?? "";
+      if (!trimmed) {
+        try {
+          relayConfig?.save(null);
+        } catch {
+          return apiError("phone-lan-start");
+        }
+        await stopLan();
+        relayUrl = undefined;
+        if (saved) {
+          await openLan(true);
+        }
+        return;
+      }
+      const normalized = relayAddressOf(trimmed);
+      if (!normalized) return apiError("phone-relay-invalid");
+      if (!relayFitsInQr(normalized)) return apiError("phone-relay-too-long", { bytes: PHONE_QR_MAX_BYTES });
+      try {
+        relayConfig?.save(normalized);
+      } catch {
+        return apiError("phone-lan-start");
+      }
+      await stopLan();
+      relayUrl = normalized;
+      relay = startPhoneRelay({ ...deps, relayUrl: normalized });
+      await syncRelayDirect();
+      return;
+    }).catch(() => apiError("phone-lan-start"));
+  }
+
   const refresh = () => enqueue(async () => {
     if (stopped) return;
-    if (address) await syncRelayDirect();
+    if (relayUrl) await syncRelayDirect();
     else if (saved) await syncLan();
   });
 
@@ -267,7 +312,20 @@ export async function phoneAccess(address: string | undefined, options: Options)
     pairing() {
       const { mode, ownerId } = installation();
       const lan = lanEligible() && ownerId ? { ownerId, state: saved ? activeLan() ? "on" : "offline" : "off", change } : undefined;
-      return { relay: pairingRelay(saved && !activeLan() ? undefined : relay, mode), ...(lan ? { lan } : {}) };
+      const relaySettings = relayConfigurable() && ownerId
+        ? {
+          ownerId,
+          get url() { return relayUrl ?? null; },
+          get connected() { return Boolean(relayUrl && relay?.connected()); },
+          get locked() { return Boolean(relayConfig?.locked()); },
+          set: setRelayUrl,
+        }
+        : undefined;
+      return {
+        relay: pairingRelay(saved && !relayUrl && !activeLan() ? undefined : relay, mode),
+        ...(lan ? { lan } : {}),
+        ...(relaySettings ? { relaySettings } : {}),
+      };
     },
     refresh,
     get relay() { return relay; },

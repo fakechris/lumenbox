@@ -250,3 +250,82 @@ test("relay mode pushes direct_candidates on connect and on network changes so a
   t.after(() => directSession.close());
   assert.equal(directSession.mode, "direct");
 });
+
+test("desktop owner can set, validate, lock, and clear a custom relay URL live in Phones", async t => {
+  const relayServer = await startRelayServer(0, "127.0.0.1");
+  t.after(() => relayServer.close());
+  const home = tempDir("custom-relay-ui-");
+  const store = new DeviceStore(join(home, "devices.json"));
+  const savedUrls: Array<string | null> = [];
+  let locked = false;
+
+  const access = await phoneAccess(undefined, {
+    desktopLocal: true,
+    home,
+    installation: () => ({ mode: "single-machine", ownerId: "owner" }),
+    publicUrl: () => undefined,
+    relayConfig: {
+      locked: () => locked,
+      save: url => { savedUrls.push(url); },
+    },
+    networks: () => [{ name: "en0", address: "127.0.0.1", prefix: 8, kind: "lan", allows: ip => ip === "127.0.0.1" }],
+    mdns: () => ({ stop() {} }),
+    devices: { store, holds: () => true, ended: () => {} },
+    record: () => {},
+    recordMint: () => {},
+    log: () => {},
+    handle: async () => false,
+    connection: () => {},
+  });
+  t.after(() => access.close());
+
+  const call = (method: "GET" | "POST", path: string, body: Record<string, unknown> = {}, role: DeviceRouteDeps["role"] = "admin") =>
+    deviceRoute(`${method} /api/devices${path}`, {
+      readJson: async () => body, role, userId: "owner", freshSignIn: () => ({ ok: true }), publicUrl: () => undefined,
+      principals: { isKnown: () => true, resolve: () => ({ id: "owner" }) } as never,
+      devices: { list: () => [], showPairing: () => assert.fail(), remove: () => false }, ...access.pairing(),
+    });
+
+  // Initially unset and in local-only mode.
+  const initial = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  assert.equal(initial.lan, "off");
+  assert.deepEqual(initial.relay, { url: null, connected: false, locked: false });
+
+  // Only owner/admin may change custom relay; invalid schemes & bad types are rejected.
+  assert.equal((await call("POST", "/relay", { url: relayServer.url }, "driver"))?.status, 403);
+  assert.equal((await call("POST", "/relay", { url: 123 }))?.status, 400);
+  assert.equal((await call("POST", "/relay", { url: "ws://relay.example.com" }))?.status, 400);
+  assert.equal((await call("POST", "/relay", { url: "https://relay.example.com" }))?.status, 400);
+  assert.equal((await call("POST", "/relay", { url: `wss://relay.example.com/${"a".repeat(250)}` }))?.status, 400);
+
+  // Environment-managed relay cannot be overwritten through UI.
+  locked = true;
+  assert.equal((await call("POST", "/relay", { url: relayServer.url }))?.status, 409);
+  locked = false;
+
+  // Save a valid relay URL -> switches live, connects, and pairing QR carries the custom relay.
+  assert.equal((await call("POST", "/relay", { url: relayServer.url }))?.status, 200);
+  assert.deepEqual(savedUrls, [relayServer.url]);
+  for (let i = 0; i < 60 && !access.relay?.connected(); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  const afterSet = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  assert.equal(afterSet.lan, undefined);
+  assert.deepEqual(afterSet.relay, { url: relayServer.url, connected: true, locked: false });
+
+  let shown = await call("POST", "/pairing", {});
+  for (let i = 0; i < 60 && shown?.status !== 200; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+    shown = await call("POST", "/pairing", {});
+  }
+  assert.equal(shown?.status, 200);
+  const offer = parsePairingOfferUri((shown!.body as { link: string }).link);
+  assert.equal(offer.relayUrl, relayServer.url);
+
+  // Clearing reverts back to local-only mode.
+  assert.equal((await call("POST", "/relay", { url: null }))?.status, 200);
+  assert.deepEqual(savedUrls, [relayServer.url, null]);
+  const cleared = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  assert.equal(cleared.lan, "off");
+  assert.deepEqual(cleared.relay, { url: null, connected: false, locked: false });
+});

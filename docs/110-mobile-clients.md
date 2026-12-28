@@ -149,8 +149,11 @@ reconnection**:
 ### 3.2.1 As built (INV-2327): one device store, one frame
 
 - **Turning it on.** `AGENTBOX_MOBILE_RELAY=wss://…` (environment or the config file's `env`; `ws://`
-  only to this machine) on a personal installation. The server connects out to the relay as it
-  starts and again after any drop (`src/web/phone-relay.ts`). An organisation never uses this path.
+  only to this machine) on a personal installation. In the personal desktop app, the owner can also
+  set or clear a custom relay URL directly in Settings → Mine → Phones (`POST /api/devices/relay`),
+  which saves it to `config.json` and reconnects live unless locked by the launch environment. The
+  server connects out to the relay as it starts and again after any drop (`src/web/phone-relay.ts`).
+  An organisation never uses this path.
 - **Local only.** With no relay or public address configured, access starts off. In the personal
   desktop app, Settings → Mine → Phones → Connect a phone asks the owner before enabling an
   encrypted listener restricted to the Mac's current private Wi-Fi/Ethernet subnets and Tailscale

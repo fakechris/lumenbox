@@ -6,14 +6,14 @@
  * which the Owner or an Admin may change (INV-2751, installation-identity.ts).
  */
 export const NEXT_SET_PHONES_JS = `
-var phones = { devices: null, failed: "", pairing: null, again: "", timer: 0, identity: null, organisation: false, naming: false };
+var phones = { devices: null, failed: "", pairing: null, again: "", timer: 0, identity: null, organisation: false, naming: false, relay: null, relayEditing: false, relayDraft: "", relayBusy: false, relayProblem: "" };
 /** The platforms this page has a name for; one it does not know is shown as the server said it. */
 var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
 function loadPhones() {
   // A list that could not be read says so, with a way to ask again: never "no phone" when it does not know.
   getJson("/api/devices").then(function (got) {
-    phones.lan = got.lan; phones.devices = got.devices || []; phones.failed = ""; phones.needsPerson = false;
+    phones.lan = got.lan; phones.relay = got.relay || null; phones.devices = got.devices || []; phones.failed = ""; phones.needsPerson = false;
   }, function (error) {
     phones.devices = []; phones.failed = error.message || String(error);
     phones.needsPerson = error.data?.code === "token-needs-person";
@@ -54,6 +54,69 @@ function installationNameLine(box) {
   box.appendChild(form);
 }
 
+/** Optional self-hosted encrypted relay configuration for personal desktop owners. */
+function customRelaySection(box) {
+  var info = phones.relay;
+  if (!info) return;
+  var line = el("div", "fact");
+  var status = info.url ? (info.connected ? t("ui.next.mine.relayConnected") : t("ui.next.mine.relayConnecting")) : t("ui.next.mine.relayUnset");
+  line.appendChild(el("span", "", t("ui.next.mine.relayTitle") + " · " + (info.url || status) + (info.url ? " · " + status : "")));
+  if (info.locked) {
+    box.appendChild(line);
+    box.appendChild(el("p", "why", t("ui.next.mine.relayLocked")));
+    return;
+  }
+  function saveRelay(url) {
+    phones.relayBusy = true; phones.relayProblem = ""; phones.pairing = null; render();
+    postJson("/api/devices/relay", { url: url }).then(function (got) {
+      phones.relayBusy = false; phones.relayEditing = false; phones.relayDraft = ""; phones.relay = got;
+      loadPhones();
+    }, function (error) {
+      phones.relayBusy = false;
+      if (error.data && error.data.code === "sign-in-again") phones.again = error.message;
+      else phones.relayProblem = error.message || String(error);
+      render();
+    });
+  }
+  if (!phones.relayEditing) {
+    var edit = el("button", "act", t(info.url ? "ui.next.mine.relayChange" : "ui.next.mine.relayEdit"));
+    edit.disabled = !!phones.relayBusy;
+    edit.addEventListener("click", function () {
+      phones.relayEditing = true; phones.relayDraft = info.url || ""; phones.relayProblem = ""; render();
+    });
+    line.appendChild(edit);
+    if (info.url) {
+      var clear = el("button", "act", t("ui.next.mine.relayClear"));
+      clear.disabled = !!phones.relayBusy;
+      clear.addEventListener("click", function () { saveRelay(null); });
+      line.appendChild(clear);
+    }
+    box.appendChild(line);
+    if (phones.relayProblem) {
+      var err = el("p", "why", phones.relayProblem);
+      err.setAttribute("role", "alert"); box.appendChild(err);
+    }
+    return;
+  }
+  box.appendChild(line);
+  box.appendChild(el("p", "why", t("ui.next.mine.relayNote")));
+  var form = el("div", "acts"), input = el("input"), save = el("button", "act-primary", t("ui.next.mine.relaySave")), cancel = el("button", "act", t("ui.next.mine.cancelName"));
+  input.type = "url"; input.value = phones.relayDraft; input.maxLength = 256;
+  input.placeholder = t("ui.next.mine.relayPlaceholder");
+  input.setAttribute("aria-label", t("ui.next.mine.relayLabel"));
+  input.addEventListener("input", function () { phones.relayDraft = input.value; });
+  save.disabled = !!phones.relayBusy;
+  save.addEventListener("click", function () { saveRelay(phones.relayDraft.trim() || null); });
+  cancel.disabled = !!phones.relayBusy;
+  cancel.addEventListener("click", function () { phones.relayEditing = false; phones.relayProblem = ""; render(); });
+  form.appendChild(input); form.appendChild(save); form.appendChild(cancel);
+  box.appendChild(form);
+  if (phones.relayProblem) {
+    var problemLine = el("p", "why", phones.relayProblem);
+    problemLine.setAttribute("role", "alert"); box.appendChild(problemLine);
+  }
+}
+
 /** What a refusal for an old sign-in says, and where to sign in again. */
 function signInAgainNotice(words) {
   var notice = el("div", "needbox"), link = el("a", "", t("ui.next.mine.signInAgain"));
@@ -73,6 +136,7 @@ function phonesBlock() {
   head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t(phones.lan === "off" ? "ui.next.mine.lanOff" : phones.lan === "offline" ? "ui.next.mine.lanOffline" : phones.lan === "on" ? "ui.next.mine.lanOn" : "ui.next.mine.phonesNote")));
   installationNameLine(box);
+  customRelaySection(box);
   if (phones.again) box.appendChild(signInAgainNotice(phones.again));
   if (phones.pairing) {
     // Shown for its two minutes, then taken away: the code in it works once and is stored nowhere it could be read back from.

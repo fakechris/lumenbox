@@ -433,6 +433,8 @@ export const SERVER_ERRORS = {
   "err.phone-lan-off": ["请先开启局域网直连。", "Turn on local network access first."],
   "err.phone-access-off": ["手机访问还没有打开。请把 AGENTBOX_MOBILE_RELAY 设为中继地址（wss://…）并重启，手机就能经加密中继连接这台电脑。", "Phone access is off. Set AGENTBOX_MOBILE_RELAY to the relay's address (wss://…) and restart, and phones connect to this computer through the encrypted relay."],
   "err.phone-relay-offline": ["现在连不上中继{relay}，手机暂时无法连接。请检查地址和网络，稍后再试。", "The relay at {relay} cannot be reached right now, so a phone cannot connect. Check the address and the network, then try again."],
+  "err.phone-relay-invalid": ["自定义中继地址必须是 wss:// 开头的地址（仅本机测试可用 ws://127.0.0.1 或 localhost）。", "The custom relay must be a wss:// address (ws:// is allowed only for localhost testing)."],
+  "err.phone-relay-env-locked": ["AGENTBOX_MOBILE_RELAY 已由启动环境变量设置，无法在这里修改。", "AGENTBOX_MOBILE_RELAY is set by the launch environment and cannot be changed here."],
   "err.phone-relay-too-long": ["中继地址太长，连接手机的二维码放不下（最多{bytes}字节）。请换一个更短的地址。", "The relay's address is too long for the QR code that connects a phone (at most {bytes} bytes with the code). Use a shorter one."],
   "err.api-role-needed": ["你的角色不能这样回答：替智能体做决定需要“可以交代工作”的角色，保存密钥需要管理员。", "Your role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin."],
   "err.approval-always-refused": ["这里不能授予“始终允许”。请在页面上设置长期授权；这里只能回答“仅此一次”或“本轮会话”。", "\"Always\" is not granted here. Make a standing grant on the page; answer once or for this session."],
