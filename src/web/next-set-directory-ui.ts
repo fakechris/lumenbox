@@ -25,7 +25,15 @@ export const NEXT_SET_DIRECTORY_CSS = `
 `;
 
 export const NEXT_SET_DIRECTORY_JS = `
-var directory = { data: null, loading: false, channelId: "", open: {}, people: {}, role: {}, sub: {}, note: "", progress: null, shown: {}, rows: {}, ask: {} };
+var directory = { reads: new Map(), data: null, loading: false, channelId: "", open: {}, people: {}, role: {}, sub: {}, note: "", progress: null, shown: {}, rows: {}, ask: {} };
+
+// Department ids and progress rows belong to a single channel. Returning to
+// the same channel starts a new selection, even if its ids look identical.
+function directoryRead(key) {
+  var request = {};
+  directory.reads.set(key, request);
+  return function () { return directory.reads.get(key) === request; };
+}
 
 /** Bytes as the cluster's unit, GiB. */
 function directoryGiB(bytes) { return (Math.round(bytes / 1073741824 * 10) / 10) + " GiB"; }
@@ -34,8 +42,9 @@ function directoryGiB(bytes) { return (Math.round(bytes / 1073741824 * 10) / 10)
 function loadDirectoryProgress() {
   var door = directory.channelId;
   if (!door) return;
+  var current = directoryRead("progress");
   getJson("/api/activations/progress?channelId=" + encodeURIComponent(door)).then(function (got) {
-    if (door !== directory.channelId) return;
+    if (!current()) return;
     directory.progress = got;
     // A refresh reads again as many people as were showing, so a page somebody opened is not taken away.
     Object.keys(directory.shown).forEach(function (state) { if (directory.shown[state]) loadDirectoryProgressPeople(state, 0, directory.rows[state] ? directory.rows[state].people.length : 0); });
@@ -44,17 +53,21 @@ function loadDirectoryProgress() {
 }
 /** One state's people from offset, fifty at a time, until at least upTo are read. */
 function loadDirectoryProgressPeople(state, offset, upTo, read) {
-  var door = directory.channelId;
+  var door = directory.channelId, current = directoryRead("progress:" + state);
   getJson("/api/activations/progress?channelId=" + encodeURIComponent(door) + "&state=" + encodeURIComponent(state) + "&offset=" + offset).then(function (got) {
-    if (door !== directory.channelId) return;
+    if (!current()) return;
     var before = read || (offset > 0 && directory.rows[state] ? directory.rows[state].people : []), people = before.concat(got.people || []);
     if ((got.people || []).length > 0 && people.length < (upTo || 0) && people.length < got.total) { loadDirectoryProgressPeople(state, people.length, upTo, people); return; }
     directory.rows[state] = { total: got.total, people: people };
     if (next.view === "settings") render();
-  }, failed);
+  }, function (error) { if (current()) failed(error); });
 }
 /** Another door was chosen: nothing read or asked for the one before carries over. */
-function directoryDoorChanged() { directory.open = {}; directory.people = {}; directory.progress = null; directory.shown = {}; directory.rows = {}; directory.ask = {}; }
+function directoryDoorChanged() {
+  directory.reads = new Map();
+  directory.data = null; directory.note = ""; directory.role = {}; directory.sub = {};
+  directory.open = {}; directory.people = {}; directory.progress = null; directory.shown = {}; directory.rows = {}; directory.ask = {};
+}
 /** The page's event stream: a computer an activation asked for moved, or its person was told. Re-read, at most once a second. */
 var directoryProgressTimer = 0;
 function directoryEvent(event) {
@@ -70,22 +83,38 @@ function directoryChip(state) {
 }
 
 function loadDirectory() {
-  if (directory.loading) return;
-  directory.loading = true;
-  getJson("/api/activations" + (directory.channelId ? "?channelId=" + encodeURIComponent(directory.channelId) : "")).then(function (got) {
+  directory.error = "";
+  var url = "/api/activations" + (directory.channelId ? "?channelId=" + encodeURIComponent(directory.channelId) : "");
+  readSettingsSnapshot(directory, url, function (got) {
+    if (directory.channelId !== (got.channelId || "")) directoryDoorChanged();
     directory.data = got; directory.channelId = got.channelId || "";
     Object.keys(directory.open).forEach(function (id) { if (directory.open[id]) loadDepartmentPeople(id, 0); });
     loadDirectoryProgress();
-  }, function () { directory.data = directory.data || { doors: [] }; }).then(function () { directory.loading = false; if (next.view === "settings") render(); });
+  }, function (error) {
+    directory.error = error.message || String(error);
+    directory.data = null;
+  });
+}
+function directoryPending() {
+  if (!directory.error) {
+    if (!directory.loading) loadDirectory();
+    return el("p", "why", t("ui.next.auto.reading"));
+  }
+  var box = el("div", "setting-error", directory.error), retry = el("button", "act", t("ui.next.system.retry"));
+  retry.addEventListener("click", function () { loadDirectory(); render(); });
+  box.appendChild(retry);
+  return box;
 }
 
 /** A department's own people, read when it is opened; "more" appends the next fifty. */
 function loadDepartmentPeople(id, offset) {
+  var current = directoryRead("people:" + id);
   getJson("/api/activations/people?channelId=" + encodeURIComponent(directory.channelId) + "&department=" + encodeURIComponent(id) + "&offset=" + offset).then(function (got) {
+    if (!current()) return;
     var before = offset > 0 && directory.people[id] ? directory.people[id].people : [];
     directory.people[id] = { total: got.total, people: before.concat(got.people || []) };
     if (next.view === "settings") render();
-  }, failed);
+  }, function (error) { if (current()) failed(error); });
 }
 
 /** A role for one person: any. For a department (bulk): never Admin, which is given one person at a time. */
@@ -108,7 +137,7 @@ function activatePerson(person, key) {
 /** Asked to join: signed in through the channel and waiting. Shown with the people who wrote and wait (Settings → Channels) too. */
 function joinRequestsBlock(alone) {
   var requests = (directory.data || {}).requests || [];
-  if (directory.data === null) { loadDirectory(); return null; }
+  if (directory.data === null) return directoryPending();
   if (!requests.length) return null;
   var box = el(alone ? "section" : "div", alone ? "setting" : "");
   box.setAttribute("data-directory", "requests");
@@ -147,14 +176,17 @@ function departmentActs(node) {
   subLabel.appendChild(sub); subLabel.appendChild(document.createTextNode(" " + t("ui.next.directory.withSub")));
   // The press asks first: what it would start, and the memory that asks of the cluster. Nothing happens until it is confirmed.
   go.addEventListener("click", function () {
+    var current = directoryRead("estimate:" + node.vendorId);
     var role = directory.role[key] || "driver", door = directory.channelId, includeSub = !!directory.sub[node.vendorId];
     go.disabled = true;
     getJson("/api/activations/estimate?channelId=" + encodeURIComponent(door) + "&department=" + encodeURIComponent(node.vendorId) + "&includeSub=" + includeSub + "&role=" + role)
       .then(function (got) {
-        if (door !== directory.channelId) return; // asked of another door: shown nowhere
+        if (!current()) return;
+        if (role !== (directory.role[key] || "driver") || includeSub !== !!directory.sub[node.vendorId]) { go.disabled = false; return; }
         directory.ask[node.vendorId] = { estimate: got, role: role, channelId: door, includeSub: includeSub }; render();
-      }, function (error) { go.disabled = false; failed(error); });
-  });  var asking = directory.ask[node.vendorId];
+      }, function (error) { if (current()) { go.disabled = false; failed(error); } });
+  });
+  var asking = directory.ask[node.vendorId];
   // What was shown is what is confirmed: an estimate for another door or another reach of the department is dropped, not sent.
   if (asking && (asking.channelId !== directory.channelId || asking.includeSub !== !!directory.sub[node.vendorId])) { delete directory.ask[node.vendorId]; asking = null; }
   if (asking) return departmentConfirm(node, asking);
@@ -178,9 +210,10 @@ function departmentConfirm(node, asking) {
     sure.disabled = true;
     postJson("/api/activations/department", { channelId: asking.channelId, department: node.vendorId, includeSub: asking.includeSub, role: asking.role, confirm: { boxes: e.boxes } })
       .then(function (got) {
+        if (directory.ask[node.vendorId] !== asking) return;
         delete directory.ask[node.vendorId];
         directory.note = t("ui.next.directory.deptDone", { name: node.name || t("ui.next.directory.root"), n: got.activated, already: got.alreadyActive }); loadDirectory();
-      }, function (error) { delete directory.ask[node.vendorId]; failed(error); loadDirectory(); });
+      }, function (error) { failed(error); if (directory.ask[node.vendorId] === asking) { delete directory.ask[node.vendorId]; loadDirectory(); } });
   });
   acts.appendChild(cancel); acts.appendChild(sure); box.appendChild(acts);
   return box;
@@ -235,8 +268,10 @@ function directoryAgain(state, subject, label) {
   var go = el("button", "act", label);
   go.addEventListener("click", function () {
     go.disabled = true;
+    var selection = directory.reads;
     postJson(state === "failed" ? "/api/activations/retry-boxes" : "/api/activations/tell", subject ? { channelId: directory.channelId, subject: subject } : { channelId: directory.channelId })
       .then(function (got) {
+        if (selection !== directory.reads) return;
         directory.note = state === "failed" ? t("ui.next.directory.retried", { n: got.retried }) : t("ui.next.directory.toldAgain", { told: got.told, left: got.notTold });
         loadDirectoryProgress();
       }, function (error) { go.disabled = false; failed(error); });
@@ -281,13 +316,16 @@ function directorySyncLine(data) {
   if (door.status === "changed") when = t("ui.next.directory.changed");
   if ((data.doors || []).length > 1) {
     var pick = selectOf(data.doors.map(function (each) { return [each.channelId, each.name]; }), data.channelId);
-    pick.addEventListener("change", function () { directory.channelId = pick.value; directoryDoorChanged(); loadDirectory(); });
+    pick.dataset.focusOnly = "1";
+    pick.addEventListener("change", function () { directory.channelId = pick.value; directoryDoorChanged(); loadDirectory(); render(); });
     line.appendChild(pick);
   }
   line.appendChild(el("span", "why", when));
   sync.addEventListener("click", function () {
+    var selection = directory.reads;
     sync.disabled = true; sync.textContent = t("ui.next.directory.syncing");
     postJson("/api/directories/sync", { channelId: data.channelId }).then(function (got) {
+      if (selection !== directory.reads) { loadPeople(); return; }
       directory.note = got.held ? t("ui.next.directory.syncedHeld", { n: got.held }) : got.left ? t("ui.next.directory.syncedLeft", { n: got.left }) : t("ui.next.directory.syncedNow");
       loadDirectory(); loadPeople();
     }, function (error) { failed(error); loadDirectory(); });
@@ -298,10 +336,11 @@ function directorySyncLine(data) {
 
 /** A sync that was not believed: who it would have signed out, and the Admin's two answers. Nothing has changed yet. */
 function heldSyncBox(held) {
+  var selection = directory.reads;
   var box = el("div", "needbox"), names = held.people.map(function (person) { return person.name; }), acts = el("div", "acts");
   var yes = el("button", "act", t("ui.next.directory.heldConfirm")), no = el("button", "act", t("ui.next.directory.heldDismiss"));
   var answer = function (path, note) {
-    return function () { postJson(path, { channelId: directory.channelId }).then(function (got) { directory.note = note(got); loadDirectory(); loadPeople(); }, function (error) { failed(error); loadDirectory(); }); };
+    return function () { postJson(path, { channelId: directory.channelId }).then(function (got) { if (selection === directory.reads) { directory.note = note(got); loadDirectory(); } loadPeople(); }, function (error) { failed(error); loadDirectory(); }); };
   };
   box.setAttribute("data-directory", "held");
   box.appendChild(el("strong", "", t("ui.next.directory.held", { n: names.length })));
@@ -320,9 +359,10 @@ function heldSyncBox(held) {
 function directoryBlock() {
   if ((team.installation || {}).mode === "single-machine") return null;
   var data = directory.data;
-  if (data === null) { loadDirectory(); return null; }
+  if (data === null) return directoryPending();
   if (!(data.doors || []).length || !data.channelId) return null;
   var box = el("section", "setting"), requests = joinRequestsBlock(false), departments = data.departments || [];
+  box.dataset.ownState = "1";
   box.setAttribute("data-directory", "tree");
   box.appendChild(el("h2", "group", t("ui.next.directory.title")));
   box.appendChild(el("p", "why", t("ui.next.directory.note")));

@@ -19,3 +19,20 @@ export const PANE_POLL_JS = `(function () {
   }
   return { read: read, close: close, started: function () { return !!current; } };
 })()`;
+
+/** A render checks loading before requesting missing data. A write or an explicit reload
+ * always supersedes the old snapshot, even if that snapshot has not arrived yet. */
+export const SETTINGS_READ_JS = `
+function readSettingsSnapshot(owner, url, accept, reject, redraw) {
+  var request = owner.request = {};
+  owner.loading = true;
+  function settle(apply, value) {
+    if (owner.request !== request) return;
+    owner.loading = false;
+    apply(value);
+    if (redraw) redraw();
+    else if (next.view === "settings") render();
+  }
+  getJson(url).then(function (got) { settle(accept, got); }, function (error) { settle(reject, error); });
+}
+`;

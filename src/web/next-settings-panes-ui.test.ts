@@ -1,3 +1,9 @@
+import { SETTINGS_READ_JS } from "./pane-poll-ui.ts";
+import { NEXT_SET_DIRECTORY_JS } from "./next-set-directory-ui.ts";
+import { NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
+import { NEXT_SET_SHARED_CATALOG_JS } from "./next-set-shared-catalog-ui.ts";
+import { NEXT_SET_ORG_CONNECTORS_JS } from "./next-set-org-connectors-ui.ts";
+import { NEXT_SET_CONNECTORS_JS } from "./next-set-connectors-ui.ts";
 /**
  * Regression tests for Settings → Team, Audit, Guests and Supervision refactored onto docs/138:
  *   1. Team renders sub-tabs, auto-routes org-admin deep links, surfaces read errors and links secrets to Secure store.
@@ -430,6 +436,13 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   view.all().find(n => n.dataset.supervisionTab === "watchdog")!.click();
   await settle();
   assert.match(view.text(), /Obj 0/);
+  ctx.getJson = (path: string) => path === "/api/supervision" ? Promise.reject(new Error("offline")) : read(path);
+  ctx.loadSupervision(); await settle();
+  assert.match(view.text(), /offline/);
+  ctx.getJson = read;
+  view.all().find(n => n.textContent === t("ui.next.system.retry"))!.click();
+  await settle();
+  assert.match(view.text(), /Obj 0/);
 });
 
 test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {
@@ -700,4 +713,52 @@ test("only a deliberate scope selection changes the binding, even if the admin r
   select.handlers.get("change")();
   assert.equal(form.value().scopeId, "");
   assert.equal(form.scopeHint.hidden, true);
+});
+
+test("explicit refresh after a write supersedes an in-flight list, including a late failure", async () => {
+  for (const [script, load, owner, key] of [
+    [NEXT_SET_CONNECTORS_JS, "loadAppsConnectors", "appsUi", "data"],
+    [NEXT_SET_ORG_CONNECTORS_JS, "loadOrgConnUi", "orgConnUi", "items"],
+    [NEXT_SET_SHARED_CATALOG_JS, "loadShcatUi", "shcatUi", "data"],
+    [NEXT_SET_CHAT_CHANNELS_JS, "loadChatChannelsSummary", "chatChanUi", "summary"],
+  ] as const) {
+    let reject!: (reason: Error) => void;
+    const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "doors" }, render() {},
+      getJson: () => new Promise((_, fail) => { reject = fail; }) }));
+    vm.runInContext(SETTINGS_READ_JS + script, ctx);
+    ctx[load]();
+    const latest = { items: ["saved"] };
+    ctx.getJson = async () => latest;
+    ctx[load](); await settle();
+    reject(new Error("obsolete")); await settle();
+    assert.equal(ctx[owner][key], key === "items" ? latest.items : latest, load);
+    assert.equal(ctx[owner].loading, false);
+    assert.ok(!ctx[owner].error);
+  }
+});
+
+test("changing directories retires the old tree, department reads, progress and confirmations together", async () => {
+  const pending: Array<(got: unknown) => void> = [];
+  const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, render() {},
+    getJson: () => new Promise(resolve => pending.push(resolve)) }));
+  vm.runInContext(SETTINGS_READ_JS + NEXT_SET_DIRECTORY_JS, ctx);
+  const a = { channelId: "A", doors: [{ channelId: "A" }, { channelId: "B" }] };
+  Object.assign(ctx.directory, { data: a, channelId: "A", ask: { sales: {} }, role: { sales: "admin" } });
+  ctx.loadDirectory();
+  ctx.loadDepartmentPeople("sales", 0);
+  ctx.loadDirectoryProgress();
+  const pick = ctx.directorySyncLine(a).children[0];
+  pick.value = "B"; pick.handlers.get("change")();
+  assert.equal(ctx.directory.data, null);
+  assert.equal(ctx.directory.ask.sales, undefined);
+  assert.equal(ctx.directory.role.sales, undefined);
+  pending[3]!({ ...a, channelId: "B" }); await settle();
+  ctx.loadDepartmentPeople("sales", 0);
+  pending[4]!({ ready: 2 }); pending[5]!({ total: 1, people: ["Ben"] });
+  await settle();
+  pending[0]!(a); pending[1]!({ total: 1, people: ["Ada"] }); pending[2]!({ ready: 9 });
+  await settle();
+  assert.equal(ctx.directory.channelId, "B");
+  assert.equal(ctx.directory.people.sales.people.join(), "Ben");
+  assert.equal(ctx.directory.progress.ready, 2);
 });

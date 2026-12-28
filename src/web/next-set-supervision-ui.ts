@@ -26,6 +26,8 @@ function loadSupervision() {
 }
 function closeSupervisionRuns() {
   supervision.poll.close();
+  supervision.request = null; supervision.loading = false;
+  supervision.data = null; supervision.error = "";
   supervision.open = ""; supervision.detail = null; supervision.detailRead = null;
 }
 function readSupervisionDetail(id) {
@@ -212,7 +214,13 @@ function renderSupervisionPane(view) {
   }
   if (active === "watchdog") {
     if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!supervision.loading) loadSupervision(); return; }
-    if (supervision.error) { view.appendChild(el("p", "setting-error", supervision.error)); return; }
+    if (supervision.error) {
+      view.appendChild(el("p", "setting-error", supervision.error));
+      var retry = el("button", "act", t("ui.next.system.retry"));
+      retry.disabled = !!supervision.loading;
+      retry.addEventListener("click", function () { retry.disabled = true; loadSupervision(); });
+      view.appendChild(retry); return;
+    }
     if (!supervision.poll.started()) loadSupervisionRuns();
     supervisionFormCards().forEach(function (card) { view.appendChild(card); });
     view.appendChild(supervisionRuns());

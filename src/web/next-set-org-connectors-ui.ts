@@ -18,17 +18,12 @@ export const NEXT_SET_ORG_CONNECTORS_JS = `
 var orgConnUi = { items: null, loading: false, error: "", adding: false, mode: "oauth_app", saving: false };
 
 function loadOrgConnUi() {
-  if (orgConnUi.loading) return;
-  orgConnUi.loading = true;
-  getJson("/api/org-connectors").then(function (got) {
+  readSettingsSnapshot(orgConnUi, "/api/org-connectors", function (got) {
     orgConnUi.items = got.items || [];
     orgConnUi.error = "";
   }, function (error) {
     orgConnUi.error = error.message || "";
     orgConnUi.items = [];
-  }).then(function () {
-    orgConnUi.loading = false;
-    if (next.view === "settings") render();
   });
 }
 

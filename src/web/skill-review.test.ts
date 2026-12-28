@@ -373,6 +373,15 @@ test("member offer block sends change note, guards missing quick-update sources,
       { id: "ob", slug: "two", name: "Two", digest: "d2", at: "2026-12-22T00:01:00Z", state: "approved", source: "box:B/two" },
     ],
   };
+  state.orgSkills.data = { sources: state.mySkillOffers.data.sources };
+  state.orgSkills.from = "box";
+  const source = state.orgSkillPublishForm().children[0].children[1];
+  source.value = "A"; source.handlers.change();
+  source.value = "B"; source.handlers.change();
+  resolvers.B!({ skills: ["two"] }); resolvers.A!({ skills: ["one"] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.orgSkills.box, "B");
+  assert.equal(state.orgSkills.boxSkills.join(), "two");
   const raceBlock = state.offerSkillBlock();
   // Offers render reversed: [ob (B/two), oa (A/one)]
   const allButtons = (n: Element): Element[] => [n, ...n.children.flatMap(allButtons)];

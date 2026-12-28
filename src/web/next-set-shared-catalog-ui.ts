@@ -22,15 +22,10 @@ export const NEXT_SET_SHARED_CATALOG_JS = `
 var shcatUi = { data: null, loading: false, sharing: null, preview: null, saving: false };
 
 function loadShcatUi() {
-  if (shcatUi.loading) return;
-  shcatUi.loading = true;
-  getJson("/api/org-catalog").then(function (got) {
+  readSettingsSnapshot(shcatUi, "/api/org-catalog", function (got) {
     shcatUi.data = got;
   }, function () {
     shcatUi.data = { items: [], pending: [], policy: { allowDirectMemberShare: false }, isAdmin: false };
-  }).then(function () {
-    shcatUi.loading = false;
-    if (next.view === "settings") render();
   });
 }
 

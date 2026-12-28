@@ -1,5 +1,7 @@
 /** Settings sections and access by role. */
-export const NEXT_SETTINGS_JS = `
+import { SETTINGS_READ_JS } from "./pane-poll-ui.ts";
+
+export const NEXT_SETTINGS_JS = `${SETTINGS_READ_JS}
 var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null, filter: "" };
 
 function canOperateInstallation() { return !!settings.me && settings.me.role === "admin"; }
