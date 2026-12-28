@@ -19,7 +19,7 @@ export const NEXT_SET_SHARED_CATALOG_CSS = `
 `;
 
 export const NEXT_SET_SHARED_CATALOG_JS = `
-var shcatUi = { data: null, loading: false, sharing: null, preview: null, saving: false };
+var shcatUi = { data: null, loading: false, sharing: null };
 
 function loadShcatUi() {
   readSettingsSnapshot(shcatUi, "/api/org-catalog", function (got) {
@@ -31,7 +31,6 @@ function loadShcatUi() {
 
 function startShareToOrg(kind, preset) {
   shcatUi.sharing = Object.assign({ kind: kind, name: "", description: "", endpointUrl: "", command: "" }, preset || {});
-  shcatUi.preview = null;
   render();
 }
 
@@ -54,19 +53,32 @@ function renderShareToOrgForm() {
   box.appendChild(labelled(t("ui.next.shcat.descLabel"), descIn));
   box.appendChild(labelled(t(s.kind === "mcp" ? "ui.next.shcat.mcpEndpointLabel" : "ui.next.shcat.skillCmdLabel"), extraIn));
 
-  if (shcatUi.preview) {
-    var p = shcatUi.preview;
+  // A preflight describes one version of this form. No other redraw or POST
+  // owns its fields, and a previous preview cannot approve a later edit.
+  var summary = el("p", "why");
+  function bind(input, field) {
+    input.dataset.focusOnly = "1";
+    input.disabled = !!s.saving;
+    input.addEventListener("input", function () {
+      s[field] = input.value;
+      s.preview = s.check = null;
+      summary.hidden = true;
+    });
+  }
+  bind(nameIn, "name"); bind(descIn, "description"); bind(extraIn, s.kind === "mcp" ? "endpointUrl" : "command");
+  if (s.preview) {
+    var p = s.preview;
     var note = p.persistence && !p.persistence.ok
       ? t("ui.next.shcat.persistBlocked", { list: (p.persistence.issues || []).join("; ") })
       : t("ui.next.shcat.sanitizeSummary", { n: p.redactedCount || 0, slots: (p.strippedSlots || []).join(", ") || "—" });
-    box.appendChild(el("p", "why", note));
+    summary.textContent = note; box.appendChild(summary);
   }
 
   var acts = el("div", "acts");
   var previewBtn = el("button", "act", t("ui.next.shcat.previewBtn"));
   var submitBtn = el("button", "act-primary", t("ui.next.shcat.submitBtn"));
   var cancelBtn = el("button", "act", t("ui.next.auto.cancel"));
-  submitBtn.disabled = shcatUi.saving;
+  submitBtn.disabled = previewBtn.disabled = cancelBtn.disabled = !!s.saving;
 
   function buildPayload() {
     var payload = { kind: s.kind, name: nameIn.value.trim(), description: descIn.value.trim() };
@@ -76,27 +88,29 @@ function renderShareToOrgForm() {
   }
 
   previewBtn.addEventListener("click", function () {
-    postJson("/api/org-catalog/preview", buildPayload()).then(function (got) {
-      shcatUi.preview = got;
+    var check = s.check = {};
+    postJson("/api/org-catalog/preview", buildPayload(), undefined, { keepEdits: true }).then(function (got) {
+      if (shcatUi.sharing !== s || s.check !== check) return;
+      s.preview = got;
       render();
-    }, failed);
+    }, function (error) { if (shcatUi.sharing === s && s.check === check) failed(error); });
   });
   submitBtn.addEventListener("click", function () {
-    shcatUi.saving = true;
+    if (s.saving || shcatUi.sharing !== s) return;
+    var payload = buildPayload();
+    s.saving = true; s.check = null;
     render();
-    postJson("/api/org-catalog/submit", buildPayload()).then(function (got) {
-      shcatUi.saving = false;
-      shcatUi.sharing = null;
-      shcatUi.preview = null;
+    postJson("/api/org-catalog/submit", payload, undefined, { keepEdits: true }).then(function (got) {
+      if (shcatUi.sharing === s) shcatUi.sharing = null;
       toast(t(got.item && got.item.status === "published" ? "ui.next.shcat.publishedToast" : "ui.next.shcat.submittedToast"));
       loadShcatUi();
     }, function (error) {
-      shcatUi.saving = false;
+      s.saving = false;
       failed(error);
       render();
     });
   });
-  cancelBtn.addEventListener("click", function () { shcatUi.sharing = null; shcatUi.preview = null; render(); });
+  cancelBtn.addEventListener("click", function () { shcatUi.sharing = null; render(); });
   acts.appendChild(previewBtn); acts.appendChild(submitBtn); acts.appendChild(cancelBtn);
   box.appendChild(acts);
   return box;
@@ -116,6 +130,7 @@ function renderSharedCatalogBlock(view, kind) {
   head.appendChild(copy);
   var shareBtn = el("button", "act", t("ui.next.shcat.shareBtn"));
   shareBtn.dataset.shcatShareBtn = kind || "skill";
+  shareBtn.disabled = !!shcatUi.sharing && shcatUi.sharing.kind === (kind || "skill");
   shareBtn.addEventListener("click", function () { startShareToOrg(kind || "skill"); });
   head.appendChild(shareBtn);
   sec.appendChild(head);

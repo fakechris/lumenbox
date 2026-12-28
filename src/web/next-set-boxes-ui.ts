@@ -89,7 +89,8 @@ function imageBlock() {
       boxSet.confirming = ""; boxSet.backup = undefined; boxSet.updating = true; loadBoxImage();
     }, function (error) { failed(error); loadBoxImage(); });
   };
-  check.addEventListener("click", function () { check.disabled = true; postJson("/api/box/image/check", {}).then(function (got) { boxSet.image = got; refresh(); }, function (error) { check.disabled = false; failed(error); }); });
+  check.addEventListener("click", function () { check.disabled = true; postJson("/api/box/image/check", {},
+      undefined, { keepEdits: true }).then(function (got) { boxSet.image = got; refresh(); }, function (error) { check.disabled = false; failed(error); }); });
   later.addEventListener("click", function () { start({ whenIdle: true, backup: backup.checked }); });
   now.addEventListener("click", function () {
     // Interrupting running work is said, and asked for twice.

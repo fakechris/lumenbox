@@ -186,7 +186,8 @@ function renderWork(view) {
   var system = next.records === "system";
   $("work-create").hidden = system || !canDriveAgents();
   $("work-system").setAttribute("aria-pressed", String(system));
-  if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
+  if (next.search) $("view-hint").textContent = t("ui.next.work.searchHint");
+  else if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
   if (next.search) {
     var hits = el("div", "list");
     if (next.searchFailed) {
@@ -194,14 +195,16 @@ function renderWork(view) {
       retry.addEventListener("click", function () { refreshWorkSearch(0); render(); });
       hits.appendChild(retry);
     } else hits.appendChild(el("h2", "group", next.found ? t("ui.next.work.found", { n: next.found.length }) : t("ui.next.work.searching")));
-    (next.found || []).forEach(function (row) { hits.appendChild(workRow(row)); });
     view.appendChild(hits);
-    return;
+    if (next.layout !== "board" || !next.found?.length) {
+      (next.found || []).forEach(function (row) { hits.appendChild(workRow(row)); });
+      return;
+    }
   }
-  var rows = system ? next.system || [] : taskRows();
+  var rows = next.search ? next.found : system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
   var groups = nextWorkSections(nextWorkGroups(rows, next.mine), Date.now()); // by what each waits on (INV-3242)
-  if (!system) groups.done = groups.done.slice(0, 10);
+  if (!system && !next.search) groups.done = groups.done.slice(0, 10);
   if (rows.length === 0) {
     view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
     if (system && next.system) view.appendChild(systemWorkFoot());
@@ -219,7 +222,7 @@ function renderWork(view) {
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);
-  if (system) view.appendChild(systemWorkFoot());
+  if (system && !next.search) view.appendChild(systemWorkFoot());
 }
 
 var INBOX_GROUPS = ["answer", "approve", "review", "stuck", "other"];
@@ -596,25 +599,6 @@ function markInboxFocus(list) {
  * among fields so labelled) and given their value, caret and focus back; folds they opened stay open.
  * A different view, or a save that went through, starts clean.
  */
-function editName(node) {
-  var label = node.closest("label");
-  return node.tagName + ":" + (node.type || "") + ":" + (label ? label.textContent.slice(0, 60) : node.placeholder || node.getAttribute("aria-label") || "");
-}
-/**
- * Each field of a view with the name its edit is kept under. A field built for one thing carries that thing's id
- * (\`data-edit-key\`: a question's, a draft's, a piece of work's) and is known by it alone, so what was typed for one
- * question is never put in another's box when the list above it changes, and an edit whose thing is gone is dropped
- * (04-F4). Any other field is known by its label and its place among fields with the same label.
- */
-function eachField(view, visit) {
-  var seen = {};
-  view.querySelectorAll("input, textarea, select").forEach(function (node) {
-    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) return;
-    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
-    var name = editName(node); seen[name] = (seen[name] || 0) + 1;
-    visit(node, name + "#" + seen[name]);
-  });
-}
 function foldKey(summary) {
   var foldKey = summary.parentNode.dataset.foldKey;
   if (foldKey !== undefined) return "fold:" + foldKey;

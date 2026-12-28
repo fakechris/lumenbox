@@ -209,7 +209,7 @@ function templateFileBody(name, size, text, base64) {
 /** Reads what was chosen or pasted and shows what it holds; nothing is made until Import is pressed. */
 function readIncoming(body) {
   shelf.reading = true; shelf.importName = null; shelf.importError = ""; renderMember();
-  postJson("/api/templates/preview", body).then(function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
+  postJson("/api/templates/preview", body, undefined, { keepEdits: true }).then(function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
     .then(function () { shelf.reading = false; if (member.creating && member.way === "import") renderMember(); });
 }
 

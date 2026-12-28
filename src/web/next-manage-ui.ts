@@ -28,7 +28,7 @@ function manageNote(row) {
 
 function manageAsk(row, action) {
   manage.result = null;
-  postJson("/api/work-management/preview", { choices: [{ key: row.key, action: action }] }).then(function (got) {
+  postJson("/api/work-management/preview", { choices: [{ key: row.key, action: action }] }, undefined, { keepEdits: true }).then(function (got) {
     manage.pending = { token: got.token, action: action, selections: got.selections || [], unknown: got.unknown || [] }; render();
   }, failed);
 }

@@ -58,7 +58,7 @@ function usageBlock(task) {
 function exportBlock(task) {
   var box = el("div", "foot-links"), button = el("button", "act", t("ui.next.diag.export"));
   button.addEventListener("click", function () {
-    postJson("/api/tasks/export?task=" + encodeURIComponent(task.id), {}).then(function (bundle) {
+    postJson("/api/tasks/export?task=" + encodeURIComponent(task.id), {}, undefined, { keepEdits: true }).then(function (bundle) {
       toast(t("ui.next.diag.exported", { n: (bundle.files || []).length }));
       (bundle.files || []).forEach(function (file) {
         var link = el("a", "", file.name);

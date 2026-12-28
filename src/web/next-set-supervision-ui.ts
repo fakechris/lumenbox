@@ -107,7 +107,7 @@ function supervisionFormCards() {
   });
   test.addEventListener("click", function () {
     test.disabled = true; note.textContent = t("ui.next.model.testing");
-    postJson("/api/supervision/test", { provider: provider.value, model: name.value.trim() || name.placeholder }).then(function (got) {
+    postJson("/api/supervision/test", { provider: provider.value, model: name.value.trim() || name.placeholder }, undefined, { keepEdits: true }).then(function (got) {
       supervision.test = got.ok ? t("ui.next.model.testOk", { model: name.value.trim() || name.placeholder, ms: got.ms || 0 }) : t("ui.next.model.testBad", { error: got.error || "" });
     }, function (error) { supervision.test = t("ui.next.model.testBad", { error: error.message }); }).then(function () { test.disabled = false; note.textContent = supervision.test; });
   });

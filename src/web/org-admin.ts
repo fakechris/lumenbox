@@ -362,7 +362,7 @@ async function draw(message=""){
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
   }catch(e){if(id===generation)say(e.message,true)}
 }
-document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";draw()};draw();
+document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";auditFilters={};draw()};draw();
 </script></html>`, locale);
 }
 

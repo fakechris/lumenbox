@@ -218,7 +218,7 @@ function renderOrgConnectorsAdminBlock(view) {
         allow.addEventListener("click", function () {
           var routine = slug.value.trim();
           if (!routine) { slug.focus(); return; }
-          postJson("/api/org-connectors/bind", Object.assign({}, payload, { routine: routine })).then(function (preview) {
+          postJson("/api/org-connectors/bind", Object.assign({}, payload, { routine: routine }), undefined, { keepEdits: true }).then(function (preview) {
             if (window.confirm(t("ui.next.orgc.confirmRoutine", { routine: routine, name: item.name, hash: preview.fingerprint.slice(0, 12) })))
               commit({ routine: routine, fingerprint: preview.fingerprint });
           }, failed);

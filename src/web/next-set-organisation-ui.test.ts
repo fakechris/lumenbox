@@ -208,7 +208,7 @@ test("the security overview reads public token metadata and API-shaped audit row
     key: "admin:" + index, ledger: "admin", by: index === 4 ? "synthetic-admin-fallback" : "synthetic-admin",
     byName: index === 4 ? undefined : "Synthetic actor " + (index + 1),
     person: "synthetic-person", personName: "Synthetic person", subject: "Synthetic subject " + (index + 1),
-    act: "people.role", at: "2026-12-01T12:00:00Z",
+    act: "people.role", phase: index === 0 ? "requested" : index === 1 ? "completed" : undefined, at: "2026-12-01T12:00:00Z",
   }));
   const admin = page("admin", {
     tokens: [{
@@ -223,6 +223,8 @@ test("the security overview reads public token metadata and API-shaped audit row
   const rendered = admin.draw().text();
 
   assert.deepEqual(admin.reads, ["/api/client-tokens", "/api/audit?limit=5"]);
+  assert.match(rendered, /Requested/);
+  assert.match(rendered, /Completed/);
   assert.match(rendered, /Synthetic monitor/);
   assert.match(rendered, /Synthetic actor 4/);
   assert.match(rendered, /Synthetic subject 5/);

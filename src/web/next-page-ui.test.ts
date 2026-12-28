@@ -778,7 +778,7 @@ test("what would be refused is said on the chip before anything is sent; a stopp
   // The sandbox is not running: nothing is sent into nowhere, the line says so, and Start is there for who may start it.
   f.sandbox.connected = false;
   add({ name: "a.txt", type: "text/plain", size: 1 });
-  assert.deepEqual([f.uploads.length, chip(0), f.attachNote.kids.map(kid => kid.text)], [0, "ui.attach.stoppedChip", ["ui.attach.stopped", "ui.next.box.start"]]);
+  assert.deepEqual([f.uploads.length, chip(0), f.attachNote.kids.map(kid => kid.text)], [0, "ui.attach.stoppedChip", ["ui.attach.stopped", "ui.next.box.start", "ui.attach.pageOnly"]]);
   f.sandbox.connected = true; run("renderAttach()");
   assert.equal(f.uploads.length, 1, "once it runs, the file goes up without being chosen again");
   // A refusal from the server is said on its chip, with Retry.
@@ -6176,4 +6176,25 @@ test("desktop measures an attachment until acceptance and the first question unt
   assert.deepEqual(events, [[1, "share", "started", "none"], [2, "first_reply", "started", "none"], [1, "share", "success", "none"]]);
   run('journeyRead(chatTarget(), [{ role: "assistant", turnId: "a", text: "private answer" }])');
   assert.deepEqual(events[3], [2, "first_reply", "success", "none"]);
+});
+
+test("search uses the chosen board without truncating closed matches or changing list order", () => {
+  const found = Array.from({ length: 13 }, (_, id) => ({ id: String(id), status: "done" }));
+  const next = { records: "user", layout: "board", search: "pottery", found, mine: [] };
+  const seen: string[] = [];
+  const node = () => ({ appendChild() {}, setAttribute() {} });
+  const draw = pageFunction("renderWork", {
+    next, WORK_GROUPS: ["done"], $: node, el: node, t: () => "", canDriveAgents: () => true,
+    nextWorkGroups: (rows: typeof found) => ({ done: rows.slice() }), nextWorkSections: (groups: unknown) => groups,
+    workCard: (row: { id: string }) => seen.push("card" + row.id), workRow: (row: { id: string }) => seen.push("row" + row.id),
+    taskRows: () => found,
+  });
+  draw(node());
+  assert.deepEqual(seen, found.map(row => "card" + row.id));
+  seen.length = 0;
+  next.layout = "list"; draw(node());
+  assert.deepEqual(seen, found.map(row => "row" + row.id));
+  seen.length = 0;
+  next.search = ""; draw(node());
+  assert.equal(seen.length, 10);
 });
