@@ -1,7 +1,7 @@
 /**
  * How the page takes an answer in (INV-3827), for what it reads and writes by request and no event tells it of.
  *
- * Two rules, and these three functions are the one place they are kept:
+ * Two rules, and these functions are the one place they are kept:
  *
  *   1. An answer is taken in only while it still answers what is being asked. A place on the page that holds what
  *      was read (a list under its filters, one thing's detail, a form's saved values) has a slot. Each read through
@@ -33,6 +33,11 @@ export type WriteOutcome = "got" | "again" | "failed";
 declare function getJson(path: string): Promise<unknown>;
 
 function readSlot(): ReadSlot { return { asked: 0, wrote: 0, sent: 0, writing: 0 }; }
+/** The slot kept under `name` in what holds the thing read (`holder`), made when first asked for. */
+function slotIn(holder: Record<string, any>, name: string): ReadSlot {
+  if (!holder[name]) holder[name] = readSlot();
+  return holder[name];
+}
 
 /**
  * Read `path` as what this slot now asks. `onGot` or `onError` is called only if, when the answer arrives, no later
@@ -78,7 +83,7 @@ function writeLatest(slot: ReadSlot, request: Promise<unknown>, end: WriteEnd): 
   });
 }
 
-export const pageRead = { readSlot, readLatest, writeLatest };
+export const pageRead = { readSlot, slotIn, readLatest, writeLatest };
 
 /** The functions as the page runs them. */
 export const PAGE_READ_JS = Object.values(pageRead).map(fn => fn.toString()).join("\n");

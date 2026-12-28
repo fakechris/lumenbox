@@ -10,7 +10,7 @@ var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: nu
 function loadLimits() {
   limits.error = "";
   var also = function (path, keep) {
-    getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function (error) {
+    readLatest(slotIn(limits, "read:" + path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function (error) {
       limits.error = (error && error.message) || String(error);
       if (next.view === "settings") render();
     });

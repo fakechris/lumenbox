@@ -14,8 +14,9 @@ var MANAGE_SECTIONS = ["running", "future", "history", "members"];
 function loadManage() {
   var query = "section=" + manage.section + "&offset=" + manage.offset + (manage.archive ? "&archive=1" : "");
   if (manage.search) query += "&search=" + encodeURIComponent(manage.search);
-  getJson("/api/work-management?" + query).then(function (got) { manage.data = got; manage.error = ""; }, function (error) { manage.data = null; manage.error = error.message; })
-    .then(function () { if (next.view === "system") render(); });
+  // The list of the section, page and search now chosen (page-read.ts): an earlier choice's answer is dropped.
+  readLatest(slotIn(manage, "read"), "/api/work-management?" + query, function (got) { manage.data = got; manage.error = ""; }, function (error) { manage.data = null; manage.error = error.message; })
+    .then(function (outcome) { if (outcome !== "old" && next.view === "system") render(); });
 }
 
 /** A code the server names a scope, a state or a limit by, in the words the classic page already has for it; itself when there are none. */

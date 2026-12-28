@@ -8,6 +8,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_SET_TEAM_JS } from "./next-set-team-ui.ts";
 import { tr } from "../i18n/messages.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 
 class Node {
   children: Node[] = [];
@@ -61,7 +62,7 @@ function page() {
     },
     render: () => { view = new Node("main"); vm.runInContext("renderTeamPane(view)", Object.assign(context, { view })); },
   });
-  vm.runInContext(NEXT_SET_TEAM_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_TEAM_JS, context);
   const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const person = (name: string) => view.all().find(node => node.cls === "person-row" && node.children[0]!.text().includes(name))!;
   const open = async (name: string) => { person(name).press(t("ui.next.team.signIns.count", { n: 2 })); await settle(); return person(name); };

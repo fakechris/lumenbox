@@ -24,7 +24,7 @@ function commentState(target) {
 }
 
 function loadComments(state) {
-  return getJson("/api/comments?" + commentQuery(state.target)).then(function (got) {
+  return readLatest(slotIn(state, "read"), "/api/comments?" + commentQuery(state.target), function (got) {
     state.threads = got.threads || [];
     drawComments(state);
     if (state.marks) state.marks();
