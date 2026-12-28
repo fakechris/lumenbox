@@ -1378,7 +1378,7 @@ test("opening Computers refreshes inventory even if the tab was already open", (
     render: () => {},
     refresh: () => visits.push("refresh " + next.view),
   });
-  const selectView = pageFunction("selectView", { next, settings });
+  const selectView = pageFunction("selectView", { next, settings, leaveSettingsPane: pageFunction("leaveSettingsPane", { settings }) });
   const openView = pageFunction("navigateView", {
     selectView, settings, document: { body: opened }, renderOpenedView,
     writeViewAddress: (view: string) => visits.push("?view=" + view),

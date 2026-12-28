@@ -258,6 +258,38 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
   assert.doesNotMatch(view.text(), /heartbeat/);
   view.all().find(n => n.textContent === t("ui.next.audit.showProbes"))!.click();
   assert.match(view.text(), /heartbeat/);
+  ctx.boxes.list.push({ id: "b2", name: "Sandbox 2" });
+  ctx.render();
+  let old!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { old = resolve; });
+  ctx.readAudit();
+  ctx.getJson = async () => ({ events: [{ type: "exec", detail: { cmd: "second box" } }], next_seq: 4, epoch: "two" });
+  const picker = view.all().find(n => n.tag === "select" && n.text().includes("Sandbox 2"))!;
+  picker.value = "b2"; picker.handlers.get("change")!();
+  await settle();
+  old({ events: [{ type: "exec", detail: { cmd: "old command" } }], next_seq: 99, epoch: "one" });
+  await settle();
+  assert.match(view.text(), /second box/);
+  assert.doesNotMatch(view.text(), /old command|echo ok/);
+  assert.equal(ctx.activity.epoch, "two");
+  assert.equal(ctx.activity.next, 4);
+  let resumed = "";
+  ctx.getJson = async (path: string) => { resumed = path; return { events: [] }; };
+  view.all().find(n => n.dataset.auditTab === "admin")!.click();
+  await settle();
+  view.all().find(n => n.dataset.auditTab === "sandbox")!.click();
+  await settle();
+  assert.match(resumed, /boxId=b2&since=4.*epoch=two/);
+  let reject!: (reason: Error) => void;
+  ctx.getJson = () => new Promise((_, fail) => { reject = fail; });
+  ctx.readAudit();
+  ctx.render();
+  const stale = reject;
+  ctx.getJson = originalGet;
+  view.all().find(n => n.dataset.auditTab === "admin")!.click();
+  stale(new Error("obsolete error")); await settle();
+  assert.equal(ctx.activity.auditError, "");
+  assert.equal(ctx.activity.next, 4);
   assert.match(ctx.auditRowLine({ act: "vault.read", secretUse: "sandbox" }).text(), /沙盒命令 · 未记录关联请求/);
 });
 
@@ -361,6 +393,7 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   assert.doesNotMatch(view.text(), /0 项/);
 
   // Admin sees 3 sub-tabs; watchdog & runs are directly rendered (no outer <details> wrapper)
+  const read = ctx.getJson;
   role = "admin";
   ctx.settings.me.role = "admin";
   ctx.render();
@@ -372,10 +405,31 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   assert.match(view.text(), /当前显示前\s*20\s*条，共\s*22\s*次运行/);
   assert.match(view.text(), /已启用/);
 
+  let finish!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { finish = resolve; });
+  ctx.loadSupervisionRuns();
+  ctx.getJson = async () => ({ runs: [{ id: "r1", objective: "latest run", state: "done" }] });
+  ctx.loadSupervisionRuns(); await settle();
+  finish({ runs: [] }); await settle();
+  assert.match(view.text(), /latest run/);
+  let staleDetail!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { staleDetail = resolve; });
+  const toggleRun = () => view.all().find(n => n.className === "sup-run-head")!.click();
+  toggleRun(); toggleRun();
+  ctx.getJson = async () => ({ summary: "current summary" });
+  toggleRun(); await settle();
+  staleDetail({ summary: "stale summary" }); await settle();
+  assert.match(view.text(), /current summary/);
+  assert.doesNotMatch(view.text(), /stale summary/);
+
+  ctx.getJson = read;
   // Calibration loads inside its own sub-tab
   view.all().find(n => n.dataset.supervisionTab === "calibration")!.click();
   await settle();
   assert.match(view.text(), /待标\s*1/);
+  view.all().find(n => n.dataset.supervisionTab === "watchdog")!.click();
+  await settle();
+  assert.match(view.text(), /Obj 0/);
 });
 
 test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {

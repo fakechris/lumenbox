@@ -33,6 +33,13 @@ function loadMemory() {
     memory.items = got.items || []; memory.itemsError = ""; if (next.view === "settings") render();
   }, function (error) { if (memory.request !== request) return; memory.items = null; memory.itemsError = (error && error.message) || String(error); if (next.view === "settings") render(); });
 }
+// Writes may settle after a switch, a new edit, or another write. Their payload belongs
+// to the original request. Only current reads may publish lines, counts and shared items.
+function refreshMemoryAfterWrite() {
+  if (memory.agents === null && !memory.loading) return;
+  loadMemory();
+  if (memory.open) loadMemoryOf(memory.open);
+}
 function loadMemoryOf(agentId) {
   var asked = memory.detail = {};
   getJson("/api/memory/agent?agent=" + encodeURIComponent(agentId)).then(function (got) { if (memory.detail === asked && memory.open === agentId) { memory.lines = got; render(); } }, function (error) {
@@ -46,12 +53,15 @@ function memoryLine(agentId, scope, line) {
   var state = line.status !== "live" ? t("ui.next.memory.status." + line.status) + (line.retractedBy ? " (" + line.retractedBy + ")" : "") : "";
   var note = [line.kind, new Date(line.at).toLocaleDateString(), line.source === line.kind ? "" : line.source, state].filter(Boolean).join(" · ");
   var change = function (body, done) {
-    postJson("/api/memory/change", Object.assign({ agent: agentId, scope: scope, key: line.key, version: line.version }, body)).then(function (got) {
-      memory.lines = { own: got.own || [], shared: got.shared || [] }; memory.editing = ""; toast(done); render();
-    }, function (error) { failed(error); loadMemoryOf(agentId); });
+    var edit = memory.editing;
+    postJson("/api/memory/change", Object.assign({ agent: agentId, scope: scope, key: line.key, version: line.version }, body)).then(function () {
+      if (edit && edit.id === id && memory.editing === edit) memory.editing = "";
+      toast(done); refreshMemoryAfterWrite();
+    }, function (error) { failed(error); refreshMemoryAfterWrite(); });
   };
-  if (memory.editing === id) {
+  if (memory.editing && memory.editing.id === id) {
     var area = el("textarea"), save = el("button", "act-primary", t("ui.next.settings.save")), no = el("button", "act", t("ui.next.auto.cancel"));
+    area.dataset.editKey = JSON.stringify([agentId, scope, line.key, line.version]);
     area.value = line.text; area.rows = 3;
     save.addEventListener("click", function () { if (area.value.trim()) change({ text: area.value.trim() }, t("ui.next.settings.saved2")); });
     no.addEventListener("click", function () { memory.editing = ""; render(); });
@@ -60,7 +70,7 @@ function memoryLine(agentId, scope, line) {
     text.appendChild(el("div", "", line.text)); text.appendChild(el("div", "why", note));
     if (line.status === "live") {
       var edit = el("button", "act", t("ui.next.memory.correct")), gone = el("button", "act", t("ui.next.mine.retract")), up = el("button", "act", t("ui.next.memory.promote"));
-      edit.addEventListener("click", function () { memory.editing = id; render(); });
+      edit.addEventListener("click", function () { memory.editing = { id: id }; render(); });
       gone.addEventListener("click", function () {
         var sure = el("button", "act-danger", t("ui.next.memory.withdrawSure"));
         sure.addEventListener("click", function () { change({}, t("ui.next.memory.withdrawn")); });
@@ -76,7 +86,7 @@ function memoryLine(agentId, scope, line) {
     }
   }
   item.appendChild(text); item.appendChild(acts);
-  if (memory.editing !== id) memorySourceInto(agentId, scope, line, text, item);
+  if (!memory.editing || memory.editing.id !== id) memorySourceInto(agentId, scope, line, text, item);
   return item;
 }
 
@@ -94,6 +104,7 @@ function agentMemoryBlock() {
     trigger.appendChild(label);
     trigger.appendChild(el("span", "chip", t("ui.next.memory.counts", { live: row.live || 0, withdrawn: row.retracted || 0, held: row.held || 0 })));
     trigger.addEventListener("click", function () {
+      memory.preview = null; memorySource.asking = null;
       memory.open = memory.open === row.agentId ? "" : row.agentId; memory.lines = null; memory.editing = "";
       if (memory.open) loadMemoryOf(row.agentId);
       render();
@@ -172,7 +183,7 @@ function orgItemsBlock() {
         go.addEventListener("click", function () {
           var body = withText ? { verb: verb, id: item.id, reason: "", text: words.value.trim(), evidence: [] } : { verb: verb, id: item.id, reason: reason.value.trim() };
           if (withText ? !body.text : !body.reason) { (withText ? words : reason).focus(); return; }
-          postJson("/api/memory/org/correct", body).then(function (got) { memory.items = got.items || memory.items; toast(t("ui.next.settings.saved2")); render(); }, function (error) { failed(error); loadMemory(); });
+          postJson("/api/memory/org/correct", body).then(function () { toast(t("ui.next.settings.saved2")); refreshMemoryAfterWrite(); }, function (error) { failed(error); refreshMemoryAfterWrite(); });
         });
         under.replaceChildren(withText ? words : reason, go);
       });

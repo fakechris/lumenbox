@@ -3,11 +3,12 @@
  * the model that supervises a long objective, and its runs — started here, watched here, stopped
  * here. Reading is a driver's; changing the settings is an admin's. A key is saved and never shown.
  */
+import { PANE_POLL_JS } from "./pane-poll-ui.ts";
+
 export const NEXT_SET_SUPERVISION_JS = `
-var supervision = { data: null, error: "", runs: null, runsError: "", runsLimit: 20, open: "", detail: null, test: "", timer: 0, tab: "permissions" };
+var supervision = { data: null, error: "", runs: null, runsError: "", runsLimit: 20, open: "", detail: null, test: "", poll: ${PANE_POLL_JS}, tab: "permissions" };
 
 function loadSupervision() {
-  clearTimeout(supervision.timer);
   var request = supervision.request = {};
   getJson("/api/supervision").then(function (got) {
     if (supervision.request !== request) return;
@@ -23,19 +24,37 @@ function loadSupervision() {
   supervision.loading = true;
   loadSupervisionRuns();
 }
+function closeSupervisionRuns() {
+  supervision.poll.close();
+  supervision.open = ""; supervision.detail = null; supervision.detailRead = null;
+}
+function readSupervisionDetail(id) {
+  var request = supervision.detailRead = {};
+  supervision.detail = null;
+  if (!id) return;
+  getJson("/api/supervision/runs/" + encodeURIComponent(id)).then(function (got) {
+    if (request === supervision.detailRead) { supervision.detail = got; render(); }
+  }, function (error) { if (request === supervision.detailRead) failed(error); });
+}
 function loadSupervisionRuns() {
-  clearTimeout(supervision.timer);
-  getJson("/api/supervision/runs").then(function (got) {
+  if (next.view !== "settings" || settings.pane !== "supervision" || supervision.tab !== "watchdog" || !canOperateInstallation()) return;
+  supervision.poll.read("/api/supervision/runs", function (got) {
+    var previous = (supervision.runs || []).find(function (run) { return run.id === supervision.open; });
     supervision.runs = got.runs || []; supervision.runsError = "";
+    if (supervision.open) {
+      var selected = supervision.runs.find(function (run) { return run.id === supervision.open; });
+      if (!selected) supervision.open = "";
+      if (!selected || !previous || previous.state !== selected.state) readSupervisionDetail(supervision.open);
+    }
     if (next.view === "settings" && settings.pane === "supervision") {
       render();
       // A run in flight is watched; nothing is polled once they have all ended or the pane is left.
-      if (supervision.runs.some(function (run) { return run.state === "queued" || run.state === "running"; })) supervision.timer = setTimeout(loadSupervisionRuns, 5000);
+      return supervision.runs.some(function (run) { return run.state === "queued" || run.state === "running"; });
     }
   }, function (error) {
     supervision.runsError = (error && error.message) || String(error);
     if (next.view === "settings" && settings.pane === "supervision") render();
-  });
+  }, loadSupervisionRuns, 5000);
 }
 
 /** The numbers a supervision form holds, read strictly: minutes 1–1440, calls a whole number 1–500, a budget above zero or nothing. */
@@ -82,7 +101,7 @@ function supervisionFormCards() {
     if (numbers.bad) { ({ maxMinutes: minutes, maxModelCalls: calls, budget: budget })[numbers.bad].focus(); toast(t("ui.next.sup.range")); return; }
     var body = { watchdog: Object.assign({}, dog, { enabled: on.checked, stallMinutes: Number(stall.value) || dog.stallMinutes, pausedMinutes: Number(paused.value) || dog.pausedMinutes }) };
     body.supervisor = { provider: provider.value, model: name.value.trim(), agent: who.value, budget: numbers.budget, maxMinutes: numbers.maxMinutes, maxModelCalls: numbers.maxModelCalls };
-    postJson("/api/supervision/settings", body).then(function (got) { supervision.data = Object.assign({}, supervision.data, { settings: got.settings }); toast(got.note || t("ui.next.settings.saved2")); render(); }, failed);
+    postJson("/api/supervision/settings", body).then(function (got) { toast(got.note || t("ui.next.settings.saved2")); loadSupervision(); }, failed);
   });
   test.addEventListener("click", function () {
     test.disabled = true; note.textContent = t("ui.next.model.testing");
@@ -134,8 +153,8 @@ function supervisionRuns() {
     line.appendChild(el("span", "", clip(run.objective, 100)));
     line.appendChild(badge);
     line.addEventListener("click", function () {
-      supervision.open = supervision.open === run.id ? "" : run.id; supervision.detail = null; render();
-      if (supervision.open) getJson("/api/supervision/runs/" + encodeURIComponent(run.id)).then(function (got) { if (supervision.open === run.id) { supervision.detail = got; render(); } }, failed);
+      supervision.open = supervision.open === run.id ? "" : run.id;
+      readSupervisionDetail(supervision.open); render();
     });
     card.appendChild(line);
     if (supervision.open === run.id) {
@@ -163,6 +182,7 @@ function supervisionRuns() {
 
 function renderSupervisionPane(view) {
   if (!canOperateInstallation()) {
+    closeSupervisionRuns();
     if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
     return;
   }
@@ -180,7 +200,7 @@ function renderSupervisionPane(view) {
     if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
     btn.addEventListener("click", function () {
       supervision.tab = entry[0];
-      if (active === "watchdog" && supervision.tab !== "watchdog") clearTimeout(supervision.timer);
+      if (active === "watchdog" && supervision.tab !== "watchdog") closeSupervisionRuns();
       render();
     });
     tabs.appendChild(btn);
@@ -193,6 +213,7 @@ function renderSupervisionPane(view) {
   if (active === "watchdog") {
     if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!supervision.loading) loadSupervision(); return; }
     if (supervision.error) { view.appendChild(el("p", "setting-error", supervision.error)); return; }
+    if (!supervision.poll.started()) loadSupervisionRuns();
     supervisionFormCards().forEach(function (card) { view.appendChild(card); });
     view.appendChild(supervisionRuns());
   }

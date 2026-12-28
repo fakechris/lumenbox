@@ -27,6 +27,14 @@ function numberField(labelText, value, min, max) {
 }
 
 function settingsPane(key) { return Object.hasOwn(NATIVE_PANES, key) ? key : ""; }
+function leaveSettingsPane() {
+  var key = settings.pane;
+  settings.pane = "";
+  if (key === "memory") resetMemory();
+  if (key === "audit") activity.poll.close();
+  if (key === "supervision") closeSupervisionRuns();
+}
+
 function openSettingsPane(key, tab) {
   if (key && settingsPanes().indexOf(key) < 0) return;
   if (key === "model" && typeof model !== "undefined") {
