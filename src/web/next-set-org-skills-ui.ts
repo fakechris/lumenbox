@@ -466,10 +466,17 @@ function orgOfferRow(offer) {
  * and a changed version asks again. The agent asks once in a conversation; this is where you come back to it.
  */
 var myConsents = { data: null };
+/** What this person has agreed to, read whole through its slot (page-read.ts) and answered whole by each choice. */
+function readMyConsents() {
+  readLatest(slotIn(myConsents, "read"), "/api/org-skills/consents/mine", function (got) { myConsents.data = got; render(); }, function (error) {
+    // Nothing held yet: the block stays away. Something held (a read again after choices): it stays, and the person is told.
+    if (myConsents.data) { failed(error); render(); } else myConsents.data = false;
+  });
+}
 function consentBlock() {
   if (myConsents.data === null) {
     myConsents.data = false;
-    getJson("/api/org-skills/consents/mine").then(function (got) { myConsents.data = got; render(); }, function () { myConsents.data = false; });
+    readMyConsents();
     return null;
   }
   var rows = ((myConsents.data || {}).boxes || []).flatMap(function (box) { return box.skills.map(function (skill) { return { box: box, skill: skill }; }); });
@@ -495,7 +502,8 @@ function consentBlock() {
       b.disabled = row.skill.state === (pair[0] ? "agreed" : "declined");
       b.addEventListener("click", function () {
         b.disabled = true;
-        postJson("/api/org-skills/consent", { box: row.box.boxId, slug: row.skill.slug, agree: pair[0] }).then(function (got) { myConsents.data = got; render(); }, failed);
+        writeLatest(slotIn(myConsents, "read"), postJson("/api/org-skills/consent", { box: row.box.boxId, slug: row.skill.slug, agree: pair[0] }), {
+          whole: function (got) { myConsents.data = got; render(); }, again: readMyConsents, failed: failed });
       });
       acts.appendChild(b);
     });

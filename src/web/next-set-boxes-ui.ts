@@ -24,18 +24,22 @@ function loadBoxImage() {
     if (next.view === "boxes") failed(error);
   });
 }
-function loadBoxManagement() {
-  loadBoxImage();
-  getJson("/api/box/limits").then(function (got) {
+/** The sandbox's limits, read whole through their slot (page-read.ts): what a save left is not replaced by a read asked before it. */
+function readBoxLimits() {
+  readLatest(slotIn(boxSet, "limitsRead"), "/api/box/limits", function (got) {
     boxSet.limits = got;
     if (next.view === "boxes") render();
   }, failed);
 }
+function loadBoxManagement() {
+  loadBoxImage();
+  readBoxLimits();
+}
 
 function loadBoxSet() {
-  getJson("/api/config").then(function (got) { boxSet.config = got; boxSet.error = ""; }, function (error) { boxSet.config = {}; boxSet.error = error.message; })
-    .then(function () { if (next.view === "settings") render(); });
-  var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
+  readLatest(slotIn(boxSet, "read:/api/config"), "/api/config", function (got) { boxSet.config = got; boxSet.error = ""; }, function (error) { boxSet.config = {}; boxSet.error = error.message; })
+    .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
+  var also = function (path, keep) { readLatest(slotIn(boxSet, "read:" + path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
   also("/api/boxes?lang={{@locale}}", function (got) {
     boxSet.list = got;
     if (got.backend === "kubernetes") {
@@ -112,7 +116,8 @@ function limitsAndResetBlock() {
     cpus.value = limits2.chosen || ""; cpus.placeholder = limits2.default || ""; cpus.disabled = !!limits2.fromEnvironment; cpus.inputMode = "decimal";
     save.disabled = cpus.disabled;
     save.addEventListener("click", function () {
-      postJson("/api/box/limits", { cpus: cpus.value.trim() || null }).then(function (got) { boxSet.limits = got; toast(t("ui.next.settings.saved2")); render(); }, failed);
+      writeLatest(slotIn(boxSet, "limitsRead"), postJson("/api/box/limits", { cpus: cpus.value.trim() || null }), {
+        whole: function (got) { boxSet.limits = got; render(); }, again: readBoxLimits, done: function () { toast(t("ui.next.settings.saved2")); }, failed: failed });
     });
     row.appendChild(cpus); row.appendChild(save);
     box.appendChild(labelled(t("ui.next.boxset.cpus", { engine: limits2.engine === null || limits2.engine === undefined ? "?" : limits2.engine }), row));
@@ -265,7 +270,8 @@ function renderBoxesPane(view) {
     var loading = el("p", "empty", t("ui.next.auto.reading"));
     loading.id = "org-admin-boxes"; loading.setAttribute("tabindex", "-1");
     view.appendChild(loading);
-    loadBoxSet(); return;
+    if (!readAsking(slotIn(boxSet, "read:/api/config"), "/api/config")) loadBoxSet();
+    return;
   }
   // Configuration may have arrived before the installation type on a direct link.
   if (typeof boxMore !== "undefined" && boxMore.waitingForSetup && isOrganisation()) loadBoxMore(true);

@@ -9,6 +9,7 @@ import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 
 class Node {
   dataset: Record<string, string> = {};
@@ -70,7 +71,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     publicUrlBlock: () => new Node("div"),
     render() {},
   });
-  vm.runInContext(NEXT_SET_TOPOLOGY_JS + "\n" + NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_TOPOLOGY_JS + "\n" + NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
   const { renderSettings } = pageFunctions(["renderSettings"], {
     ...context, settingsPanes: () => ["boxes", "audit", "topology"],
     $: () => ({ content: { cloneNode: () => new Node("div") } }),

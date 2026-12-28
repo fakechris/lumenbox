@@ -26,6 +26,8 @@ function page() {
     readSlot(): ReadSlot;
     readLatest(slot: ReadSlot, path: string, onGot: (got: unknown) => void, onError: (error: Error) => void): Promise<string>;
     readAsking(slot: ReadSlot, path: string): boolean;
+    askLatest(slot: ReadSlot, asking: string, request: Promise<unknown>, onGot: (got: unknown) => void, onError: (error: Error) => void): Promise<string>;
+    readDrop(slot: ReadSlot): void;
     writeLatest(slot: ReadSlot, request: Promise<unknown>, end: WriteEnd): Promise<string>;
   };
   return { ...run, waiting, hold };
@@ -106,4 +108,17 @@ test("a slot says what it is asking until that answer arrives: the same question
   assert.deepEqual([readAsking(slot, "/list?days=7"), readAsking(slot, "/list?days=1")], [false, true], "the earlier answer arriving does not end the later asking");
   waiting[1]!.refuse(new Error("down")); await settle();
   assert.equal(readAsking(slot, "/list?days=1"), false, "a failure ends it too: the next draw may ask again");
+});
+
+test("an answer to something sent is held by the same rule as a read, and one the person walked away from is never taken in", async () => {
+  const { readSlot, askLatest, readDrop, readAsking, waiting, hold } = page(), slot = readSlot(), taken: unknown[] = [], told: string[] = [];
+  const first = askLatest(slot, "preview", hold("POST /preview one"), value => { taken.push(value); }, error => { told.push(error.message); });
+  const second = askLatest(slot, "preview", hold("POST /preview two"), value => { taken.push(value); }, error => { told.push(error.message); });
+  waiting[1]!.answer("the second file"); waiting[0]!.answer("the first file, late"); await settle();
+  assert.deepEqual([await first, await second, taken], ["old", "got", ["the second file"]]);
+  const left = askLatest(slot, "preview", hold("POST /preview three"), value => { taken.push(value); }, error => { told.push(error.message); });
+  readDrop(slot);
+  assert.equal(readAsking(slot, "preview"), false, "nothing is being asked once it is dropped");
+  waiting[2]!.refuse(new Error("too late to matter")); await settle();
+  assert.deepEqual([await left, taken, told], ["old", ["the second file"], []], "neither its answer nor its failure is shown");
 });

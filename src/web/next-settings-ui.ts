@@ -191,9 +191,14 @@ function renderSettings(view, sysStage) {
   if (!isSys && typeof focusOrganisationTarget === "function") focusOrganisationTarget(stage);
 }
 
+/** The long-work settings, read whole through their slot (page-read.ts) and written through it: a save's answer is what is shown, or they are read again. */
+function loadLongWork() { readLatest(slotIn(settings, "longRead"), "/api/long-work", function (got) { settings.long = got; if (next.view === "settings") render(); }, failed); }
+function saveLongWork(body) {
+  writeLatest(slotIn(settings, "longRead"), postJson("/api/long-work", body), { whole: function (got) { settings.long = got; render(); }, again: loadLongWork, done: function () { toast(t("ui.next.settings.saved")); }, failed: failed });
+}
 function renderLongWork(view) {
   if (!settings.long) {
-    getJson("/api/long-work").then(function (got) { settings.long = got; if (next.view === "settings") render(); }, failed);
+    if (!readAsking(slotIn(settings, "longRead"), "/api/long-work")) loadLongWork();
     return;
   }
   // One rough choice; the numbers behind it are for whoever wants them, folded away.
@@ -211,7 +216,7 @@ function renderLongWork(view) {
   ["lean", "standard", "open"].forEach(function (level) {
     var pick = el("button", "seg", t("ui.next.settings.effort." + level));
     pick.setAttribute("aria-pressed", String(!settings.long.custom && settings.long.effort === level));
-    pick.addEventListener("click", function () { postJson("/api/long-work", { effort: level }).then(function (got) { settings.long = got; toast(t("ui.next.settings.saved")); render(); }, failed); });
+    pick.addEventListener("click", function () { saveLongWork({ effort: level }); });
     levels.appendChild(pick);
   });
   long.appendChild(levels);
@@ -221,7 +226,7 @@ function renderLongWork(view) {
   fields.appendChild(slices.label); fields.appendChild(hours.label);
   own.appendChild(fields);
   save.addEventListener("click", function () {
-    postJson("/api/long-work", { continuations: Number(slices.input.value), activeHours: Number(hours.input.value) }).then(function (got) { settings.long = got; toast(t("ui.next.settings.saved")); render(); }, failed);
+    saveLongWork({ continuations: Number(slices.input.value), activeHours: Number(hours.input.value) });
   });
   own.appendChild(save); own.open = !!settings.long.custom;
   long.appendChild(own);

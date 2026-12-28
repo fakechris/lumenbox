@@ -22,6 +22,10 @@ import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
 import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
 import { PAGE_READ_JS } from "./page-read.ts";
+import { pageFunctions } from "./testing/first-screen-page.ts";
+import { NEXT_SET_ORG_SKILLS_JS } from "./next-set-org-skills-ui.ts";
+import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
+import { NEXT_SHELF_JS } from "./next-shelf-ui.ts";
 import { NEXT_COMMENTS_JS } from "./next-comments-ui.ts";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
@@ -506,7 +510,7 @@ test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and s
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderModelPane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_MODEL_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_MODEL_JS, ctx);
   ctx.render();
   await settle();
   assert.equal(view.all().filter(n => n.dataset.modelTab).length, 0, "driver sees modelForm only");
@@ -918,6 +922,8 @@ test("a list read again while its first read is on its way shows the later answe
     { name: "people", script: NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, read: "loadPeople()", path: "/api/people", shown: "team.error || team.installation.mark", answer: mark => ({ people: [], installation: { mark } }),
       globals: { removing: {}, settings: { pane: "organisation" } } },
     { name: "permissions", script: NEXT_SET_PERMISSIONS_JS, read: "loadPermUi()", path: "/api/permissions", shown: "permUi.failed ? permUi.error : permUi.data.mark", answer: mark => ({ mark }) },
+    { name: "sandbox settings", script: NEXT_SET_BOXES_JS, read: "loadBoxSet()", path: "/api/config", shown: "boxSet.error || boxSet.config.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
+    { name: "phones", script: NEXT_SET_PHONES_JS, read: "loadPhones()", path: "/api/devices", shown: "phones.failed || phones.lan", answer: mark => ({ lan: mark, devices: [] }) },
     { name: "comments", script: NEXT_COMMENTS_JS + "\nfunction drawComments() {}", read: "loadComments(held)", path: "/api/comments?", shown: "held.threads.length ? held.threads[0].mark : 'none'", answer: mark => ({ threads: [{ mark }] }),
       globals: { held: { target: { kind: "deliverable", taskId: "t1", deliveryId: "d1" }, threads: [{ mark: "before" }] } } },
   ];
@@ -968,4 +974,111 @@ test("a pane drawn again and again while its first read is on its way asks once,
   vm.runInContext("manage.section = 'history'; manageBody(view); manageBody(view); loadManage();", workCtx);
   assert.deepEqual(work.sent.map(request => request.path.replace(/&offset=0$/, "")), ["/api/work-management?section=running", "/api/work-management?section=history", "/api/work-management?section=history"],
     "one read per section drawn, and one more for the read a write asks for");
+});
+
+test("what a save left stays: a read asked before it and answered after does not put the old values back (INV-3831, batch 2)", async () => {
+  const button = "function (n) { return n.tag === 'button'; }";
+  // Each: the script, what is held before, what starts the read, the press that saves, the two addresses, what is shown, and an answer saying `mark`.
+  const cases: { name: string; script: string; functions?: string[]; before?: string; read: string; press: string; readPath: string; writePath: string; shown: string; answer: (mark: string) => unknown; globals?: Record<string, unknown> }[] = [
+    { name: "long work", script: "", functions: ["loadLongWork", "saveLongWork", "readSlot", "slotIn", "readLatest", "askLatest", "writeLatest"], read: "loadLongWork()", press: "saveLongWork({ effort: 'lean' })", readPath: "/api/long-work", writePath: "/api/long-work",
+      shown: "settings.long.mark", answer: mark => ({ mark }) },
+    { name: "sandbox limits", script: NEXT_SET_BOXES_JS, before: "boxSet.limits = { chosen: '1' }", read: "readBoxLimits()", press: `limitsAndResetBlock().all().filter(${button})[0].click()`,
+      readPath: "/api/box/limits", writePath: "/api/box/limits", shown: "boxSet.limits.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
+    { name: "browser sites", script: NEXT_SET_BOXES_MORE_JS, read: "readBrowserSites()", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", writePath: "/api/browser-sites",
+      shown: "boxMore.sites.mark", answer: mark => ({ mark }) },
+    { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.jev = { keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }", read: "loadModel({ force: true })",
+      press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", writePath: "/api/jev",
+      shown: "model.jev.mark", answer: mark => ({ mark, keyPresent: true, points: [] }), globals: { refreshModelReadiness() {}, agentConfig: { presets: null }, modelReadiness: { agent: "" } } },
+    { name: "skill consents", script: NEXT_SET_ORG_SKILLS_JS, read: "myConsents.data = null; consentBlock(); myConsents.data = { boxes: [{ boxId: 'b', name: 'B', skills: [{ slug: 's', version: 1, state: 'waiting', lines: ['installs a tool'] }] }] }",
+      press: "consentBlock().all().filter(function (n) { return n.tag === 'button' && n.className === 'act-primary'; })[0].click()", readPath: "/api/org-skills/consents/mine", writePath: "/api/org-skills/consent",
+      shown: "myConsents.data.mark", answer: mark => ({ mark, boxes: [] }) },
+    { name: "installation name", script: NEXT_SET_PHONES_JS, before: "phones.identity = { name: 'before' }; phones.naming = true", read: "loadPhones()",
+      press: `var line = el('div'); installationNameLine(line); line.all().filter(${button})[0].click()`, readPath: "/api/installation", writePath: "/api/installation/name",
+      shown: "phones.identity.name", answer: mark => ({ identity: { name: mark } }), globals: { canOperateInstallation: () => true } },
+  ];
+  for (const one of cases) {
+    const { sent, hold } = heldRequests();
+    const globals: Record<string, unknown> = { next: { view: "elsewhere" }, settings: { pane: "", me: { role: "admin" } }, toast() {}, failed() {}, render() {},
+      getJson: (path: string) => path === one.readPath ? hold("GET " + path) : Promise.resolve({}), postJson: (path: string) => hold("POST " + path), ...one.globals };
+    const ctx = vm.createContext(baseCtx(globals));
+    // A script that cannot stand alone gives its functions from the assembled page instead.
+    if (one.functions) pageFunctions(one.functions, ctx); else vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+    if (one.before) vm.runInContext(one.before, ctx);
+    vm.runInContext(one.read, ctx); await settle();
+    vm.runInContext(one.press, ctx); await settle();
+    assert.deepEqual(sent.map(request => request.path), ["GET " + one.readPath, "POST " + one.writePath], `${one.name}: a read on its way, then the save`);
+    sent[1]!.answer(one.answer("saved")); await settle();
+    sent[0]!.answer(one.answer("as it was")); await settle();
+    assert.equal(vm.runInContext(one.shown, ctx), "saved", `${one.name}: the read from before the save, answered after it`);
+  }
+});
+
+test("a template preview shown is the file chosen last, and none once the person went back (INV-3831, batch 2)", async () => {
+  const { sent, hold } = heldRequests();
+  const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, member: { creating: true, way: "import" }, renderMember() {}, toast() {}, failed() {}, getJson: hold, postJson: hold }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SHELF_JS, ctx);
+  vm.runInContext("readIncoming(previewOf({ template: 'first file' })); readIncoming(previewOf({ template: 'second file' }))", ctx);
+  sent[1]!.answer({ name: "second" }); await settle();
+  sent[0]!.answer({ name: "first" }); await settle();
+  assert.deepEqual([vm.runInContext("shelf.incoming.name", ctx), vm.runInContext("shelf.reading", ctx)], ["second", false]);
+  vm.runInContext("readIncoming(previewOf({ template: 'third file' })); readDrop(slotIn(shelf, 'incomingRead')); shelf.incoming = null", ctx);
+  sent[2]!.answer({ name: "third" }); await settle();
+  assert.equal(vm.runInContext("shelf.incoming", ctx), null, "a preview nobody is waiting for is not shown");
+});
+
+test("two files chosen one after the other: the one chosen last is shown, whichever was read from disk first (INV-3831, batch 2)", async () => {
+  const { sent, hold } = heldRequests(), readers: { onload(): void; result: ArrayBuffer }[] = [];
+  class FileReader { result = new ArrayBuffer(0); onload = () => {}; readAsArrayBuffer() { readers.push(this); } }
+  const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, member: { creating: true, way: "import" }, renderMember() {}, toast() {}, failed() {}, getJson: hold,
+    postJson: (path: string, body: { template: string }) => hold(body.template), FileReader, TextDecoder, btoa, Promise, memberTargetReady: () => true }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SHELF_JS, ctx);
+  for (const name of ["first.json", "second.json"]) {
+    vm.runInContext(`var file = importBlock().all().filter(function (n) { return n.id === 'template-file'; })[0]; file.files = [{ name: '${name}', size: 20 }]; file.handlers.get('change')()`, ctx);
+  }
+  // The second file is read from disk before the first, and its preview answers last.
+  for (const at of [1, 0]) { readers[at]!.result = new TextEncoder().encode(JSON.stringify({ file: at })).buffer as ArrayBuffer; readers[at]!.onload(); await settle(); }
+  assert.deepEqual(sent.map(request => request.path), ['{"file":1}', '{"file":0}'], "both previews asked, the later choice's first");
+  sent[1]!.answer({ name: "first" }); await settle();
+  sent[0]!.answer({ name: "second" }); await settle();
+  assert.deepEqual([vm.runInContext("shelf.incoming.name", ctx), vm.runInContext("shelf.reading", ctx)], ["second", false]);
+});
+
+test("two saves at once are read again on their own; if that read fails what was held stays, the person is told, and the pane answers again (INV-3831, batch 2)", async () => {
+  const button = "function (n) { return n.tag === 'button' && n.className === 'act-primary'; }";
+  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; told?: string; again?: string; globals?: Record<string, unknown> }[] = [
+    // Saved whole from what is held: after a failed read again the list is not offered for editing, only the read again.
+    { name: "browser sites", told: "boxMore.sitesUnread", again: "browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; }).length", script: NEXT_SET_BOXES_MORE_JS, before: "boxMore.sites = { mark: 'held', sites: [] }", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", held: "boxMore.sites.mark" },
+    // The pane's own read of everything is still on its way (the configuration has not answered): the judge is read again all the same.
+    { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.config = {}; model.jev = { mark: 'held', keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }; model.loading = true",
+      press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", held: "model.jev.mark",
+      globals: { refreshModelReadiness() {}, agentConfig: { presets: null }, modelReadiness: { agent: "" } } },
+    { name: "skill consents", script: NEXT_SET_ORG_SKILLS_JS, before: "myConsents.data = { mark: 'held', boxes: [{ boxId: 'b', name: 'B', skills: [{ slug: 's', version: 1, state: 'waiting', lines: ['installs a tool'] }] }] }",
+      press: `consentBlock().all().filter(${button})[0].click()`, readPath: "/api/org-skills/consents/mine", held: "myConsents.data.mark" },
+  ];
+  for (const one of cases) {
+    for (const answered of [true, false]) {
+      const { sent, hold } = heldRequests(), told: string[] = [];
+      let draws = 0;
+      const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "", me: { role: "admin" } }, toast() {}, failed(error: Error) { told.push(error.message); }, render() { draws++; },
+        getJson: (path: string) => hold("GET " + path), postJson: (path: string) => hold("POST " + path), ...one.globals }));
+      vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+      vm.runInContext(one.before, ctx);
+      vm.runInContext(one.press, ctx); vm.runInContext(one.press, ctx); await settle();
+      sent[0]!.answer({ mark: "first save" }); sent[1]!.answer({ mark: "second save" }); await settle();
+      assert.deepEqual(sent.map(request => request.path).slice(2), ["GET " + one.readPath], `${one.name}: read again once, after both saves`);
+      const before = draws;
+      if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [] }); else sent[2]!.refuse(new Error("unreachable"));
+      await settle();
+      assert.equal(vm.runInContext(one.held, ctx), answered ? "what the server holds" : "held", `${one.name}: ${answered ? "the read again is shown" : "what was held stays"}`);
+      assert.deepEqual(one.told ? [vm.runInContext(one.told, ctx)].filter(Boolean) : told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
+      assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
+      if (one.again && !answered) {
+        assert.equal(vm.runInContext(one.again, ctx), 1, `${one.name}: one control is left, the read again`);
+        vm.runInContext("browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; })[0].click()", ctx); await settle();
+        assert.deepEqual(sent.map(request => request.path).slice(3), ["GET " + one.readPath], `${one.name}: reading again sends a read and nothing else`);
+        sent[3]!.answer({ mark: "read at last", sites: [] }); await settle();
+        assert.deepEqual([vm.runInContext(one.held, ctx), vm.runInContext(one.told!, ctx)], ["read at last", ""]);
+      }
+    }
+  }
 });
