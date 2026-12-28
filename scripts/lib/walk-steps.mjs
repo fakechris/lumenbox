@@ -1700,7 +1700,9 @@ export const STEPS = [
       // person stays on the step they were reading and is not made to follow the end. A short window, so the fold can be read
       // with more below it.
       const size = c.page.viewportSize();
-      await c.page.setViewportSize({ width: size.width, height: 560 });
+      // Measure and scroll in the same compact composer layout (<= 500px).
+      const shortHeight = 460;
+      await c.page.setViewportSize({ width: size.width, height: shortHeight });
       try {
         const place = () => c.page.evaluate(key => {
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
@@ -1708,12 +1710,14 @@ export const STEPS = [
         }, c.foldKey);
         c.foldKey = await fold.evaluate(node => node.dataset.foldKey);
         // As short as it takes for the view to stop 40 px into the fold with room below it to be reading, not at the end.
-        const room = await c.page.evaluate(key => {
+        const room = await c.page.evaluate(async key => {
+          await document.fonts.ready;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
           const below = view.scrollHeight - (view.scrollTop + node.getBoundingClientRect().top - view.getBoundingClientRect().top);
           return below - 40 - 160 - view.clientHeight;
         }, c.foldKey);
-        if (room < 0) await c.page.setViewportSize({ width: size.width, height: Math.max(320, Math.floor(560 + room)) });
+        if (room < 0) await c.page.setViewportSize({ width: size.width, height: Math.max(320, Math.floor(shortHeight + room)) });
         await c.page.waitForTimeout(100);
         await c.page.evaluate(key => {
           const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
