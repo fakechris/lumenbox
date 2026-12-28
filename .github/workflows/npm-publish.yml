@@ -5,6 +5,15 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      target:
+        description: Which npm package(s) to publish
+        required: false
+        type: choice
+        default: both
+        options:
+          - both
+          - lumenbox
+          - relay
       version:
         description: Optional package version override (defaults to package.json version)
         required: false
@@ -17,6 +26,7 @@ permissions:
 jobs:
   publish-npm:
     name: Publish @lumenopen/lumenbox to npm
+    if: github.event_name != 'workflow_dispatch' || inputs.target == '' || inputs.target == 'both' || inputs.target == 'lumenbox'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +82,7 @@ jobs:
 
   publish-relay-npm:
     name: Publish @lumenopen/lumenbox-relay to npm
+    if: github.event_name != 'workflow_dispatch' || inputs.target == '' || inputs.target == 'both' || inputs.target == 'relay'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
