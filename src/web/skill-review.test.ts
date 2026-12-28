@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { FIRST_SCREEN_JS } from "./first-screen-ui.ts";
-import { NEXT_SET_ORG_SKILLS_JS } from "./next-set-org-skills-ui.ts";
+import { NEXT_SET_ORG_SKILLS_JS as ORG_SKILLS_ALONE_JS } from "./next-set-org-skills-ui.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
+
+/** The pane as the page has it: with the functions it reads and writes through (page-read.ts). */
+const NEXT_SET_ORG_SKILLS_JS = `${PAGE_READ_JS}\n${ORG_SKILLS_ALONE_JS}`;
 import { tr } from "../i18n/messages.ts";
 
 class Element {
@@ -487,7 +491,7 @@ test("version history invalidates cache on version change and confirms rollback 
     path: "/api/org-skills/rollback",
     body: { slug: "notes", version: 1 },
   });
-  assert.equal(state.orgSkills.histories.size, 0, "keepOrgSkills clears history cache");
+  assert.equal(state.orgSkills.histories.size, 0, "a write to the library clears the history cache");
 });
 
 test("superseded share link displays upgrade notice, latest change note, and setup selector (INV-3395)", () => {
@@ -555,4 +559,31 @@ test("non-required shared skill link offers Install to sandbox into the selected
     body: { box: "raw-a", slug: "weekly-notes" },
   });
   assert.ok(toasts.some(m => /Installed weekly-notes \(version 3\)/i.test(m)));
+});
+
+test("the library shown is the last one read, or what a write left since: answers arriving the other way round change nothing, and reading ends", async () => {
+  const sent: { path: string; answer: (got: unknown) => void }[] = [];
+  const hold = (path: string) => new Promise<unknown>(answer => { sent.push({ path, answer }); });
+  const state = vm.createContext({ next: { view: "settings" }, render() {}, toast() {}, t: () => "", el: () => new Element(), getJson: hold, postJson: hold });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  const versions = () => JSON.stringify(state.orgSkills.data && state.orgSkills.data.skills);
+
+  // Two reads, the first answered last.
+  state.loadOrgSkills(); state.loadOrgSkills();
+  sent[1]!.answer({ skills: [{ slug: "notes", version: 2 }] }); await settle();
+  sent[0]!.answer({ skills: [{ slug: "notes", version: 1 }] }); await settle();
+  sent.find(request => request.path === "/api/org-skills/offers")!.answer({ offers: [] }); await settle();
+  assert.equal(versions(), JSON.stringify([{ slug: "notes", version: 2 }]));
+  assert.deepEqual([sent.filter(request => request.path.endsWith("/offers")).length, state.orgSkills.loading], [1, false], "the earlier read asks for nothing more, and the later one ends the reading");
+
+  // A read on its way, a write answered, then the read's answer from before the write.
+  sent.length = 0;
+  state.loadOrgSkills();
+  void state.orgSkillsWrite(state.postJson("/api/org-skills/require"));
+  sent[1]!.answer({ skills: [{ slug: "notes", version: 3 }] }); await settle();
+  sent[0]!.answer({ skills: [{ slug: "notes", version: 2 }] }); await settle();
+  assert.equal(versions(), JSON.stringify([{ slug: "notes", version: 3 }]));
+  sent.find(request => request.path === "/api/org-skills/offers")!.answer({ offers: [] }); await settle();
+  assert.equal(state.orgSkills.loading, false, "a read a write overtook still ends the reading");
 });

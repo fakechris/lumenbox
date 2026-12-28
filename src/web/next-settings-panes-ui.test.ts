@@ -21,6 +21,7 @@ import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
 import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -331,7 +332,7 @@ test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages pas
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderGuestsPane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, ctx);
   ctx.render();
   await settle();
 
@@ -607,7 +608,7 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderBoxesPane(view)", Object.assign(boxCtx, { view })); },
   }));
-  vm.runInContext([NEXT_SET_DEVICES_JS, NEXT_SET_BOXES_MORE_JS, NEXT_SET_BOXES_JS].join("\n"), boxCtx);
+  vm.runInContext([PAGE_READ_JS, NEXT_SET_DEVICES_JS, NEXT_SET_BOXES_MORE_JS, NEXT_SET_BOXES_JS].join("\n"), boxCtx);
   boxCtx.render();
   await settle();
   const orgReads = () => boxReads.filter(path => ["/api/nodes", "/api/quotas", "/api/directories"].includes(path)).sort();
@@ -803,4 +804,93 @@ test("shared skill and MCP preflights follow their draft through redraw, refusal
     assert.ok(!ctx.shcatUi.sharing.preview);
     assert.equal(inputs()[0]!.value, "");
   }
+});
+
+/** Requests that wait until the test answers them, in the order they were sent. */
+function heldRequests() {
+  const sent: { path: string; body?: unknown; answer: (got: unknown) => void; refuse: (error: Error) => void }[] = [];
+  const hold = (path: string, body?: unknown) => new Promise<unknown>((answer, refuse) => { sent.push({ path, body, answer, refuse }); });
+  return { sent, hold, last: (path: string) => sent.filter(request => request.path === path).at(-1)! };
+}
+
+test("guest audit shows the rows of the filters now chosen: not an earlier filter's late answer or failure, not what a discard answered with (INV-3827)", async () => {
+  let view = new FakeNode("div");
+  const { sent, hold, last } = heldRequests();
+  const row = (turnId: string, status: string) => ({ turnId, at: "2026-12-25T04:00:00Z", senderLabel: `Guest ${turnId}`, agentName: "Ada", question: "q", answer: "a", review: { status } });
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "guests", me: { role: "admin" } }, toast() {}, failed() {},
+    getJson: (path: string) => path === "/api/guests" ? Promise.resolve({ available: true, agents: {}, collections: [], knowledge: [], ticks: {} }) : hold(path),
+    postJson: hold,
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderGuestsPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS + "\nguests.tab = 'review';", ctx);
+  const shown = () => view.all().filter(n => n.className === "title").map(n => n.textContent.split(" ")[1]);
+  const choose = (days: string) => { const pick = view.all().find(n => n.tag === "select")!; pick.value = days; pick.handlers.get("change")!(); };
+  ctx.render(); await settle();
+  last("/api/guests/audit?days=7").answer({ groups: [], rows: [row("week", "sent")] }); await settle();
+  assert.deepEqual(shown(), ["week"]);
+
+  // Thirty days, then one: the first answer arrives last, as rows and as a failure.
+  for (const late of ["rows", "failure"]) {
+    choose("30"); choose("1");
+    const [month, day] = [last("/api/guests/audit?days=30"), last("/api/guests/audit?days=1")];
+    day.answer({ groups: [], rows: [row("today", "sent")] }); await settle();
+    if (late === "rows") month.answer({ groups: [], rows: [row("month", "sent")] }); else month.refuse(new Error("slow and down"));
+    await settle();
+    assert.deepEqual(shown(), ["today"], `the late ${late} of the thirty days is not what one day shows`);
+    assert.doesNotMatch(view.text(), /slow and down/);
+  }
+
+  // Only what is held, and one of them discarded: the write answers with every row under no filter.
+  const held = view.all().find(n => n.tag === "input" && n.type === "checkbox")!;
+  held.checked = true; held.handlers.get("change")!();
+  last("/api/guests/audit?days=1&held=1").answer({ groups: [], rows: [row("h1", "held"), row("h2", "held")] }); await settle();
+  assert.deepEqual(shown(), ["h1", "h2"]);
+  const reads = sent.length;
+  view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.guests.discard"))!.click();
+  last("/api/guests/audit/discard").answer({ groups: [], rows: [row("today", "sent"), row("h1", "discarded"), row("h2", "held"), row("month", "sent")] }); await settle();
+  assert.deepEqual(shown(), ["h1", "h2"], "what the write answered is not put in the list");
+  assert.deepEqual(sent.slice(reads).map(request => request.path), ["/api/guests/audit/discard", "/api/guests/audit?days=1&held=1"], "the list is read again under the filters chosen; the write is sent once");
+  last("/api/guests/audit?days=1&held=1").answer({ groups: [], rows: [row("h2", "held")] }); await settle();
+  assert.deepEqual(shown(), ["h2"]);
+});
+
+test("guest settings and box quotas keep what a save left: a read asked before it, or the other of two saves at once, does not put the old values back (INV-3827)", async () => {
+  // Quotas: a read on its way, a save, then the read's answer.
+  let view = new FakeNode("div");
+  const quotas = heldRequests(), settings = { pane: "boxes", me: { role: "admin" }, setup: { edition: "organisation" } };
+  const boxCtx = vm.createContext(baseCtx({
+    next: { view: "settings" }, settings, isOrganisation: () => true, toast() {}, failed() {}, labelled: (_words: string, node: FakeNode) => node,
+    getJson: (path: string) => path === "/api/quotas" ? quotas.hold(path) : Promise.resolve({}), postJson: quotas.hold,
+    render: () => { view = new FakeNode("div"); const block = vm.runInContext("quotaBlock()", boxCtx); if (block) view.appendChild(block); },
+  }));
+  vm.runInContext([PAGE_READ_JS, NEXT_SET_BOXES_MORE_JS].join("\n"), boxCtx);
+  const quota = () => view.all().find(n => n.tag === "input")?.value;
+  vm.runInContext("loadBoxMore()", boxCtx);
+  quotas.sent[0]!.answer({ personalBoxQuota: 2, people: [], departments: [] }); await settle();
+  assert.equal(quota(), "2");
+  for (const order of [["read", "save"], ["save", "read"]]) {
+    vm.runInContext("readQuotas()", boxCtx);
+    const read = quotas.sent.at(-1)!;
+    view.all().find(n => n.tag === "input")!.value = "5";
+    view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.settings.save"))!.click();
+    const save = quotas.sent.at(-1)!;
+    assert.equal(JSON.stringify(save.body), JSON.stringify({ personalBoxQuota: 5, personBoxQuotas: {}, departmentBoxQuotas: {} }));
+    for (const which of order) { (which === "read" ? read : save).answer({ personalBoxQuota: which === "read" ? 2 : 5, people: [], departments: [] }); await settle(); }
+    assert.equal(quota(), "5", `answered ${order.join(" then ")}`);
+    quotas.sent.length = 0;
+    vm.runInContext("boxMore.quotas = { personalBoxQuota: 2, people: [], departments: [] }", boxCtx); boxCtx.render();
+  }
+
+  // Guest settings: two saves on their way at once, answered in the other order. Each answer lacks the other's change.
+  const guest = heldRequests();
+  const ctx = vm.createContext(baseCtx({ next: { view: "settings", agents: {} }, settings: { pane: "guests" }, toast() {}, failed() {}, getJson: guest.hold, postJson: guest.hold, render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, ctx);
+  vm.runInContext("guests.data = { available: false, agents: {} }; guestWrite('/api/guests/answers', { id: 'ada', mode: 'guests' }); guestWrite('/api/guests/answers', { id: 'bo', mode: 'guests' });", ctx);
+  guest.sent[1]!.answer({ available: false, agents: { ada: "guests", bo: "guests" } }); await settle();
+  guest.sent[0]!.answer({ available: false, agents: { ada: "guests" } }); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("guests.data.agents", ctx))), {}, "neither answer is taken for the whole");
+  assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests/answers", "/api/guests/answers", "/api/guests"], "it is read again, once");
+  guest.sent[2]!.answer({ available: false, agents: { ada: "guests", bo: "guests" } }); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("guests.data.agents", ctx))), { ada: "guests", bo: "guests" });
 });

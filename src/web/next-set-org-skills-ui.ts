@@ -19,21 +19,19 @@ export const NEXT_SET_ORG_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
-var orgSkills = { revision: 0, data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
+var orgSkills = { read: readSlot(), offersRead: readSlot(), data: null,
+  loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
 
+/** The library is read whole through its slot, the offers through theirs (page-read.ts); what a write answered is never replaced by a read asked before it. */
 function loadOrgSkills() {
-  var request = orgSkills.request = {};
   orgSkills.loading = true;
-  var revision = orgSkills.revision;
-  getJson("/api/org-skills").then(function (got) { if (request === orgSkills.request && revision === orgSkills.revision) orgSkills.data = got; },
-    function () { if (request === orgSkills.request && revision === orgSkills.revision) orgSkills.data = false; })
-    .then(function () {
-      if (request !== orgSkills.request) return;
-      return getJson("/api/org-skills/offers").then(function (got) {
-        if (request === orgSkills.request) orgSkills.offers = got.offers || [];
-      }, function () { if (request === orgSkills.request) orgSkills.offers = false; });
-    })
-    .then(function () { if (request !== orgSkills.request) return; orgSkills.loading = false; if (next.view === "settings") render(); });
+  readLatest(orgSkills.read, "/api/org-skills", function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; }).then(function (outcome) {
+    if (outcome === "old") return;
+    return readLatest(orgSkills.offersRead, "/api/org-skills/offers", function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }).then(function (offers) {
+      if (offers === "old") return;
+      orgSkills.loading = false; if (next.view === "settings") render();
+    });
+  });
 }
 /** What the Admin is told with a publish: where an install looks to land outside what a box keeps. */
 function warnOf(got) { if (got && got.warnings && got.warnings.length) orgSkills.note = t("ui.next.orgSkills.warned") + " " + got.warnings.join(" "); }
@@ -53,11 +51,14 @@ function orgSkillSetupBlock(setup) {
   if (setup.signIn) say(t("ui.next.orgSkills.setup.signedIn", { check: setup.signIn.check }));
   return part;
 }
-function keepOrgSkills(got) {
-  orgSkills.revision++;
-  orgSkills.data = got; orgSkills.note = ""; orgSkills.histories.clear(); orgSkills.rollingBack = "";
-  if (typeof invalidateSkillsUi === "function") invalidateSkillsUi();
-  render();
+/** A write to the library, which answers with the whole of it: taken in, or read again if another write was on its way; then what this success does besides. */
+function orgSkillsWrite(request, done, refused) {
+  return writeLatest(orgSkills.read, request, { whole: function (got) { orgSkills.data = got; }, again: loadOrgSkills, failed: refused || orgSkillsRefused, done: function (got) {
+    orgSkills.note = ""; orgSkills.histories.clear(); orgSkills.rollingBack = "";
+    if (typeof invalidateSkillsUi === "function") invalidateSkillsUi();
+    if (done) done(got);
+    render();
+  } });
 }
 function orgSkillsRefused(error) { orgSkills.note = error && error.message ? error.message : String(error); render(); }
 
@@ -86,11 +87,11 @@ function publishOrgSkill(body, button, picker) {
   if (orgSkills.changeNote && orgSkills.changeNote.trim()) payload.note = orgSkills.changeNote.trim();
   var prepared = body === null ? readSkillFolder(picker.files).then(function (files) { payload.files = files; },
     function () { throw new Error(t("ui.next.orgSkills.unreadable")); }) : Promise.resolve();
-  prepared.then(function () { return postJson("/api/org-skills/publish", payload); }).then(function (got) {
+  orgSkillsWrite(prepared.then(function () { return postJson("/api/org-skills/publish", payload); }), function (got) {
     release();
     toast(t("ui.next.orgSkills.published", { name: got.published }));
     if (picker) picker.value = "";
-    orgSkills.template = null; orgSkills.changeNote = ""; keepOrgSkills(got); warnOf(got); render(); setTimeout(loadOrgSkills, 4000);
+    orgSkills.template = null; orgSkills.changeNote = ""; warnOf(got); setTimeout(loadOrgSkills, 4000);
   }, function (error) { release(); button.disabled = false; orgSkillsRefused(error); });
 }
 
@@ -228,9 +229,8 @@ function orgSkillHistoryBlock(skill) {
         btn.addEventListener("click", function () {
           if (orgSkills.rollingBack !== key) { orgSkills.rollingBack = key; render(); return; }
           btn.disabled = true;
-          postJson("/api/org-skills/rollback", { slug: skill.slug, version: v.version }).then(function (got) {
+          orgSkillsWrite(postJson("/api/org-skills/rollback", { slug: skill.slug, version: v.version }), function (got) {
             toast(t("ui.next.orgSkills.rolledBack", { name: skill.name, from: v.version, version: got.version }));
-            keepOrgSkills(got);
             setTimeout(loadOrgSkills, 4000);
           }, function (err) { btn.disabled = false; orgSkills.rollingBack = ""; orgSkillsRefused(err); });
         });
@@ -269,13 +269,13 @@ function orgSkillRow(skill) {
   }
   body.appendChild(el("p", "why", t("ui.next.orgSkills.files", { slug: skill.slug, files: (skill.files || []).join(", "), source: skill.source })));
   box.type = "checkbox"; box.checked = !!skill.required;
-  box.addEventListener("change", function () { postJson("/api/org-skills/require", { slug: skill.slug, required: box.checked }).then(keepOrgSkills, orgSkillsRefused); });
+  box.addEventListener("change", function () { orgSkillsWrite(postJson("/api/org-skills/require", { slug: skill.slug, required: box.checked })); });
   need.appendChild(box); need.appendChild(document.createTextNode(" " + t("ui.next.orgSkills.requireLabel")));
   var sure = false;
   gone.addEventListener("click", function () {
     if (!sure) { sure = true; gone.textContent = t("ui.next.orgSkills.withdrawSure", { name: skill.name }); return; }
     gone.disabled = true;
-    postJson("/api/org-skills/withdraw", { slug: skill.slug }).then(function (got) { toast(t("ui.next.orgSkills.withdrawn", { name: skill.name })); keepOrgSkills(got); setTimeout(loadOrgSkills, 4000); }, orgSkillsRefused);
+    orgSkillsWrite(postJson("/api/org-skills/withdraw", { slug: skill.slug }), function () { toast(t("ui.next.orgSkills.withdrawn", { name: skill.name })); setTimeout(loadOrgSkills, 4000); });
   });
   acts.appendChild(need); acts.appendChild(gone);
   body.appendChild(acts);
@@ -288,7 +288,7 @@ function orgSkillRow(skill) {
 function orgSkillBoxes(boxes) {
   var part = el("div", ""), again = el("button", "act", t("ui.next.orgSkills.lookAgain")), line = el("div", "dept-row");
   line.appendChild(el("span", "grow", t("ui.next.orgSkills.boxes", { current: boxes.current, behind: boxes.behind, offline: boxes.offline })));
-  again.addEventListener("click", function () { again.disabled = true; postJson("/api/org-skills/sync", {}).then(keepOrgSkills, orgSkillsRefused); });
+  again.addEventListener("click", function () { again.disabled = true; orgSkillsWrite(postJson("/api/org-skills/sync", {})); });
   line.appendChild(again);
   part.setAttribute("data-org-skills", "boxes");
   part.appendChild(line);
@@ -429,7 +429,7 @@ function orgOfferRow(offer) {
   yes.disabled = !(offer.check && offer.check.ok);
   if (!yes.disabled) body.appendChild(offerReviewBlock(offer));
   var decide = function (decision, reason) {
-    postJson("/api/org-skills/offers/decide", { id: offer.id, decision: decision, reason: reason || "" }).then(function (got) {
+    orgSkillsWrite(postJson("/api/org-skills/offers/decide", { id: offer.id, decision: decision, reason: reason || "" }), function () {
       var url = new URL(location.href);
       if (linkedSkillOffer([offer], url.searchParams)) {
         url.searchParams.delete("orgOffer"); url.searchParams.delete("digest");
@@ -437,8 +437,8 @@ function orgOfferRow(offer) {
       }
       if (orgSkills.offers) orgSkills.offers = orgSkills.offers.filter(function (row) { return row.id !== offer.id; });
       toast(t(decision === "approved" ? "ui.next.orgSkills.approved" : "ui.next.orgSkills.declined", { name: offer.name }));
-      orgSkills.declining = ""; keepOrgSkills(got); loadOrgSkills();
-    }, orgSkillsRefused);
+      orgSkills.declining = ""; loadOrgSkills();
+    });
   };
   yes.addEventListener("click", function () { yes.disabled = true; decide("approved"); });
   if (orgSkills.declining === offer.id) {
