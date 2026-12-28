@@ -315,8 +315,8 @@ export async function phoneAccess(address: string | undefined, options: Options)
       const relaySettings = relayConfigurable() && ownerId
         ? {
           ownerId,
-          get url() { return relayUrl ?? null; },
-          get connected() { return Boolean(relayUrl && relay?.connected()); },
+          get url() { return relayAddressOf(relayUrl) ?? null; },
+          get connected() { return Boolean(relayUrl && relay?.upstreamConnected()); },
           get locked() { return Boolean(relayConfig?.locked()); },
           set: setRelayUrl,
         }
