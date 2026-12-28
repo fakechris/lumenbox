@@ -8,7 +8,7 @@ type Entry = Partial<Start> & { id: string; purpose?: string; engine?: string; r
 type Detail = { start?: Start; complete?: boolean; ended?: boolean; badStart?: boolean; invalid?: boolean; tools: Map<string, { name?: string; chars?: number }> };
 
 function key(s: Start, round: number) {
-  return JSON.stringify([s.agentId, s.conversation, s.turnId, s.executionId, s.attempt, s.continuation, s.provider, s.model, round]);
+  return JSON.stringify([s.agentId, s.conversation, s.turnId, s.executionId, s.continuation, s.provider, s.model, round]);
 }
 
 // The index may rotate between start, result and tool events. Do not use
@@ -20,12 +20,16 @@ export function batchIndex(rows: UsageRecord[]) {
     if (!r.call || !r.turnId || !turns.has(r.turnId) || r.kind !== "turn") continue;
     owners.set(r.call, owners.has(r.call) ? null : r);
   }
+  // Read whole files newest first. Events can follow their start in a newer
+  // file, never precede it in an older one. Keep checking duplicates to EOF.
+  const pending = new Set(owners.keys());
   function observe(e: Entry) {
     const owner = owners.get(e.id);
     if (!owner) return;
     let d = details.get(e.id);
     if (!d) { d = { tools: new Map() }; details.set(e.id, d); }
     if (e.agentId !== undefined) {
+      pending.delete(e.id);
       if (d.start || e.purpose || e.engine || !e.executionId || !e.conversation ||
           !Number.isSafeInteger(e.attempt) || !Number.isSafeInteger(e.continuation) || !Number.isSafeInteger(e.round) ||
           e.turnId !== owner.turnId || e.agentId !== owner.agentId || e.conversation !== owner.conversation ||
@@ -53,6 +57,8 @@ export function batchIndex(rows: UsageRecord[]) {
     d.tools.set(t.use, tool);
   }
   function finish() {
+    // Attempt counters restart at each round. A repeated round is ambiguous,
+    // even when one of its attempts has the same number as the next call.
     const rounds = new Map<string, Detail | null>(), batches = new Map<string, Batch>();
     for (const d of details.values()) {
       if (!d.start) continue;
@@ -61,7 +67,7 @@ export function batchIndex(rows: UsageRecord[]) {
     }
     for (const [id, d] of details) {
       const s = d.start;
-      if (!s || d.badStart || s.round <= 0 || rounds.get(key(s, s.round)) !== d) continue;
+      if (!s || d.badStart || s.attempt !== 1 || s.round <= 0 || rounds.get(key(s, s.round)) !== d) continue;
       const prev = rounds.get(key(s, s.round - 1));
       if (!prev?.complete || prev.badStart || prev.invalid || (!prev.tools.size && !prev.ended)) continue;
       const names = new Set<string>();
@@ -75,5 +81,5 @@ export function batchIndex(rows: UsageRecord[]) {
     }
     return batches;
   }
-  return { needed: owners.size > 0, observe, finish };
+  return { needed: () => pending.size > 0, observe, finish };
 }
