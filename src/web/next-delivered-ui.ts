@@ -34,8 +34,10 @@ function openDeliveryReader(shown, bar, name) {
   function align(from, top, to, scroller, inset) {
     var index = Array.from(from.children).findIndex(function (node) { return node.getBoundingClientRect().bottom > top + 1; });
     var before = (from.children[index] || from).getBoundingClientRect(), after = (to.children[index] || to).getBoundingClientRect();
-    var fraction = (top - before.top) / Math.max(1, before.height);
-    scroller.scrollTop += after.top + fraction * after.height - inset;
+    // Plain text has no block children. Its own bounding box stays still as its contents scroll.
+    var fraction = index < 0 ? (top - before.top + from.scrollTop) / Math.max(1, from.scrollHeight) : (top - before.top) / Math.max(1, before.height);
+    var offset = index < 0 ? fraction * to.scrollHeight - to.scrollTop : fraction * after.height;
+    scroller.scrollTop += after.top + offset - inset;
   }
   function inlineTop() { return panelBody ? panelBody.getBoundingClientRect().top + bar.offsetHeight : shown.getBoundingClientRect().top; }
   dialog.showModal();

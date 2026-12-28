@@ -334,7 +334,8 @@ export function reply(lang, said, turn) {
   const submit = words => ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: words, evidence: [`${NOTES}: ${s.notesEvidence}`] }, "submit")];
   if (has(w.sendBack)) {
     const revision = Array.from({ length: 80 }, (_, i) => (i + 1) + " · " + s.notesV2).join("\n\n");
-    return plan([...notes(revision, s.notesRevised), submit(s.notesV2)], s.delivered);
+    const appendix = "\n\n~~~\n" + "example\n".repeat(50) + "~~~";
+    return plan([...notes(revision + appendix, s.notesRevised), submit(s.notesV2)], s.delivered);
   }
   if (notice) return plan([close(notice)], s.ok);
   if (has(w.deliver)) {

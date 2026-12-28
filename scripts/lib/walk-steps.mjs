@@ -1669,6 +1669,7 @@ export const STEPS = [
       const panel = c.page.locator("#panel-inner"), reader = c.page.locator(".delivery-reader");
       const article = shown.locator(".report");
       c.notesContinuous = await article.evaluate(node => node.clientHeight > innerHeight && node.scrollHeight <= node.clientHeight + 1);
+      c.codeContinuous = await article.locator("pre").evaluate(node => node.clientHeight > 320 && node.scrollHeight <= node.clientHeight + 1);
       await article.locator("p").nth(32).scrollIntoViewIfNeeded();
       const scroll = node => node.scrollTop;
       const position = await panel.evaluate(scroll);
@@ -1692,10 +1693,28 @@ export const STEPS = [
       c.notesComment = await shown.locator(".comment-lines").isVisible();
       await shown.locator(".comment-toggle").click();
       await c.page.locator("#panel-close").click();
+      // Outside the panel, a plain text preview scrolls its own text node rather than Markdown blocks.
+      c.textMapped = await c.page.evaluate(words => {
+        const box = el("div", "preview"), text = el("pre", "", words);
+        box.appendChild(text);
+        document.body.appendChild(box);
+        try {
+          text.scrollTop = text.scrollHeight / 4;
+          const before = text.scrollTop;
+          openDeliveryReader(text, box, "notes.txt");
+          const dialog = document.querySelector(".delivery-reader");
+          const start = dialog.scrollTop, dialogHeight = dialog.scrollHeight;
+          dialog.scrollTop = dialog.scrollHeight / 2;
+          dialog.querySelector("button").click();
+          return before > 0 && Math.abs(start / dialogHeight - .25) < .03 && Math.abs(text.scrollTop / text.scrollHeight - .5) < .03;
+        } finally { box.remove(); }
+      }, c.notesPreview);
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
       ...want(c.notesDownloads === 1, "the preview should keep one visible download for the latest file"),
       ...want(c.notesContinuous, "the panel still scrolls inside the document"),
+      ...want(c.codeContinuous, "a fenced code block trapped vertical scrolling"),
+      ...want(c.textMapped, "a plain text preview lost its scroll offset going into or out of the reader"),
       ...want(c.notesExpanded, "the reader did not expand at the current passage"),
       ...want(c.notesIsolated, "PageDown should scroll only the reader"),
       ...want(c.notesReturned && c.notesComment, "Escape must restore the passage and leave comments available"),

@@ -26,6 +26,7 @@ a.workspace-file-path[data-document]:hover, .delivered-row .file:hover, .deliver
   max-height: none; overflow: visible; border: 0; padding: 0; font-size: 15px; line-height: 1.75;
 }
 #panel-inner .preview > pre, .delivery-reader > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#panel-inner .preview .report pre { max-height: none; overflow-x: auto; }
 .delivery-bar {
   display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--surface);
   padding-block: 8px; border-bottom: 1px solid var(--border);
