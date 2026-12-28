@@ -34,12 +34,12 @@ export interface ConversationUsage {
 
 /** `rates` only for a caller who may see money. */
 export function conversationUsage(records: readonly UsageRecord[], agentId: string, conversation: string, rates?: Rates): ConversationUsage {
-  const rows = records.filter(row => row.agentId === agentId && row.conversation === conversation && isCall(row));
+  const rows = records.filter(row => row.agentId === agentId && row.conversation === conversation && row.kind === "turn" && isCall(row));
   const { totals, money } = summariseSpend(rows, { rates });
   const cache = cacheFigures(rows), first = records[0];
   const turns = new Map<string, UsageRecord[]>();
   for (const row of rows) {
-    if (row.kind !== "turn" || row.turnId === undefined) continue;
+    if (row.turnId === undefined) continue;
     turns.set(row.turnId, [...(turns.get(row.turnId) ?? []), row]);
   }
   return {

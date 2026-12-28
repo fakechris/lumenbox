@@ -96,7 +96,7 @@ export interface AttentionItem {
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
-  receiptCheck?: { routine: string; count: number };
+  receiptCheck?: { routine: string; count: number; effectIds?: string[] };
   expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */

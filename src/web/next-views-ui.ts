@@ -332,6 +332,10 @@ function inboxRow(item, readOnly) {
     go.addEventListener("click", place.go);
     acts.appendChild(go);
   }
+  var check = item.receiptCheck;
+  if (item.decision === false && check && check.count > 0 && check.effectIds?.length === check.count && item.place?.view === "auto") {
+    acts.appendChild(leaveEffectsButton({ slug: check.routine, boxId: item.place.boxId }, check.effectIds));
+  }
   if (item.resolution) {
     var mode = item.resolution.kind;
     function resolveHere(action, label) {

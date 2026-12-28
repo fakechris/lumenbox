@@ -438,7 +438,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.inbox.effectsDetail": ["手动重跑前，可在定时任务中核对记录，或批量放弃核实并保留未知结果。", "Before a manual rerun, review the records in Automations or leave the batch unverified."],
   "ui.next.auto.effects": ["{n}项操作结果未知，展开逐项核对", "Review {n} actions with unknown outcomes"],
   "ui.next.auto.leave": ["放弃核实这{n}项", "Leave {n} actions unverified"],
-  "ui.next.auto.leaveConfirm": ["放弃核实「{name}」的这{n}项操作？记录会保留为结果未知。不会执行或重发任何操作。手动重跑前请留意重复操作的风险。", "Leave these {n} actions in “{name}” unverified? Their outcomes will stay unknown. Nothing will run or be resent. Check for possible duplicates before starting a new run."],
+  "ui.next.auto.leaveConfirm": ["放弃核实「{name}」的这{n}项操作？这批提示将关闭，结果仍为未知。不会执行或重发操作。这批记录将不再阻止手动重跑，重跑可能造成重复操作。", "Leave these {n} actions in “{name}” unverified? These reminders will close with outcomes unknown. Nothing will run or be resent. These records will no longer block a manual rerun, which may duplicate actions."],
   "ui.next.auto.leftUnknown": ["已放弃核实，结果未知", "Review closed, outcome unknown"],
   "ui.next.auto.verifyEffect": ["操作结果未知。请核对这次操作的执行记录和接收方回执。确认只适用于这次操作。", "Outcome unknown. Check the execution record and recipient. Confirmation applies only to this operation."],
   "ui.next.auto.effectDone": ["已核实完成", "Verified complete"],
@@ -974,8 +974,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.perm.resetBtnSure": ["确认重置默认权限", "Confirm reset"],
   "ui.next.vault.removeSure": ["确认移除", "Confirm remove"],
   // ── What a conversation has used, under the message box (INV-3555) ───────────────────────────
-  "ui.next.usage.line": ["{tokens}词元 · 缓存命中{hit} · 输出{output}", "{tokens} tokens · cache hit {hit} · output {output}"],
-  "ui.next.usage.linePartly": ["{tokens}词元 · 缓存命中{hit}（覆盖{covered}输入）· 输出{output}", "{tokens} tokens · cache hit {hit} (known for {covered} of input) · output {output}"],
+  "ui.next.usage.line": ["{tokens}词元 · 输入缓存命中{hit} · 输出{output}", "{tokens} tokens · input cache hit {hit} · output {output}"],
+  "ui.next.usage.linePartly": ["{tokens}词元 · 输入缓存命中{hit}（覆盖{covered}输入）· 输出{output}", "{tokens} tokens · input cache hit {hit} (known for {covered} of input) · output {output}"],
   "ui.next.usage.unknown": ["未知", "unknown"],
   "ui.next.usage.covered": ["数据覆盖率", "Data coverage"],
   "ui.next.usage.coveredValue": ["{share}的输入词元（{calls}次调用中的{of}次）", "{share} of input tokens ({of} of {calls} calls)"],
@@ -992,5 +992,5 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.usage.unavailable": ["用量暂时无法统计", "Usage cannot be counted right now"],
   "ui.next.usage.incomplete": ["用量记录有读取或写入失败，这里可能少算。", "Some usage records could not be read or written, so usage may be missing here."],
   "ui.next.usage.since": ["更早的用量记录已清理，这里从{at}算起。", "Older usage records were cleared. This counts from {at}."],
-  "ui.next.usage.scope": ["包括本对话的回复、历史压缩，以及它委派给编程引擎的调用。派出去的后台任务有自己的对话，单独计算；记忆整理不在内。", "Covers replies, history compaction and coding engines this conversation delegated to. Background runs have conversations of their own and are counted there. Memory upkeep is not included."],
+  "ui.next.usage.scope": ["只统计当前对话的常规模型调用，按输入词元数计算缓存命中率。后台摘要、历史压缩和委派调用另计。", "Only regular model calls in this conversation count. The hit rate is weighted by input tokens. Summaries, compaction and delegated calls are counted separately."],
 };

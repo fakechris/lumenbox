@@ -36,12 +36,21 @@ test("receipt holds survive a restart independently of help cards, scoped to the
   assert.equal(notices().length, 1);
   assert.deepEqual(row?.place, { view: "auto", routine: "watch", boxId: "box" });
   assert.equal(row?.receiptCheck?.count, 2, "two alerts in one delivery are one check, plus one opaque action");
+  assert.equal(row?.receiptCheck?.effectIds, undefined, "a send requires separate review");
   assert.equal(JSON.stringify(row).includes("private"), false);
   assert.deepEqual(notices(viewer, "another-owner"), []);
   assert.equal(notices(viewer, null).length, 1);
   assert.deepEqual(notices({ ...viewer, role: "viewer" }, null), []);
   for (const { run, receipt } of replay().waiting("watch@box")) {
-    if (run === "first") assert.ok(replay().confirm("watch@box", run, receipt.id, true, "alice", id => id === "ada"));
+    if (run !== "first" || receipt.kind !== "send") continue;
+    assert.ok(replay().confirm("watch@box", run, receipt.id, true, "alice", id => id === "ada"));
+  }
+  const ids = notices()[0]?.receiptCheck?.effectIds;
+  assert.equal(ids?.length, 1);
+  assert.equal(notices({ ...viewer, role: "viewer" })[0]?.receiptCheck?.effectIds, undefined);
+  assert.equal(notices({ ...viewer, all: true, principalId: "" })[0]?.receiptCheck?.effectIds, undefined);
+  for (const id of ids ?? []) {
+    assert.ok(replay().confirm("watch@box", "first", id, true, "alice", agent => agent === "ada"));
   }
   assert.deepEqual(notices(), []);
 });

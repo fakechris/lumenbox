@@ -86,9 +86,9 @@ export const STEPS = [
       const side = new URL(page.url()).searchParams.get("session");
       const params = new URLSearchParams({agent:c.meta.agent,conversation:side});
       await page.locator(".sidechat-usage").filter({hasText:"66.67%"}).waitFor({timeout:5000});
-      // Two actual replies (110 + 30) and their two request interpretations (20 each, cache unreported).
+      // Only the two replies (110 + 30) belong on the conversation. The report also bills two interpretations (20 each).
       const used = await c.get("/api/conversation-usage?" + params);
-      if (used.calls !== 4 || used.tokens !== 180 || used.cache.of !== 2 || used.cache.unknownInput !== 20 || used.cache.share !== 80/120) throw new Error("side usage: " + JSON.stringify(used));
+      if (used.calls !== 2 || used.tokens !== 140 || used.cache.of !== 2 || used.cache.unknownInput !== 0 || used.cache.share !== 80/120) throw new Error("side usage: " + JSON.stringify(used));
       const {entries} = await c.get("/api/transcript?sync=1&"+params);
       const replies = entries.filter(row=>row.role==="assistant");
       if (replies.length !== 2) throw new Error("historical replies copied to side trace");
@@ -121,7 +121,7 @@ export const STEPS = [
       await page.locator("#screen-body .beside-back").click();
       if (JSON.stringify(await callIds()) !== JSON.stringify(trace)) throw new Error("trace changed across reopen");
       const after = await totals(), kept = await mainUsage();
-      if (after.tokens - before.tokens !== used.tokens || after.calls - before.calls !== used.calls || after.hit !== used.cache.share ||
+      if (after.tokens - before.tokens !== used.tokens + 40 || after.calls - before.calls !== used.calls + 2 || after.hit !== used.cache.share ||
         kept.tokens !== original.tokens || kept.calls !== original.calls) throw new Error("opening, retry or reload changed usage: " + JSON.stringify({before, after, original, kept}));
       // The all-kinds report includes independently metered memory work as well.
       const memory = (await c.get("/api/usage-report?f.kind=memory")).totals;
