@@ -57,3 +57,21 @@ test("the second read of a panel, its steps, is held to the same rule; another w
   await p.answer(p.item("t34")[0]!, { task: { id: "t34", status: "review" } });
   assert.equal(p.run("panel.task.id"), "t34");
 });
+
+test("continuous events cannot defer the first panel read or supersede an outstanding event read forever", async () => {
+  const p = panelPage();
+  p.run(`panel.taskId = "t12"; var timers = new Map(), clock = 0;
+    setTimeout = fn => { timers.set(++clock, fn); return clock; };
+    clearTimeout = id => timers.delete(id);
+    function advance() { const jobs = Array.from(timers.values()); timers.clear(); jobs.forEach(fn => fn()); }
+    panelChanged("t12"); panelChanged("t12");`);
+  assert.equal(p.run("timers.has(1)"), true);
+  p.run('advance(); panelChanged("t12"); advance()');
+  assert.equal(p.item("t12").length, 1);
+  await p.answer(p.item("t12")[0]!, { task: { id: "t12", status: "review" } });
+  await p.answer(p.steps("t12")[0]!, { steps: [] });
+  p.run("advance()");
+  assert.equal(p.item("t12").length, 2);
+  await p.answer(p.item("t12")[1]!, { task: { id: "t12", status: "done" } });
+  assert.equal(p.run("panel.task.status"), "done");
+});

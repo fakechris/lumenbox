@@ -104,7 +104,7 @@ function page(search = "") {
     withSent: (entries: unknown[], sent: unknown[]) => ({ entries: entries.concat(sent), sent }), rereadRole: () => {}, readAgain: () => {}, refresh: () => {},
     toast: (words: string) => { toasts.push(words); }, failed: (error: Error) => { toasts.push("failed: " + error.message); }, runWhen: (at: string) => "@" + at, nextRunKind: (outcome: string) => outcome === "running" ? "running" : "done", runHead: () => new Node("section", "run-head"),
     closePanel: () => {}, panelDocked: () => false, enterChat: () => { (context.next as { view: string }).view = "chat"; },
-    history, auto: { read: 0 }, installAutomations: () => {}, chatRead: () => null, console,
+    history, auto: { read: 0 }, pollAutoStatus() {}, installAutomations: () => {}, chatRead: () => null, console,
   });
   vm.runInContext(`var chat = { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, focus: "" };
     ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}\n${NEXT_PLACE_JS}\n${NEXT_SIDE_FIT_JS}\n${NEXT_SIDE_TABS_JS}

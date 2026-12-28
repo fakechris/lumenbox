@@ -66,7 +66,7 @@ function page() {
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
     clip: (text: string) => text, agoText: (at: string) => "ago:" + at.slice(11, 16), forkStatusLabel: (status: string) => "[" + status + "]",
     conversationLabel: (id: string) => id === "main" ? "主对话" : "「周报」", besideId: (...ids: string[]) => ids.filter(Boolean).join("/"), besideAskId: (one: { toId: string }) => "ask:" + one.toId,
-    installAutomations: (got: { schedules: unknown[] }) => { (context.settings as { routines: unknown }).routines = got.schedules; },
+    pollAutoStatus() {}, installAutomations: (got: { schedules: unknown[] }) => { (context.settings as { routines: unknown }).routines = got.schedules; },
     invalidateAuto: () => { (context.auto as { read: number }).read++; },
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
     postJson: (path: string, body: unknown) => { posted.push({ path, body }); return Promise.resolve({}); },

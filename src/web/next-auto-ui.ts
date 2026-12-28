@@ -94,10 +94,11 @@ function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeU
 function invalidateAuto() {
   if (auto.chatCards) auto.chatCards.at = 0;
   clearTimeout(auto.statusPoll); auto.statusPoll = null;
-  auto.read++; settings.routines = null; autoHooksForget();
+  auto.read++; auto.snapshot = null; settings.routines = null; autoHooksForget();
 }
 function reloadAuto() { invalidateAuto(); render(); }
 function installAutomations(got) {
+  auto.snapshot = JSON.stringify(got);
   auto.armed = got.armed; auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
   auto.places = got.boxes;
   auto.targets = got.routineTargets;
@@ -550,43 +551,40 @@ function autoSettingsFold(routine) {
   return fold;
 }
 
-// A completed history entry can coexist with a newer active run. Read liveness
-// from the scheduler itself, without replacing an open form or its history.
+// Both views consume the same permission-filtered snapshot. An empty list
+// can acquire its first entry, and any field (including who may run it) can
+// change without a run. Never patch a subset of the old rows in place.
 function pollAutoStatus() {
-  if (auto.statusPoll || next.view !== "auto" || auto.draft || !settings.routines ||
-      !settings.routines.length) return;
+  function visible() {
+    if (next.view === "auto") return !auto.draft;
+    return next.view === "chat" && screen2.open && screen2.tab === "routines" && screen2.sideRead && !screen2.sideRead.failed;
+  }
+  if (auto.statusPoll || !settings.routines || !visible()) return;
   var busy = settings.routines.some(function (row) { return row.running; });
   var timer = auto.statusPoll = setTimeout(function () {
-    var rows = settings.routines;
-    function active() { return next.view === "auto" && !auto.draft && rows && rows === settings.routines; }
+    if (timer !== auto.statusPoll) return;
+    var rows = settings.routines, read = auto.read;
+    function active() { return timer === auto.statusPoll && visible() && rows && rows === settings.routines && read === auto.read; }
     function again() { if (timer !== auto.statusPoll) return; auto.statusPoll = null; pollAutoStatus(); }
     if (!active()) { again(); return; }
     getJson("/api/schedules").then(function (got) {
-      if (!active()) return;
-      var latest = new Map(), changed = false;
-      (got.schedules || []).forEach(function (row) { latest.set(JSON.stringify([row.boxId, row.slug, row.kind]), row); });
-      rows.forEach(function (row) {
-        var fresh = latest.get(JSON.stringify([row.boxId, row.slug, row.kind]));
-        if (!fresh) return;
-        ["running", "lastRun", "lastResult", "nextRun", "pendingPushes", "oldestPushMs"].forEach(function (field) {
-          if (JSON.stringify(row[field]) === JSON.stringify(fresh[field])) return;
-          row[field] = fresh[field]; changed = true;
-        });
-      });
-      if (changed) render();
+      if (!active() || auto.snapshot === JSON.stringify(got)) return;
+      installAutomations(got);
+      if (next.view === "auto") render(); else renderScreen();
     }, function () {}).then(again, again);
   }, busy ? 3000 : 17000);
 }
 
 function renderAuto(view) {
   if (!settings.routines) {
-    var read = ++auto.read;
     view.appendChild(el("p", "why", t("ui.next.auto.reading")));
+    if (auto.loading === auto.read) return;
+    var read = auto.loading = ++auto.read;
     getJson("/api/schedules").then(function (got) {
       if (read !== auto.read) return;
-      installAutomations(got);
+      auto.loading = null; installAutomations(got);
       if (next.view === "auto") render();
-    }, function (error) { if (read === auto.read) failed(error); });
+    }, function (error) { if (read === auto.read) { auto.loading = null; failed(error); } });
     return;
   }
   pollAutoStatus();

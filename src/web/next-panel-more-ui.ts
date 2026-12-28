@@ -17,8 +17,11 @@ function dependsBlock(task) {
     ids.forEach(function (id) { var open = el("button", "act", id); open.addEventListener("click", function () { openPanel(id); }); links.appendChild(open); });
     row.appendChild(el("span", "why", label)); row.appendChild(links); box.appendChild(row);
   };
-  line(t("ui.next.deps.waitsOn"), waits.map(function (row) { return row.id; }));
-  line(t("ui.next.deps.heldBy"), held);
+  var active = liveDependency(task), waiting = [], released = [];
+  waits.forEach(function (row) { (active && liveDependency(row) ? waiting : released).push(row.id); });
+  line(t("ui.next.deps.waitsOn"), waiting);
+  line(t("ui.next.deps.prior"), released);
+  line(t(active ? "ui.next.deps.heldBy" : "ui.next.deps.following"), held);
   return box;
 }
 
@@ -60,7 +63,7 @@ function adjustBlock(task) {
     body.appendChild(labelled(t("ui.next.manage.level"), level));
   }
   waits.value = (task.blockedBy || []).join(", "); waits.placeholder = t("ui.next.deps.placeholder");
-  if (!over) { body.appendChild(labelled(t("ui.next.deps.waitsOn"), waits)); body.appendChild(el("div", "why", t("ui.next.deps.waitsWhy"))); }
+  if (!over) { body.appendChild(labelled(t("ui.next.deps.prerequisites"), waits)); body.appendChild(el("div", "why", t("ui.next.deps.waitsWhy"))); }
   save.addEventListener("click", function () {
     var change = {};
     if (level && Number(level.value) !== task.level) change.level = Number(level.value);
