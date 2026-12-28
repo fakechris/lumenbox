@@ -856,7 +856,7 @@ function readViewAddress() {
 }
 function selectView(view, pane, beside) {
   if (next.view !== view && !beside && typeof panel !== "undefined" && panel.taskId) closePanel();
-  if (settings.pane === "memory" && (view !== "settings" || pane !== "memory")) resetMemory();
+  if (settings.pane && (view !== "settings" || pane !== settings.pane)) leaveSettingsPane();
   if (view !== "usage" && typeof spend !== "undefined") { spend.linked = null; spend.summary = null; }
   if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
@@ -891,7 +891,7 @@ function nextStart() {
   // Clear the view route before chatStart's back handler returns to the agent list.
   $("back").addEventListener("click", function () {
     if (next.view === "chat") return;
-    settings.pane = ""; writeViewAddress("chat", "");
+    leaveSettingsPane(); writeViewAddress("chat", "");
   });
   $("work-create").addEventListener("click", function () { createWorkDialog(); });
   $("work-find").addEventListener("input", function () { findWork($("work-find").value.trim()); });

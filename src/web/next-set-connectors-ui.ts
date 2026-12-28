@@ -58,17 +58,11 @@ var appsUi = {
 };
 
 function loadAppsConnectors() {
-  if (appsUi.loading) return;
-  appsUi.loading = true;
   appsUi.error = "";
-  getJson("/api/apps").then(function (got) {
+  readSettingsSnapshot(appsUi, "/api/apps", function (got) {
     appsUi.data = got;
-    appsUi.loading = false;
-    if (next.view === "settings") render();
   }, function (error) {
     appsUi.error = error.message;
-    appsUi.loading = false;
-    if (next.view === "settings") render();
   });
 }
 

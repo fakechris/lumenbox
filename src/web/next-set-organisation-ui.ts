@@ -266,7 +266,7 @@ function organisationDiscoveryBlock(data) {
 
 function organisationActivateBlock() {
   var section = el("section", "setting"), tree = directoryBlock();
-  if (directory.data === null) { section.appendChild(el("p", "empty", t("ui.next.auto.reading"))); return section; } // being read
+  if (directory.data === null) { section.appendChild(tree || el("p", "empty", t("ui.next.auto.reading"))); return section; } // being read
   organisationHead(section, t("ui.org.activate"), t(tree ? "ui.org.state.connected" : "ui.org.state.needsApp"), tree ? "done" : "need");
   if (tree) { section.appendChild(tree); return section; }
   var open = el("button", "act", t("ui.org.openChannels"));

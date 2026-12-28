@@ -206,7 +206,7 @@ function renderAuditPane(view) {
       btn.addEventListener("click", function () {
         if (pair[0] === "admin") invalidateAudit();
         auditView.tab = pair[0];
-        if (auditView.tab !== "sandbox" && typeof activity !== "undefined") clearTimeout(activity.timer);
+        if (auditView.tab !== "sandbox" && typeof activity !== "undefined") activity.poll.close();
         render();
       });
       tabs.appendChild(btn);

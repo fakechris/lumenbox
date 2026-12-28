@@ -1,5 +1,7 @@
 /** Settings sections and access by role. */
-export const NEXT_SETTINGS_JS = `
+import { SETTINGS_READ_JS } from "./pane-poll-ui.ts";
+
+export const NEXT_SETTINGS_JS = `${SETTINGS_READ_JS}
 var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null, filter: "" };
 
 function canOperateInstallation() { return !!settings.me && settings.me.role === "admin"; }
@@ -27,6 +29,14 @@ function numberField(labelText, value, min, max) {
 }
 
 function settingsPane(key) { return Object.hasOwn(NATIVE_PANES, key) ? key : ""; }
+function leaveSettingsPane() {
+  var key = settings.pane;
+  settings.pane = "";
+  if (key === "memory") resetMemory();
+  if (key === "audit") activity.poll.close();
+  if (key === "supervision") closeSupervisionRuns();
+}
+
 function openSettingsPane(key, tab) {
   if (key && settingsPanes().indexOf(key) < 0) return;
   if (key === "model" && typeof model !== "undefined") {

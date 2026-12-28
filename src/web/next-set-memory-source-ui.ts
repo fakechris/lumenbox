@@ -15,12 +15,14 @@ export const NEXT_SET_MEMORY_SOURCE_JS = `
 var memorySource = { asking: null, group: 0 };
 
 function memorySourceAsk(agentId, scope, line, source) {
+  var preview = memory.preview = {};
   postJson("/api/memory/source", { agent: agentId, action: "preview", source: source }).then(function (impact) {
+    if (memory.preview !== preview || memory.open !== agentId) return;
     var count = (impact.own || []).length + (impact.shared || []).length;
     if (!count) { toast(t("ui.next.memory.source.nothing")); return; }
     memorySource.asking = { agentId: agentId, line: scope + ":" + line.version, source: source, impact: impact };
     render();
-  }, failed);
+  }, function (error) { if (memory.preview === preview && memory.open === agentId) failed(error); });
 }
 
 /** What will stop, said before it is sent: the count, the lines themselves, what stays, and that it cannot be undone. */
@@ -35,12 +37,14 @@ function memorySourceConfirm(agentId, asking) {
   cancel.addEventListener("click", function () { memorySource.asking = null; render(); });
   sure.addEventListener("click", function () {
     sure.disabled = cancel.disabled = true;
-    postJson("/api/memory/source", { agent: agentId, action: "withdraw", source: asking.source, version: impact.version }).then(function (got) {
-      memorySource.asking = null;
-      memory.lines = { own: got.own || [], shared: got.shared || [] };
+    postJson("/api/memory/source", { agent: agentId, action: "withdraw", source: asking.source, version: impact.version }).then(function () {
+      if (memorySource.asking === asking) memorySource.asking = null;
       toast(t("ui.next.memory.source.done", { n: own + shared, source: asking.source }));
-      loadMemory(); render();
-    }, function (error) { memorySource.asking = null; failed(error); loadMemoryOf(agentId); });
+      refreshMemoryAfterWrite();
+    }, function (error) {
+      if (memorySource.asking === asking) memorySource.asking = null;
+      failed(error); refreshMemoryAfterWrite();
+    });
   });
   acts.appendChild(cancel); acts.appendChild(sure); box.appendChild(acts);
   return box;

@@ -30,15 +30,13 @@ function chatChannelsShown() {
 // setup form, because a redraw rebuilds the inputs a person may be typing in. A refresh that fails
 // keeps what was last read.
 function loadChatChannelsSummary(quiet) {
-  if (chatChanUi.loading) return;
-  chatChanUi.loading = true;
+  if (quiet && chatChanUi.loading) return;
   var before = JSON.stringify(chatChanUi.summary);
-  getJson("/api/chat-channels/summary").then(function (got) {
+  readSettingsSnapshot(chatChanUi, "/api/chat-channels/summary", function (got) {
     chatChanUi.summary = got;
   }, function () {
     if (chatChanUi.summary === null) chatChanUi.summary = { channels: [], isOrganisation: isOrganisation() };
-  }).then(function () {
-    chatChanUi.loading = false;
+  }, function () {
     var redraw = quiet ? !chatChanUi.wizardType && !doors.adding && JSON.stringify(chatChanUi.summary) !== before : true;
     if (redraw && next.view === "settings" && settings.pane === "doors") render();
     else watchChatChannels();

@@ -11,6 +11,7 @@ import { tr } from "../i18n/messages.ts";
 
 class Node {
   children: Node[] = [];
+  dataset: Record<string, string> = {};
   handlers = new Map<string, () => void>();
   checked = false;
   hidden = false;
@@ -41,6 +42,7 @@ const DETAIL = {
 function page(answer: (path: string, body: Record<string, unknown>) => unknown) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = [], reads: string[] = [], toasts: string[] = [];
   let view = new Node("main");
+  let ada: unknown = DETAIL;
   const context = vm.createContext({
     next: { view: "settings" }, MSG: {}, t, el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     clip: (text: string, limit: number) => (text.length > limit ? text.slice(0, limit) + "…" : text),
@@ -48,13 +50,17 @@ function page(answer: (path: string, body: Record<string, unknown>) => unknown) 
     failed: (error: Error) => toasts.push("failed: " + error.message),
     getJson: (path: string) => {
       reads.push(path);
-      if (path === "/api/memory") return Promise.resolve({ agents: [{ agentId: "ada", agentName: "Ada", boxId: "b", live: 3, retracted: 1, held: 0 }], boxes: [] });
-      if (path.startsWith("/api/memory/agent")) return Promise.resolve(structuredClone(DETAIL));
+      if (path === "/api/memory") return Promise.resolve({ agents: [{ agentId: "ada", agentName: "Ada", boxId: "b", live: 3, retracted: 1, held: 0 }, { agentId: "ben", agentName: "Ben", boxId: "b" }], boxes: [] });
+      if (path.endsWith("agent=ben")) return Promise.resolve({ own: [line("Ben notes", undefined)] });
+      if (path.startsWith("/api/memory/agent")) return Promise.resolve(structuredClone(ada));
       return Promise.resolve({ items: [] });
     },
     postJson: (path: string, body: Record<string, unknown>) => {
       posts.push({ path, body: structuredClone(body) });
-      try { return Promise.resolve(answer(path, body)); } catch (error) { return Promise.reject(error); }
+      try { return Promise.resolve(answer(path, body)).then(result => {
+        if (body.action === "withdraw" || path === "/api/memory/change") ada = result;
+        return result;
+      }); } catch (error) { return Promise.reject(error); }
     },
     render: () => { view = new Node("main"); vm.runInContext("renderMemoryPane(view)", Object.assign(context, { view })); },
   });
@@ -156,4 +162,30 @@ test("filtering a long source list clears selection and previews only the newly 
   assert.equal(root.all().filter(n => n.tag === "label" && !n.hidden).length, 1);
   preview(root, "example-23");
   assert.deepEqual(requested, ["example-23"]);
+});
+
+test("switching agents while a memory write settles keeps the selected agent's lines and recovery", async () => {
+  for (const action of ["correct", "withdraw", "refuse"]) {
+    let finish!: () => void;
+    const at = page((_path, body) => body.action === "preview" ? PREVIEW : new Promise((resolve, reject) => {
+      finish = () => action === "refuse" ? reject(new Error("version changed")) : resolve({ own: [line("Ada private", undefined)] });
+    }));
+    await at.open();
+    if (action === "correct") {
+      const row = at.view.all().find(n => n.cls === "fact" && n.text().includes("taught by hand"))!;
+      row.press(t("ui.next.memory.correct"));
+      at.view.press(t("ui.next.settings.save"));
+    } else {
+      preview(at.view, "message:region"); await at.settle();
+      at.view.press(t("ui.next.memory.source.sure", { n: 2 }));
+    }
+    at.view.all().find(n => n.tag === "button" && n.text().includes("Ben"))!.handlers.get("click")!();
+    await at.settle();
+    assert.match(at.view.text(), /Ben notes/);
+    finish(); await at.settle();
+    assert.doesNotMatch(at.view.text(), /Ada private/);
+    assert.match(at.view.text(), /Ben notes/);
+    assert.equal(at.reads.filter(p => p.endsWith("agent=ada")).length, 1);
+    assert.equal(at.posts.at(-1)?.body.agent, "ada");
+  }
 });

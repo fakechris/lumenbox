@@ -1,3 +1,4 @@
+import { SETTINGS_READ_JS } from "./pane-poll-ui.ts";
 /**
  * The chat-channel cards in Settings (INV-2856): the chip says the door's connection as the door
  * reports it, not that the door was once started, and it follows the door while the page is open.
@@ -38,7 +39,7 @@ function page(organisation: boolean, first: Channel[], adminRows = false) {
       vm.runInContext(`renderChatChannelsWorkspace(view);${adminRows ? "view.appendChild(channelsBlock(chatChanUi.summary?.channels));" : ""}`, Object.assign(context, { view }));
     },
   });
-  vm.runInContext(NEXT_SET_DOORS_JS + NEXT_SET_CHAT_CHANNELS_JS, context);
+  vm.runInContext(SETTINGS_READ_JS + NEXT_SET_DOORS_JS + NEXT_SET_CHAT_CHANNELS_JS, context);
   context.doors.data = { records: first, channels: first };
   vm.runInContext('doorsTab = "chat"; render();', context);
   return {

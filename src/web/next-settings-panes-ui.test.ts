@@ -1,3 +1,9 @@
+import { SETTINGS_READ_JS } from "./pane-poll-ui.ts";
+import { NEXT_SET_DIRECTORY_JS } from "./next-set-directory-ui.ts";
+import { NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
+import { NEXT_SET_SHARED_CATALOG_JS } from "./next-set-shared-catalog-ui.ts";
+import { NEXT_SET_ORG_CONNECTORS_JS } from "./next-set-org-connectors-ui.ts";
+import { NEXT_SET_CONNECTORS_JS } from "./next-set-connectors-ui.ts";
 /**
  * Regression tests for Settings → Team, Audit, Guests and Supervision refactored onto docs/138:
  *   1. Team renders sub-tabs, auto-routes org-admin deep links, surfaces read errors and links secrets to Secure store.
@@ -258,6 +264,38 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
   assert.doesNotMatch(view.text(), /heartbeat/);
   view.all().find(n => n.textContent === t("ui.next.audit.showProbes"))!.click();
   assert.match(view.text(), /heartbeat/);
+  ctx.boxes.list.push({ id: "b2", name: "Sandbox 2" });
+  ctx.render();
+  let old!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { old = resolve; });
+  ctx.readAudit();
+  ctx.getJson = async () => ({ events: [{ type: "exec", detail: { cmd: "second box" } }], next_seq: 4, epoch: "two" });
+  const picker = view.all().find(n => n.tag === "select" && n.text().includes("Sandbox 2"))!;
+  picker.value = "b2"; picker.handlers.get("change")!();
+  await settle();
+  old({ events: [{ type: "exec", detail: { cmd: "old command" } }], next_seq: 99, epoch: "one" });
+  await settle();
+  assert.match(view.text(), /second box/);
+  assert.doesNotMatch(view.text(), /old command|echo ok/);
+  assert.equal(ctx.activity.epoch, "two");
+  assert.equal(ctx.activity.next, 4);
+  let resumed = "";
+  ctx.getJson = async (path: string) => { resumed = path; return { events: [] }; };
+  view.all().find(n => n.dataset.auditTab === "admin")!.click();
+  await settle();
+  view.all().find(n => n.dataset.auditTab === "sandbox")!.click();
+  await settle();
+  assert.match(resumed, /boxId=b2&since=4.*epoch=two/);
+  let reject!: (reason: Error) => void;
+  ctx.getJson = () => new Promise((_, fail) => { reject = fail; });
+  ctx.readAudit();
+  ctx.render();
+  const stale = reject;
+  ctx.getJson = originalGet;
+  view.all().find(n => n.dataset.auditTab === "admin")!.click();
+  stale(new Error("obsolete error")); await settle();
+  assert.equal(ctx.activity.auditError, "");
+  assert.equal(ctx.activity.next, 4);
   assert.match(ctx.auditRowLine({ act: "vault.read", secretUse: "sandbox" }).text(), /沙盒命令 · 未记录关联请求/);
 });
 
@@ -361,6 +399,7 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   assert.doesNotMatch(view.text(), /0 项/);
 
   // Admin sees 3 sub-tabs; watchdog & runs are directly rendered (no outer <details> wrapper)
+  const read = ctx.getJson;
   role = "admin";
   ctx.settings.me.role = "admin";
   ctx.render();
@@ -372,10 +411,38 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   assert.match(view.text(), /当前显示前\s*20\s*条，共\s*22\s*次运行/);
   assert.match(view.text(), /已启用/);
 
+  let finish!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { finish = resolve; });
+  ctx.loadSupervisionRuns();
+  ctx.getJson = async () => ({ runs: [{ id: "r1", objective: "latest run", state: "done" }] });
+  ctx.loadSupervisionRuns(); await settle();
+  finish({ runs: [] }); await settle();
+  assert.match(view.text(), /latest run/);
+  let staleDetail!: (value: unknown) => void;
+  ctx.getJson = () => new Promise(resolve => { staleDetail = resolve; });
+  const toggleRun = () => view.all().find(n => n.className === "sup-run-head")!.click();
+  toggleRun(); toggleRun();
+  ctx.getJson = async () => ({ summary: "current summary" });
+  toggleRun(); await settle();
+  staleDetail({ summary: "stale summary" }); await settle();
+  assert.match(view.text(), /current summary/);
+  assert.doesNotMatch(view.text(), /stale summary/);
+
+  ctx.getJson = read;
   // Calibration loads inside its own sub-tab
   view.all().find(n => n.dataset.supervisionTab === "calibration")!.click();
   await settle();
   assert.match(view.text(), /待标\s*1/);
+  view.all().find(n => n.dataset.supervisionTab === "watchdog")!.click();
+  await settle();
+  assert.match(view.text(), /Obj 0/);
+  ctx.getJson = (path: string) => path === "/api/supervision" ? Promise.reject(new Error("offline")) : read(path);
+  ctx.loadSupervision(); await settle();
+  assert.match(view.text(), /offline/);
+  ctx.getJson = read;
+  view.all().find(n => n.textContent === t("ui.next.system.retry"))!.click();
+  await settle();
+  assert.match(view.text(), /Obj 0/);
 });
 
 test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {
@@ -646,4 +713,52 @@ test("only a deliberate scope selection changes the binding, even if the admin r
   select.handlers.get("change")();
   assert.equal(form.value().scopeId, "");
   assert.equal(form.scopeHint.hidden, true);
+});
+
+test("explicit refresh after a write supersedes an in-flight list, including a late failure", async () => {
+  for (const [script, load, owner, key] of [
+    [NEXT_SET_CONNECTORS_JS, "loadAppsConnectors", "appsUi", "data"],
+    [NEXT_SET_ORG_CONNECTORS_JS, "loadOrgConnUi", "orgConnUi", "items"],
+    [NEXT_SET_SHARED_CATALOG_JS, "loadShcatUi", "shcatUi", "data"],
+    [NEXT_SET_CHAT_CHANNELS_JS, "loadChatChannelsSummary", "chatChanUi", "summary"],
+  ] as const) {
+    let reject!: (reason: Error) => void;
+    const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "doors" }, render() {},
+      getJson: () => new Promise((_, fail) => { reject = fail; }) }));
+    vm.runInContext(SETTINGS_READ_JS + script, ctx);
+    ctx[load]();
+    const latest = { items: ["saved"] };
+    ctx.getJson = async () => latest;
+    ctx[load](); await settle();
+    reject(new Error("obsolete")); await settle();
+    assert.equal(ctx[owner][key], key === "items" ? latest.items : latest, load);
+    assert.equal(ctx[owner].loading, false);
+    assert.ok(!ctx[owner].error);
+  }
+});
+
+test("changing directories retires the old tree, department reads, progress and confirmations together", async () => {
+  const pending: Array<(got: unknown) => void> = [];
+  const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, render() {},
+    getJson: () => new Promise(resolve => pending.push(resolve)) }));
+  vm.runInContext(SETTINGS_READ_JS + NEXT_SET_DIRECTORY_JS, ctx);
+  const a = { channelId: "A", doors: [{ channelId: "A" }, { channelId: "B" }] };
+  Object.assign(ctx.directory, { data: a, channelId: "A", ask: { sales: {} }, role: { sales: "admin" } });
+  ctx.loadDirectory();
+  ctx.loadDepartmentPeople("sales", 0);
+  ctx.loadDirectoryProgress();
+  const pick = ctx.directorySyncLine(a).children[0];
+  pick.value = "B"; pick.handlers.get("change")();
+  assert.equal(ctx.directory.data, null);
+  assert.equal(ctx.directory.ask.sales, undefined);
+  assert.equal(ctx.directory.role.sales, undefined);
+  pending[3]!({ ...a, channelId: "B" }); await settle();
+  ctx.loadDepartmentPeople("sales", 0);
+  pending[4]!({ ready: 2 }); pending[5]!({ total: 1, people: ["Ben"] });
+  await settle();
+  pending[0]!(a); pending[1]!({ total: 1, people: ["Ada"] }); pending[2]!({ ready: 9 });
+  await settle();
+  assert.equal(ctx.directory.channelId, "B");
+  assert.equal(ctx.directory.people.sales.people.join(), "Ben");
+  assert.equal(ctx.directory.progress.ready, 2);
 });
