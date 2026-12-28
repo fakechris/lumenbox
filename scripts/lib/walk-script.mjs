@@ -77,8 +77,8 @@ export const DRAWN = {
 };
 /** A card the agent draws and then moves (docs/79 §6): its one field is the person's, its first step is done by the second call. */
 export const CARD = {
-  zh: { confirm: "确认座位", aisle: "靠过道（方便进出）", window: "靠窗（可以看风景）", back: "修改座位", name: "姓名", steps: ["查名单", "留座位"], entered: "米娅", made: "卡片做好了。" },
-  en: { confirm: "Confirm seat", aisle: "Aisle for easy access", window: "Window with a view", back: "Change seat", name: "Name", steps: ["Check the list", "Hold a seat"], entered: "Mia", made: "The card is ready." },
+  zh: { confirm: "确认座位", aisle: "靠过道（方便进出）", window: "靠窗（可以看风景）", back: "修改座位", name: "姓名", steps: ["查名单", "留座位"], entered: "米娅-仅草稿", made: "卡片做好了。" },
+  en: { confirm: "Confirm seat", aisle: "Aisle for easy access", window: "Window with a view", back: "Change seat", name: "Name", steps: ["Check the list", "Hold a seat"], entered: "Mia-draft-only", made: "The card is ready." },
 };
 const seatCard = (words, pick) => {
   const buttons = pick ? ["back"] : ["aisle", "window"];

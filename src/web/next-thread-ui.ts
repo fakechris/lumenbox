@@ -8,7 +8,7 @@ export const NEXT_THREAD_JS = `
 function threadMarkdown(entries, agentName, you) {
   var out = [];
   entries.forEach(function (entry) {
-    if (entry.kind !== "text" || entry.aside || !entry.text) return;
+    if (entry.kind !== "text" || entry.aside || !entry.text || entry.text.trim().startsWith('[Action "')) return;
     out.push("## " + (entry.role === "user" ? you : agentName) + (entry.at ? " · " + String(entry.at).slice(0, 16).replace("T", " ") : ""));
     out.push(entry.text.trim());
   });
@@ -46,13 +46,30 @@ function threadStart() {
   $("find-text").addEventListener("keydown", function (event) { if (event.key === "Escape") closeFind(); });
   $("find-close").addEventListener("click", closeFind);
   $("thread-image").addEventListener("click", openMessageImage);
-  $("thread-export").addEventListener("click", function () {
-    var agent = next.agents[chat.agentId], name = agent ? agent.name : "";
-    var link = el("a"), url = URL.createObjectURL(new Blob([threadMarkdown(conversationEntries(), name, t("ui.next.thread.you"))], { type: "text/markdown" }));
-    link.href = url; link.download = (name || "conversation") + "-" + new Date().toISOString().slice(0, 10) + ".md";
-    document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  });
+  function downloadMarkdown(mode) {
+    var agent = next.agents[chat.agentId], name = agent ? agent.name : "", target = chatTarget(), ids = new Set([chat.conversation]);
+    // Preserve the same topic scope as search. Read complete snapshots for the open threads, including any paged-out draws.
+    if (sessionIsMain()) chat.conversations.concat(chat.topicExtra).forEach(function (row) {
+      if (chat.topics[row.id] && chat.topics[row.id].entries) ids.add(row.id);
+    });
+    var topics = new Map();
+    Promise.all(Array.from(ids, function (id) {
+      var params = new URLSearchParams({ markdown: mode, lang: "{{@locale}}", agent: chat.agentId, conversation: id });
+      return getJson("/api/transcript?" + params).then(function (data) {
+        if (!Array.isArray(data.entries)) throw new Error(t("ui.next.thread.exportFailed"));
+        topics.set(id, data.entries);
+      });
+    })).then(function () {
+      if (chatTarget() !== target) return;
+      var doc = threadMarkdown(conversationEntries(topics), name, t("ui.next.thread.you"));
+      var link = el("a"), url = URL.createObjectURL(new Blob([doc], { type: "text/markdown;charset=utf-8" }));
+      link.href = url; link.download = (name || "conversation") + "-" + new Date().toISOString().slice(0, 10) + (mode === "history" ? "-history.md" : ".md");
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }).catch(failed);
+  }
+  $("thread-export").addEventListener("click", function () { downloadMarkdown("latest"); });
+  $("thread-history").addEventListener("click", function () { downloadMarkdown("history"); });
   $("thread-link").addEventListener("click", function () {
     navigator.clipboard.writeText(sessionLink()).then(function () { toast(t("ui.next.thread.linkCopied")); }, failed);
   });

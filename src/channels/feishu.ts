@@ -24,7 +24,7 @@ import {
   fileFetchFailed,
   surfaceTitle,
 } from "./strings.ts";
-import type { SurfaceButton, SurfaceCardState } from "./surface-card.ts";
+import { CHAT_CARD_BUTTONS, type SurfaceButton, type SurfaceCardState } from "./surface-card.ts";
 import { actionText } from "../host/show-ui-catalog.ts";
 import type {
   ApprovalCardState,
@@ -75,8 +75,8 @@ export function renderSurfaceCard(card: SurfaceCardState, chatKey?: string): obj
     },
     elements: [
       ...(body !== "" ? [{ tag: "div", text: { tag: "lark_md", content: body } }] : []),
-      // Six at most, as the question card does; past that the words path is better.
-      ...(card.buttons.length > 0 ? [{ tag: "action", actions: card.buttons.slice(0, 6).map(button) }] : []),
+      // Text for longer lists.
+      ...(card.buttons.length > 0 ? [{ tag: "action", actions: card.buttons.slice(0, CHAT_CARD_BUTTONS).map(button) }] : []),
     ],
   };
 }

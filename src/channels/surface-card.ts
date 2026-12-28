@@ -12,6 +12,8 @@ import { DataModel } from "@a2ui/web_core/v0_9";
 import { cardWord } from "../i18n/ui-card-words.ts";
 import { type A2uiMessage, actionText, tableColumns } from "../host/show-ui-catalog.ts";
 
+export const CHAT_CARD_BUTTONS = 6;
+
 export interface SurfaceButton {
   label: string;
   /** The event name the agent wrote, or `choose` for a ChoicePicker option. */
@@ -27,6 +29,7 @@ export interface SurfaceCardState {
   title?: string;
   /** The card's text, one line per component, in document order. */
   lines: string[];
+  needsForm?: true;
   buttons: SurfaceButton[];
 }
 
@@ -75,12 +78,19 @@ function text(value: unknown, data: Record<string, unknown>): string {
   return Array.isArray(resolved) ? resolved.map(String).join(", ") : String(resolved);
 }
 
+/** A table in a document must survive delimiters and embedded line breaks in its data. */
+function markdownTable(header: string[], rows: string[][]): string[] {
+  const line = (cells: string[]) => "| " + cells.map(cell => cell.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n?|\n/g, "<br>")).join(" | ") + " |";
+  return header.length ? ["", line(header), line(header.map(() => "---")), ...rows.map(line), ""] : [];
+}
+
 /** Reads the surface into lines and buttons. Unknown components are skipped, not drawn wrong. */
-export function surfaceCard(input: { surfaceId: string; draw?: string; agentName: string; title?: string; messages: readonly A2uiMessage[] }): SurfaceCardState {
+export function surfaceCard(input: { surfaceId: string; draw?: string; agentName: string; title?: string; messages: readonly A2uiMessage[] }, archive?: "en" | "zh"): SurfaceCardState {
   const { byId, data } = componentsOf(input.messages);
   // A chat has no page language: a card written in Chinese gets Chinese buttons where the agent named none (INV-3360).
-  const english = !/[\u3400-\u9fff]/.test(JSON.stringify(input.messages) + (input.title ?? ""));
+  const english = archive ? archive === "en" : !/[\u3400-\u9fff]/.test(JSON.stringify(input.messages) + (input.title ?? ""));
   const lines: string[] = [];
+  let needsForm = false;
   const buttons: SurfaceButton[] = [];
   const seen = new Set<string>();
   const walk = (id: string): void => {
@@ -114,7 +124,7 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
             const resolved = resolve(value, data);
             if (resolved !== undefined) context[key] = resolved;
           }
-          buttons.push({ label: label || event.name, name: event.name, ...(Object.keys(context).length > 0 ? { context } : {}) });
+          buttons.push({ label: label || (english ? "Button" : "按钮"), name: event.name, ...(Object.keys(context).length > 0 ? { context } : {}) });
         }
         break;
       }
@@ -126,7 +136,6 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
           const optionLabel = text(option.label, data);
           const value = typeof option.value === "string" ? option.value : optionLabel;
           if (optionLabel === "") continue;
-          lines.push(`· ${optionLabel}`);
           buttons.push({ label: optionLabel, name: "choose", context: { [id]: [value] } });
         }
         break;
@@ -136,13 +145,21 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
         const rows = resolve(component.rows, data);
         const list = Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
         const columns = tableColumns(component.columns, list);
-        if (columns.length > 0) lines.push(columns.map(column => `**${column.label}**`).join(" | "));
-        for (const row of list.slice(0, 8)) lines.push(columns.map(column => text(row?.[column.key], data)).join(" | "));
-        if (list.length > 8) lines.push(`… ${list.length - 8} more rows in the app`);
+        if (archive) {
+          const rows = list.map(row => columns.map(column => text(row?.[column.key], data)));
+          for (const line of markdownTable(columns.map(column => column.label), rows)) lines.push(line);
+        } else {
+          if (columns.length > 0) lines.push(columns.map(column => `**${column.label}**`).join(" | "));
+          for (const row of list.slice(0, 8)) lines.push(columns.map(column => text(row?.[column.key], data)).join(" | "));
+          if (list.length > 8) lines.push(`… ${list.length - 8} more rows in the app`);
+        }
         const caption = text(component.caption, data);
         if (caption !== "") lines.push(caption);
         break;
       }
+      case "TaskProgress":
+        lines.push(english ? "Live task progress is available in the app." : "实时任务进度请在应用中查看。");
+        break;
       case "Progress": {
         const steps = resolve(component.steps, data);
         const list = Array.isArray(steps) ? (steps as Record<string, unknown>[]) : [];
@@ -151,20 +168,31 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
         const value = resolve(component.value, data);
         const head = [title, list.length > 0 ? `${done}/${list.length}` : typeof value === "number" ? `${Math.round(value)}%` : ""].filter(part => part !== "").join(" ");
         if (head !== "") lines.push(`**${head}**`);
-        for (const step of list) lines.push(`${step?.status === "done" ? "[x]" : step?.status === "doing" ? "[~]" : step?.status === "failed" ? "[!]" : step?.status === "skipped" ? "[-]" : "[ ]"} ${text(step?.label, data)}`);
+        for (const step of list) {
+          const mark = step?.status === "done" ? "[x]" : step?.status === "doing" ? "[~]" : step?.status === "failed" ? "[!]" : step?.status === "skipped" ? "[-]" : "[ ]";
+          lines.push(`${archive ? "- " : ""}${mark} ${text(step?.label, data)}`);
+        }
         const label = text(component.label, data);
         if (label !== "") lines.push(label);
         break;
       }
       case "Markdown": {
         const content = text(component.text, data);
-        for (const line of content.split("\n").slice(0, 12)) lines.push(line);
+        if (archive) lines.push(content);
+        else for (const line of content.split("\n").slice(0, 12)) lines.push(line);
         break;
       }
       case "Code": {
         const content = text(component.text, data);
         const title = text(component.title, data);
         if (title !== "") lines.push(`**${title}**`);
+        if (archive) {
+          let ticks = 3;
+          for (const match of content.matchAll(/`+/g)) ticks = Math.max(ticks, match[0].length + 1);
+          const fence = "`".repeat(ticks);
+          lines.push(fence, content, fence);
+          break;
+        }
         const body = content.split("\n");
         lines.push("```", ...body.slice(0, 12), ...(body.length > 12 ? [`… ${body.length - 12} more lines in the app`] : []), "```");
         break;
@@ -191,12 +219,17 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
         const list = Array.isArray(points) ? (points as Record<string, unknown>[]) : [];
         const unit = typeof component.unit === "string" ? component.unit : "";
         if (title !== "") lines.push(`**${title}**`);
-        if (list.length > 0) lines.push(list.slice(0, 12).map(point => `${text(point?.label, data)} ${text(point?.value, data)}${unit}`).join(" · "));
+        if (archive) {
+          const columns = english ? ["Label", "Value"] : ["项目", "数值"];
+          for (const line of markdownTable(columns, list.map(point => [text(point?.label, data), text(point?.value, data) + unit]))) lines.push(line);
+        } else if (list.length > 0) lines.push(list.slice(0, 12).map(point => `${text(point?.label, data)} ${text(point?.value, data)}${unit}`).join(" · "));
         break;
       }
       case "FilePreview": {
         const title = text(component.title, data);
-        lines.push(`${title !== "" ? `${title}: ` : ""}${String(component.path ?? "")}（在应用里打开）`);
+        const path = String(component.path ?? "");
+        if (archive) lines.push((title || (english ? "File" : "文件")) + " · " + path.split("/").pop());
+        else lines.push(`${title !== "" ? `${title}: ` : ""}${path}（在应用里打开）`);
         break;
       }
       case "Badge": {
@@ -228,20 +261,19 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
         break;
       }
       case "Slider":
-      case "DateTimeInput": {
-        const label = text(component.label, data);
-        lines.push(`${label !== "" ? label : "…"}：在聊天里回复`);
-        break;
-      }
+      case "DateTimeInput":
       case "TextField": {
-        const label = text(component.label, data);
-        lines.push(`${label !== "" ? label : "…"}：在聊天里回复`);
+        const label = text(component.label, data) || "…";
+        needsForm = true;
+        const hint = archive ? (english ? "input omitted" : "未导出输入内容") : (english ? "Fill in the app" : "在应用里填写");
+        lines.push(english ? `${label}: ${hint}` : `${label}：${hint}`);
         break;
       }
       case "CheckBox": {
+        needsForm = true;
         const label = text(component.label, data);
         const checked = resolve(component.value, data) === true;
-        lines.push(`${checked ? "[x]" : "[ ]"} ${label}`);
+        lines.push(`${archive ? "- " : ""}${checked ? "[x]" : "[ ]"} ${label}`);
         break;
       }
       default:
@@ -250,7 +282,8 @@ export function surfaceCard(input: { surfaceId: string; draw?: string; agentName
     if (Array.isArray(children)) for (const child of children) if (typeof child === "string") walk(child);
   };
   walk("root");
-  return { surfaceId: input.surfaceId, ...(input.draw !== undefined ? { draw: input.draw } : {}), agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), lines, buttons };
+  return { surfaceId: input.surfaceId, ...(input.draw !== undefined ? { draw: input.draw } : {}), agentName: input.agentName,
+    ...(input.title !== undefined ? { title: input.title } : {}), lines, buttons, ...(needsForm ? { needsForm: true } : {}) };
 }
 
 /** The press a button makes, as the line the agent receives. */
@@ -258,12 +291,15 @@ export function buttonText(card: SurfaceCardState, button: SurfaceButton): strin
   return actionText({ name: button.name, surfaceId: card.surfaceId, ...(button.context !== undefined ? { context: button.context } : {}) });
 }
 
-/** The card as words, for a wire with no cards: the lines, then each press as the text to send. */
-export function surfaceText(card: SurfaceCardState): string {
-  const head = card.title !== undefined ? `**${card.title}**\n` : "";
-  const body = card.lines.join("\n");
-  const presses = card.buttons.length > 0
-    ? `\n\n${card.buttons.map(button => `${button.label}：回复 ${buttonText(card, button)}`).join("\n")}`
-    : "";
-  return `${head}${body}${presses}`.trim();
+/** The recipient sees labels and a reference, never event names, context or a command to approve work. */
+export function surfaceText(card: SurfaceCardState, code?: string): string {
+  const lines = card.title ? [`**${card.title}**`] : [];
+  for (const line of card.lines) lines.push(line);
+  if (card.buttons.length) {
+    const english = !/[\u3400-\u9fff]/.test(lines.join("") + card.buttons.map(button => button.label).join(""));
+    lines.push("", ...card.buttons.map((button, i) => `${i + 1}. ${button.label}`));
+    if (code && !card.needsForm) lines.push("", english ? `Reply with #pick-${code} and the option number, e.g. #pick-${code} 1` : `回复 #pick-${code} 加选项序号，例如 #pick-${code} 1`);
+    else lines.push("", english ? "Open the card in the app to respond." : "请在应用里打开卡片操作。");
+  }
+  return lines.join("\n").trim();
 }

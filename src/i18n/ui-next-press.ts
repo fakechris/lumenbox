@@ -4,6 +4,17 @@
  * say it is gone: a button that needs a paragraph to be used is misnamed, so the buttons were renamed instead.
  */
 export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
+  "ui.next.thread.more": ["这个对话", "This conversation"],
+  "ui.next.thread.agent": ["这个智能体的设置", "Settings for this agent"],
+  "ui.next.thread.find": ["在对话里查找", "Find in this conversation"],
+  "ui.next.thread.findPlaceholder": ["要找的话…", "Words to look for…"],
+  "ui.next.thread.found": ["{n}条", "{n} found"],
+  "ui.next.thread.export": ["导出为 Markdown", "Export as Markdown"],
+  "ui.next.thread.link": ["复制对话链接", "Copy a link to it"],
+  "ui.next.thread.linkCopied": ["链接已复制", "Link copied"],
+  "ui.next.thread.you": ["你", "You"],
+  "ui.next.thread.history": ["导出 Markdown（含卡片历史）", "Export Markdown with card history"],
+  "ui.next.thread.exportFailed": ["无法读取导出内容，请重试。", "Could not read the conversation. Please retry."],
   "ui.next.card.actionLine": ["[Action {name} on card {id}{context}]", "[Action {name} on card {id}{context}]"],
   "ui.next.card.pressed": ["选择已发送", "Choice sent"],
   "ui.next.card.unknown": ["无法确认是否已送达，请先核对会话再重试。", "Delivery is uncertain. Check the conversation before trying again."],

@@ -2167,12 +2167,23 @@ export const STEPS = [
         await seat(words.back).waitFor({ state: "visible", timeout: 8000 });
         c.seatRestored = await seats.count() === 1 && (await seats.innerText()).includes("✓ " + words.aisle);
         c.nameRestored = await field.inputValue({ timeout: 8000 });
+        const download = async id => {
+          await c.page.click("#thread-more");
+          const saved = c.page.waitForEvent("download", { timeout: 8000 });
+          await c.page.click(id);
+          return readFileSync(await (await saved).path(), "utf8");
+        };
+        const latest = await download("#thread-export"), history = await download("#thread-history");
+        const safe = doc => !doc.includes('[Action "') && !doc.includes(words.entered) && doc.includes(words.steps[0]) && doc.includes("✓ " + words.aisle);
+        c.cardExport = safe(latest) && safe(history) && !latest.includes(words.window) && history.includes("✓ " + words.window);
+
       } finally {
         if (size) await c.page.setViewportSize(size);
         await c.page.unroute(pattern, serve);
       }
     },
     expect: async c => [
+      ...want(c.cardExport, "Markdown lost the last seat, included drafts or protocol text, or did not distinguish history"),
       ...want(c.seatRestored, "the revised seat is missing or shown on more than one card"),
       ...want(c.nameRestored === CARD[c.lang].entered, "revising a seat lost the name on the other card"),
       ...[["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [

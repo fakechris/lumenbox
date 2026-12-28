@@ -743,6 +743,7 @@ ${NEXT_ACCOUNT_HTML}
       <button id="thread-find">{{ui.next.thread.find}}</button>
       <button id="thread-image">{{ui.next.image.title}}</button>
       <button id="thread-export">{{ui.next.thread.export}}</button>
+      <button id="thread-history">{{ui.next.thread.history}}</button>
       <button id="thread-link">{{ui.next.thread.link}}</button>
     </div>
     <div class="tools" id="work-tools" hidden>

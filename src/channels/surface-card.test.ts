@@ -36,7 +36,7 @@ const messages: A2uiMessage[] = [
 
 test("the lines follow the document order and read bindings from the data model", () => {
   const card = surfaceCard({ surfaceId: "plan", agentName: "Ada", title: "Plans", messages });
-  assert.deepEqual(card.lines, ["**Which plan?**", "Two plans, one week.", "---", "Plan", "· Plan A", "· Plan B", "Your name：在聊天里回复"]);
+  assert.deepEqual(card.lines, ["**Which plan?**", "Two plans, one week.", "---", "Plan", "Your name: Fill in the app"]);
 });
 
 test("a Button is a press with its static context and the bound values as they are now; a ChoicePicker option chooses", () => {
@@ -48,9 +48,12 @@ test("a Button is a press with its static context and the bound values as they a
 });
 
 test("the words path carries the title, the lines and what to type for each press", () => {
-  const text = surfaceText(surfaceCard({ surfaceId: "plan", agentName: "Ada", title: "Plans", messages }));
+  const text = surfaceText(surfaceCard({ surfaceId: "plan", agentName: "Ada", title: "Plans", messages }), "ab12cd34");
   assert.ok(text.startsWith("**Plans**\n**Which plan?**"), text);
-  assert.match(text, /Skip：回复 \[Action "skip" on card plan\]/);
+  assert.match(text, /4\. Skip/);
+  assert.match(text, /Open the card in the app/);
+  assert.doesNotMatch(text, /#pick-/);
+  assert.doesNotMatch(text, /\[Action|fixed|on card/);
 });
 
 test("a closed surface reads as nothing; a cycle in children does not loop", () => {

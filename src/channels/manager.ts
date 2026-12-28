@@ -50,8 +50,8 @@ import { channelHealth, type ChannelHealth } from "./liveness.ts";
 import { boxPathsNamed, undelivered } from "../host/named-files.ts"; import { DOCKER_WORK } from "../host/box-paths.ts";
 import { heldBack } from "./held-back.ts";
 import { boardText, type BoardView } from "./board-view.ts";
-import type { A2uiMessage } from "../host/show-ui-catalog.ts";
-import { type SurfaceCardState, surfaceCard, surfaceText } from "./surface-card.ts";
+import { SurfaceReplies, type SurfacePush } from "./surface-replies.ts";
+import type { SurfaceCardState } from "./surface-card.ts";
 import type { RecoverTaskResult } from "../host/task-recovery.ts";
 import type { RetryResult } from "../host/retry-recovery.ts";
 import { recoverySuggestion, type AnswerReviewInput, type AnswerReviewMode, type AnswerVerdict } from "../host/answer-review.ts";
@@ -956,44 +956,14 @@ export class ChannelManager {
     return asker.identity;
   }
 
-  /**
-   * Puts a card the agent composed (docs/79) to whoever drove it from a chat: as a card
-   * where the wire has them, as words elsewhere. A press speaks an action line addressed
-   * to the agent, so it goes through the same door as a typed message and nothing here
-   * has to remember the card. A close says nothing — the chat keeps what was shown.
-   */
-  showSurface(input: {
-    conversation?: string;
-    principalId?: string;
-    agentId: string;
-    agentName: string;
-    surfaceId: string;
-    draw?: string;
-    title?: string;
-    messages: readonly A2uiMessage[];
-    close?: boolean;
-    /** Told whether the chat got it, for a caller that has to know: false when the send failed. */
-    delivery?: (reached: Promise<boolean>) => void;
-  }): string | undefined {
+  private readonly surfaceReplies = new SurfaceReplies();
+
+  showSurface(input: SurfacePush): string | undefined {
     const asker = input.conversation !== undefined
       ? this.questionAskers.get(JSON.stringify([input.agentId, input.conversation, input.principalId]))
       : this.lastAsker.get(input.agentId);
     if (asker === undefined) return undefined;
-    if (input.close === true) return asker.identity;
-    const card = surfaceCard({ surfaceId: input.surfaceId, ...(input.draw !== undefined ? { draw: input.draw } : {}), agentName: input.agentName, ...(input.title !== undefined ? { title: input.title } : {}), messages: input.messages });
-    const push = asker.adapter.postSurfaceCard !== undefined
-      ? asker.adapter.postSurfaceCard(asker.identity, card, asker.chatKey)
-      : asker.chatKey !== undefined && asker.adapter.sendToChat !== undefined
-        ? asker.adapter.sendToChat(asker.chatKey, surfaceText(card))
-        : asker.adapter.send(asker.identity, surfaceText(card));
-    const reached = push.then(() => true, (error: unknown) => {
-      // The web page shows it too, so a failed push is not a lost card — but it is a line in
-      // the log, because a card that never reached the chat looks exactly like one nobody pressed.
-      const detail = error instanceof Error ? error.message : String(error);
-      this.deps.log(`channel ${asker.adapter.name}: card ${input.surfaceId} not delivered (${detail})`);
-      return false;
-    });
-    input.delivery?.(reached);
+    this.surfaceReplies.post(input, asker, line => this.deps.log(line));
     return asker.identity;
   }
 
@@ -1378,6 +1348,10 @@ export class ChannelManager {
         .catch(error => this.requestFailed(adapter, message, error)), message.threadKey ?? message.chatKey ?? message.identity);
       return undefined;
     }
+    const addressedCard = addressOf(message);
+    const pick = this.surfaceReplies.resolve(adapter.name, message, addressedCard.agentName ?? to.fallback?.id, addressedCard.text);
+    if (typeof pick === "string") return pick;
+    if (pick) message = pick;
     const pending = this.awaitingApproval.awaited(message);
     const control = addressOf(message);
     if (isContextCommand(control.text)) {
