@@ -32,7 +32,7 @@ export const WORDS = {
     modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
     skillPreview: "准备组织技能分享草稿",
-    draw: "画一下订单是怎么流转的", card: "做一张报名卡片",
+    formula: "用公式表示预测结果", draw: "画一下订单是怎么流转的", card: "做一张报名卡片",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary", stopPeer: "Carry on the work in the other topic",
@@ -58,7 +58,7 @@ export const WORDS = {
     modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
     skillPreview: "Prepare a draft to share a skill with the organisation",
-    draw: "Draw how an order moves", card: "Make a sign-up card",
+    formula: "Show the prediction as a formula", draw: "Draw how an order moves", card: "Make a sign-up card",
   },
 };
 
@@ -166,6 +166,15 @@ export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf, seen } = turn;
   // Asked beside the turn for the drawing alone (host/diagram-repair.ts): late enough for the walk to see the first one stand by itself.
   if (has("<answer>") && has(DRAWN[lang].tooLong)) return [text(drawn(DRAWN[lang].fits), { wait: 2000 })];
+  if (has(w.formula)) return [text(String.raw`\[
+p=\arg\min_{k\in\{0,\ldots,9\}}
+\left(\sum_{j=1}^{54}W_{k,j}\phi_j(X)\right)
+\]
+
+- \(X\)
+- \(\phi(X)\)
+- \(W\)
+- \(p\)`)];
   if (has(w.draw)) return [text(`${DRAWN[lang].before}\n\n${drawn(DRAWN[lang].tooLong)}`)];
   const seat = /Action "(aisle|window|back)" on card walk-confirm/.exec(said);
   if (seat) return rounds ? [text(CARD[lang].made)] : [seatCard(CARD[lang], seat[1] === "back" ? undefined : seat[1])];

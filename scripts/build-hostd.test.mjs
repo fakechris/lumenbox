@@ -84,6 +84,8 @@ users:
     runInNewContext(await markdown.text(), browser);
     assert.equal(browser.markdownit().renderInline("**ready**"), "<strong>ready</strong>");
 
+    assert.match(browser.katex.renderToString("x^2", { output: "mathml" }), /<msup>/);
+
     const saved = await fetch(`${base}/api/channels/records`, {
       method: "POST", headers: { "content-type": "application/json" }, signal,
       body: JSON.stringify({ id: "smoke", type: "feishu" }),

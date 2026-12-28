@@ -4512,6 +4512,15 @@ export const STEPS = [
     reload: true,
   },
   {
+    name: "a prediction renders as display math with inline symbols",
+    act: async c => { await c.send(c.w.formula); await c.idle(); },
+    expect: async c => [
+      ...want(await c.page.locator('.thread math[display="block"] munderover').isVisible(), "the sum and its limits are missing"),
+      ...want(await c.page.locator(".thread li math").count() === 4, "the inline symbols did not render"),
+    ],
+    reload: "afterwards",
+  },
+  {
     // The first drawing's words run out of their box, so the host asks for that drawing again (docs/79 §14). The page has
     // streamed the first by then: it stands alone until the settled reply takes its place, and the two are never side by side.
     name: "a drawing in a reply is shown, and its correction takes its place",

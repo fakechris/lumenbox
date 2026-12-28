@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import markdownit from "markdown-it";
 import { a2uiPath, MARKDOWN_OPTIONS, vendorPath } from "./markdown.ts";
+import katex from "katex";
+import { NEXT_MATH_JS } from "./next-math-ui.ts";
 import { NEXT_DOCUMENT_JS } from "./next-document-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { runInNewContext } from "node:vm";
@@ -140,4 +142,26 @@ test("the ShowUI bundle is looked for in the box's vendor dir, then beside the b
     if (saved === undefined) delete process.env.AGENTBOX_VENDOR_DIR; else process.env.AGENTBOX_VENDOR_DIR = saved;
     rmSync(image, { recursive: true, force: true });
   }
+});
+
+test("math runs before Markdown escapes but not inside code, prices or raw HTML", () => {
+  const markdown = markdownit(MARKDOWN_OPTIONS);
+  runInNewContext(NEXT_MATH_JS, { markdown, window: { katex } });
+  const result = markdown.render(String.raw`给定 \(x_i\) 和 $y^2$：
+\[
+\sum_{i=1}^{54} x_i
+\]
+
+$$\frac{a}{b}$$`);
+  assert.match(result, /<msub>/);
+  assert.match(result, /<msup>/);
+  assert.match(result, /<munderover>/);
+  assert.match(result, /<mfrac>/);
+  assert.equal(result.match(/display="block"/g)?.length, 2);
+  for (const sample of ["$5 and $10", "\\$x\\$", "`\\(x\\)`", "```tex\n$$x$$\n```", "unfinished $x"]) {
+    assert.equal(markdown.render(sample), md.render(sample), sample);
+  }
+  const unsafe = markdown.render(String.raw`$\href{javascript:bad}{x}$ $\includegraphics{https://example.org}$ \(\bad<img src=x>\)`);
+  assert.doesNotMatch(unsafe, /<a |<img|<script|<mglyph/);
+  assert.ok(unsafe.includes(String.raw`\(\bad&lt;img src=x&gt;\)`));
 });
