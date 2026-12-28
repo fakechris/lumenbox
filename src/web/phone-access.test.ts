@@ -287,9 +287,9 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
     });
 
   // Initially unset and in local-only mode.
-  const initial = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  const initial = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; state?: string; locked: boolean } };
   assert.equal(initial.lan, "off");
-  assert.deepEqual(initial.relay, { url: null, connected: false, locked: false });
+  assert.deepEqual(initial.relay, { url: null, connected: false, state: "off", locked: false });
 
   // Only owner/admin may change custom relay; invalid schemes & bad types are rejected.
   assert.equal((await call("POST", "/relay", { url: relayServer.url }, "driver"))?.status, 403);
@@ -314,9 +314,9 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
   for (let i = 0; i < 60 && !access.relay?.upstreamConnected(); i += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  const afterSet = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  const afterSet = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; state?: string; error?: string; locked: boolean } };
   assert.equal(afterSet.lan, undefined);
-  assert.deepEqual(afterSet.relay, { url: relayServer.url, connected: true, locked: false });
+  assert.deepEqual(afterSet.relay, { url: relayServer.url, connected: true, state: "connected", locked: false });
 
   let shown = await call("POST", "/pairing", {});
   for (let i = 0; i < 60 && shown?.status !== 200; i += 1) {
@@ -333,11 +333,12 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
   }
   assert.ok(access.relay?.connected(), "local pairing remains available");
   assert.equal(access.pairing().relaySettings?.connected, false, "a local listener cannot speak for an offline relay");
+  assert.ok(["connecting", "error"].includes(access.pairing().relaySettings?.state ?? ""));
 
   // Clearing reverts back to local-only mode.
   assert.equal((await call("POST", "/relay", { url: null }))?.status, 200);
   assert.deepEqual(savedUrls, [relayServer.url, null]);
-  const cleared = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
+  const cleared = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; state?: string; locked: boolean } };
   assert.equal(cleared.lan, "off");
-  assert.deepEqual(cleared.relay, { url: null, connected: false, locked: false });
+  assert.deepEqual(cleared.relay, { url: null, connected: false, state: "off", locked: false });
 });
