@@ -282,11 +282,12 @@ test("a background fork whose turn fails after the host restarts is reported to 
   }
 });
 
-test("a fork reported and the process died before anybody was told: after the restart nothing runs by itself, the request still waits, and the person's next word reads the report once (INV-3603)", async () => {
+for (const detail of ["", " Bulletin 17 checked 2026-02-08. Other entries unverified."])
+test((detail ? "Sourced" : "Plain") + " fork report saved before notification waits across restart and is read once on the next message (INV-3603)", async () => {
   const f = home();
   try {
     const first = await f.start(request => {
-      if (isFork(request)) return say('EAST_RESULT: it is B.\nHANDOFF: {"status":"done","reason":"chosen"}');
+      if (isFork(request)) return say('EAST_RESULT: it is B.' + detail + '\nHANDOFF: {"status":"done","reason":"chosen"}');
       return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["pick a candidate"], background: true });
     });
     // The reminder cannot be kept, as when the process dies between the report going on record and the message being queued.
@@ -311,6 +312,7 @@ test("a fork reported and the process died before anybody was told: after the re
     await second.prompt(f.ada.id, "Which one was it?", undefined, fixturePrompt(undefined, {}));
     await second.settle(5_000);
     assert.equal(count(f.parentSaw.at(-1)!, "EAST_RESULT"), 1, "their next word reads the report, once");
+    assert.ok(f.parentSaw.at(-1)!.includes("EAST_RESULT: it is B." + detail));
     assert.equal(page()?.said, undefined, "and once it is read the page no longer says so");
   } finally {
     f.cleanup();
