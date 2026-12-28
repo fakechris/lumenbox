@@ -130,3 +130,56 @@ test("opening triggers reconcile across rotation, missing links and partial mete
   assert.equal(job.coverage,100/120);
   assert.doesNotMatch(JSON.stringify(report),/private-id|cause:unsupported|cause:other/);
 });
+
+test("batches join by execution and round through rotation, never by proximity", async () => {
+  const home = tempDir("insights-"), file = join(home, "usage.jsonl.calls.jsonl");
+  const source = { role: "main" as const, root: "sample-root" };
+  const opening = row({ call:"a", source, requestPhase:"first", prefixChange:"across/history+toolSet", prefixGap:"<1m", contextReduction:"summary" });
+  const later = row({ call:"b", round:1, requestPhase:"later", source:{...source, role:"fork"}, inputTokens:70 });
+  const helper = row({ kind:"select", call:"aside", requestPhase:"helper", source });
+  const start = { agentId:"a", conversation:"main", turnId:"turn", model:"m", provider:"example", executionId:"run", attempt:1, continuation:0 };
+  const write = (name: string, entries: unknown[]) => writeFileSync(name, entries.map(e=>JSON.stringify(e)).join("\n"));
+  const starts = [{...start,id:"a",round:0},{id:"a",result:{status:"completed",stop:"tool_use"}},
+    ...["WebSearch","WebFetch","WebFetch"].map((name,i)=>({id:"a",tool:{use:String(i),name}}))];
+  const ends = [10,20,30].map((chars,i)=>({id:"a",tool:{use:String(i),status:"ok",chars}}));
+  const next = {...start,id:"b",round:1};
+  write(file+".previous", starts);
+  write(file,[next,...ends]);
+  const rows = [opening, helper, later];
+  const rates = { m:{ inputPerM:1, outputPerM:2, cacheReadPerM:0.1, cacheWritePerM:1 } };
+  const b = (await insights(home,snapshot(rows),{ rates })).builds[0]!;
+  const get = (key:string) => b.parts.find(p=>p.key===key)!;
+  const mix = get("batch:tools/WebFetch + WebSearch");
+  assert.deepEqual([mix.calls,mix.toolCalls,mix.resultChars,mix.miss],[1,3,60,80]);
+  assert.equal(get("openingChange:across/history+toolSet · <1m · summary").hit,0.8);
+  const root = get("root:1");
+  assert.deepEqual([root.calls,root.input,root.output,root.sampleCount,root.p50,root.p95],[3,360,300,3,20,80]);
+  assert.ok(Math.abs(root.cost-0.000744)<1e-10);
+  assert.doesNotMatch(JSON.stringify(b),/sample-root/);
+  for (const dim of ["root:", "batch:"]) for (const k of ["calls","input","read","miss","output"] as const)
+    assert.equal(b.parts.filter(p=>p.key.startsWith(dim)).reduce((sum,p)=>sum+p[k],0),b[k]);
+  for (const mismatch of [{attempt:2},{executionId:"new"},{continuation:1},{agentId:"hidden"},{conversation:"other"},{model:"other"}]) {
+    write(file,[{...next,...mismatch},...ends]);
+    const group = (await insights(home,snapshot(rows),{phase:"later"})).builds[0]!;
+    assert.equal(group.parts.find(p=>p.key==="batch:unknown")?.calls,1);
+    assert.doesNotMatch(JSON.stringify(group),/WebFetch/);
+  }
+  for (const events of [ends.slice(1), [...ends,ends[0]], [...ends,{...start,id:"a",round:0}]]) {
+    write(file,[next,...events]);
+    assert.ok((await insights(home,snapshot(rows))).builds[0]!.parts.some(p=>p.key==="batch:unknown"));
+  }
+  write(file+".previous", [starts[0],{id:"a",result:{status:"completed",stop:"end_turn"}}]);
+  write(file,[next]);
+  assert.ok((await insights(home,snapshot(rows))).builds[0]!.parts.some(p=>p.key==="batch:noTools"));
+});
+
+test("percentiles exclude rollups and missing reads while task and batch totals retain them", () => {
+  const rows = Array.from({length:20},(_,i)=>row({inputTokens:i,cacheWriteTokens:0,requestPhase:"later"}));
+  const unknown = row({ requestPhase:"later", metering:"cache_unknown",cacheReadTokens:0,inputTokens:500 });
+  const b = aggregate({...snapshot([...rows,unknown]),sums:sumUsage(rows)},new Map()).builds[0]!;
+  for (const key of ["root:unknown","batch:unknown"]) {
+    const p = b.parts.find(r=>r.key===key)!;
+    assert.deepEqual([p.calls,p.knownCalls,p.sampleCount,p.p50,p.p95,p.unpriced],[41,40,20,9,18,41]);
+    assert.equal(p.input,b.input);
+  }
+});

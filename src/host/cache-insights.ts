@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { batchIndex, type Batch } from "./cache-batches.ts";
 import { cacheKnown, isCall } from "./cache-figures.ts";
 import type { UsageLog, UsageRecord } from "./usage.ts";
 import { inputBand, type UsageSum } from "./usage-history.ts";
@@ -36,7 +37,7 @@ function isCallRow(r: Row) {
   return "calls" in r ? r.kind !== "anomaly" && r.model !== "rejected" && r.rejection === undefined : isCall(r);
 }
 function bucket(key: string) {
-  return { key, calls: 0, knownCalls: 0, writeCalls: 0, input: 0, known: 0, read: 0, writes: 0, miss: 0, inferred: 0,
+  return { key, samples: [] as number[], toolCalls: 0, resultChars: 0, output: 0, calls: 0, knownCalls: 0, writeCalls: 0, input: 0, known: 0, read: 0, writes: 0, miss: 0, inferred: 0,
     start: Infinity, end: -Infinity, turns: new Set<string>(), roots: new Set<string>(), cost: 0, unpriced: 0, unlinked: 0, unlinkedTurns: 0,
     example: undefined as undefined | { agentId: string; conversation: string; turnId: string; miss: number } };
 }
@@ -44,7 +45,7 @@ type Bucket = ReturnType<typeof bucket>;
 function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | undefined) {
   const count = "calls" in row ? row.calls : 1;
   const input = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-  b.calls += count; b.input += input;
+  b.calls += count; b.input += input; b.output += row.outputTokens;
   if (row.turnId) b.turns.add(row.turnId); else b.unlinkedTurns += count;
   if (row.source?.root) b.roots.add(row.source.root); else b.unlinked += count;
   if (cost === undefined) b.unpriced += count; else b.cost += cost;
@@ -54,6 +55,7 @@ function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | 
     b.known += input; b.read += row.cacheReadTokens; b.knownCalls += count;
     const miss = input - row.cacheReadTokens;
     b.miss += miss;
+    if (!("calls" in row) && (b.key === "total" || /^(cause|batch|root|openingChange):/.test(b.key))) b.samples.push(miss);
     if (row.turnId && row.conversation && miss > (b.example?.miss ?? 0)) {
       b.example = { agentId: row.agentId, conversation: row.conversation, turnId: row.turnId, miss };
     }
@@ -63,7 +65,11 @@ function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | 
   }
 }
 function finish(b: Bucket) {
-  return { ...b, turns: b.turns.size, roots: b.roots.size, hit: b.known ? b.read / b.known : null, coverage: b.input ? b.known / b.input : null };
+  const { samples, ...counters } = b;
+  samples.sort((a,b) => a-b);
+  const rank = (p: number) => samples[Math.ceil(samples.length*p)-1] ?? null;
+  return { ...counters, sampleCount: samples.length, p50: rank(.50), p95: rank(.95),
+    turns: b.turns.size, roots: b.roots.size, hit: b.known ? b.read / b.known : null, coverage: b.input ? b.known / b.input : null };
 }
 // Only join the opening call itself. An earlier turn or a routine's conversation
 // cannot tell us whether a person or a callback initiated this request.
@@ -75,11 +81,12 @@ function category(row: Row, phase: string, scope: string, causes?: Map<string, s
   if (cause === "host" && scope === "fork") return "fork";
   return cause ?? "unknown";
 }
-export type Filters = { causes?: Map<string, string>;
+export type Filters = { batches?: Map<string, Batch>; causes?: Map<string, string>;
   prefix?: Map<string, Partial<ReturnType<typeof observation>>>; rates?: Rates; phase?: string; routine?: string; deployment?: string; scope?: string; from?: number; to?: number; model?: string; provider?: string };
 export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filters: Filters = {}) {
   const groups = new Map<string, Map<string, Bucket>>(), seen = new Set<string>();
   let invalidDates = 0, coarse = 0;
+  const roots = new Map<string, number>();
   const starts = new Map<string, number>();
   const routines = new Map<string,string>();
   for (const r of [...snapshot.sums, ...snapshot.rows]) {
@@ -121,12 +128,23 @@ export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filter
       band].join(" · ");
     let group = groups.get(key);
     if (!group) { group = new Map(); groups.set(key, group); }
-    for (const label of ["total", "cause:" + category(row, phase, scope, filters.causes), "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
+    const cause = category(row, phase, scope, filters.causes);
+    const batch = phase === "later" && "call" in row && row.call ? filters.batches?.get(row.call) : undefined;
+    const activity = batch ? (batch.calls ? "tools/" + batch.names : "noTools") : "unknown";
+    const batchName = phase === "first" ? "first" : cause === "helper" ? "helper" : activity;
+    const root = row.source?.root;
+    if (root && !roots.has(root)) roots.set(root, roots.size + 1);
+    for (const label of ["total", "cause:" + cause, "batch:" + batchName, "root:" + (root ? roots.get(root) : "unknown"),
+      ...(phase === "first" ? ["openingChange:" + [prefix, gap, reduction].join(" · ")] : []), "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
       "scope:" + scope, "kind:" + (row.kind ?? "other"), "policy:" + policy, "deployment:" + deployment,
       "gap:" + gap, "reduction:" + reduction, "prefix:" + prefix, ...(band ? ["cohort:" + cohort] : []), "hour:" + hour, ...(phase === "first" ? ["openingHour:" + hour, "opening:" + opening] : []),
       ...(routine ? ["routine:" + routine] : []), ...(row.labels?.experiment ? ["experiment:" + row.labels.experiment + "/" + (row.labels.arm ?? "?")] : [])]) {
       let b = group.get(label);
       if (!b) { b = bucket(label); group.set(label, b); }
+      if (batch && label.startsWith("batch:")) {
+        b.toolCalls += batch.calls;
+        b.resultChars += batch.chars;
+      }
       add(b, row, at, !row.buildStamp && !!build, cost);
     }
   }
@@ -150,15 +168,17 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
     if (r.call && r.turnId && r.conversation && (r.requestPhase === "first" ||
         (!r.requestPhase && r.kind === "turn" && r.round === 0))) openings.set(r.call, r);
   }
+  const batches = batchIndex(snapshot.rows);
   const archived = new DetailArchive(calls + ".detail");
-  if (missing.size || openings.size) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
-    if (!missing.size && !openings.size) break;
+  if (missing.size || openings.size || batches.needed) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
+    if (!missing.size && !openings.size && !batches.needed) break;
     if (!existsSync(path)) continue;
     try {
       for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
-        if (!(openings.size && line.includes('"cause"')) && !(missing.size && (line.includes('"prefix"') || line.includes('"reductions"')))) continue;
+        if (!batches.needed && !(openings.size && line.includes('"cause"')) && !(missing.size && (line.includes('"prefix"') || line.includes('"reductions"')))) continue;
         try {
           const row = JSON.parse(line);
+          if (batches.needed) batches.observe(row);
           const owner = openings.get(row.id);
           if (owner && row.agentId === owner.agentId && row.turnId === owner.turnId && row.conversation === owner.conversation) {
             const kind = row.cause?.kind;
@@ -175,5 +195,5 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
       }
     } catch { incomplete = true; }
   }
-  return { ...aggregate(snapshot, found, { ...filters, prefix, causes }), damaged: damaged || incomplete || snapshot.damaged };
+  return { ...aggregate(snapshot, found, { ...filters, prefix, causes, batches: batches.finish() }), damaged: damaged || incomplete || snapshot.damaged };
 }

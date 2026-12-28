@@ -20,6 +20,9 @@ function cacheInsights() {
   var na = "—", pct = function (n) { return n == null ? na : (100*n).toFixed(2)+"%"; };
   var fmt = function (n) { return n == null ? na : n.toLocaleString("{{@locale}}"); };
   var names = { phase:t("ui.cache.phase"),
+    batch:t("ui.cache.batch"),
+    openingChange:t("ui.cache.opening-change"),
+    root:t("ui.cache.root"),
     opening:t("ui.cache.opening-comparison"),
     scope:t("ui.cache.scope"),
     model:t("ui.cache.model"),
@@ -33,7 +36,7 @@ function cacheInsights() {
     deployment:t("ui.cache.deployment-or-boot"),
     policy:t("ui.cache.cache-policy"),
     experiment:t("ui.cache.experiment-arm") };
-  var terms = { comparable:t("ui.cache.term-comparable"),
+  var terms = { noTools:t("ui.cache.no-tools"), comparable:t("ui.cache.term-comparable"),
     noPrior:t("ui.cache.term-noPrior"),
     uncompared:t("ui.cache.term-uncompared"),
     first:t("ui.cache.term-first"),
@@ -133,12 +136,14 @@ function cacheInsights() {
         if (!part || !part.calls) return;
         var name=el("div","",sources[source]); name.appendChild(el("small","",cacheLabel(b.key)));
         rows.push([name,fmt(part.calls),fmt(Math.round(part.input/part.calls)),
-          part.knownCalls===part.calls?fmt(Math.round(part.miss/part.calls)):na,pct(part.hit),pct(part.coverage),fmt(part.input)]);
+          part.knownCalls===part.calls?fmt(Math.round(part.miss/part.calls)):na,pct(part.hit),pct(part.coverage),fmt(part.input),
+          fmt(part.sampleCount),fmt(part.p50),fmt(part.p95)]);
       });
     });
     if (rows.length) {
-      cacheTable([t("ui.cache.by-cause"),count,t("ui.cache.input-call"),t("ui.cache.miss-call"),hit,coverage,t("ui.cache.all-input")],rows);
-      body.appendChild(el("p","why",t("ui.cache.cause-note")));
+      cacheTable([t("ui.cache.by-cause"),count,t("ui.cache.input-call"),t("ui.cache.miss-call"),hit,coverage,t("ui.cache.all-input"),
+        t("ui.cache.sample"),t("ui.cache.median"),t("ui.cache.p95")],rows);
+      body.appendChild(el("p","why",t("ui.cache.cause-note")+" "+t("ui.cache.distribution-note")));
     }
     var timeline=el("div","usage-line");
     timeline.appendChild(usageSelect("cache-metric",t("ui.cache.hourly"),metric,Object.keys(metrics).map(function(k){return {value:k,label:metrics[k]};}),function(k){metric=k;cacheDraw();}));
@@ -178,14 +183,38 @@ function cacheInsights() {
     if(dimension==="opening") body.appendChild(el("p","why",t("ui.cache.opening-calls-only-without-a")));
     if(dimension==="prefix") body.appendChild(el("p","why",t("ui.cache.each-combination-counts-once-prefix")));
     if(!rows.length) body.appendChild(el("p","why",t("ui.cache.no-comparable-records")));
-    var detail=el("div");
-    cacheTable([names[dimension],count,hit,t("ui.cache.baseline-label"),"Δ",coverage,miss,t("ui.cache.miss-share"),t("ui.cache.example")],rows.map(function(r){
+    var detail=el("div"), extra={batch:t("ui.cache.batch-note"),root:t("ui.cache.root-note"),openingChange:t("ui.cache.opening-note")};
+    var distribution=Object.hasOwn(extra,dimension);
+    var head=[names[dimension],count];
+    if (distribution) {
+      body.appendChild(el("p","why",extra[dimension]));
+      head.push(t("ui.cache.sample"),t("ui.cache.median"),t("ui.cache.p95"));
+      if (dimension==="batch") head.push(t("ui.cache.tool-count"),t("ui.cache.tool-chars"));
+      if (dimension==="root") head.push(t("ui.cache.price"),t("ui.cache.output"));
+      head.push(t("ui.cache.all-input"));
+    }
+    head.push(hit);
+    if (dimension!=="root") head.push(t("ui.cache.baseline-label"),"Δ");
+    head.push(coverage,miss,t("ui.cache.miss-share"),t("ui.cache.example"));
+    cacheTable(head,rows.map(function(r){
       var old=base.get(r.key), e=r.example, open=e?usageButton(t("ui.cache.turn")+e.turnId.slice(0,8),function(){
         var calls=el("button","act",t("ui.next.calls.open")), panel=el("div","call-records"); panel.hidden=true;
         calls.onclick=function(){showModelCalls(calls,e,e.agentId);};detail.replaceChildren(calls,panel);calls.click();detail.scrollIntoView({block:"nearest"});
       }):na;
-      return [dimension==="prefix" ? cacheValue(r) : cacheLabel(cacheValue(r)),fmt(r.calls),pct(r.hit),pct(old && old.hit),cacheDiff(r,old),pct(r.coverage),r.knownCalls?fmt(r.miss):na,
-        pct(r.knownCalls && current.miss?r.miss/current.miss:null),open];
+      var key=cacheValue(r), label=dimension==="prefix" ? key : cacheLabel(key);
+      if (dimension==="root" && key!=="unknown") label=t("ui.cache.task-number")+key;
+      if (dimension==="batch" && key.startsWith("tools/")) label=key.slice(6);
+      var cells=[label,fmt(r.calls)];
+      if (distribution) {
+        cells.push(fmt(r.sampleCount),fmt(r.p50),fmt(r.p95));
+        if (dimension==="batch") cells.push(r.toolCalls?fmt(r.toolCalls):na,r.toolCalls?fmt(r.resultChars):na);
+        if (dimension==="root") cells.push(r.unpriced || r.unlinked ? na : r.cost.toFixed(4),fmt(r.output));
+        cells.push(fmt(r.input));
+      }
+      cells.push(pct(r.hit));
+      if (dimension!=="root") cells.push(pct(old && old.hit),cacheDiff(r,old));
+      cells.push(pct(r.coverage),r.knownCalls?fmt(r.miss):na,pct(r.knownCalls && current.miss?r.miss/current.miss:null),open);
+      return cells;
     }));
     body.appendChild(detail);
   }
