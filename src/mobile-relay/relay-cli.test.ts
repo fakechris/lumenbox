@@ -20,10 +20,30 @@ test("parseRelayCliArgs supports defaults, env vars, flags, and rejects invalid 
     maxConnectionsPerIpPerMinute: 120,
     maxTotalSockets: 10_000,
     memoryWatermarkBytes: 0,
+    adminHost: "127.0.0.1",
+    adminPort: null,
+    adminToken: "",
+    statsFile: "",
   });
 
   const configured = parseRelayCliArgs(
-    ["--port", "9000", "--trusted-proxy=127.0.0.1,10.0.0.1", "--max-conn-per-ip", "60", "--max-memory-mb", "512"],
+    [
+      "--port",
+      "9000",
+      "--trusted-proxy=127.0.0.1,10.0.0.1",
+      "--max-conn-per-ip",
+      "60",
+      "--max-memory-mb",
+      "512",
+      "--admin-host",
+      "0.0.0.0",
+      "--admin-port",
+      "8788",
+      "--admin-token",
+      "topsecret",
+      "--stats-file",
+      "/tmp/relay-rrd.json",
+    ],
     { RELAY_HOST: "127.0.0.1", RELAY_TRUSTED_PROXIES: "10.0.0.1,10.0.0.2" },
   );
   assert.equal(configured.host, "127.0.0.1");
@@ -31,6 +51,10 @@ test("parseRelayCliArgs supports defaults, env vars, flags, and rejects invalid 
   assert.deepEqual(configured.trustedProxies, ["10.0.0.1", "10.0.0.2", "127.0.0.1"]);
   assert.equal(configured.maxConnectionsPerIpPerMinute, 60);
   assert.equal(configured.memoryWatermarkBytes, 512 * 1024 * 1024);
+  assert.equal(configured.adminHost, "0.0.0.0");
+  assert.equal(configured.adminPort, 8788);
+  assert.equal(configured.adminToken, "topsecret");
+  assert.equal(configured.statsFile, "/tmp/relay-rrd.json");
 
   assert.equal(parseRelayCliArgs(["--help"], {}).action, "help");
   assert.equal(parseRelayCliArgs(["-v"], {}).action, "version");

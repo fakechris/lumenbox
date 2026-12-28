@@ -1,0 +1,2 @@
+section: Client API
+The standalone `@lumenopen/lumenbox-relay` server now includes an optional Cacti-style HTML/SVG monitoring dashboard, bounded RRD-style history ring buffers (`1h`, `24h`, `7d`, `30d`), optional `--stats-file` persistence, and a Prometheus `/metrics` endpoint on a separate `--admin-port` (with optional `--admin-token` auth). Active connection views are anonymized and never expose route IDs, client IPs, public keys, or payloads.
