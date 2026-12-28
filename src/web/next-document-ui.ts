@@ -23,6 +23,8 @@ a.workspace-file-path[data-document]:hover, .delivered-row .file:hover, .deliver
 .delivered:has(.preview[data-newest=true] > .delivery-bar) > .delivered-row > a[download],
 .delivered .preview[data-newest=true] > a[download] { display: none; }
 #panel-inner { overscroll-behavior: contain; }
+/* Give the panel room to land on the toolbar even before the article arrives. */
+#panel-inner .delivery-loading { min-height: 100dvh; }
 #panel-inner .preview > .report, #panel-inner .preview > pre, .delivery-reader .report {
   max-height: none; overflow: visible; border: 0; padding: 0; font-size: 15px; line-height: 1.75;
 }

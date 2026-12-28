@@ -69,7 +69,8 @@ function deliverablePreview(taskId, file) {
     var bar = el("div", "delivery-bar");
     save.classList.add("act");
     bar.appendChild(save); bar.appendChild(toggle);
-    box.appendChild(bar);
+    var loading = el("div", "delivery-loading why", t("ui.next.delivered.loading"));
+    box.appendChild(bar); box.appendChild(loading);
     toggle.disabled = true;
     fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
       var shown = /\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), lines = null;
@@ -77,13 +78,13 @@ function deliverablePreview(taskId, file) {
       expand.onclick = function () { openDeliveryReader(shown, bar, file.name); };
       bar.appendChild(expand);
       toggle.disabled = false;
-      box.insertBefore(shown, hint);
+      box.insertBefore(shown, loading); loading.remove();
       state.toggled = function () {
         expand.hidden = state.on;
         if (!lines) lines = commentableText(state, text.slice(0, 20000), /\\.csv$/i.test(file.name));
         (state.on ? shown : lines).replaceWith(state.on ? lines : shown);
       };
-    }, failed);
+    }, function (error) { loading.remove(); failed(error); });
   } else if (kind) {
     var media = document.createElement(kind === "image" ? "img" : "video");
     media.src = address + "&inline=1"; media.alt = file.name; if (kind === "video") media.controls = true;
