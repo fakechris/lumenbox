@@ -8,6 +8,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
 import { tr } from "../i18n/messages.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 
 class Node {
   children: Node[] = [];
@@ -51,7 +52,7 @@ function page(answer: (path: string) => Promise<unknown>) {
     postJson: (path: string) => { posts.push(path); return Promise.resolve({ id: "op-12345678", results: [], selections: [] }); },
     render: () => { view = new Node("main"); vm.runInContext("manageBody(view)", Object.assign(context, { view })); },
   });
-  vm.runInContext(NEXT_MANAGE_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_MANAGE_JS, context);
   vm.runInContext('manage.section = "history"', context);
   const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const draw = async () => { vm.runInContext("render()", context); await settle(); vm.runInContext("render()", context); return view; };

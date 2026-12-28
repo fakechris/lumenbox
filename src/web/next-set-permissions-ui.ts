@@ -34,7 +34,7 @@ var permUi = { data: null, loading: false, error: "", failed: false, openKey: ""
 
 function loadPermUi() {
   permUi.loading = true;
-  getJson("/api/permissions").then(function (got) {
+  readLatest(slotIn(permUi, "read"), "/api/permissions", function (got) {
     permUi.data = got;
     permUi.error = "";
     permUi.failed = false;
@@ -42,7 +42,8 @@ function loadPermUi() {
     permUi.error = (error && error.message) || String(error);
     permUi.failed = true;
     permUi.data = { defaultMode: "important_only", counts: { connectors: 0, websites: 0, local: 0, routines: 0 }, items: { connectors: [], websites: [], local: [], routines: [] }, browserSessionCount: 0 };
-  }).then(function () {
+  }).then(function (outcome) {
+    if (outcome === "old") return;
     permUi.loading = false;
     if (next.view === "settings" && settings.pane === "supervision") render();
   });

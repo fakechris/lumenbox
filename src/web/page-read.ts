@@ -1,7 +1,7 @@
 /**
  * How the page takes an answer in (INV-3827), for what it reads and writes by request and no event tells it of.
  *
- * Two rules, and these three functions are the one place they are kept:
+ * Two rules, and these functions are the one place they are kept:
  *
  *   1. An answer is taken in only while it still answers what is being asked. A place on the page that holds what
  *      was read (a list under its filters, one thing's detail, a form's saved values) has a slot. Each read through
@@ -24,6 +24,8 @@ export interface ReadSlot {
   wrote: number;
   /** Counts the writes sent, and how many are still on their way: two at once cannot tell which the server took last. */
   sent: number; writing: number;
+  /** The address of the read asked last, while its answer has not arrived; "" otherwise. */
+  asking: string;
 }
 /** What became of an answer: taken in, a failure told, or dropped as `old` (a later read is asked) or `written` (a write finished since). */
 export type ReadOutcome = "got" | "failed" | "old" | "written";
@@ -32,7 +34,12 @@ export type WriteOutcome = "got" | "again" | "failed";
 
 declare function getJson(path: string): Promise<unknown>;
 
-function readSlot(): ReadSlot { return { asked: 0, wrote: 0, sent: 0, writing: 0 }; }
+function readSlot(): ReadSlot { return { asked: 0, wrote: 0, sent: 0, writing: 0, asking: "" }; }
+/** The slot kept under `name` in what holds the thing read (`holder`), made when first asked for. */
+function slotIn(holder: Record<string, any>, name: string): ReadSlot {
+  if (!holder[name]) holder[name] = readSlot();
+  return holder[name];
+}
 
 /**
  * Read `path` as what this slot now asks. `onGot` or `onError` is called only if, when the answer arrives, no later
@@ -41,10 +48,22 @@ function readSlot(): ReadSlot { return { asked: 0, wrote: 0, sent: 0, writing: 0
  */
 function readLatest(slot: ReadSlot, path: string, onGot: (got: any) => void, onError: (error: any) => void): Promise<ReadOutcome> {
   var asked = ++slot.asked, wrote = slot.wrote;
-  var dropped = function (): "old" | "written" | "" { return asked !== slot.asked ? "old" : wrote !== slot.wrote ? "written" : ""; };
+  slot.asking = path;
+  var dropped = function (): "old" | "written" | "" {
+    if (asked !== slot.asked) return "old";
+    slot.asking = "";
+    return wrote !== slot.wrote ? "written" : "";
+  };
   return getJson(path).then(function (got): ReadOutcome { var why = dropped(); if (why) return why; onGot(got); return "got"; },
     function (error): ReadOutcome { var why = dropped(); if (why) return why; onError(error); return "failed"; });
 }
+
+/**
+ * Whether the slot is already asking exactly this. A draw that starts the read while nothing is held asks this first:
+ * each draw asking again would drop the read before it, and while draws keep coming no answer would ever be taken in.
+ * A read after a write, or for another address, does not ask: it is a new question.
+ */
+function readAsking(slot: ReadSlot, path: string): boolean { return slot.asking === path; }
 
 /** What a write does when it is answered. Success: the slot's earlier reads are dropped, then `whole`, or `again`; then `done`. */
 export interface WriteEnd {
@@ -78,7 +97,7 @@ function writeLatest(slot: ReadSlot, request: Promise<unknown>, end: WriteEnd): 
   });
 }
 
-export const pageRead = { readSlot, readLatest, writeLatest };
+export const pageRead = { readSlot, slotIn, readLatest, readAsking, writeLatest };
 
 /** The functions as the page runs them. */
 export const PAGE_READ_JS = Object.values(pageRead).map(fn => fn.toString()).join("\n");

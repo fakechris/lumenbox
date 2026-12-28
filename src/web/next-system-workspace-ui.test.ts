@@ -25,6 +25,7 @@ import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_TEACH_JS } from "./next-teach-ui.ts";
 import { NEXT_USAGE_JS } from "./next-usage-ui.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 
 class FakeNode {
   id = "";
@@ -156,7 +157,7 @@ test("Settings → System renders in two-column shell, reads same-source Usage &
     },
     render: () => { view = new FakeNode("section"); vm.runInContext("renderSystem(view)", Object.assign(ctx, { view })); },
   });
-  for (const script of [COMPONENT_VERSIONS_JS, NEXT_USAGE_JS, NEXT_SETTINGS_WORKSPACE_JS, NEXT_SETTINGS_JS, NEXT_SPEND_JS, NEXT_HEALTH_JS, NEXT_ACTIVITY_JS, NEXT_MANAGE_JS, NEXT_EVENTS_JS, NEXT_SYSTEM_JS]) {
+  for (const script of [PAGE_READ_JS, COMPONENT_VERSIONS_JS, NEXT_USAGE_JS, NEXT_SETTINGS_WORKSPACE_JS, NEXT_SETTINGS_JS, NEXT_SPEND_JS, NEXT_HEALTH_JS, NEXT_ACTIVITY_JS, NEXT_MANAGE_JS, NEXT_EVENTS_JS, NEXT_SYSTEM_JS]) {
     vm.runInContext(script, ctx);
   }
   ctx.settings.me = { role: "admin" };

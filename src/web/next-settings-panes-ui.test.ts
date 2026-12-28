@@ -22,6 +22,8 @@ import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
 import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
 import { PAGE_READ_JS } from "./page-read.ts";
+import { NEXT_COMMENTS_JS } from "./next-comments-ui.ts";
+import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -163,7 +165,7 @@ test("Team pane renders 4 sub-tabs, auto-routes org-admin targets, surfaces read
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderTeamPane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_TEAM_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_TEAM_JS, ctx);
   ctx.render();
   await settle();
 
@@ -387,7 +389,7 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
       vm.runInContext("NATIVE_PANES.supervision(view)", Object.assign(ctx, { view }));
     },
   }));
-  vm.runInContext(NEXT_SET_PERMISSIONS_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_PERMISSIONS_JS, ctx);
   vm.runInContext(NEXT_SET_SUPERVISION_JS, ctx);
   vm.runInContext(NEXT_CALIBRATION_JS, ctx);
 
@@ -906,4 +908,64 @@ test("guest settings and box quotas keep what a save left: a read asked before i
   assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests/answers", "/api/guests/cap", "/api/guests"], "read again once, after both");
   guest.sent[2]!.answer({ available: false, agents: { cy: "guests" }, perGroupPerDay: 21 }); await settle();
   assert.equal(vm.runInContext("guests.data.perGroupPerDay", ctx), 21);
+});
+
+test("a list read again while its first read is on its way shows the later answer, whichever arrives last, as rows or as a failure (INV-3831)", async () => {
+  // Each: the script, what starts a read, the address read, what is shown of an answer, and an answer saying `mark`.
+  const cases: { name: string; script: string; read: string; path: string; shown: string; answer: (mark: string) => unknown; globals?: Record<string, unknown> }[] = [
+    { name: "work management", script: NEXT_MANAGE_JS, read: "loadManage()", path: "/api/work-management?", shown: "manage.error || manage.data.mark", answer: mark => ({ mark }) },
+    { name: "spend limits", script: NEXT_SET_LIMITS_JS, read: "loadLimits()", path: "/api/agents/spend-limits", shown: "limits.spend ? limits.spend.mark : limits.error", answer: mark => ({ mark }) },
+    { name: "people", script: NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, read: "loadPeople()", path: "/api/people", shown: "team.error || team.installation.mark", answer: mark => ({ people: [], installation: { mark } }),
+      globals: { removing: {}, settings: { pane: "organisation" } } },
+    { name: "permissions", script: NEXT_SET_PERMISSIONS_JS, read: "loadPermUi()", path: "/api/permissions", shown: "permUi.failed ? permUi.error : permUi.data.mark", answer: mark => ({ mark }) },
+    { name: "comments", script: NEXT_COMMENTS_JS + "\nfunction drawComments() {}", read: "loadComments(held)", path: "/api/comments?", shown: "held.threads.length ? held.threads[0].mark : 'none'", answer: mark => ({ threads: [{ mark }] }),
+      globals: { held: { target: { kind: "deliverable", taskId: "t1", deliveryId: "d1" }, threads: [{ mark: "before" }] } } },
+  ];
+  for (const one of cases) {
+    for (const late of ["rows", "failure"]) {
+      const { sent, hold } = heldRequests();
+      const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, settings: { pane: "" }, toast() {}, failed() {}, render() {}, store: { ui: { comments: {} } },
+        getJson: (path: string) => path.startsWith(one.path) ? hold(path) : Promise.resolve({}), postJson: hold, ...one.globals }));
+      vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+      vm.runInContext(one.read + ";" + one.read, ctx);
+      assert.equal(sent.length, 2, `${one.name}: two reads on their way`);
+      sent[1]!.answer(one.answer("later")); await settle();
+      if (late === "rows") sent[0]!.answer(one.answer("earlier")); else sent[0]!.refuse(new Error("earlier failed"));
+      await settle();
+      assert.equal(vm.runInContext(one.shown, ctx), "later", `${one.name}: the earlier read's late ${late}`);
+    }
+  }
+});
+
+test("a pane drawn again and again while its first read is on its way asks once, and takes that answer in; another choice asks anew (INV-3831)", async () => {
+  // Team: each read that ends draws the pane, as other parts of the page do while it waits.
+  let view = new FakeNode("div"), draws = 0;
+  const team = heldRequests();
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "team", me: { role: "admin" } }, toast() {}, failed() {}, removing: {}, getJson: team.hold, postJson: team.hold,
+    render: () => { draws++; view = new FakeNode("div"); vm.runInContext("renderTeamPane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, ctx);
+  for (let turn = 0; turn < 4; turn++) { ctx.render(); await settle(); }
+  assert.equal(team.sent.filter(request => request.path === "/api/people").length, 1, "four draws, one read of the people");
+  for (const request of team.sent.filter(other => other.path !== "/api/people")) request.answer({});
+  await settle();
+  assert.equal(team.sent.filter(request => request.path === "/api/people").length, 1, "the other reads ending draw the pane; it still waits for the one read");
+  const before = draws;
+  team.sent.find(request => request.path === "/api/people")!.answer({ people: [], installation: { mode: "personal" } }); await settle();
+  assert.ok(draws > before && vm.runInContext("team.people !== null", ctx), "the answer is taken in and drawn");
+
+  // Guests and work management: the same, and a new section is a new question while the old one is on its way.
+  const guest = heldRequests();
+  const guestCtx = vm.createContext(baseCtx({ next: { view: "settings", agents: {} }, settings: { pane: "guests" }, toast() {}, failed() {}, getJson: guest.hold, postJson: guest.hold, render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, guestCtx);
+  for (let turn = 0; turn < 3; turn++) vm.runInContext("renderGuestsPane(view)", Object.assign(guestCtx, { view: new FakeNode("div") }));
+  assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests"]);
+  const work = heldRequests();
+  const workCtx = vm.createContext(baseCtx({ next: { view: "system" }, toast() {}, failed() {}, getJson: work.hold, postJson: work.hold, render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_MANAGE_JS, workCtx);
+  for (let turn = 0; turn < 3; turn++) vm.runInContext("manageBody(view)", Object.assign(workCtx, { view: new FakeNode("div") }));
+  vm.runInContext("manage.section = 'history'; manageBody(view); manageBody(view); loadManage();", workCtx);
+  assert.deepEqual(work.sent.map(request => request.path.replace(/&offset=0$/, "")), ["/api/work-management?section=running", "/api/work-management?section=history", "/api/work-management?section=history"],
+    "one read per section drawn, and one more for the read a write asks for");
 });

@@ -25,19 +25,22 @@ function keepPeople(got) {
 function loadPeople() {
   team.loadedAt = Date.now(); clearTimeout(team.timer);
   team.timer = setTimeout(function () { if (next.view === "settings" && settings.pane === "team" && !removing.id) loadPeople(); }, 15000);
-  return getJson("/api/people").then(function (got) {
-    keepPeople(got);
-    if (team.installation.mode !== "organisation") { team.waits = []; return; }
-    return getJson("/api/policy").then(function (policy) { team.waits = policy.operationalWaits || []; }, function () {});
-  }, function (error) {
+  return readLatest(slotIn(team, "read:people"), "/api/people", keepPeople, function (error) {
     team.people = team.people || []; team.error = error.message;
-  }).then(function () { if (next.view === "settings") render(); });
+  }).then(function (outcome) {
+    if (outcome !== "got") return outcome;
+    if (team.installation.mode !== "organisation") { team.waits = []; return outcome; }
+    return readLatest(slotIn(team, "read:waits"), "/api/policy", function (policy) { team.waits = policy.operationalWaits || []; }, function () {}).then(function () { return outcome; });
+  }).then(function (outcome) {
+    // A read a later one replaced changed nothing: drawing for it would only start the next, and none would ever arrive.
+    if (outcome !== "old" && next.view === "settings") render();
+  });
 }
 
 function loadTeam() {
   loadPeople();
   var also = function (key, path, keep) {
-    getJson(path).then(function (got) {
+    readLatest(slotIn(team, "read:" + key), path, function (got) {
       delete team.readErrors[key];
       keep(got);
       if (next.view === "settings") render();
@@ -71,10 +74,12 @@ function watchTeamInvite() {
   team.inviteCheck = setTimeout(function () {
     if (!teamPaneOpen()) { team.inviteCheck = 0; return; }
     var invite = team.invite;
-    getJson("/api/people").then(function (got) {
-      if (team.invite !== invite || !Array.isArray(got.invites) || got.invites.some(function (active) { return active.code === invite.code; })) return;
+    // The newest read of the people, so it is kept; the pane is drawn again only when the code was used.
+    readLatest(slotIn(team, "read:people"), "/api/people", function (got) {
+      if (team.invite !== invite || !Array.isArray(got.invites)) return;
+      var waiting = got.invites.some(function (active) { return active.code === invite.code; });
       keepPeople(got);
-      if (teamPaneOpen()) render();
+      if (!waiting && teamPaneOpen()) render();
     }, function () {}).finally(function () {
       team.inviteCheck = 0; watchTeamInvite();
     });
@@ -499,7 +504,7 @@ function teamAutoTab() {
 
 /** Activating members from the directory is in Settings → Organisation (next-set-organisation-ui.ts, INV-2311). */
 function renderTeamPane(view) {
-  if (team.people === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadTeam(); return; }
+  if (team.people === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(team, "read:people"), "/api/people")) loadTeam(); return; }
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "setting-error", team.error)); return; }
   watchTeamInvite();
