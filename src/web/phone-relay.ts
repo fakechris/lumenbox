@@ -60,6 +60,7 @@ export function relayAddressOf(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   try {
     const url = new URL(raw);
+    if (url.username || url.password || url.href.includes("?") || url.href.includes("#")) return undefined;
     return url.protocol === "wss:" || (url.protocol === "ws:" && isLoopbackHost(url.hostname)) ? url.href.replace(/\/$/, "") : undefined;
   } catch {
     return undefined;
@@ -102,6 +103,7 @@ export interface PhoneRelay {
   /** Ends the relay sessions of every phone whose device ended or whose person's access did. */
   recheck(): void;
   connected(): boolean;
+  upstreamConnected(): boolean;
   close(): Promise<void>;
 }
 
@@ -262,12 +264,12 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       if (stopped) { await connector.close(); return; }
       relayConnector = connector;
       attempt = 0;
-      deps.log(`phone relay: connected to ${deps.relayUrl}`);
+      deps.log("phone relay: connected");
       await connector.relayClosed;
       if (relayConnector === connector) relayConnector = undefined;
-      if (!stopped) deps.log(`phone relay: ${deps.relayUrl} closed the connection; connecting again`);
-    } catch (error) {
-      if (attempt === 0) deps.log(`phone relay: cannot reach ${deps.relayUrl} (${error instanceof Error ? error.message : String(error)}); trying again`);
+      if (!stopped) deps.log("phone relay: connection closed; connecting again");
+    } catch {
+      if (attempt === 0) deps.log("phone relay: cannot reach configured address; trying again");
       attempt += 1;
     }
     if (stopped) return;
@@ -348,6 +350,7 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
         for (const close of [...entry.closers]) close();
       }
     },
+    upstreamConnected: () => relayConnector !== undefined,
     connected: () => relayConnector !== undefined || directConnector !== undefined,
     async close() {
       stopped = true;

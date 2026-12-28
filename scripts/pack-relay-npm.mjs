@@ -5,7 +5,7 @@
  *   node scripts/pack-relay-npm.mjs [--out dist-relay-npm] [--version 0.5.25]
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, existsSync, lstatSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,7 +21,15 @@ const version = (flag("--version") || rootPkg.version).replace(/^v/, "");
 const outDir = resolve(root, flag("--out") || "dist-relay-npm");
 const outFile = join(outDir, "dist", "cli.js");
 
-rmSync(outDir, { recursive: true, force: true });
+// Never remove a caller-supplied tree. Only refresh an existing, generated relay package.
+if (existsSync(outDir)) {
+  const entries = readdirSync(outDir, { withFileTypes: true });
+  if (lstatSync(outDir).isSymbolicLink() || (entries.length && (
+    entries.some(e => e.name === "dist" ? !e.isDirectory() : !e.isFile() || !["package.json","README.md","LICENSE"].includes(e.name)) ||
+    JSON.parse(readFileSync(join(outDir, "package.json"), "utf8")).name !== "@lumenopen/lumenbox-relay" ||
+    readdirSync(join(outDir, "dist"), { withFileTypes: true }).some(e => !e.isFile() || e.name !== "cli.js")
+  ))) throw new Error("Use an empty directory or a previously staged relay package");
+}
 mkdirSync(join(outDir, "dist"), { recursive: true });
 
 const esbuildBin = join(root, "node_modules", ".bin", process.platform === "win32" ? "esbuild.cmd" : "esbuild");

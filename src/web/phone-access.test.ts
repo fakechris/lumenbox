@@ -187,7 +187,7 @@ test("relay mode pushes direct_candidates on connect and on network changes so a
   t.after(() => access.close());
 
   // Wait for outbound relay registration.
-  for (let i = 0; i < 60 && !access.relay?.connected(); i += 1) {
+  for (let i = 0; i < 60 && !access.relay?.upstreamConnected(); i += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   const route = () =>
@@ -298,6 +298,11 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
   assert.equal((await call("POST", "/relay", { url: "https://relay.example.com" }))?.status, 400);
   assert.equal((await call("POST", "/relay", { url: `wss://relay.example.com/${"a".repeat(250)}` }))?.status, 400);
 
+  for (const url of ["wss://user@relay.example.com", "wss://relay.example.com/?q", "wss://relay.example.com/#section"]) {
+    assert.equal((await call("POST", "/relay", { url }))?.status, 400);
+  }
+  assert.deepEqual(savedUrls, []);
+
   // Environment-managed relay cannot be overwritten through UI.
   locked = true;
   assert.equal((await call("POST", "/relay", { url: relayServer.url }))?.status, 409);
@@ -306,7 +311,7 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
   // Save a valid relay URL -> switches live, connects, and pairing QR carries the custom relay.
   assert.equal((await call("POST", "/relay", { url: relayServer.url }))?.status, 200);
   assert.deepEqual(savedUrls, [relayServer.url]);
-  for (let i = 0; i < 60 && !access.relay?.connected(); i += 1) {
+  for (let i = 0; i < 60 && !access.relay?.upstreamConnected(); i += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   const afterSet = (await call("GET", ""))?.body as { lan?: string; relay?: { url: string | null; connected: boolean; locked: boolean } };
@@ -321,6 +326,13 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
   assert.equal(shown?.status, 200);
   const offer = parsePairingOfferUri((shown!.body as { link: string }).link);
   assert.equal(offer.relayUrl, relayServer.url);
+
+  await relayServer.close();
+  for (let i = 0; i < 60 && access.relay?.upstreamConnected(); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(access.relay?.connected(), "local pairing remains available");
+  assert.equal(access.pairing().relaySettings?.connected, false, "a local listener cannot speak for an offline relay");
 
   // Clearing reverts back to local-only mode.
   assert.equal((await call("POST", "/relay", { url: null }))?.status, 200);

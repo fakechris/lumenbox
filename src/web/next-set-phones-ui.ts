@@ -10,7 +10,7 @@ var phones = { devices: null, failed: "", pairing: null, again: "", timer: 0, id
 /** The platforms this page has a name for; one it does not know is shown as the server said it. */
 var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
-function loadPhones() {
+function loadPhoneDevices() {
   // A list that could not be read says so, with a way to ask again: never "no phone" when it does not know.
   readLatest(slotIn(phones, "devicesRead"), "/api/devices", function (got) {
     phones.lan = got.lan; phones.relay = got.relay || null; phones.devices = got.devices || []; phones.failed = ""; phones.needsPerson = false;
@@ -20,6 +20,10 @@ function loadPhones() {
     if (phones.needsPerson) phones.pairing = null;
   })
     .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
+}
+
+function loadPhones() {
+  loadPhoneDevices();
   // The name phones show for this installation (INV-2751); unread, the line is simply not there.
   readLatest(slotIn(phones, "identityRead"), "/api/installation", function (got) {
     phones.identity = got.identity || null; phones.organisation = !!got.installation && got.installation.mode === "organisation";
@@ -72,6 +76,16 @@ function customRelaySection(box) {
     return;
   }
   function saveRelay(url) {
+    // Reject private URL components before sending them. The server also checks loopback and QR size.
+    if (url) {
+      var parsed;
+      try { parsed = new URL(url); } catch { parsed = null; }
+      if (!parsed || !["wss:", "ws:"].includes(parsed.protocol) || parsed.username || parsed.password || /[?#]/.test(parsed.href)) {
+        phones.relayProblem = t("ui.next.mine.relayFormat");
+        render();
+        return;
+      }
+    }
     phones.relayBusy = true; phones.relayProblem = ""; phones.pairing = null; render();
     postJson("/api/devices/relay", { url: url }).then(function (got) {
       phones.relayBusy = false; phones.relayEditing = false; phones.relayDraft = ""; phones.relay = got;
@@ -142,6 +156,13 @@ function phonesBlock() {
   box.appendChild(el("p", "why", t(phones.lan === "off" ? "ui.next.mine.lanOff" : phones.lan === "offline" ? "ui.next.mine.lanOffline" : phones.lan === "on" ? "ui.next.mine.lanOn" : "ui.next.mine.phonesNote")));
   installationNameLine(box);
   customRelaySection(box);
+  if (phones.relay?.url && !phones.refreshTimer && !phones.failed) {
+    phones.refreshTimer = setTimeout(function () {
+      phones.refreshTimer = 0;
+      if (next.view !== "settings" || settings.pane !== "mine" || mine.tab !== "devices") return;
+      if (!phones.relayBusy && !phones.relayEditing && !phones.naming && !phones.pairing) loadPhoneDevices();
+    }, 5000);
+  }
   if (phones.again) box.appendChild(signInAgainNotice(phones.again));
   if (phones.pairing) {
     // Shown for its two minutes, then taken away: the code in it works once and is stored nowhere it could be read back from.
