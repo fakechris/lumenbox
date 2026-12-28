@@ -762,3 +762,45 @@ test("changing directories retires the old tree, department reads, progress and 
   assert.equal(ctx.directory.people.sales.people.join(), "Ben");
   assert.equal(ctx.directory.progress.ready, 2);
 });
+
+test("shared skill and MCP preflights follow their draft through redraw, refusal, retry and cancellation", async () => {
+  for (const kind of ["skill", "mcp"]) {
+    const calls: Array<{ body: Record<string, string>; resolve: (answer: unknown) => void; reject: (error: Error) => void }> = [];
+    let form: FakeNode | null = null;
+    const ctx = vm.createContext(baseCtx({
+      render: () => { form = ctx.renderShareToOrgForm(); },
+      postJson: (_path: string, body: Record<string, string>, _signal: unknown, options: { keepEdits: boolean }) => {
+        assert.ok(options.keepEdits, "a catalog post cannot clear edits belonging to another form");
+        return new Promise((resolve, reject) => calls.push({ body, resolve, reject }));
+      },
+      failed() {},
+    }));
+    vm.runInContext(NEXT_SET_SHARED_CATALOG_JS, ctx);
+    ctx.loadShcatUi = ctx.render;
+    const inputs = () => form!.all().filter(n => n.tag === "input");
+    const click = (i: number) => form!.all().filter(n => n.tag === "button")[i]!.click();
+    function type(i: number, value: string) {
+      const field = inputs()[i]!;
+      field.value = value;
+      field.handlers.get("input")!();
+    }
+    ctx.startShareToOrg(kind);
+    type(0, "Notes"); type(1, "Initial"); type(2, "source");
+    click(0); type(1, "Revised"); ctx.render();
+    calls[0]!.resolve({ redactedCount: 1 }); await settle();
+    assert.ok(!ctx.shcatUi.sharing.preview);
+    click(0); calls[1]!.resolve({ redactedCount: 0 }); await settle();
+    assert.deepEqual(inputs().map(n => n.value), ["Notes", "Revised", "source"]);
+    click(1); calls[2]!.reject(new Error("refused")); await settle();
+    assert.equal(inputs()[1]!.value, "Revised");
+    click(1); calls[3]!.resolve({}); await settle();
+    assert.deepEqual(calls[3]!.body, calls[1]!.body);
+    assert.equal(calls[3]!.body[kind === "skill" ? "command" : "endpointUrl"], "source");
+    assert.equal(ctx.shcatUi.sharing, null);
+    ctx.startShareToOrg(kind); click(0); click(2);
+    ctx.startShareToOrg(kind);
+    calls[4]!.resolve({ redactedCount: 2 }); await settle();
+    assert.ok(!ctx.shcatUi.sharing.preview);
+    assert.equal(inputs()[0]!.value, "");
+  }
+});

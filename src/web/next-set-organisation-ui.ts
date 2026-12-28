@@ -156,7 +156,7 @@ function organisationAuditSummary(row) {
   var line = el("div", "fact"), who = row.byName || row.by || t("ui.next.audit.nobody");
   var subject = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
     row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");
-  line.appendChild(el("div", "title", [who, action, subject].filter(Boolean).join(" · ")));
+  line.appendChild(el("div", "title", [who, action, subject, row.phase ? t("ui.next.audit.phase." + row.phase) : ""].filter(Boolean).join(" · ")));
   var at = organisationDate(row.at);
   if (at) line.appendChild(el("div", "why", at));
   return line;

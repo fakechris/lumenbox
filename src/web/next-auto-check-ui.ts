@@ -42,7 +42,7 @@ function autoCheckBlock(routine) {
     go.title = t("ui.next.auto.check.tryHint");
     go.addEventListener("click", function () {
       autoCheck = { slug: autoKey(routine), tried: null, trying: true }; render();
-      postJson("/api/schedules/check", { slug: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) }).then(function (got) {
+      postJson("/api/schedules/check", { slug: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) }, undefined, { keepEdits: true }).then(function (got) {
         autoCheck = { slug: autoKey(routine), tried: got.tried || [], trying: false }; reloadAuto();
       }, function (error) { autoCheck.trying = false; render(); failed(error); });
     });

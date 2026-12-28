@@ -456,7 +456,7 @@ function modelForm() {
     }
     if (asked.key.trim()) body.key = asked.key.trim();
     test.disabled = true; model.test = ""; note.textContent = t("ui.next.model.testing");
-    postJson("/api/config/test", body).then(function (got) {
+    postJson("/api/config/test", body, undefined, { keepEdits: true }).then(function (got) {
       if (at !== revision || model.testNote !== note) return;
       model.test = got.ok ? t("ui.next.model.testOk", { model: got.model || "", ms: got.latencyMs || 0 }) : t("ui.next.model.testBad", { error: got.error || "" });
     }, function (error) { if (at === revision && model.testNote === note) model.test = t("ui.next.model.testBad", { error: error.message }); }).then(function () {

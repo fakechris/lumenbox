@@ -1,5 +1,6 @@
 /** Giving an agent a file in its conversation (INV-2492): the "+" entry, the drop target, the chips above the box, the sent files. */
 export const UI_ATTACH: Record<string, readonly [string, string]> = {
+  "ui.attach.pageOnly": ["未发送的附件仅在当前页面保留，刷新后请重新选择。", "Unsent attachments stay on this page. Choose them again after reloading."],
   "ui.attach.upload": ["上传文件…", "Upload a file…"],
   "ui.attach.uploadSub": ["复制一份到{agent}的沙盒，随下一条消息交给它", "A copy goes into {agent}'s sandbox, with your next message"],
   "ui.attach.drop": ["松开，把文件交给{name}", "Drop to give {name} these files"],

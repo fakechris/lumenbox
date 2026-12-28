@@ -2415,12 +2415,14 @@ export const STEPS = [
       // Up once its chip shows its size rather than its progress.
       await until(c.page, async () => /\d+ B/.test(await c.page.locator("#attach-row").innerText()), 10000);
       c.chip = await c.page.locator("#attach-row").innerText();
+      c.pageOnly = await c.page.locator("#attach-note").innerText();
       await c.send(c.w.attach); await c.idle();
       c.chipsAfter = await c.page.locator("#attach-row .achip").count();
     },
     expect: async (c, seen) => {
       const bubble = seen.bubbles.find(one => one.text === c.w.attach);
       return [...want(inc(c.menu, c.t("ui.attach.upload")), `"+" does not offer "${c.t("ui.attach.upload")}": ${JSON.stringify(c.menu)}`),
+        ...want(inc(c.pageOnly, c.t("ui.attach.pageOnly")), "the composer does not explain when a file must be picked again"),
         ...want(inc(c.chip, FILE.name), `no chip for the chosen file above the box: ${JSON.stringify(c.chip)}`),
         ...want(c.chipsAfter === 0, "the chip stayed after the message was sent"),
         ...want(!!bubble && bubble.files.some(file => inc(file, FILE.name)), `the person's bubble does not carry the file: ${JSON.stringify(bubble)}`),

@@ -16,7 +16,7 @@ var memorySource = { asking: null, group: 0 };
 
 function memorySourceAsk(agentId, scope, line, source) {
   var preview = memory.preview = {};
-  postJson("/api/memory/source", { agent: agentId, action: "preview", source: source }).then(function (impact) {
+  postJson("/api/memory/source", { agent: agentId, action: "preview", source: source }, undefined, { keepEdits: true }).then(function (impact) {
     if (memory.preview !== preview || memory.open !== agentId) return;
     var count = (impact.own || []).length + (impact.shared || []).length;
     if (!count) { toast(t("ui.next.memory.source.nothing")); return; }

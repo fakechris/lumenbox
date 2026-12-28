@@ -169,7 +169,7 @@ function exportAudit(fromDay, toDay) {
   var span = auditWindow(fromDay, toDay);
   if (isNaN(span.from.getTime()) || isNaN(span.to.getTime()) || span.from > span.to) { auditExport.error = t("ui.next.audit.export.badRange"); render(); return; }
   auditExport.busy = true; auditExport.error = ""; render();
-  postJson("/api/audit/export", { from: span.from.toISOString(), to: span.to.toISOString() }).then(function (got) {
+  postJson("/api/audit/export", { from: span.from.toISOString(), to: span.to.toISOString() }, undefined, { keepEdits: true }).then(function (got) {
     invalidateAudit(); // The server recorded the export before returning its one-use link.
     var link = el("a");
     link.href = got.url; link.download = ""; link.hidden = true;

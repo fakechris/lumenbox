@@ -57,11 +57,16 @@ function ticketsView(tickets){
     link(r,pages.audit,"#audit");
   }
 }
+let auditFilters={};
 function auditView(){
   const head=row("{{ui.org.console.find-events}}");
   const person=field(head,"{{ui.org.console.person-id}}"),box=field(head,"{{ui.org.console.box-id}}"),kind=field(head,"{{ui.org.console.event-kind}}");
   const from=field(head,"{{ui.org.console.from}}"),to=field(head,"{{ui.org.console.until}}");
   from.type=to.type="datetime-local";
+  for(const [key,input] of Object.entries({person,box,kind,from,to})){
+    input.value=auditFilters[key]||"";
+    input.oninput=()=>{auditFilters[key]=input.value};
+  }
   const range=()=>({from:from.value?new Date(from.value).toISOString():"",to:to.value?new Date(to.value).toISOString():""});
   let seq=0;
   async function search(){
@@ -73,7 +78,8 @@ function auditView(){
     if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
     for(const x of rows){
       const change=x.before||x.after?[x.before||"—",x.after||"—"].join(" → "):x.requestedMode;
-      row(x.act,[new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.requestId].filter(Boolean).join(" · "));
+      const phase=x.phase==="requested"?"{{ui.next.audit.phase.requested}}":x.phase==="completed"?"{{ui.next.audit.phase.completed}}":"";
+      row(x.act,[phase,new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.requestId].filter(Boolean).join(" · "));
     }
     if(rows.length===200)add(panel,"p","{{ui.org.console.narrow}}");
   }

@@ -161,7 +161,7 @@ function renderCustomMcpWizard(box, policy) {
       : { mode: "json", json: appsUi.json };
     payload.riskAcknowledged = appsUi.riskAck;
     if (!scopeOf(payload)) { appsUi.testing = false; render(); return; }
-    postJson("/api/apps/mcp/test", payload).then(function (got) {
+    postJson("/api/apps/mcp/test", payload, undefined, { keepEdits: true }).then(function (got) {
       appsUi.testing = false;
       if (appsUi.probeId !== probeId) { render(); return; }
       appsUi.probe = got;
