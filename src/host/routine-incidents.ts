@@ -254,12 +254,12 @@ export class RoutineIncidents {
 
   /** One pass for the inbox across all routines. Do not ask someone to confirm a send still in flight. */
   reviewCounts() {
-    const groups = new Map<string, { key: string; agent: string; count: number; effectsOnly: boolean }>();
+    const groups = new Map<string, { key: string; agent: string; count: number; effectIds: string[] }>();
     for (const { key, agent, receipt } of this.pendingReceipts()) {
       if (this.pending.has(receipt.id)) continue;
       const group = JSON.stringify([key, agent]);
-      const row = groups.get(group) ?? { key, agent, count: 0, effectsOnly: true };
-      if (receipt.kind !== "effect") row.effectsOnly = false;
+      const row = groups.get(group) ?? { key, agent, count: 0, effectIds: [] as string[] };
+      if (receipt.kind === "effect") row.effectIds.push(receipt.id);
       row.count++;
       groups.set(group, row);
     }
