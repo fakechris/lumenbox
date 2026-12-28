@@ -10,9 +10,10 @@ var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: 
 function boxMoreSlot(path) { return boxMore.reads[path] || (boxMore.reads[path] = readSlot()); }
 function readQuotas() { readLatest(boxMoreSlot("/api/quotas"), "/api/quotas", function (got) { boxMore.quotas = got; if (next.view === "settings") render(); }, function () {}); }
 function readBrowserSites(afterSaves) {
-  readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; if (next.view === "settings") render(); }, function (error) {
-    // Read again after saves whose answers were not taken in: the person is told, and the block is drawn afresh so its controls answer again.
-    if (afterSaves === true) { failed(error); render(); }
+  readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; boxMore.sitesUnread = ""; if (next.view === "settings") render(); }, function (error) {
+    // Read again after saves whose answers were not taken in: what is held may be older than what was saved, so it is
+    // not offered for editing (a list saved whole from it would undo a save); the block says so and offers the read again.
+    if (afterSaves === true) { boxMore.sitesUnread = (error && error.message) || String(error); render(); }
   });
 }
 /** A change to the browser's sites, which answers with the whole list: taken in, or read again if another change was on its way. */
@@ -39,6 +40,12 @@ function browserSitesBlock() {
   var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
   var save = function (next2) { writeBrowserSites({ sites: next2 }); };
   box.appendChild(el("h2", "group", t("ui.bsites.title")));
+  if (boxMore.sitesUnread) {
+    var unread = el("p", "why", t("ui.next.read.failed", { error: boxMore.sitesUnread })), again = el("button", "act", t("ui.next.read.again"));
+    again.addEventListener("click", function () { again.disabled = true; readBrowserSites(true); });
+    box.appendChild(unread); box.appendChild(again);
+    return box;
+  }
   if (sites.embeddedHost) box.appendChild(el("p", "tc-say", t("ui.bsites.embedded")));
   // The rule in force, in one sentence for this edition (owner's decision 2026-11-30): open on a personal computer unless its switch is on.
   var personal = sites.edition === "personal";

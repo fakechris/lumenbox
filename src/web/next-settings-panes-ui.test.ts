@@ -1045,8 +1045,9 @@ test("two files chosen one after the other: the one chosen last is shown, whiche
 
 test("two saves at once are read again on their own; if that read fails what was held stays, the person is told, and the pane answers again (INV-3831, batch 2)", async () => {
   const button = "function (n) { return n.tag === 'button' && n.className === 'act-primary'; }";
-  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; globals?: Record<string, unknown> }[] = [
-    { name: "browser sites", script: NEXT_SET_BOXES_MORE_JS, before: "boxMore.sites = { mark: 'held', sites: [] }", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", held: "boxMore.sites.mark" },
+  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; told?: string; again?: string; globals?: Record<string, unknown> }[] = [
+    // Saved whole from what is held: after a failed read again the list is not offered for editing, only the read again.
+    { name: "browser sites", told: "boxMore.sitesUnread", again: "browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; }).length", script: NEXT_SET_BOXES_MORE_JS, before: "boxMore.sites = { mark: 'held', sites: [] }", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", held: "boxMore.sites.mark" },
     // The pane's own read of everything is still on its way (the configuration has not answered): the judge is read again all the same.
     { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.config = {}; model.jev = { mark: 'held', keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }; model.loading = true",
       press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", held: "model.jev.mark",
@@ -1069,8 +1070,15 @@ test("two saves at once are read again on their own; if that read fails what was
       if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [] }); else sent[2]!.refuse(new Error("unreachable"));
       await settle();
       assert.equal(vm.runInContext(one.held, ctx), answered ? "what the server holds" : "held", `${one.name}: ${answered ? "the read again is shown" : "what was held stays"}`);
-      assert.deepEqual(told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
+      assert.deepEqual(one.told ? [vm.runInContext(one.told, ctx)].filter(Boolean) : told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
       assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
+      if (one.again && !answered) {
+        assert.equal(vm.runInContext(one.again, ctx), 1, `${one.name}: one control is left, the read again`);
+        vm.runInContext("browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; })[0].click()", ctx); await settle();
+        assert.deepEqual(sent.map(request => request.path).slice(3), ["GET " + one.readPath], `${one.name}: reading again sends a read and nothing else`);
+        sent[3]!.answer({ mark: "read at last", sites: [] }); await settle();
+        assert.deepEqual([vm.runInContext(one.held, ctx), vm.runInContext(one.told!, ctx)], ["read at last", ""]);
+      }
     }
   }
 });
