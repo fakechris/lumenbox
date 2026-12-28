@@ -21,7 +21,7 @@ export const NEXT_READING_CSS = `
 .msg-time-summary::-webkit-details-marker { display: none; }
 .thread .msg-time { font-size: 13px; line-height: 20px; max-width: 100%; white-space: normal; }
 .thread :is(summary,button,a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 720px) { body[data-view="chat"] .view { padding-inline: 16px; } }
+@media (max-width: 720px) { body[data-view="chat"] :is(.view,.composer,.side-chips) { padding-inline: 16px; } }
 .msg > :is(p,ol,ul,blockquote) { max-inline-size: var(--reading-measure); }
 .msg :is(p,li) { text-wrap: pretty; }
 .msg > .msg-time { text-align: left; }

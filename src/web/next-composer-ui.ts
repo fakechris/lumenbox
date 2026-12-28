@@ -102,7 +102,7 @@ function drawChatModel() {
     label.appendChild(el("selectedcontent", ""));
     pick.appendChild(label);
   }
-  add("", got && got.configured === false ? t("ui.first.model.none") : t("ui.next.session.inherit", { name: got && got.model || "…" }));
+  add("", got && got.configured === false ? t("ui.next.session.pageModel") : t("ui.next.session.inherit", { name: got && got.model || "…" }));
   choices.forEach(function (row) { add(row.id, row.model); });
   if (saved && !choices.some(function (row) { return row.id === saved; })) add(saved, t("ui.next.session.unavailable"));
   pick.value = saved || "";
@@ -114,7 +114,7 @@ function drawChatModel() {
 function renderModelNotice() {
   var notice = modelReadiness.notice;
   if (!notice) {
-    notice = modelReadiness.notice = el("div");
+    notice = modelReadiness.notice = el("div", "model-notice");
     notice.setAttribute("role", "status");
     $("composer").prepend(notice);
   }

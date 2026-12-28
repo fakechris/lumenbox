@@ -251,6 +251,9 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .livebar .live-text { -webkit-background-clip: text; background-clip: text; color: transparent; animation: live-shimmer 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
+.model-notice:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; max-width: 780px; margin: 0 auto 10px; }
+.model-notice .why { overflow-wrap: anywhere; }
+.model-notice .act { margin: 0; }
 .composer form {
   max-width: 780px; margin: 0 auto; padding: 4px 9px 9px; border-radius: 21px;
   background: var(--surface); border: 1px solid var(--border);
@@ -666,6 +669,11 @@ ${NEXT_BESIDE_SAY_CSS}
   .jumpbar { padding: 4px 14px; } .dockbar { padding: 8px 14px 0; }
   .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
+}
+@media (max-height: 500px) {
+  body[data-view="chat"] :is(.need-pill-bar,.side-chips,.composer) { padding-block: 3px; }
+  .model-notice:not([hidden]) { margin-bottom: 5px; }
+  #composer-text { min-height: 36px; max-height: 16dvh; padding-block: 5px; }
 }
 @media (max-width: 400px) {
   .thread { container-type: inline-size; }

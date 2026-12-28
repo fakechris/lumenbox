@@ -72,6 +72,25 @@ try {
     assert.ok(view.y + view.height <= pending.y && pending.y + pending.height <= composer.y, where + ": pending work crowds the transcript");
     inside(composer, { x: 0, width }, "the composer");
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
+    const warning = await page.evaluate(() => {
+      const { directory, configured } = modelReadiness, { listShowsModel } = settings;
+      settings.listShowsModel = false;
+      modelReadiness.directory = { configured: false, choices: [{ id: "opt", model: "Available" }] };
+      modelReadiness.configured = false;
+      renderModelNotice();
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const notice = rect(".model-notice"), configure = rect(".model-notice .act"), reason = rect(".model-notice .why");
+      const result = {
+        aligned: notice.width > 0 && Math.abs(notice.x - rect("#composer-form").x) <= 1 && Math.abs(notice.x - rect(".thread").x) <= 1,
+        spaced: configure.x >= reason.right + 8 || configure.y >= reason.bottom + 3,
+        unique: document.querySelector("#chat-model option").textContent !== document.querySelector(".model-notice .why").textContent,
+      };
+      Object.assign(modelReadiness, { directory, configured });
+      settings.listShowsModel = listShowsModel;
+      renderModelNotice();
+      return result;
+    });
+    assert.deepEqual(warning, { aligned: true, spaced: true, unique: true }, where + ": model setup hint");
     // A long model name must not move the toolbar outside the writing surface or cover the draft.
     await page.evaluate(() => {
       window.layoutDirectory = modelReadiness.directory;
