@@ -22,6 +22,39 @@ var PREVIEW_KIND = { png: "image", jpg: "image", jpeg: "image", gif: "image", we
 
 function deliverableAddress(taskId, id) { return "/api/tasks/deliverable?task=" + encodeURIComponent(taskId) + "&id=" + encodeURIComponent(id); }
 
+// Match the first visible block, not scrollTop: lines wrap differently in the two views.
+function openDeliveryReader(shown, bar, name) {
+  var panelBody = shown.closest("#panel-inner"), source = panelBody || shown;
+  var dialog = el("dialog", "delivery-reader"), header = el("div", "delivery-bar"), exit = el("button", "act", t("ui.next.delivered.exit"));
+  var copy = shown.cloneNode(true);
+  dialog.setAttribute("aria-label", name);
+  header.append(el("strong", "", name), bar.querySelector("a[download]").cloneNode(true), exit);
+  dialog.append(header, copy);
+  document.body.appendChild(dialog);
+  function align(from, top, to, scroller, inset) {
+    var index = Array.from(from.children).findIndex(function (node) { return node.getBoundingClientRect().bottom > top + 1; });
+    var before = (from.children[index] || from).getBoundingClientRect(), after = (to.children[index] || to).getBoundingClientRect();
+    // Plain text has no block children. Its own bounding box stays still as its contents scroll.
+    var fraction = index < 0 ? (top - before.top + from.scrollTop) / Math.max(1, from.scrollHeight) : (top - before.top) / Math.max(1, before.height);
+    var offset = index < 0 ? fraction * to.scrollHeight - to.scrollTop : fraction * after.height;
+    scroller.scrollTop += after.top + offset - inset;
+  }
+  function inlineTop() { return panelBody ? panelBody.getBoundingClientRect().top + bar.offsetHeight : shown.getBoundingClientRect().top; }
+  dialog.showModal();
+  if (panelBody ? shown.getBoundingClientRect().top < inlineTop() : shown.scrollTop > 0) {
+    align(shown, inlineTop(), copy, dialog, header.getBoundingClientRect().bottom);
+  }
+  var start = dialog.scrollTop;
+  function close() {
+    if (shown.isConnected && dialog.scrollTop !== start) align(copy, header.getBoundingClientRect().bottom, shown, source, inlineTop());
+    dialog.close();
+    dialog.remove();
+  }
+  exit.onclick = close;
+  dialog.oncancel = function (event) { event.preventDefault(); close(); };
+  dialog.onkeydown = function (event) { event.stopPropagation(); };
+}
+
 /** The kept copy of one delivery, shown in place: a picture, a recording or a text; anything else says so. Download is under it. */
 function deliverablePreview(taskId, file) {
   var address = deliverableAddress(taskId, file.id), kind = PREVIEW_KIND[String(file.name || "").split(".").pop().toLowerCase()];
@@ -33,27 +66,39 @@ function deliverablePreview(taskId, file) {
   hint.hidden = true; toggle.classList.add("comment-toggle");
   if (state) { state.on = false; state.toggled = null; state.marks = null; } // a preview drawn again starts reading, not commenting
   if (kind === "text") {
+    var bar = el("div", "delivery-bar");
+    save.classList.add("act");
+    bar.appendChild(save); bar.appendChild(toggle);
+    var loading = el("div", "delivery-loading why", t("ui.next.delivered.loading"));
+    box.appendChild(bar); box.appendChild(loading);
+    toggle.disabled = true;
     fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
       var shown = /\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), lines = null;
-      box.insertBefore(shown, save);
+      var expand = el("button", "act", t("ui.next.delivered.expand"));
+      expand.onclick = function () { openDeliveryReader(shown, bar, file.name); };
+      bar.appendChild(expand);
+      toggle.disabled = false;
+      box.insertBefore(shown, loading); loading.remove();
       state.toggled = function () {
+        expand.hidden = state.on;
         if (!lines) lines = commentableText(state, text.slice(0, 20000), /\\.csv$/i.test(file.name));
         (state.on ? shown : lines).replaceWith(state.on ? lines : shown);
       };
-    }, failed);
+    }, function (error) { loading.remove(); failed(error); });
   } else if (kind) {
     var media = document.createElement(kind === "image" ? "img" : "video");
     media.src = address + "&inline=1"; media.alt = file.name; if (kind === "video") media.controls = true;
     box.appendChild(kind === "image" ? commentablePicture(state, media) : media);
   } else box.appendChild(el("p", "why", t("ui.next.delivered.noPreview")));
-  box.appendChild(save);
+  if (kind !== "text") box.appendChild(save);
   if (!state) return box;
   toggle.addEventListener("click", function () {
     state.on = !state.on;
     toggle.textContent = t(state.on ? "ui.next.comments.stop" : "ui.next.comments.toggle"); hint.hidden = !state.on;
     if (state.toggled) state.toggled();
   });
-  box.appendChild(toggle); box.appendChild(hint); box.appendChild(state.box);
+  if (kind !== "text") box.appendChild(toggle);
+  box.appendChild(hint); box.appendChild(state.box);
   loadComments(state);
   return box;
 }
@@ -152,7 +197,7 @@ function openDeliveredPath(path, agentId, boxId) {
   if (!best) return false;
   var key = best.row.id + "/" + best.item.id;
   if (!store.ui.deliveredPreviews.panel[key]) store.ui.deliveredPreviews.panel[key] = deliverablePreview(best.row.id, best.item);
-  openPanel(best.row.id);
+  openPanel(best.row.id, store.ui.deliveredPreviews.panel[key]);
   return true;
 }
 `;

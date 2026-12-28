@@ -391,6 +391,14 @@ function loadPanel() {
     if (!current()) return;
     panel.task = got.task;
     renderPanel();
+    var preview = panel.pendingPreview;
+    panel.pendingPreview = null;
+    if (preview && preview.isConnected) {
+      var inner = $("panel-inner");
+      inner.tabIndex = -1;
+      inner.focus({ preventScroll: true });
+      preview.scrollIntoView({ block: "start" });
+    }
     // The process is a second read: the panel is already useful without it, and a viewer may not have it.
     return getJson("/api/tasks/execution?task=" + encodeURIComponent(id) + "&limit=200").then(function (page) {
       if (!current()) return;
@@ -403,7 +411,7 @@ function loadPanel() {
   }, failed);
 }
 
-function openPanel(taskId) {
+function openPanel(taskId, preview) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.snapshot = ""; panel.coverage = "";
   panel.refresh = null; panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
@@ -411,6 +419,7 @@ function openPanel(taskId) {
   $("member").inert = true;
   $("panel").inert = false;
   $("panel").hidden = false; $("scrim").hidden = false;
+  panel.pendingPreview = preview;
   loadPanel();
 }
 /** The panel is closed: the forms the person had open in it close with it. */

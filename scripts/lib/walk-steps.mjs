@@ -1666,10 +1666,69 @@ export const STEPS = [
       await until(c.page, async () => inc(await previewText(), c.s.notesV2), 10000);
       c.notesPreview = await previewText();
       c.notesDownloads = await entries.locator("a[download]:visible").count();
+      const panel = c.page.locator("#panel-inner"), reader = c.page.locator(".delivery-reader");
+      const pinnedDownload = node => {
+        const link = node.querySelector(".delivery-bar a[download]");
+        if (!link) return null;
+        const r = link.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === link ? link.href : null;
+      };
+      const article = shown.locator(".report");
+      c.notesContinuous = await article.evaluate(node => node.clientHeight > innerHeight && node.scrollHeight <= node.clientHeight + 1);
+      c.codeContinuous = await article.locator("pre").evaluate(node => node.clientHeight > 320 && node.scrollHeight <= node.clientHeight + 1);
+      await article.locator("p").nth(32).scrollIntoViewIfNeeded();
+      const scroll = node => node.scrollTop;
+      const downloadHref = await shown.evaluate(pinnedDownload);
+      const position = await panel.evaluate(scroll);
+      await shown.getByRole("button", { name: c.t("ui.next.delivered.expand") }).click();
+      const first = node => {
+        const top = node.querySelector(".delivery-bar").getBoundingClientRect().bottom;
+        return Array.from(node.querySelectorAll(".report p")).find(p => p.getBoundingClientRect().bottom > top)?.textContent;
+      };
+      const start = await reader.evaluate(scroll);
+      c.notesExpanded = start > 0 && await reader.evaluate(first) === await shown.evaluate(first)
+        && await reader.evaluate(node => node.clientHeight > innerHeight * .85 && node.clientWidth > innerWidth * .9);
+      await c.page.keyboard.press("PageDown");
+      await until(c.page, async () => await reader.evaluate(scroll) > start + 200, 3000);
+      await c.page.waitForTimeout(250);
+      const passage = await reader.evaluate(first);
+      c.pinnedDownload = !!downloadHref && await reader.evaluate(pinnedDownload) === downloadHref;
+      c.notesIsolated = await reader.evaluate(scroll) > start && await panel.evaluate(scroll) === position;
+      await c.page.keyboard.press("Escape");
+      await reader.waitFor({ state: "detached", timeout: 3000 });
+      c.notesReturned = !!passage && await shown.evaluate(first) === passage && await panel.evaluate(scroll) > position;
+      await shown.locator(".comment-toggle").click();
+      c.notesComment = await shown.locator(".comment-lines").isVisible();
+      await shown.locator(".comment-toggle").click();
       await c.page.locator("#panel-close").click();
+      // Outside the panel, a plain text preview scrolls its own text node rather than Markdown blocks.
+      c.textMapped = await c.page.evaluate(words => {
+        const box = el("div", "preview"), text = el("pre", "", words);
+        const save = el("a");
+        save.setAttribute("download", "notes.txt");
+        box.append(save, text);
+        document.body.appendChild(box);
+        try {
+          text.scrollTop = text.scrollHeight / 4;
+          const before = text.scrollTop;
+          openDeliveryReader(text, box, "notes.txt");
+          const dialog = document.querySelector(".delivery-reader");
+          const start = dialog.scrollTop, dialogHeight = dialog.scrollHeight;
+          dialog.scrollTop = dialog.scrollHeight / 2;
+          dialog.querySelector("button").click();
+          return before > 0 && Math.abs(start / dialogHeight - .25) < .03 && Math.abs(text.scrollTop / text.scrollHeight - .5) < .03;
+        } finally { box.remove(); }
+      }, c.notesPreview);
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.pinnedDownload, "the same download must stay within reach in both reading toolbars"),
       ...want(c.notesDownloads === 1, "the preview should keep one visible download for the latest file"),
+      ...want(c.notesContinuous, "the panel still scrolls inside the document"),
+      ...want(c.codeContinuous, "a fenced code block trapped vertical scrolling"),
+      ...want(c.textMapped, "a plain text preview lost its scroll offset going into or out of the reader"),
+      ...want(c.notesExpanded, "the reader did not expand at the current passage"),
+      ...want(c.notesIsolated, "PageDown should scroll only the reader"),
+      ...want(c.notesReturned && c.notesComment, "Escape must restore the passage and leave comments available"),
       ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
       ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
       ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],

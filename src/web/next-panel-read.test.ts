@@ -58,6 +58,23 @@ test("the second read of a panel, its steps, is held to the same rule; another w
   assert.equal(p.run("panel.task.id"), "t34");
 });
 
+test("a delivery lands on the current task read, never on a late history response from the same task", async () => {
+  const p = panelPage(), landed: string[] = [];
+  p.c.diag = {};
+  p.c.$ = () => ({ replaceChildren() {}, focus() {} });
+  const open = (name: string) => p.c.openPanel("t12", { isConnected: true, scrollIntoView: () => landed.push(name) });
+  const task = { task: { id: "t12", status: "done" } };
+  open("first");
+  await p.answer(p.item("t12")[0]!, task);
+  const beforeHistory = landed.slice();
+  open("second");
+  await p.answer(p.item("t12")[1]!, task);
+  await p.answer(p.steps("t12")[1]!, { steps: [] });
+  await p.answer(p.steps("t12")[0]!, { steps: [] });
+  assert.deepEqual(landed, ["first", "second"]);
+  assert.deepEqual(beforeHistory, ["first"]);
+});
+
 test("continuous events cannot defer the first panel read or supersede an outstanding event read forever", async () => {
   const p = panelPage();
   p.run(`panel.taskId = "t12"; var timers = new Map(), clock = 0;
