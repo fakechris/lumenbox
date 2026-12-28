@@ -63,12 +63,13 @@ test("an event reads the lists it can have changed and no others: one turn endin
   assert.deepEqual(p.asked().sort(), ["/api/attention", "/api/state"], "ten events, one read of each list");
   await p.answerAll();
   const each: Record<string, string[]> = {};
-  for (const body of [{ type: "task_changed", taskId: "t12", revision: "r" }, { type: "box_status", boxId: "b1" }, { type: "text", agentId: "ada", conversation: "main", turnId: "t2", delta: "…" },
+  for (const body of [{ type: "task_changed", taskId: "t12", revision: "r" }, { type: "box_status", boxId: "b1" }, { type: "roster_changed", boxId: "b1" }, { type: "text", agentId: "ada", conversation: "main", turnId: "t2", delta: "…" },
     { type: "tool_end", agentId: "ada", conversation: "main", turnId: "t2", tool: "SetTodos", summary: "" }, { type: "task_execution", taskId: "t12", revision: "r" }]) {
     p.event(body); await p.elapse(); each[body.type] = p.asked().sort(); await p.answerAll();
   }
   assert.deepEqual(each, {
     task_changed: ["/api/attention", "/api/state", "/api/tasks/list"],
+    roster_changed: ["/api/state"],
     box_status: ["/api/boxes", "/api/personal-boxes/panel", "/api/setup", "/api/state"],
     text: [], tool_end: ["/api/state"], task_execution: [],
   }, "no event asks for everything");
@@ -88,7 +89,10 @@ test("a whole refresh and an event's read of the same list, answered out of orde
   const p = page();
   p.run("refresh()"); // the person did something: everything is asked for
   const older = p.reads.find(read => read.url.startsWith("/api/state"))!;
-  p.event({ type: "turn_finished", agentId: "ada", conversation: "main", turnId: "t1" });
+  p.event({ type: "roster_changed", boxId: "shared" });
+  const deadline = p.timers.find(row => row.delay === 400)!;
+  for (let n = 0; n < 20; n++) p.event({ type: "roster_changed", boxId: "shared" });
+  assert.ok(p.timers.includes(deadline), "a busy stream cannot postpone the first refresh forever");
   await p.elapse();
   const newer = p.reads.filter(read => read.url.startsWith("/api/state")).at(-1)!;
   assert.notEqual(newer, older);
@@ -329,4 +333,22 @@ test("a dependency edit refreshes both ends, including an open panel in another 
   await take("t2"); await p.elapse();
   assert.deepEqual(w.shown(), w.rows);
   assert.deepEqual(w.out(), []);
+});
+
+test("a write receipt starts a targeted read immediately, including another save during the first read", async () => {
+  const p = page(), w = work(p);
+  w.set("t1", "added");
+  p.run('readAgain([], "t1")');
+  const first = w.out()[0]!;
+  assert.match(first.url, /ids=t1$/);
+  const older = w.answer(first.url);
+  w.rows[0]!.title = "corrected";
+  p.run('readAgain([], "t1")');
+  assert.equal(w.out().length, 1);
+  first.resolve(older); await tick();
+  const second = w.out()[1]!;
+  assert.match(second.url, /ids=t1$/);
+  second.resolve(w.answer(second.url)); await tick(); await p.elapse();
+  assert.deepEqual(w.shown(), w.rows);
+  assert.equal(w.out().length, 2, "no extra read of the list");
 });

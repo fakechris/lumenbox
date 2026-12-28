@@ -2273,6 +2273,17 @@ export const STEPS = [
         await history.locator("summary").click();
         await history.getByRole("button", { name: c.t("ui.next.system.retry") }).click({ timeout: 4000 });
         await history.getByText(c.t("ui.next.auto.noRuns")).waitFor({ timeout: 4000 });
+        await dialog.locator("select").first().selectOption("once");
+        const instant = dialog.locator('input[type="datetime-local"]');
+        await instant.fill("2020-01-01T09:00");
+        await dialog.locator(".rc-save").click();
+        await dialog.getByText(c.t("ui.next.auto.future"), { exact: true }).waitFor({ timeout: 4000 });
+        await instant.fill("2098-01-04T18:15");
+        await dialog.locator(".rc-save").click();
+        await dialog.waitFor({ state: "hidden", timeout: 4000 });
+        await card.click();
+        await instant.waitFor({ timeout: 4000 });
+        c.onceLocal = (await instant.inputValue()).startsWith("2098-01-04T18:15");
         await dialog.locator("select").first().selectOption("0 9 * * 1-5");
         await dialog.locator(".rc-save").click();
         await dialog.waitFor({ state: "hidden", timeout: 4000 });
@@ -2303,6 +2314,7 @@ export const STEPS = [
       return [
         ...want(await failure.count() === 1, "the chat did not show the invalid routine's registration failure"),
         ...want(await card.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+        ...want(c.onceLocal, "once did not reopen with the saved local time"),
         ...want(c.refusedStale && c.editedRoutine, "the editor lost instructions or allowed stale settings to overwrite them"),
         ...want(saved?.paused && saved.schedule === "0 9 * * 1-5", "editing in chat did not update the paused schedule"),
       ];

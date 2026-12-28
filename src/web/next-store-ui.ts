@@ -29,7 +29,7 @@ function storeShowsCards(cards) {
  * its id; nothing else. Each list is read once however many presses ask, and never two reads of one at a time.
  */
 function readAgain(lists, taskId) {
-  if (taskId) { storeTaskAsk(store, taskId); taskRowsSoon(); }
+  if (taskId) taskRowsSoon(taskId);
   (lists || []).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
 }
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
@@ -92,13 +92,21 @@ function reconcileTaskLinks(ids) {
  * while a read is out is read when it lands. A row is drawn from the store, so a read answered late cannot put an older
  * row over a newer one, and nothing asks for the whole list because one piece of work moved.
  */
-function taskRowsSoon() {
+function taskRowsSoon(written) {
   var slice = storeRead(store, "taskRows");
-  if (!storeTasksDirty(store).length) return;
-  clearTimeout(slice.timer);
-  slice.timer = setTimeout(function () {
-    if (slice.loading) { slice.again = true; return; }
-    var ids = storeTasksDirty(store).slice(0, 100), more = false;
+  // A receipt needs a read started after this write, even if an older read
+  // settles the same dirty id before its stream event arrives.
+  if (written) (slice.writes ||= new Set()).add(written);
+  if (slice.loading) { slice.again = true; return; }
+  if (slice.writes?.size) { clearTimeout(slice.timer); read(); }
+  else if (slice.timer === undefined && storeTasksDirty(store).length) slice.timer = setTimeout(read, 400);
+  function read() {
+    delete slice.timer;
+    var pending = Array.from(slice.writes || []);
+    var ids = Array.from(new Set(pending.concat(storeTasksDirty(store)))).slice(0, 100), more = false;
+    ids.forEach(function (id) {
+      if (slice.writes?.delete(id)) storeTaskAsk(store, id);
+    });
     if (!ids.length) return;
     slice.loading = true;
     getJson("/api/tasks/list?records=user&limit=100&ids=" + encodeURIComponent(ids.join(","))).then(function (got) {
@@ -107,8 +115,11 @@ function taskRowsSoon() {
       more = true; comeBackWhenDue(); render();
       if (next.search) refreshWorkSearch(0);
       if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
-    }, failed).finally(function () { slice.loading = false; if (slice.again || more) { slice.again = false; taskRowsSoon(); } });
-  }, 400);
+    }, failed).finally(function () {
+      slice.loading = false;
+      if (slice.again || more || slice.writes?.size) { slice.again = false; taskRowsSoon(); }
+    });
+  }
 }
 /** Whether the agent has a turn in flight, in any of its conversations: the store's answer, which is the server's (page-store.ts, INV-2853). */
 function agentRunning(agent) { return !!agent && storeAgentRunning(store, agent.id); }

@@ -10,6 +10,7 @@ const access = {
 test("member streams preserve box setup, health and owned task notices without exposing private scopes", () => {
   for (const event of [
     { type: "box_setup", done: true },
+    { type: "roster_changed", boxId: "shared" },
     { type: "error", boxId: "shared" },
     { type: "task_aging", taskId: "my-task" },
     { type: "error", agentId: "mine" },
@@ -17,6 +18,7 @@ test("member streams preserve box setup, health and owned task notices without e
   ])
     assert.equal(mayReadScopedEvent(event, access), true);
   for (const event of [
+    { type: "roster_changed", boxId: "private" },
     { type: "error", boxId: "private" },
     { type: "task_aging", taskId: "other-task" },
     { type: "error", message: "unknown private details" },

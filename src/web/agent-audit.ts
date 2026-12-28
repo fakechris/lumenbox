@@ -1,3 +1,4 @@
+import { apiError } from "./api-error.ts";
 import { randomUUID } from "node:crypto";
 import { normaliseTags } from "../agents/team-names.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -11,12 +12,16 @@ const settings = ["name", "description", "title", "model", "provider", "tools", 
 export function agentAudit(write: WriteAdminAct, refused: (event: AdminAct) => boolean, local: boolean,
   socket: object, registry: AgentRegistry, log: (message: string) => void) {
   let requestId: string | undefined;
-  function change(act: AdminAct, completed = false) {
+  function eventFor(act: AdminAct, completed = false) {
     requestId ??= randomUUID();
     const connectionId = connections.get(socket) ?? randomUUID();
     connections.set(socket, connectionId);
     const event: AdminAct = { ...act, requestId, connectionId, phase: completed ? "completed" : "requested" };
     if (local) event.door = "local-owner";
+    return event;
+  }
+  function change(act: AdminAct, completed = false) {
+    const event = eventFor(act, completed);
     if (!completed) return refused(event);
     if (!recorded(write, event)) log("administration completion unavailable for " + requestId);
     return false;
@@ -34,6 +39,17 @@ export function agentAudit(write: WriteAdminAct, refused: (event: AdminAct) => b
       return { act: "agent.update", agentId, box: registry.boxOf(agentId).id,
         ...(after !== undefined && before !== after ? { before, after } : {}),
         operation: settings.filter(key => Object.hasOwn(body, key)).join(",") };
+    },
+    renameTeam(body: Record<string, unknown>, adminAct: WriteAdminAct) {
+      let team = "", acts: AdminAct[] = [];
+      const result = registry.renameTeam(String(body.from ?? ""), String(body.to ?? ""), (edits, target) => {
+        team = target;
+        acts = edits.map(edit => this.update(edit.id, { tags: edit.tags }));
+        return recorded(adminAct, ...acts.map(act => eventFor(act)));
+      });
+      if ("refused" in result) return { status: result.code === "admin-ledger-failed" ? 503 : 400, body: apiError(result.code, result.vars) };
+      for (const act of acts) change(act, true);
+      return { status: 200, body: { ...result, team } };
     },
     upload(agentId?: string, fileId?: string, complete?: boolean) {
       return change({ act: "file.upload", ...(agentId ? { agentId, box: registry.boxOf(agentId).id } : { box: registry.box.id }),

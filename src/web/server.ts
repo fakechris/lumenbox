@@ -583,6 +583,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     if (event.type === "told" && event.files?.some(file => file.sha256 !== undefined)) keepToConfiguredLimit(orchestrator.tasks?.path, log);
   };
 
+  const stopRoster = registry.onRosterChange(boxId => broadcast({ type: "roster_changed", boxId }));
   const provisioner = (() => {
     try {
       if (kubernetes) return options.boxProvisioner?.kind === "attached" ? options.boxProvisioner : resolveBoxProvisioner(() => ({
@@ -3691,14 +3692,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // A team's name lives on each member; this renames it on all of them or none (INV-119).
         if (route === "POST /api/teams/rename") {
           if (refusedRole("admin")) return;
-          const body = await readJson(req);
-          const result = registry.renameTeam(String(body.from ?? ""), String(body.to ?? ""));
-          if ("refused" in result) {
-            send(res, 400, apiError(result.code, result.vars));
-            return;
-          }
-          log(`team "${body.from}" renamed to "${body.to}" on ${result.renamed.length} agent(s)`);
-          send(res, 200, { renamed: result.renamed });
+          const result = audit.renameTeam(await readJson(req), adminAct);
+          send(res, result.status, result.body);
           return;
         }
 
@@ -6504,7 +6499,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   function closeHost() {
     personalBoxesStopping = true;
     stopExecutionFeed?.();
-    events.close(); v1.close(); void phones?.close(); // the client API's streams and its agent watch, and the relay
+    stopRoster(); events.close(); v1.close(); void phones?.close(); // the client API's streams and its agent watch, and the relay
     // The backup timer, or an embedding that restarts the server in one process leaves the old one
     // firing alongside the new — two backups a tick, sharing a timestamp and a partial directory.
     backups?.stop();

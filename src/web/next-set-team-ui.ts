@@ -304,7 +304,7 @@ function scopesBlock() {
   left.appendChild(el("span", "chip", t("ui.next.team.scopeCount", { n: team.scopes.length })));
   head.appendChild(left); box.appendChild(head);
   box.appendChild(el("p", "why", t("ui.next.team.scopesNote")));
-  team.scopes.forEach(function (scope, index) {
+  team.scopes.forEach(function (scope) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), name = el("input"), tools = el("input"), secrets = el("input"), hosts = el("input"), gone = el("button", "act", t("ui.next.doors.remove"));
     name.value = scope.name || ""; tools.value = (scope.tools || []).join(", "); secrets.value = (scope.secretIds || []).join(", "); hosts.value = (scope.egressHosts || []).join(", ");
     // A scope can move when another is removed. Its drafts and disclosure follow the id, not the row number.
@@ -322,9 +322,15 @@ function scopesBlock() {
     checkNames();
     fold.open = !!scope.fresh;
     fold.appendChild(el("summary", "", scope.name || scope.id));
-    gone.addEventListener("click", function () { team.scopes.splice(index, 1); render(); });
+    // Keep removal above live validation. It must never slide under the Save target.
+    gone.addEventListener("click", function () {
+      if (!window.confirm(t("ui.next.team.removeScope", { name: name.value.trim() || scope.id }))) return;
+      team.scopes = team.scopes.filter(function (item) { return item.id !== scope.id; });
+      render();
+    });
+    body.appendChild(gone);
     [labelled(t("ui.next.member.name"), name), labelled(t("ui.next.team.scopeTools"), tools), warning, labelled(t("ui.next.team.scopeSecrets"), secrets),
-      labelled(t("ui.next.team.scopeHosts"), hosts), gone].forEach(function (node) { body.appendChild(node); });
+      labelled(t("ui.next.team.scopeHosts"), hosts)].forEach(function (node) { body.appendChild(node); });
     fold.appendChild(body); box.appendChild(fold);
     rows.push(function () {
       var next2 = Object.assign({}, scope, { name: name.value.trim() || scope.id, secretIds: listOf(secrets.value) });

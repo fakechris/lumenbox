@@ -389,7 +389,7 @@ function storeListNew(): ListSlice {
  */
 function storeEventLists(event: StoreEvent): string[] {
   const kind = event.type;
-  if (kind === "box_status" || kind === "activation_progress") return ["state"];
+  if (kind === "roster_changed" || kind === "box_status" || kind === "activation_progress") return ["state"];
   if (kind === "approval_pending" || kind === "secret_requested" || kind === "handover_pending") return ["attention", "state", "cards"];
   if (["task_changed", "approval_settled", "wait_settled", "reply_mark", "question", "credentials_needed", "credentials_covered", "prompt", "told", "turn_finished", "turn_failed",
     "error"].indexOf(kind) >= 0) return ["attention", "state"];

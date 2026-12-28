@@ -771,8 +771,9 @@ function sliceRead(name) {
  */
 function sliceSoon(name) {
   var slice = storeRead(store, name);
-  clearTimeout(slice.timer);
+  if (slice.timer) return; // keep the first deadline even on a busy stream
   slice.timer = setTimeout(function () {
+    slice.timer = null;
     if (slice.loading) { slice.again = true; return; }
     slice.loading = true;
     var read = false;

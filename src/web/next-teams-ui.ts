@@ -51,11 +51,10 @@ function renderTeams(agents) {
       var to = input.value.trim();
       if (!to || to === teams.chosen) { teams.renaming = false; render(); return; }
       save.disabled = cancel.disabled = input.disabled = true;
-      postJson("/api/teams/rename", { from: teams.chosen, to: to }).then(function () {
-        teams.renaming = false; teams.chosen = "";
-        // The server writes a team's name its own way (lower case, hyphens): the one it now is, is chosen.
-        var written = to.toLowerCase().replace(/\\s+/g, "-");
-        refresh().then(function () { chooseTeam(teamsOf(agentsHere()).filter(function (name) { return name.toLowerCase() === written; })[0] || ""); });
+      postJson("/api/teams/rename", { from: teams.chosen, to: to }, undefined, { keepEdits: true }).then(function (got) {
+        // The registry owns normalization. Retain its answer even if refresh is already in flight.
+        chooseTeam(got.team);
+        refresh();
       }, function (error) {
         save.disabled = cancel.disabled = input.disabled = false;
         failed(error);
