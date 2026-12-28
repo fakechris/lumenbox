@@ -5,14 +5,15 @@
  * was asked and answered. A personal installation has no guests, and the pane says so.
  */
 export const NEXT_SET_GUESTS_JS = `
-var guests = { data: null, error: "", audit: null, auditError: "", days: "7", held: false, tab: "policy", auditLimit: 60 };
+/** What is held is read and written through its slot (page-read.ts): the settings whole, the audit list under its filters. */
+var guests = { data: null, error: "", audit: null, auditError: "", days: "7", held: false, tab: "policy", auditLimit: 60, read: readSlot(), auditRead: readSlot() };
 
 function loadGuests() {
-  getJson("/api/guests").then(function (got) { guests.data = got; guests.error = ""; if (got.available) loadGuestAudit(); }, function (error) { guests.data = {}; guests.error = error.message; })
-    .then(function () { if (next.view === "settings") render(); });
+  readLatest(guests.read, "/api/guests", function (got) { guests.data = got; guests.error = ""; if (got.available) loadGuestAudit(); }, function (error) { guests.data = {}; guests.error = error.message; })
+    .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
 }
 function loadGuestAudit() {
-  getJson("/api/guests/audit?days=" + encodeURIComponent(guests.days) + (guests.held ? "&held=1" : "")).then(function (got) {
+  readLatest(guests.auditRead, "/api/guests/audit?days=" + encodeURIComponent(guests.days) + (guests.held ? "&held=1" : ""), function (got) {
     guests.audit = got; guests.auditError = "";
     if (next.view === "settings") render();
   }, function (error) {
@@ -20,8 +21,16 @@ function loadGuestAudit() {
     if (next.view === "settings") render();
   });
 }
-/** Every write answers with the whole state, which replaces what is shown. */
-function guestWrite(path, body) { return postJson(path, body).then(function (got) { guests.data = got; render(); }, function (error) { failed(error); loadGuests(); }); }
+/** Every write answers with the whole state, which replaces what is shown unless another write was on its way with it. */
+function guestWrite(path, body) { return writeLatest(guests.read, postJson(path, body), { whole: function (got) { guests.data = got; render(); }, again: loadGuests, failed: function (error) { failed(error); loadGuests(); } }); }
+/** A write to what the audit lists: the list is read again under the filters now chosen, whatever the write answered. */
+/** A limit saved from its own field (saveLimit): the settings are read again after it, and no earlier answer is taken for them. */
+function guestLimitWrite(input, path, body) {
+  var request = postJson(path, body, undefined, { keepEdits: true });
+  saveLimit(input, request, function () {});
+  writeLatest(guests.read, request, { again: loadGuests, failed: loadGuests });
+}
+function guestAuditWrite(path, body) { return writeLatest(guests.auditRead, postJson(path, body), { again: loadGuestAudit, failed: function (error) { failed(error); loadGuestAudit(); } }); }
 
 function guestCollectionName(collection) {
   return collection.id === "general" && !collection.name ? t("ui.guests.general-collection") : collection.name;
@@ -63,7 +72,7 @@ function guestAnswersBlock() {
   cap.value = String(data.perGroupPerDay || ""); cap.inputMode = "numeric";
   limitField(cap, "guest:day", function () {
     var value = Number(cap.value);
-    if (Number.isInteger(value) && value >= 1) saveLimit(cap, postJson("/api/guests/cap", { perGroupPerDay: value }, undefined, { keepEdits: true }), loadGuests);
+    if (Number.isInteger(value) && value >= 1) guestLimitWrite(cap, "/api/guests/cap", { perGroupPerDay: value });
     else cap.focus();
   });
   limitsCard.appendChild(labelled(t("ui.next.guests.cap"), cap));
@@ -76,8 +85,7 @@ function guestAnswersBlock() {
     var said = Number(exchanges.value), within = Number(minutes.value);
     if (!(Number.isInteger(said) && said >= 0 && said <= limit.exchanges)) { exchanges.focus(); return; }
     if (!(Number.isInteger(within) && within >= 1 && within <= limit.minutes)) { minutes.focus(); return; }
-    var request = postJson("/api/guests/window", { exchanges: said, minutes: within }, undefined, { keepEdits: true });
-    saveLimit([exchanges, minutes], request, loadGuests);
+    guestLimitWrite([exchanges, minutes], "/api/guests/window", { exchanges: said, minutes: within });
   });
   row.appendChild(exchanges); row.appendChild(el("span", "why", t("ui.next.guests.turnsUnit")));
   row.appendChild(minutes); row.appendChild(el("span", "why", t("ui.next.guests.minutesUnit")));
@@ -168,7 +176,7 @@ function guestAuditBlock() {
       var label = el("label", "tool"), hold = el("input");
       hold.type = "checkbox"; hold.checked = !!group.hold;
       hold.addEventListener("change", function () {
-        postJson("/api/guests/hold", { door: group.door, chatKey: group.chatKey, hold: hold.checked }).then(loadGuestAudit, function (error) { failed(error); loadGuestAudit(); });
+        guestAuditWrite("/api/guests/hold", { door: group.door, chatKey: group.chatKey, hold: hold.checked });
       });
       label.appendChild(hold); label.appendChild(document.createTextNode(" " + t("ui.next.guests.hold", { group: group.door + " · " + group.chatKey })));
       holdBox.appendChild(label);
@@ -188,7 +196,7 @@ function guestAuditBlock() {
       [["approve", t("ui.next.guests.send")], ["discard", t("ui.next.guests.discard")]].forEach(function (pair) {
         var go = el("button", pair[0] === "approve" ? "act-primary" : "act", pair[1]);
         go.addEventListener("click", function () {
-          postJson("/api/guests/audit/" + pair[0], { turnId: row.turnId }).then(function (got) { guests.audit = got; render(); }, function (error) { failed(error); loadGuestAudit(); });
+          guestAuditWrite("/api/guests/audit/" + pair[0], { turnId: row.turnId });
         });
         acts.appendChild(go);
       });

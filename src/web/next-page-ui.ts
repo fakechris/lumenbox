@@ -8,7 +8,7 @@ import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
  */
 import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { ROW_ORDER_JS } from "./row-order.ts";
-import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
+import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { PAGE_READ_JS } from "./page-read.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
 import { NEXT_REMINDER_ENDS_JS } from "./next-reminder-ends-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
@@ -875,6 +875,7 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(function () { node.hidden = true; }, 3200);
 }
 function failed(error) { toast(t("ui.next.failed", { error: error && error.message ? error.message : String(error) })); }
+${PAGE_READ_JS}
 ${COMPONENT_VERSIONS_JS}
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}

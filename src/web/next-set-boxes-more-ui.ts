@@ -4,14 +4,17 @@
  * what the host process itself is using. Each is shown only where the installation has it.
  */
 export const NEXT_SET_BOXES_MORE_JS = `
-var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: null, resources: null, snapshot: "", sites: null };
+var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: null, resources: null, snapshot: "", sites: null, reads: {} };
 
+/** Each thing here is read whole, through its own slot (page-read.ts): a late answer never replaces a later one, or what a save left. */
+function boxMoreSlot(path) { return boxMore.reads[path] || (boxMore.reads[path] = readSlot()); }
+function readQuotas() { readLatest(boxMoreSlot("/api/quotas"), "/api/quotas", function (got) { boxMore.quotas = got; if (next.view === "settings") render(); }, function () {}); }
 function loadBoxMore(organisationOnly) {
-  var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
+  var also = function (path, keep) { readLatest(boxMoreSlot(path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
   if (!organisationOnly && settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
   boxMore.waitingForSetup = !settings.setup;
   if (!isOrganisation()) return;
-  also("/api/quotas", function (got) { boxMore.quotas = got; });
+  readQuotas();
   also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
   also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
 }
@@ -104,7 +107,8 @@ function quotaBlock() {
       body[row.kind === "person" ? "personBoxQuotas" : "departmentBoxQuotas"][row.id] = read.value;
     });
     if (bad) { bad.focus(); toast(t("ui.next.boxset.quotaRange")); return; }
-    postJson("/api/quotas", body).then(function (got) { boxMore.quotas = got; toast(t("ui.next.settings.saved2")); render(); }, failed);
+    writeLatest(boxMoreSlot("/api/quotas"), postJson("/api/quotas", body), {
+      whole: function (got) { boxMore.quotas = got; render(); }, again: readQuotas, done: function () { toast(t("ui.next.settings.saved2")); }, failed: failed });
   });
   box.appendChild(save);
   return box;

@@ -210,8 +210,8 @@ export function lowered(baseline, files) {
  * guard (INV-1660) — a chat command, a Settings pane or a rule-file key outside its one home — and
  * the prompt ratchet (INV-1857) — the bytes of prompt and tool list an agent is sent, held in
  * `prompt-baseline.json` — and the surface ratchet (INV-2201) — the stable list of docs/106 §3, held in
- * `surface-baseline.json` — and the page-state guard (INV-2853) — top-level vars in the page scripts and calls
- * of `refreshSoon()`, held in `page-state-baseline.json`. Their problems are this check's problems; what one
+ * `surface-baseline.json` — and the page-state guard (INV-2853, INV-3827) — top-level vars in the page scripts, calls
+ * of `refreshSoon()` and the page scripts' own calls of `getJson()`, held in `page-state-baseline.json`. Their problems are this check's problems; what one
  * says when it passes is passed on.
  */
 function guard(root, script, args = []) {

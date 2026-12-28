@@ -353,9 +353,9 @@ test("clearing audit filters owns all dates and choices through draft replay", (
 
 test("a folder chooser survives redraws of its own publish form only", async () => {
   const next = { keptView: null as unknown };
-  const orgSkills = { from: "folder", histories: new Map() };
+  const orgSkills = { from: "folder", histories: new Map(), read: { asked: 0, wrote: 0, sent: 0, writing: 0 } };
   let writes = 0;
-  const page = pageFunctions([...EDITS, "orgSkillPublishForm", "orgSkillPicker", "readSkillFolder", "publishOrgSkill", "keepOrgSkills", "warnOf"], {
+  const page = pageFunctions([...EDITS, "orgSkillPublishForm", "orgSkillPicker", "readSkillFolder", "publishOrgSkill", "orgSkillsWrite", "orgSkillsRefused", "readSlot", "writeLatest", "warnOf"], {
     next, orgSkills, el, selectOf: () => el("select"), document: { activeElement: null }, t: String,
     render() {}, toast() {}, setTimeout() {}, loadOrgSkills() {}, postJson: async () => { writes++; return { published: "notes" }; },
   });
@@ -395,12 +395,12 @@ test("a library change retires in-flight catalog, health and comparison reads", 
   const skillsUi = { loadSeq: 0, data: null, catalog: null, diffs: new Map() };
   let finish!: (data: unknown) => void;
   const late = new Promise(resolve => { finish = resolve; });
-  const page = pageFunctions(["loadSkillsUi", "invalidateSkillsUi", "loadUpstreamDiff", "keepOrgSkills"], {
-    next, skillsUi, orgSkills: { revision: 0, histories: new Map() }, render() {}, getJson: () => late,
+  const page = pageFunctions(["loadSkillsUi", "invalidateSkillsUi", "loadUpstreamDiff", "orgSkillsWrite", "writeLatest"], {
+    next, skillsUi, orgSkills: { read: { asked: 0, wrote: 0, sent: 0, writing: 0 }, histories: new Map() }, render() {}, loadOrgSkills() {}, orgSkillsRefused() {}, getJson: () => late,
   });
   page.loadSkillsUi!();
   page.loadUpstreamDiff!({ slug: "donation", orgVersion: 1 }, "library");
-  page.keepOrgSkills!({ skills: [{ slug: "donation", version: 2 }] });
+  await page.orgSkillsWrite!(Promise.resolve({ skills: [{ slug: "donation", version: 2 }] }));
   finish({ skills: [{ slug: "donation", version: 1 }] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(skillsUi.data, null);
