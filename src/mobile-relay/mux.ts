@@ -92,7 +92,14 @@ type ControlFrame =
     }
   | { type: "stream_opened"; streamId: number }
   | { type: "window_update"; streamId: number; deltaBytes: number }
-  | { type: "host_sleeping"; at: string; reason: string };
+  | { type: "host_sleeping"; at: string; reason: string }
+  | { type: "direct_candidates"; version: number; revision: number; urls: string[] };
+
+export interface DirectCandidatesNotice {
+  readonly version: 1;
+  readonly revision: number;
+  readonly urls: readonly string[];
+}
 
 interface OutboundCredit {
   available: number;
@@ -127,6 +134,7 @@ export interface RelayMuxOptions {
   readonly initialWindowBytes?: number;
   readonly maxRecordBytes?: number;
   readonly onHostSleeping?: (info: { at: string; reason: string }) => void;
+  readonly onDirectCandidates?: (notice: DirectCandidatesNotice) => void;
   readonly onProtocolError?: (err: Error) => void;
 }
 
@@ -139,6 +147,7 @@ export class RelayMux {
   private readonly initialWindowBytes: number;
   private readonly maxRecordBytes: number;
   private readonly onHostSleeping: ((info: { at: string; reason: string }) => void) | undefined;
+  private readonly onDirectCandidates: ((notice: DirectCandidatesNotice) => void) | undefined;
   private readonly onProtocolError: ((err: Error) => void) | undefined;
 
   private nextStreamId: number;
@@ -160,6 +169,7 @@ export class RelayMux {
     this.initialWindowBytes = options.initialWindowBytes ?? DEFAULT_INITIAL_WINDOW_BYTES;
     this.maxRecordBytes = options.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES;
     this.onHostSleeping = options.onHostSleeping;
+    this.onDirectCandidates = options.onDirectCandidates;
     this.onProtocolError = options.onProtocolError;
     this.nextStreamId = options.role === "client" ? 1 : 2;
   }
@@ -216,6 +226,11 @@ export class RelayMux {
   /** Emits an immediate `host_sleeping` control notice before macOS suspends sockets (docs/109 §3.3). */
   notifyHostSleeping(reason = "suspend", at = new Date().toISOString()): void {
     this.sendControl({ type: "host_sleeping", at, reason });
+  }
+
+  /** Shares the host's current direct LAN/Tailscale candidate URLs over an authenticated session. */
+  notifyDirectCandidates(urls: readonly string[], revision: number): void {
+    this.sendControl({ type: "direct_candidates", version: 1, revision, urls: [...urls] });
   }
 
   /** Executes a virtual `/api/v1/*` HTTP request over the encrypted multiplex channel. */
@@ -389,6 +404,14 @@ export class RelayMux {
       }
       case "host_sleeping": {
         this.onHostSleeping?.({ at: frame.at, reason: frame.reason });
+        break;
+      }
+      case "direct_candidates": {
+        if (frame.version !== 1 || !Number.isInteger(frame.revision) || frame.revision < 0 || !Array.isArray(frame.urls)) {
+          return;
+        }
+        const urls = frame.urls.filter((entry): entry is string => typeof entry === "string");
+        this.onDirectCandidates?.({ version: 1, revision: frame.revision, urls });
         break;
       }
       case "http_request": {

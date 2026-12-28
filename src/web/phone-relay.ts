@@ -86,14 +86,18 @@ export interface PhoneRelayDeps {
 export interface DirectListener {
   directListenHost: string;
   directListenPort: number;
-  allowDirectPeer(address: string): boolean;
+  allowDirectPeer(remoteAddress: string, localAddress?: string): boolean;
 }
 
 export interface PhoneRelay {
+  readonly routeId: string;
   listen(listener: DirectListener): Promise<string>;
+  stopDirect(): Promise<void>;
+  directPort(): number | undefined;
+  setDirectCandidates(urls: readonly string[]): void;
   /** A QR code a phone pairs with, for two minutes, once, as `pairing`'s person; or why not. */
   pair(pairing: PairingFor, by: string): { link: string; expiresAt: string; qrSvg: string } | ApiError;
-  /** The Mac is going to sleep: every connected phone is told now. False when the relay is not connected. */
+  /** The Mac is going to sleep: every connected phone is told now. False when no phone transport is up. */
   sleeping(reason: string): boolean;
   /** Ends the relay sessions of every phone whose device ended or whose person's access did. */
   recheck(): void;
@@ -239,17 +243,28 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
     },
   };
 
-  let running: RunningHostConnector | undefined, stopped = false, attempt = 0, timer: NodeJS.Timeout | undefined;
-  const host = { routeId: identity.routeId, hostKeypair: identity.keypair, offerManager: offers, deviceStore: phones, handlers };
+  let relayConnector: RunningHostConnector | undefined;
+  let directConnector: RunningHostConnector | undefined;
+  let currentDirectUrls: string[] = [];
+  let candidateRevision = 0;
+  let stopped = false, attempt = 0, timer: NodeJS.Timeout | undefined;
+  const host = {
+    routeId: identity.routeId,
+    hostKeypair: identity.keypair,
+    offerManager: offers,
+    deviceStore: phones,
+    handlers,
+    getDirectCandidates: () => (currentDirectUrls.length > 0 ? { revision: candidateRevision, urls: currentDirectUrls } : undefined),
+  };
   const connect = async (relayUrl: string): Promise<void> => {
     try {
       const connector = await startHostRelayConnector({ ...host, relayUrl });
       if (stopped) { await connector.close(); return; }
-      running = connector;
+      relayConnector = connector;
       attempt = 0;
       deps.log(`phone relay: connected to ${deps.relayUrl}`);
       await connector.relayClosed;
-      running = undefined;
+      if (relayConnector === connector) relayConnector = undefined;
       if (!stopped) deps.log(`phone relay: ${deps.relayUrl} closed the connection; connecting again`);
     } catch (error) {
       if (attempt === 0) deps.log(`phone relay: cannot reach ${deps.relayUrl} (${error instanceof Error ? error.message : String(error)}); trying again`);
@@ -262,16 +277,59 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
   if (deps.relayUrl) void connect(deps.relayUrl);
 
   return {
+    routeId: identity.routeId,
     async listen(listener) {
-      if (deps.relayUrl || running || stopped) throw new Error("Phone transport already configured");
-      running = await startHostRelayConnector({ ...host, ...listener });
-      return running.directUrl!;
+      if (directConnector || stopped) throw new Error("Phone direct listener already active");
+      const connector = await startHostRelayConnector({ ...host, ...listener });
+      if (stopped) {
+        await connector.close();
+        throw new Error("Phone transport stopped");
+      }
+      directConnector = connector;
+      return connector.directUrl!;
+    },
+    async stopDirect() {
+      const previous = directConnector;
+      directConnector = undefined;
+      await previous?.close();
+    },
+    directPort: () => directConnector?.directPort,
+    setDirectCandidates(urls) {
+      const next = [...new Set(urls)];
+      if (next.length === currentDirectUrls.length && next.every((url, idx) => url === currentDirectUrls[idx])) return;
+      currentDirectUrls = next;
+      candidateRevision += 1;
+      relayConnector?.broadcastDirectCandidates(currentDirectUrls, candidateRevision);
     },
     pair(pairing, by) {
-      if (running === undefined) return apiError("phone-relay-offline", { relay: deps.relayUrl ?? "" });
-      // Existing clients require a relay field even for a direct link. Never send them off LAN.
-      const direct = running.directUrl;
-      const offer = offers.mintOffer({ hostPublicKey: identity.keypair.publicKey, relayUrl: direct ?? deps.relayUrl!, ...(direct ? { directUrls: [direct] } : {}), routeId: identity.routeId, holder: pairing });
+      if (relayConnector === undefined && directConnector === undefined) {
+        return apiError("phone-relay-offline", { relay: deps.relayUrl ?? "" });
+      }
+      const advertised = currentDirectUrls.length > 0
+        ? [...currentDirectUrls]
+        : directConnector?.directUrl ? [directConnector.directUrl] : [];
+      // Existing clients require a relay field even for a direct-only link. Never send them off LAN.
+      const relayField = deps.relayUrl ?? advertised[0];
+      if (!relayField) return apiError("phone-relay-offline", { relay: "" });
+      const minDirect = deps.relayUrl ? 0 : 1;
+      let directList = [...advertised];
+      let offer = offers.mintOffer({
+        hostPublicKey: identity.keypair.publicKey,
+        relayUrl: relayField,
+        ...(directList.length > 0 ? { directUrls: directList } : {}),
+        routeId: identity.routeId,
+        holder: pairing,
+      });
+      while (Buffer.byteLength(offer.uri) > PHONE_QR_MAX_BYTES && directList.length > minDirect) {
+        directList = directList.slice(0, -1);
+        offer = offers.mintOffer({
+          hostPublicKey: identity.keypair.publicKey,
+          relayUrl: relayField,
+          ...(directList.length > 0 ? { directUrls: directList } : {}),
+          routeId: identity.routeId,
+          holder: pairing,
+        });
+      }
       if (Buffer.byteLength(offer.uri) > PHONE_QR_MAX_BYTES) return apiError("phone-relay-too-long", { bytes: PHONE_QR_MAX_BYTES });
       try {
         deps.recordMint({ at: new Date().toISOString(), event: "pairing-shown", kind: "device", for: pairing.principalId, by, expiresAt: offer.expiresAt, ...(pairing.signedInAt !== undefined ? { signedInAt: pairing.signedInAt } : {}) });
@@ -279,8 +337,9 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       return { link: offer.uri, expiresAt: offer.expiresAt, qrSvg: qrSvg(offer.uri) };
     },
     sleeping(reason) {
-      running?.broadcastHostSleeping(reason);
-      return running !== undefined;
+      relayConnector?.broadcastHostSleeping(reason);
+      directConnector?.broadcastHostSleeping(reason);
+      return relayConnector !== undefined || directConnector !== undefined;
     },
     recheck() {
       for (const [deviceId, entry] of [...live]) {
@@ -289,11 +348,15 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
         for (const close of [...entry.closers]) close();
       }
     },
-    connected: () => running !== undefined,
+    connected: () => relayConnector !== undefined || directConnector !== undefined,
     async close() {
       stopped = true;
       clearTimeout(timer);
-      await running?.close();
+      const r = relayConnector;
+      const d = directConnector;
+      relayConnector = undefined;
+      directConnector = undefined;
+      await Promise.all([r?.close(), d?.close()]);
       inner.close();
     },
   };

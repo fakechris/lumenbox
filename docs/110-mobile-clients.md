@@ -153,11 +153,17 @@ reconnection**:
   starts and again after any drop (`src/web/phone-relay.ts`). An organisation never uses this path.
 - **Local only.** With no relay or public address configured, access starts off. In the personal
   desktop app, Settings → Mine → Phones → Connect a phone asks the owner before enabling an
-  encrypted listener on one private Wi-Fi or Ethernet IPv4 address. Only peers on that subnet
-  can connect. The web server stays on loopback. The QR advertises the same local socket in
-  `direct` and the required `relay` field; no external fallback is configured. Restart reuses the
-  saved interface, address, prefix and port. After an address change, retry and scan again.
-  Turning access off closes the listener and sessions; remove a device to revoke it permanently.
+  encrypted listener restricted to the Mac's current private Wi-Fi/Ethernet subnets and Tailscale
+  (`100.64.0.0/10` / MagicDNS). The web server stays on loopback. The Mac advertises `_lumenbox._tcp`
+  over mDNS (`v=1`, `route=<routeId>`, `path=/direct`) and automatically follows LAN IP and Tailscale
+  changes without requiring a new QR scan once paired. Turning access off closes the listener, stops
+  mDNS and drops sessions; remove a device to revoke it permanently.
+- **Relay with direct upgrade.** When `AGENTBOX_MOBILE_RELAY` is set on the personal desktop app,
+  the Mac also keeps the subnet-gated direct listener and mDNS advertisement running, includes current
+  LAN and Tailscale URLs in pairing offers when they fit, and pushes authenticated `direct_candidates`
+  control frames (`{ type: "direct_candidates", version: 1, revision, urls }`) over active relay
+  sessions on connect and whenever the Mac's addresses change so phones can probe and upgrade from
+  relay to direct `Noise_IK` without interrupting active work.
 - **Pairing is the sign-in.** *Connect a phone* (the same button and route as organisation pairing,
   `POST /api/devices/pairing`, after a sign-in in the last ten minutes) shows
   `lumenbox://pair#hostPub=…&relay=…&route=…&pairSecret=…` instead of the organisation's
