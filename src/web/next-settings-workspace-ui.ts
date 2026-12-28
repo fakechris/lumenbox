@@ -166,6 +166,7 @@ a.settings-item::after { content: "↗"; }
 .audit-cmd-row { display: flex; flex-direction: column; gap: 3px; padding: var(--set-inset-pad); border: var(--set-border-card); border-radius: var(--set-radius-inset); background: var(--set-surface-card); }
 .audit-cmd-row code { font: 12px/1.45 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .guest-agent-row { padding: var(--set-inset-pad); border: var(--set-border-card); border-radius: var(--set-radius-inset); background: var(--set-surface-card); display: flex; flex-direction: column; gap: 8px; }
+.guest-agent-row .guest-warning { margin: 0; white-space: normal; overflow-wrap: anywhere; color: var(--warn-text, inherit); }
 .guest-agent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--set-card-gap); flex-wrap: wrap; }
 .guest-agent-head select { width: auto; min-width: 150px; }
 .guest-hold-list { display: flex; flex-direction: column; gap: 6px; padding: var(--set-inset-pad); border-radius: var(--set-radius-inset); background: var(--set-surface-inset); border: var(--set-border-card); margin: 10px 0; }

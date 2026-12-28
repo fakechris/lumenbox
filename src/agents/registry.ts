@@ -34,6 +34,8 @@ import { guardMemoryCandidate } from "../host/memory-guard.ts"; import type { To
 import { BOX_RECORD_FILENAME, ensureBoxRecord, type BoxRecord } from "../box/identity.ts";
 import { BOXES_FILENAME, type BoxEntry, ensureBoxes, saveBoxes } from "../box/boxes.ts";
 import { DEFAULT_CONTAINER } from "../box/docker.ts";
+import { normaliseTags, MAX_TAG_CHARS, renameRefusal } from "./team-names.ts";
+export { normaliseTags, MAX_TAGS, MAX_TAG_CHARS } from "./team-names.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isTodoStatus, type Checkpoint, type DurableState, type TodoItem } from "../host/durable.ts";
@@ -119,30 +121,6 @@ export const SHARED_MEMORY_DIRNAME = "shared-memory";
 export const PLAN_FILENAME = "plan.md";
 export const TODOS_FILENAME = "todos.json";
 export const BOX_OWNER_FILENAME = "box-owner";
-
-/** How many teams one agent may be in, and how long a team name may be. */
-export const MAX_TAGS = 5;
-export const MAX_TAG_CHARS = 24;
-
-/**
- * Team names, cleaned up.
- *
- * Lowercased and trimmed so "Editorial" and "editorial " are one team rather than two — the
- * failure that makes grouping useless is two spellings of the same department. Deduplicated,
- * bounded, and anything that is not a word is dropped rather than refused: this is called from a
- * tool an agent uses, and a refusal there costs a turn to learn something the system can fix.
- */
-export function normaliseTags(tags: readonly unknown[]): string[] {
-  const seen: string[] = [];
-  for (const raw of tags) {
-    if (typeof raw !== "string") continue;
-    const tag = raw.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9\u4e00-\u9fff-]/g, "");
-    if (tag === "" || tag.length > MAX_TAG_CHARS) continue;
-    if (!seen.includes(tag)) seen.push(tag);
-    if (seen.length >= MAX_TAGS) break;
-  }
-  return seen;
-}
 
 export interface AgentProfile {
   name: string;
@@ -623,16 +601,16 @@ export class AgentRegistry {
    * is written; the writes are per-file temp-and-rename; and should one fail part-way, the
    * profiles already written are put back before the error is reported.
    */
-  renameTeam(from: string, to: string): { renamed: string[] } | { refused: string } {
+  renameTeam(from: string, to: string): { renamed: string[] } | ReturnType<typeof renameRefusal> {
     const [source] = normaliseTags([from]);
     const [target] = normaliseTags([to]);
-    if (source === undefined) return { refused: `"${from}" is not a team name.` };
-    if (target === undefined) return { refused: `"${to}" is not a usable team name — letters, digits and hyphens, up to ${MAX_TAG_CHARS} characters.` };
-    if (source === target) return { refused: `"${source}" is already the team's name.` };
+    if (source === undefined) return renameRefusal("team-source", { name: from });
+    if (target === undefined) return renameRefusal("team-target", { name: to, max: MAX_TAG_CHARS });
+    if (source === target) return renameRefusal("team-unchanged", { name: source });
     const members = this.list().filter(record => (record.profile.tags ?? []).includes(source));
-    if (members.length === 0) return { refused: `No agent is in a team called "${source}".` };
+    if (members.length === 0) return renameRefusal("team-missing", { name: source });
     if (this.list().some(record => (record.profile.tags ?? []).includes(target))) {
-      return { refused: `A team called "${target}" already exists; merging two teams is not a rename. Move the agents with their Teams field instead.` };
+      return renameRefusal("team-conflict", { name: target });
     }
     const written: { id: string; before: AgentProfile }[] = [];
     try {
@@ -644,7 +622,7 @@ export class AgentRegistry {
       }
     } catch (error) {
       for (const { id, before } of written) this.writeProfile(id, before);
-      return { refused: `Renaming stopped at ${written.length + 1} of ${members.length} members and was rolled back: ${error instanceof Error ? error.message : String(error)}` };
+      return renameRefusal("team-rollback", { at: written.length + 1, total: members.length, why: error instanceof Error ? error.message : String(error) });
     }
     return { renamed: members.map(record => record.id) };
   }

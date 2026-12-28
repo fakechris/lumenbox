@@ -76,7 +76,7 @@ function page() {
     openForkPage: (fork: { child: string; parent: string; agentId: string }) => { opened.push(["beside", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(["routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(["autoModeChip", "routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
@@ -124,6 +124,7 @@ test("Run now on the tab is the timed tasks page's own: offered for what a sched
   (context.settings as { routines: unknown }).routines = [
     { slug: "hook", name: "收到回调", kind: "webhook", runnerId: "sec" },
     { slug: "word", name: "听到消息", kind: "message", runnerId: "sec" },
+    { slug: "record", name: "只登记", kind: "schedule", runnerId: "sec", mode: "observe" },
     { slug: "off", name: "已停用的", kind: "schedule", runnerId: "sec", paused: true },
     { slug: "held", name: "主机暂停的", kind: "schedule", runnerId: "sec", paused: true, hold: { reason: "failed twice" } },
   ];
@@ -131,6 +132,8 @@ test("Run now on the tab is the timed tasks page's own: offered for what a sched
   const opened = (slug: string) => { run(`screen2.sideOpen = "${slug}"; screen2.sideRuns = { key: "${slug}", rows: [], failed: false }`); return run<Node>(`routinesTab({ id: "sec", name: "Mia" })`); };
   assert.equal(opened("hook").of("act").length, 0, "a webhook's task is started by its webhook: the server refuses a run by hand, so none is offered");
   assert.equal(opened("word").of("act").length, 0);
+  assert.equal(opened("record").of("act").length, 0);
+  assert.ok(opened("record").of("chip").some(node => node.textContent === "只记录，不运行"));
 
   opened("off").of("act")[0]!.clicks[0]!(); await settle();
   assert.equal(posted.length, 0, "one a person turned off is not run behind their back");
@@ -150,7 +153,7 @@ test("the schedules are read once for the tab, and an agent with no timed task s
   await answer({ schedules: SCHEDULES });
   pane = run<Node>(`routinesTab({ id: "iris", name: "Iris" })`);
   assert.match(pane.text(), /这个智能体没有定时任务/);
-  assert.match(pane.text(), /跟 Iris 说/);
+  assert.match(pane.text(), /请告诉 Iris/);
 });
 
 test("the work sent out lists every background run, from whichever conversation sent it, and each opens beside the conversation", async () => {
@@ -159,7 +162,7 @@ test("the work sent out lists every background run, from whichever conversation 
   let pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   assert.deepEqual(asked, ["/api/conversations?agent=sec&limit=200"]);
   assert.match(pane.text(), /正在读取/);
-  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  assert.doesNotMatch(pane.text(), /暂无派出的工作/);
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number before it is known");
 
@@ -184,7 +187,7 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.equal(asked.length, 2);
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2, "the rows stay while they are read again");
   await answer({ conversations: [] });
-  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
+  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /暂无派出的工作/, "read and empty: now it may be said");
 });
 
 test("what the conversation asked of teammates is listed with the work sent out, counted with it, and opens where the teammate took it up", async () => {
@@ -205,11 +208,11 @@ test("what the conversation asked of teammates is listed with the work sent out,
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 共 3 项", "two background runs and one request");
   // The conversation not read yet, or not readable: what it asked is unknown, which is not "none" and not a number.
-  for (const [state, said] of [[`chat.loadedFor = ""`, /正在读这个对话派给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /没能读到这个对话/]] as const) {
+  for (const [state, said] of [[`chat.loadedFor = ""`, /正在加载本对话中发给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /无法读取本对话/]] as const) {
     run(state);
     const unread = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text();
     assert.match(unread, said);
-    assert.doesNotMatch(unread, /它没有派出去的工作/);
+    assert.doesNotMatch(unread, /暂无派出的工作/);
     run(`sideTabCounts({ id: "sec" })`);
     assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number while it is not known");
   }
@@ -227,7 +230,7 @@ test("a run that starts while the list is being read is not lost: the list is re
   assert.equal(asked.length, 1, "not a second read on top of the first");
   await answer({ conversations: [] }); // the old answer
   assert.equal(asked.length, 2, "one more read for what changed meanwhile");
-  assert.doesNotMatch(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "an answer that a change has overtaken is not said as how things are");
+  assert.doesNotMatch(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /暂无派出的工作/, "an answer that a change has overtaken is not said as how things are");
   await answer({ conversations: TALKS });
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2);
   assert.equal(asked.length, 2, "and no read after that without a reason");
@@ -240,6 +243,6 @@ test("a read of the work sent out that failed says so, with a way to read again,
   await new Promise(resolve => setImmediate(resolve));
   const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   assert.match(pane.text(), /offline/);
-  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  assert.doesNotMatch(pane.text(), /暂无派出的工作/);
   assert.equal(pane.all().filter(node => node.tag === "button").length, 1, "one press reads it again");
 });

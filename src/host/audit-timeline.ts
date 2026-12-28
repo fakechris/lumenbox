@@ -163,6 +163,7 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
   const rows: AuditRow[] = [];
   const kinds = new Set<string>();
   const approvals = new Map<string, string>();
+  const skillVersions = new Map<string, number>();
   const cursor = query.before === undefined ? undefined : { at: query.before.slice(0, query.before.indexOf("|")), key: query.before.slice(query.before.indexOf("|") + 1) };
   for (const [ledger, shape] of Object.entries(LEDGERS)) {
     let position = 0;
@@ -171,10 +172,22 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
       let line: Line;
       try { line = JSON.parse(raw) as Line; } catch { continue; }
       if (ledger === "policy.jsonl" && line.kind === "approval-requested" && typeof line.id === "string" && typeof line.agentId === "string") approvals.set(line.id, line.agentId);
+      // A date filter can hide the preceding release. Follow ledger order, never
+      // infer version minus one or confuse the rollback source with its predecessor.
+      let prior: number | undefined;
+      if (ledger === "org-skills.jsonl" && typeof line.slug === "string") {
+        if (line.act === "update" || line.act === "rollback") prior = skillVersions.get(line.slug);
+        if (line.act === "withdraw") skillVersions.delete(line.slug);
+        if (line.act === "publish" || line.act === "update" || line.act === "rollback") {
+          if (typeof line.version === "number") skillVersions.set(line.slug, line.version);
+          else skillVersions.delete(line.slug);
+        }
+      }
       const at = text(line.at);
       if (at === undefined || Number.isNaN(Date.parse(at)) || Date.parse(at) < from || Date.parse(at) > to) continue;
       const shaped = shape(line, approvals);
       if (shaped === undefined) continue;
+      if (prior !== undefined) shaped.before = "v" + prior;
       const row = withNames({ key: `${ledger}:${position}`, at, ledger, ...defined(shaped) }, names);
       if (query.person !== undefined && row.by !== query.person && row.person !== query.person && row.owner !== query.person) continue;
       if (query.box !== undefined && row.box !== query.box && !row.items?.some(item => item.box === query.box)) continue;

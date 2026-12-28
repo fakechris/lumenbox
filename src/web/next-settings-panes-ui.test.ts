@@ -15,6 +15,7 @@ import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
 import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
+import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
 import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
@@ -292,7 +293,7 @@ test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages pas
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderGuestsPane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_GUESTS_JS, ctx);
+  vm.runInContext(NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, ctx);
   ctx.render();
   await settle();
 
@@ -618,7 +619,7 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
 test("only a deliberate scope selection changes the binding, even if the admin read fails", async () => {
   let refused = true;
   const ctx = vm.createContext(baseCtx({
-    field: (_name: string, value: string) => ({ input: { value }, label: el("label") }),
+    field: (_name: string, value: string) => { const input = el("input"), label = el("label"); input.value = value; label.appendChild(input); return { input, label }; },
     modelPicker: () => ({ row: el("label"), fill() {} }),
     getJson: async () => {
       if (refused) throw new Error("admin only");
@@ -638,6 +639,8 @@ test("only a deliberate scope selection changes the binding, even if the admin r
   await settle();
   assert.match(form.scopeHint.text(), /read_file, list_dir/);
   assert.ok(!("scopeId" in form.value()));
+  form.teams[0].children[0].value = "青禾站， 补货复核, , 夜班";
+  assert.deepEqual(Array.from(form.value().tags), ["青禾站", "补货复核", "夜班"]);
   const select = form.teams[1].children[0];
   select.value = "";
   select.handlers.get("change")();

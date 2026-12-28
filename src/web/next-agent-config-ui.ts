@@ -132,7 +132,7 @@ function modelFields(agent) {
   return {
     models: [providerLabel, picker.row, backups], teams: [teams.label, scopeLabel], scopeHint: scopeHint,
     value: function () {
-      var body = { provider: provider.value, model: model.input.value.trim(), tags: teams.input.value.split(",").map(function (tag) { return tag.trim(); }).filter(Boolean) };
+      var body = { provider: provider.value, model: model.input.value.trim(), tags: teams.input.value.split(/[,，]/).map(function (tag) { return tag.trim(); }).filter(Boolean) };
       var names = order.filter(Boolean);
       if (JSON.stringify(names) !== JSON.stringify(agent.fallbackProviders || [])) body.fallbackProviders = names;
       if (selectedScope !== undefined) body.scopeId = selectedScope;
@@ -191,6 +191,7 @@ function historyFold(agent) {
       return;
     }
     body.replaceChildren();
+    body.appendChild(el("p", "why", t("ui.next.config.historyScope")));
     if (agentConfig.versions.length === 0) body.appendChild(el("p", "why", t("ui.next.config.noHistory")));
     agentConfig.versions.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 30).forEach(function (version) {
       var line = el("div", "fact"), left = el("span", "why", "v" + version.n + " · " + new Date(version.at).toLocaleString() + " · " + agentName(version.by));

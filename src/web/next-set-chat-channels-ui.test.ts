@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { MESSAGES } from "../i18n/messages.ts";
+import { pageFunctions } from "./testing/first-screen-page.ts";
 import { NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
 import { NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
 
@@ -149,4 +150,35 @@ test("DingTalk's Admin row and overview follow the same live snapshot without le
   assert.equal(shown.drawn(), before, "polling does not wipe an open Admin credential form");
   vm.runInContext("doors.adding = false; render()", shown.context);
   assert.deepEqual([shown.chips().dingtalk, shown.detail(label)], ["ui.next.doors.off", `${label} · ui.next.doors.off`]);
+});
+
+test("roster changes refresh channel choices from the authorized endpoint and retire earlier reads", async () => {
+  const { context } = page(true, [ding({})], true);
+  const pending: ((data: unknown) => void)[] = [];
+  const { next, doors } = context;
+  const refresh = pageFunctions(["renderSettingsPaneContent", "loadDoors"], {
+    next, doors, NATIVE_PANES: {}, render() {},
+    getJson: (path: string) => path === "/api/channels" ? new Promise(resolve => pending.push(resolve)) : Promise.resolve({}),
+  });
+  const draw = () => refresh.renderSettingsPaneContent!(node("main"), "doors", true);
+  draw();
+  next.agents.a = { id: "a", name: "Ada", boxId: "own" };
+  draw();
+  draw();
+  assert.equal(pending.length, 1);
+  next.agents.b = { id: "b", name: "Other", boxId: "other" };
+  draw();
+  const fresh = { records: [{ ...ding({}), boxId: "own" }], agents: Object.values(next.agents) };
+  pending[1]!(fresh);
+  await new Promise(resolve => setImmediate(resolve));
+  pending[0]!({ records: [], agents: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doors.data, fresh);
+  const menus: string[][] = [];
+  context.selectOf = (options: string[][]) => { menus.push(options.map(pair => pair[0]!)); return node("select"); };
+  context.channelsBlock();
+  assert.deepEqual(Array.from(menus[0]!), ["", "a"]);
+  next.agents.a.name = "New";
+  draw();
+  assert.equal(pending.length, 3);
 });

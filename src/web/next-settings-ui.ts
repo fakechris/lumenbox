@@ -42,6 +42,17 @@ function openSettingsPane(key, tab) {
 }
 
 function renderSettingsPaneContent(stage, key, admin) {
+  // The roster signals a change, but only the pane's own endpoint decides which
+  // agents it may offer. Refresh once per visible membership, name or box change.
+  function followRoster(cache, populated, load) {
+    var stamp = JSON.stringify(Object.values(next.agents || {}).map(function (a) { return [a.id, a.name, a.boxId]; }));
+    var previous = cache.roster;
+    cache.roster = stamp;
+    if (previous !== undefined && previous !== stamp && (populated || cache.request)) load();
+  }
+  if (admin && (key === "doors" || key === "organisation") && typeof doors !== "undefined") followRoster(doors, doors.data, loadDoors);
+  if (key === "memory" && typeof memory !== "undefined") followRoster(memory, memory.agents, loadMemory);
+  if (key === "supervision" && typeof supervision !== "undefined") followRoster(supervision, supervision.data, loadSupervision);
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
 

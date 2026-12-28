@@ -115,3 +115,21 @@ test("default permission requests show their direction without projecting arbitr
   assert.deepEqual(page.rows.map(row => row.requestedMode), [undefined, "important_only", "always_ask"]);
   assert.ok(!JSON.stringify(page).includes(PRIVATE));
 });
+
+test("skill updates and rollbacks show the preceding live version across the audit window", async () => {
+  const root = tempDir("audit-skills-");
+  const rows = [
+    { act: "publish", version: 1 },
+    { act: "publish", slug: "other", version: 3 },
+    { act: "update", version: 2 },
+    { act: "rollback", version: 3, fromVersion: 1 },
+    { act: "withdraw" },
+    { act: "publish", version: 4 },
+    { act: "update", slug: "unknown", version: 8 },
+  ];
+  writeFileSync(join(root, "org-skills.jsonl"), rows.map((entry, i) => line({ at: new Date(i * 1000).toISOString(), slug: "manual", ...entry })).join(""));
+  const page = await auditTimeline(root, { from: new Date(2000).toISOString() }, NAMES);
+  assert.deepEqual(page.rows.map(row => [row.before, row.after]), [
+    [undefined, "v8"], [undefined, "v4"], [undefined, undefined], ["v2", "v3"], ["v1", "v2"],
+  ]);
+});

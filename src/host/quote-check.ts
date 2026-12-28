@@ -331,17 +331,21 @@ const QUOTE_RUN_RANGE = { min: 8, max: 400 };
  * were meant as quotation, and a gate that guesses is a gate that accuses.
  */
 export function quotedRuns(answer: string): string[] {
-  const found: { at: number; run: string }[] = [];
+  return [...new Set(quoteSpans(answer).map(one => one.run))];
+}
+
+export function quoteSpans(answer: string): { at: number; end: number; run: string }[] {
+  const found: { at: number; end: number; run: string }[] = [];
   const take = (at: number, run: string): void => {
     const inner = run.trim();
     if (inner.length < QUOTE_RUN_RANGE.min || inner.length > QUOTE_RUN_RANGE.max) return;
-    found.push({ at, run: inner });
+    found.push({ at, end: at + run.length + 1, run: inner });
   };
 
   // Curly and CJK marks first, then blanked out so the straight-quote pass does not see
   // through them. Positions are kept because the two passes find things out of order and a
   // reader checking the list against the answer should not have to re-sort it.
-  const rest = [...answer];
+  const rest = answer.split("");
   for (const match of answer.matchAll(PAIRED)) {
     take(match.index, match[1]!);
     for (let i = match.index; i < match.index + match[0]!.length; i++) rest[i] = " ";
@@ -358,14 +362,12 @@ export function quotedRuns(answer: string): string[] {
     if (straight[i] !== '"') continue;
     if (open === -1) open = i;
     else {
-      take(open + 1, straight.slice(open + 1, i));
+      take(open, straight.slice(open + 1, i));
       open = -1;
     }
   }
 
-  const out: string[] = [];
-  for (const { run } of found.sort((a, b) => a.at - b.at)) if (!out.includes(run)) out.push(run);
-  return out;
+  return found.sort((a, b) => a.at - b.at);
 }
 
 export interface CheckedQuote extends QuoteVerdict {

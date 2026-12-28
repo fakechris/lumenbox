@@ -95,6 +95,35 @@ function adminAlertOptions(box, notices) {
   box.appendChild(feed);
 }
 
+// A redrawn text field gets its draft back programmatically. The browser no longer
+// emits change on blur for that value. Commit on a real departure, never on redraw.
+function limitField(input, key, save) {
+  input.dataset.editKey = "limit:" + key;
+  var restored = false;
+  input.afterDraftRestore = function () { restored = true; };
+  function commit() {
+    if (next.keptView) return; // Chromium can fire change during replaceChildren.
+    restored = false;
+    save();
+  }
+  input.addEventListener("change", commit);
+  input.addEventListener("blur", function () { if (restored) commit(); });
+  input.addEventListener("keydown", function (event) {
+    if (restored && event.key === "Enter" && !event.isComposing) { event.preventDefault(); input.blur(); }
+  });
+}
+
+// One write acknowledges only the submitted value, even while another limit on this agent is edited.
+function saveLimit(input, request, reload) {
+  var submitted = input.value;
+  request.then(function () { toast(t("ui.next.settings.saved2")); }, failed).finally(function () {
+    document.querySelectorAll("#view [data-edit-key]").forEach(function (current) {
+      if (current.dataset.editKey === input.dataset.editKey && current.value === submitted) delete current.dataset.edited;
+    });
+    (reload || loadLimits)();
+  });
+}
+
 function limitsBlock() {
   if (limits.push === null && limits.spend === null) return null;
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), spend = (limits.spend && limits.spend.agents) || {}, push = limits.push || {};
@@ -109,22 +138,22 @@ function limitsBlock() {
     var alerts = mine.budgetMode !== "stop";
     var said = t("ui.next.limits.today", { spent: (mine.spent || 0).toFixed(2), sent: sent.sent || 0 }) + (mine.pausedAt ? " · " + t("ui.next.limits.paused") : "");
     fold.appendChild(el("summary", "", agent.name + " · " + said));
-    var field2 = function (said, value, send) {
+    var field2 = function (name, said, value, send) {
       var input = el("input");
       input.value = value === null || value === undefined ? "" : String(value); input.inputMode = "decimal";
-      input.addEventListener("change", function () {
+      limitField(input, "agent:" + agent.id + ":" + name, function () {
         var read = limitValue(input.value);
         if (!read.ok) { input.focus(); toast(t("ui.next.limits.number")); return; }
         if (send !== sendPush && (read.value === null || read.value <= 0)) { input.value = String(value); toast(t("ui.next.alerts.positive")); return; }
-        send(read.value).then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
+        saveLimit(input, send(read.value));
       });
       body.appendChild(labelled(said, input));
     };
-    field2(t(alerts ? "ui.next.limits.dayAlert" : "ui.next.limits.perDay"), caps.perDay, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDay: value }); });
-    field2(t(alerts ? "ui.next.limits.wakeAlert" : "ui.next.limits.perWake"), caps.perWake, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWake: value }); });
+    field2("perDay", t(alerts ? "ui.next.limits.dayAlert" : "ui.next.limits.perDay"), caps.perDay, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDay: value }); });
+    field2("perWake", t(alerts ? "ui.next.limits.wakeAlert" : "ui.next.limits.perWake"), caps.perWake, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWake: value }); });
     if (server) {
-      field2(t("ui.next.alerts.day"), caps.perDayTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDayTokens: value }); });
-      field2(t("ui.next.alerts.wake"), caps.perWakeTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWakeTokens: value }); });
+      field2("perDayTokens", t("ui.next.alerts.day"), caps.perDayTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDayTokens: value }); });
+      field2("perWakeTokens", t("ui.next.alerts.wake"), caps.perWakeTokens, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWakeTokens: value }); });
       body.appendChild(el("p", "why", t("ui.next.alerts.equiv")));
       var stops = el("input"), stopLabel = el("label", "tool");
       stops.type = "checkbox"; stops.checked = !alerts;
@@ -135,7 +164,7 @@ function limitsBlock() {
       stopLabel.appendChild(stops); stopLabel.appendChild(document.createTextNode(" " + t("ui.next.limits.stops"))); body.appendChild(stopLabel);
     }
     function sendPush(value) { return postJson("/api/agents/push-budget", { id: agent.id, perDay: value }); }
-    field2(t("ui.next.limits.pushes"), sent.perDay, sendPush);
+    field2("push", t("ui.next.limits.pushes"), sent.perDay, sendPush);
     if ((mine.unpricedModels || []).length) body.appendChild(el("p", "why", t("ui.next.spend.unpriced", { models: mine.unpricedModels.join(", ") })));
     fold.appendChild(body); box.appendChild(fold);
   });
@@ -147,19 +176,11 @@ function limitsBlock() {
       var input = el("input");
       input.dataset.ceiling = pair[0];
       input.value = ceiling[pair[0]] === undefined ? "" : String(ceiling[pair[0]]); input.inputMode = "numeric";
-      input.addEventListener("change", function () {
+      limitField(input, "ceiling:" + pair[0], function () {
         var read = limitValue(input.value), asked = {};
         if (!read.ok) { input.focus(); toast(t("ui.next.limits.number")); return; }
         asked[pair[0]] = read.value;
-        var submitted = input.value;
-        postJson("/api/agents/spend-limits", { ceiling: asked }, undefined, { keepEdits: true }).then(function () {
-          toast(t("ui.next.settings.saved2"));
-        }, failed).finally(function () {
-          // Re-read the effective ceiling even after refusal. Preserve a newer edit or the other limit.
-          var current = document.querySelector('[data-ceiling="' + pair[0] + '"]');
-          if (current && current.value === submitted) delete current.dataset.edited;
-          loadLimits();
-        });
+        saveLimit(input, postJson("/api/agents/spend-limits", { ceiling: asked }, undefined, { keepEdits: true }));
       });
       box.appendChild(labelled(pair[1], input));
     });
@@ -167,10 +188,10 @@ function limitsBlock() {
   if (limits.pauseAfter !== null) {
     var after = el("input");
     after.value = String(limits.pauseAfter); after.inputMode = "numeric";
-    after.addEventListener("change", function () {
+    limitField(after, "pauseAfter", function () {
       var read = limitValue(after.value);
       if (!read.ok || read.value === null) { after.focus(); toast(t("ui.next.limits.number")); return; }
-      postJson("/api/schedules/pause-after", { pauseAfter: read.value }).then(function (got) { limits.pauseAfter = got.pauseAfter; toast(t("ui.next.settings.saved2")); }, failed);
+      saveLimit(after, postJson("/api/schedules/pause-after", { pauseAfter: read.value }));
     });
     box.appendChild(labelled(t("ui.next.limits.pauseAfter"), after));
   }

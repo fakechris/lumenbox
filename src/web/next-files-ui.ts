@@ -102,7 +102,7 @@ function renderFiles(view) {
   }
   if (workFiles.loading || workFiles.error) {
     list.appendChild(el("p", "why", workFiles.loading ? t("ui.next.auto.reading") : workFiles.error));
-    if (!workFiles.loading && active.status !== "ready" && typeof startBox === "function" && (typeof canOperateInstallation !== "function" || canOperateInstallation())) {
+    if (!workFiles.loading && filesStopped(active) && typeof startBox === "function" && (typeof canOperateInstallation !== "function" || canOperateInstallation())) {
       var startRow = el("div", "acts");
       var startBtn = el("button", "act-primary", t(boxes.starting ? "ui.next.box.starting" : "ui.next.box.start"));
       startBtn.disabled = !!boxes.starting;

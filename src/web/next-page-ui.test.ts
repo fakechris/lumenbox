@@ -386,6 +386,9 @@ test("every element the script looks up by id is in the markup", () => {
 
 test("one word per row: whose move it is decides the word (docs/99 §4)", () => {
   const word = (phase: string, blocker?: string, status?: string) => nextLogic.nextStateOf(row(phase, blocker, status)).key;
+  const manual = { ...row("queued"), status: "open", origin: { kind: "user" }, assigneeId: "a" };
+  assert.equal(nextLogic.nextStateOf(manual).key, "assigned");
+  assert.equal(nextLogic.nextStateOf({ ...manual, workRoot: { id: "root" } }).key, "queued");
   assert.equal(word("working"), "running");
   assert.equal(word("review"), "review");
   assert.equal(word("needs", "confirmation"), "answer");
@@ -449,7 +452,7 @@ test("work that does not wait on you is listed by what it does wait on, and what
   for (const key of ["ui.next.group.waitingElse", "ui.next.group.shelved", "ui.next.work.older", "ui.next.panel.sliceOver", "ui.next.panel.pausedHow"]) {
     for (const lang of ["zh", "en"] as const) assert.notEqual(tr(key, lang, { n: "1", max: "31" }), key);
   }
-  assert.equal(tr("ui.next.panel.sliceOver", "zh", { max: "31" }), "已到自动续跑的上限（31 片）");
+  assert.equal(tr("ui.next.panel.sliceOver", "zh", { max: "31" }), "已达运行上限（31 轮）");
 });
 
 test("progress is shown only where something was counted, and never from a stale or verifying source", () => {
@@ -1737,6 +1740,14 @@ test("Files separates workspace deliverables from collapsed System files (INV-27
   const primaryNames = list.kids.filter(k => (k as ReturnType<typeof node>).cls === "file").map(k => JSON.stringify(k));
   assert.equal(primaryNames.length, 1, "only deliverable report.md stays in the primary list");
   assert.match(primaryNames[0]!, /report\.md/);
+  Object.assign(context, { startBox() {}, getJson: async () => { throw new Error("Update the sandbox"); } });
+  vm.runInContext('readWorkFiles("own", "/work/chats")', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(JSON.stringify(view), /Update the sandbox/);
+  assert.doesNotMatch(JSON.stringify(view), /ui.next.box.start/);
+  Object.assign(boxes[0]!, { connected: false });
+  context.render();
+  assert.match(JSON.stringify(view), /ui.next.box.start/);
   const sysFold = list.kids.find(k => (k as ReturnType<typeof node>).dataset.foldKey === "files-system") as ReturnType<typeof node>;
   assert.ok(sysFold, "system files fold is rendered at the bottom");
   assert.equal((sysFold.kids[0] as ReturnType<typeof node>).text, "ui.next.files.systemFiles:5");
@@ -4925,7 +4936,8 @@ test("inline parallel worker pills and the head over a background run's own page
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
   runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
   sandbox.entryKey = pageFunction("entryKey", {}); // what a message is known by (next-land-ui.ts, 04-F7)
-  const visibleText = sandbox.forkVisibleText as (value: string) => string;
+  const visibleText = sandbox.forkVisibleText as (value: string, streaming?: boolean) => string;
+  for (const bit of ["HA", "HANDOFF:", 'HANDOFF: {"status":"do']) assert.equal(visibleText("Findings\n" + bit, true), "Findings");
   assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
   assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
   assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}'), "Findings");
@@ -5045,6 +5057,7 @@ test("inline parallel worker pills and the head over a background run's own page
   const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};
   const base = { status: "stuck", reason: "unstated" };
   assert.equal(show({ ...base, handoff: { status: "unstated" } }).reason, "ui.next.fork.noVerdict");
+  assert.equal(show({ ...base, returned: true, handoff: { status: "unstated" } }).reason, "ui.next.fork.returnedHint");
   assert.equal(show({ ...base, handoff: { status: "partial" } }).status, "partial");
   assert.equal(show({ ...base, handoff: { status: "blocked", detail: "missing input" } }).reason, "missing input");
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
@@ -5057,6 +5070,13 @@ test("inline parallel worker pills and the head over a background run's own page
   // A record that is no later does not bring a run back from having ended; a resume, which is later, does.
   update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:02Z" });
   assert.equal(show(chat.forks[1]).reason, "ui.next.fork.noVerdict", "a read that left before the event and landed after it changes nothing");
+  const report = { ...base, id: "pw-2", handoff: { status: "unstated" }, lastAt: "2026-12-03T10:00:03Z", stepsCount: 3 };
+  update({ ...report, returned: true, stepsCount: 4 });
+  update(report);
+  assert.equal(show(chat.forks[1]).status, "returned", "a read from before the commit in the same millisecond stays behind it");
+  update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:07Z" });
+  update({ ...report, lastAt: "2026-12-03T10:00:08Z", stepsCount: 6 });
+  assert.equal(show(chat.forks[1]).status, "unstated", "a new report must have its own return");
   update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:09Z" });
   assert.equal(show(chat.forks[1]).reason, undefined);
   // A run known only as a row of a list offers nothing to do: what stopping it does is said from its whole record.

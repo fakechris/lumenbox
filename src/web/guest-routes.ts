@@ -96,8 +96,9 @@ export async function guestRoute(
     return { status: 200, body: state() };
   }
   if (route === "POST /api/guests/collections/remove") {
-    if (!desk.collections().some(collection => collection.id === text("id"))) return { status: 404, body: apiError("guests-collection-unknown", { id: text("id") }) };
-    const refused = refusedUnwritten({ act: "guest.collection-remove", subject: text("id") }); if (refused) return refused;
+    const collection = desk.collections().find(item => item.id === text("id"));
+    if (!collection) return { status: 404, body: apiError("guests-collection-unknown", { id: text("id") }) };
+    const refused = refusedUnwritten({ act: "guest.collection-remove", subject: collection.id, before: collection.name }); if (refused) return refused;
     if (!desk.removeCollection(text("id"), deps.by())) return { status: 409, body: apiError("guests-collection-default") };
     return { status: 200, body: state() };
   }
@@ -122,7 +123,8 @@ export async function guestRoute(
   }
   if (route === "POST /api/guests/knowledge/remove") {
     const id = String(body.id ?? "");
-    const refused = refusedUnwritten({ act: "guest.knowledge-remove", subject: id }); if (refused) return refused;
+    const entry = desk.knowledge().find(item => item.id === id);
+    const refused = refusedUnwritten({ act: "guest.knowledge-remove", subject: id, ...(entry ? { before: entry.title } : {}) }); if (refused) return refused;
     if (!desk.removeKnowledge(id, deps.by())) return { status: 404, body: apiError("guests-entry-unknown", { id }) };
     return { status: 200, body: state() };
   }

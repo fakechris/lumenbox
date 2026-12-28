@@ -2886,7 +2886,16 @@ test("a card the agent composed goes to the chat that drove it: a card where the
   (adapter as unknown as { postSurfaceCard: unknown }).postSurfaceCard = async (_identity: string, card: { surfaceId: string; lines: string[]; buttons: { label: string }[] }) => {
     posted.push({ surfaceId: card.surfaceId, lines: card.lines, buttons: card.buttons.map(button => ({ label: button.label })) });
   };
-  const manager = new ChannelManager({ mayDrive: () => true, ask: async () => "ok", log: () => {} });
+  const delivered: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => true, defaultAgentFor: () => "a1", log() {},
+    interactionTask: message => {
+      assert.equal(parseActionText(message.text)?.name, "go");
+      assert.equal(message.cardDraw, "new");
+      return "original-task";
+    },
+    ask: async (_agent, _text, _identity, _chat, _progress, _thread, task) => { delivered.push(task ?? "new task"); return "ok"; },
+  });
   manager.register(adapter, true, "test");
   await started(manager);
   const messages = [
@@ -2904,16 +2913,35 @@ test("a card the agent composed goes to the chat that drove it: a card where the
   await manager.idle();
   assert.deepEqual(posted, [{ surfaceId: "plan", lines: ["Ready?"], buttons: [{ label: "Go" }] }]);
   assert.ok(!adapter.sent.some(entry => /Ready\?/.test(entry.text)), "the card replaces the text push");
+  const options = Array.from({ length: 7 }, (_, i) => ({ label: "Plan " + (i + 1), value: String(i) }));
+  manager.showSurface({ agentId: "a1", agentName: "Ada", surfaceId: "many", draw: "long", messages: [
+    { version: "v0.9", updateComponents: { surfaceId: "many", components: [{ id: "root", component: "ChoicePicker", label: "Plan", options }] } },
+  ] });
+  await manager.idle();
+  assert.match(adapter.sent.at(-1)!.text, /7\. Plan 7[\s\S]*#pick-/);
   // No card on this wire: the words, with what to type for the press.
   delete (adapter as unknown as { postSurfaceCard?: unknown }).postSurfaceCard;
-  manager.showSurface({ agentId: "a1", agentName: "Ada", surfaceId: "plan", messages });
+  const send = async (draw: string) => {
+    manager.showSurface({ agentId: "a1", agentName: "Ada", surfaceId: "plan", draw, messages });
+    await manager.idle();
+    const words = adapter.sent.at(-1)!.text;
+    assert.match(words, /1\. Go/);
+    assert.doesNotMatch(words, /\[Action/);
+    return /#pick-[0-9a-f]+ 1/.exec(words)![0];
+  };
+  const old = await send("old"), current = await send("new");
+  const reply = (text: string, identity = "feishu:ou_1", chatKey?: string) => adapter.inject({ identity, chatKey, senderLabel: "Reader", privateChat: true, text });
+  for (const result of [await reply(old), await reply("@Bob " + current), await reply(current, "other"), await reply(current, undefined, "another"), await reply(current + "0")]) {
+    assert.match(result!, /latest card/);
+  }
+  await reply(current);
   await manager.idle();
-  const words = adapter.sent.find(entry => /Ready\?/.test(entry.text));
-  assert.ok(words !== undefined && /Go：回复 \[Action "go" on card plan\]/.test(words.text), words?.text ?? "no words were sent");
+  assert.deepEqual(delivered, ["original-task"]);
   // A close says nothing; the chat keeps what was shown.
   const before = adapter.sent.length;
   manager.showSurface({ agentId: "a1", agentName: "Ada", surfaceId: "plan", messages: [], close: true });
   await manager.idle();
+  assert.match((await reply(current))!, /latest card/);
   assert.equal(adapter.sent.length, before);
 });
 

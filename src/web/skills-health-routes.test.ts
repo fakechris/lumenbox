@@ -287,7 +287,7 @@ test("skills health reports organisation version metadata and real shadowing onl
   assert.equal(safeBody.skills[0]!.canConsent, true, "authorized member can still agree to install");
 });
 
-test("skills health tracks local upstream updates/revisions and Skills UI offers unified update, draft-safe agent handoff, and one-click undo (INV-3410)", async () => {
+test("skills health tracks local upstream updates/revisions and Skills UI offers unified update, draft-safe agent handoff, and confirmed backup restore (INV-3410)", async () => {
   const library = new OrgSkills(tempDir("skills-health-upstream-"), { mode: () => "organisation" });
   const v1 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1\n" };
   const v2 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv2\n" };
@@ -372,9 +372,11 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   }
   const all = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(all)];
   const opened: string[] = [], drafts = new Map<string, string>(), toasts: string[] = [], posted: unknown[] = [];
+  let confirmed = false, prompt = "";
   let nextUpdateMode: "fast_forward" | "needs_agent" = "needs_agent";
   const ctx = vm.createContext({
     el: (_tag: string, _cls = "", text = "") => Object.assign(new FakeEl(), { textContent: text }),
+    window: { confirm(text: string) { prompt = text; return confirmed; } },
     agoText: () => "2m ago",
     t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
     render() {}, toast: (m: string) => toasts.push(m), failed() {}, openSettingsPane() {}, navigateView() {},
@@ -430,13 +432,24 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   assert.equal(opened.length, openedBefore);
   assert.ok(toasts.some(m => /Updated Daily Brief to organisation version 2/i.test(m)));
 
-  // One-click Undo calls POST /api/org-skills/revert with the pending pre-update revisionId.
+  const count = posted.length;
+  undoBtn.handlers.click!();
+  assert.match(prompt, /Daily Brief.*backup/i);
+  assert.equal(posted.length, count);
+  confirmed = true;
   undoBtn.handlers.click!();
   await new Promise(r => setImmediate(r));
   assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), [
     "/api/org-skills/revert",
     { box: "box-a", slug: "daily-brief", revisionId: "r2-pending1" },
   ]);
+
+  assert.ok(toasts.some(m => /Restored Daily Brief from backup/.test(m)));
+  const redo = ctx.renderSkillHealthCard({ ...item, lastRevision: { id: "redo", fromVersion: 2, at: "2026-12-22T00:00:00Z" } }, "box-a") as FakeEl;
+  const restore = all(redo).find(n => n.attributes["data-skill-undo"]);
+  assert.match(restore!.textContent, /v2/);
+  restore!.handlers.click!();
+  assert.match(prompt, /v2/);
 
   // Catalog section renders Install to sandbox button for uninstalled non-required org skill.
   ctx.skillsUi.catalog = { skills: [{ slug: "new-shared", name: "New Shared", description: "Helpful.", version: 1, required: false }] };

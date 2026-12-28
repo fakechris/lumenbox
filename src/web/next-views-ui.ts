@@ -628,7 +628,9 @@ function keepEdits(view) {
     // Keep the actual picker only for an explicitly keyed form in the same drawing, even while the chooser is open.
     if (node.type === "file" && node.dataset.editKey) { kept.fields[key] = { picker: node }; return; }
     if (node.dataset.focusOnly) { if (document.activeElement === node) kept.fields[key] = { focus: true }; return; }
-    if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked, focus: document.activeElement === node, at: node.selectionStart };
+    var focus = document.activeElement === node;
+    if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked };
+    if (focus && (node.dataset.edited || node.dataset.editKey)) kept.fields[key] = Object.assign(kept.fields[key] || {}, { focus: true, at: node.selectionStart, end: node.selectionEnd });
   });
   view.querySelectorAll("details[open] > summary").forEach(function (summary) { kept.open.add(foldKey(summary)); });
   var active = document.activeElement;
@@ -654,7 +656,7 @@ function restoreEdits(view, kept) {
       node.dataset.edited = "1";
       if (node.afterDraftRestore) node.afterDraftRestore();
     }
-    if (was.focus) { try { node.focus({ preventScroll: true }); } catch (error) { node.focus(); } try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
+    if (was.focus) { try { node.focus({ preventScroll: true }); } catch (error) { node.focus(); } try { if (was.at != null) node.setSelectionRange(was.at, was.end); } catch (error) {} }
   });
   if (focusedFold) { try { focusedFold.focus({ preventScroll: true }); } catch (error) { focusedFold.focus(); } }
   return reopened;

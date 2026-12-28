@@ -267,6 +267,7 @@ function editsStart() {
 /** Whether a request that went through sent this field: one named for a thing (data-edit-key) by a request that names the same thing, any other by every request of the page. */
 function editSentBy(editKey, body) {
   if (!editKey) return true;
+  if (editKey.startsWith("limit:")) return false; // saveLimit matches the field and value.
   if (editKey.startsWith("scope:")) return !!body && Array.isArray(body.scopes) && body.scopes.some(function (scope) { return editKey.startsWith("scope:" + scope.id + ":"); });
   return [body && body.questionId, body && body.id, body && body.digest].some(function (id) { return !!id && (":" + editKey + ":").indexOf(":" + id + ":") >= 0; });
 }

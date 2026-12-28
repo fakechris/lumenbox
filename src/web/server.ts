@@ -3692,9 +3692,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/teams/rename") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
-          const result = orchestrator.registry.renameTeam(String(body.from ?? ""), String(body.to ?? ""));
+          const result = registry.renameTeam(String(body.from ?? ""), String(body.to ?? ""));
           if ("refused" in result) {
-            send(res, 400, { error: result.refused });
+            send(res, 400, apiError(result.code, result.vars));
             return;
           }
           log(`team "${body.from}" renamed to "${body.to}" on ${result.renamed.length} agent(s)`);
@@ -4452,6 +4452,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const wasKnown = !!existing;
           if (body.expectedType !== undefined && body.expectedType !== (existing?.type ?? null)) {
             send(res, 409, apiError("sign-in-channel-changed")); return;
+          }
+          if (existing && existing.type !== type) {
+            send(res, 400, apiError("channel-type-conflict", { id, type: existing.type }));
+            return;
           }
           if (adminActRefused({ act: "channel.save", subject: id, after: type }, ...(appId !== "" ? [{ act: "channel.credentials", subject: id }] : []))) return;
           let updated: ReturnType<typeof upsertChannelRecord> | undefined;

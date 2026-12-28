@@ -37,12 +37,20 @@ function page(schedules: unknown[], unread: unknown[] = [], lang: "en" | "zh" = 
     vm.runInContext("skillsUi.data = { skills: [], unread: auto.unread }; renderOrgSharedCatalogSection = function () {}; renderSkillsPane(pane)", Object.assign(context, { pane }));
     return pane.all().map(node => node.textContent).filter(Boolean);
   };
-  return { skills, view: () => view, pick: (name: string) => { const who = view.all().find(node => node.cls === "auto-owner")!; who.value = name; who.handlers.get("change")!(); } };
+  return { context, skills, view: () => view, pick: (name: string) => { const who = view.all().find(node => node.cls === "auto-owner")!; who.value = name; who.handlers.get("change")!(); } };
 }
 
 const row = (slug: string, agent?: string) => ({ slug, name: slug, kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], ...(agent ? { agent } : {}) });
 
 test("with routines of several agents the page can show one agent's; with one agent's it offers no filter", () => {
+  const bound = page([{ ...row("stock", "obsolete"), runnerId: "a", process: { role: "Owner" } }, { ...row("digest", "obsolete"), runnerId: "b" }]);
+  bound.context.next.agents = { a: { name: "Ada" }, b: { name: "Bo" } };
+  bound.context.render();
+  const picker = bound.view().all().find(node => node.cls === "auto-owner")!;
+  assert.deepEqual(picker.children.map(option => option.textContent), ["All agents", "Ada", "Bo"]);
+  assert.ok(bound.view().all().some(node => node.textContent === "Owner · Ada"));
+  bound.pick("b");
+  assert.deepEqual(bound.view().titles(), ["digest"]);
   const at = page([row("alerts", "Security operations"), row("posture", "Security operations"), row("brief", "Assistant"), row("anyone")]);
   assert.deepEqual(at.view().titles(), ["alerts", "posture", "brief", "anyone"]);
   const who = at.view().all().find(node => node.cls === "auto-owner")!;

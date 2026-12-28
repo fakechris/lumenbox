@@ -106,6 +106,21 @@ try {
     }
     assert.ok(plus.x + plus.width <= model.x && model.x + model.width <= send.x, where + ": composer controls overlap");
     assert.ok(await page.locator("#chat-model").evaluate(el => el.scrollHeight <= el.clientHeight + 1), where + ": model label wraps outside control");
+    const picker = page.locator("#chat-model"), summary = picker.locator("selectedcontent");
+    if (await page.evaluate(() => typeof HTMLSelectedContentElement !== "undefined" && CSS.supports("appearance", "base-select"))) {
+      const initial = await summary.innerText();
+      assert.ok(initial.startsWith("Long model name") && initial.endsWith(lang === "zh" ? "（默认）" : "(default)"), where + ": show the effective default model");
+      await picker.click();
+      const option = picker.locator("option").first();
+      const action = await option.locator(".model-action:visible").innerText({ timeout: 3000 });
+      assert.ok(await option.locator(".model-summary").isHidden(), where + ": do not repeat the closed label in the menu");
+      assert.ok(action.startsWith(lang === "zh" ? "使用智能体默认模型" : "Use agent default model") && action.includes("Long model name"), where + ": explain how to restore the agent default");
+      await page.keyboard.press("Escape");
+      await picker.selectOption("short");
+      assert.equal(await summary.innerText(), "Short", where + ": a manual choice is not marked as default");
+      await picker.selectOption("");
+      assert.equal(await summary.innerText(), initial, where + ": restoring the default updates the label");
+    }
     await page.evaluate(() => { modelReadiness.directory = window.layoutDirectory; delete window.layoutDirectory; drawChatModel(); });
     const reply = page.locator(".thread .msg:has(> .msg-tools)").first();
     await reply.waitFor();

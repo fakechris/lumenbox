@@ -12,6 +12,7 @@ export const NEXT_SET_SKILLS_CSS = `
 .skills-search { flex: 1 1 220px; max-width: 340px; }
 .skills-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--set-card-gap); }
 .skill-card { display: flex; flex-direction: column; gap: 8px; padding: var(--set-card-pad); border-radius: var(--set-radius-card); border: var(--set-border-card); background: var(--set-surface-card); box-shadow: var(--set-shadow-card); }
+.skills-grid .skill-card > .acts { flex-wrap: wrap; }
 .skill-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .skill-card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--set-fs-card); min-width: 0; }
 .skill-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -294,12 +295,15 @@ function renderSkillHealthCard(item, boxId) {
   }
 
   if (boxId && item.lastRevision && item.source === "personal") {
-    var undoBtn = el("button", "act", t("ui.next.skills.undoUpdate"));
+    var target = item.lastRevision.fromVersion;
+    var backup = (target ? "v" + target + " · " : "") + new Date(item.lastRevision.at).toLocaleString();
+    var undoBtn = el("button", "act", target ? t("ui.next.skills.restoreVersion", { version: target }) : t("ui.next.skills.undoUpdate"));
     undoBtn.setAttribute("data-skill-undo", item.slug);
     undoBtn.addEventListener("click", function () {
+      if (!window.confirm(t("ui.next.skills.confirmRestore", { name: item.name || item.slug, backup: backup }))) return;
       undoBtn.disabled = true;
-      postJson("/api/org-skills/revert", { box: boxId, slug: item.slug, revisionId: item.lastRevision.id }).then(function () {
-        toast(t("ui.next.skills.undoneUpdate", { name: item.name || item.slug }));
+      postJson("/api/org-skills/revert", { box: boxId, slug: item.slug, revisionId: item.lastRevision.id }).then(function (got) {
+        toast(t("ui.next.skills.undoneUpdate", { name: item.name || item.slug, backup: got.restoredVersion ? "v" + got.restoredVersion : backup }));
         skillsUi.diffs.clear();
         loadSkillsUi();
       }, function (err) { undoBtn.disabled = false; failed(err); });

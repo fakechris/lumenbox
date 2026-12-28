@@ -26,6 +26,7 @@ export interface ForkSummaryView {
   title: string;
   status: ForkStatus;
   handoff?: ForkChild["handoff"];
+  returned?: true;
   reason?: string;
   waitingFor?: string;
   waitingApprovalId?: string;
@@ -64,6 +65,7 @@ export function serializeForkSummary(
     title: fork.title ?? fork.brief,
     status: fork.status,
     ...(fork.handoff ? { handoff: fork.handoff } : {}),
+    ...(fork.returned ? { returned: true as const } : {}),
     ...(fork.reason !== undefined ? { reason: fork.reason } : {}),
     ...(fork.waitingFor !== undefined ? { waitingFor: fork.waitingFor } : {}),
     ...(fork.waitingApprovalId !== undefined ? { waitingApprovalId: fork.waitingApprovalId } : {}),

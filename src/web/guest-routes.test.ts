@@ -33,7 +33,9 @@ test("an organisation's Admin sets who an agent answers, the cap and the public 
   const state = (await guestRoute("GET /api/guests", desk, deps("organisation")))!.body as { perGroupPerDay: number; agents: Record<string, string> };
   assert.equal(state.perGroupPerDay, 5);
   assert.deepEqual(state.agents, { ada: "guests" });
-  assert.equal((await guestRoute("POST /api/guests/knowledge/remove", desk, deps("organisation", { id })))?.status, 200);
+  let removal: unknown;
+  assert.equal((await guestRoute("POST /api/guests/knowledge/remove", desk, { ...deps("organisation", { id }), record: act => { removal = act; } }))?.status, 200);
+  assert.deepEqual(removal, { act: "guest.knowledge-remove", subject: id, before: "Hours" });
   assert.equal(((await guestRoute("POST /api/guests/knowledge/remove", desk, deps("organisation", { id })))!.body as { code: string }).code, "guests-entry-unknown");
   assert.equal(await guestRoute("GET /api/agents", desk, deps("organisation")), undefined);
 });

@@ -102,7 +102,16 @@ function drawChatModel() {
     label.appendChild(el("selectedcontent", ""));
     pick.appendChild(label);
   }
-  add("", got && got.configured === false ? t("ui.next.session.pageModel") : t("ui.next.session.inherit", { name: got && got.model || "…" }));
+  var model = got && got.model || "…";
+  if (got && got.configured === false) add("", t("ui.next.session.pageModel"));
+  else if (label && CSS.supports("appearance", "base-select")) {
+    // selectedcontent clones the option. Show the action in the menu and the current model when closed.
+    var inherit = el("option", "");
+    inherit.value = "";
+    inherit.appendChild(el("span", "model-summary", t("ui.next.session.inherit", { name: model })));
+    inherit.appendChild(el("span", "model-action", t("ui.next.session.useDefault") + " · " + model));
+    pick.appendChild(inherit);
+  } else add("", t("ui.next.session.inherit", { name: model }));
   choices.forEach(function (row) { add(row.id, row.model); });
   if (saved && !choices.some(function (row) { return row.id === saved; })) add(saved, t("ui.next.session.unavailable"));
   pick.value = saved || "";

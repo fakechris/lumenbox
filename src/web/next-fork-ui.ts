@@ -69,8 +69,12 @@ function forkCanGuide(fork) {
   return !!fork && fork.status !== "done" && fork.status !== "cancelled" && fork.status !== "dropped";
 }
 
-function forkVisibleText(value) {
+function forkVisibleText(value, streaming) {
   var text = typeof value === "string" ? value.trim() : "";
+  if (streaming) {
+    var start = text.lastIndexOf("\\n") + 1, tail = text.slice(start).trimStart();
+    if (tail && ("HANDOFF:".startsWith(tail) || tail.startsWith("HANDOFF:"))) return text.slice(0, start).trimEnd();
+  }
   var marker = /(?:^|\\n)HANDOFF: (\\{[^\\r\\n]*\\})[ \\t]*$/.exec(text);
   if (!marker) return text;
   try {
@@ -87,6 +91,7 @@ function forkVisibleText(value) {
 function forkDisplay(fork) {
   var report = fork.status === "stuck" && fork.handoff;
   if (!report) return { status: fork.status, reason: fork.reason };
+  if (report.status === "unstated" && fork.returned) return { status: "returned", reason: t("ui.next.fork.returnedHint") };
   if (report.status === "unstated") return { status: "unstated", reason: t("ui.next.fork.noVerdict") };
   if (report.status === "partial") return { status: "partial", reason: report.detail || t("ui.next.fork.partLeft") };
   return { status: report.status === "failed" ? "failed" : "stuck", reason: report.detail || t("ui.next.fork.noReason") };
@@ -104,6 +109,9 @@ function forkStatusLabel(status) {
 function forkLater(held, came) {
   if (!held || held.light) return came;
   var was = String(held.lastAt || ""), now = String(came.lastAt || "");
+  if (was === now && typeof held.stepsCount === "number" && typeof came.stepsCount === "number" && held.stepsCount !== came.stepsCount) {
+    return held.stepsCount > came.stepsCount ? held : came;
+  }
   if (was > now || (was === now && !forkActive(held) && forkActive(came))) return held;
   return came;
 }
@@ -121,7 +129,7 @@ function upsertChatFork(fork) {
   if (idx >= 0) {
     var prev = chat.forks[idx];
     if (forkLater(prev, fork) === prev) return;
-    chat.forks[idx] = Object.assign({}, prev, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
+    chat.forks[idx] = Object.assign({}, prev, { handoff: undefined, returned: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
   } else {
     chat.forks = chat.forks.concat([fork]);
   }

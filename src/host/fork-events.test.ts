@@ -73,8 +73,14 @@ test("an unfinished run keeps its handoff distinct from its lifecycle and clears
   forks.resumed("a1", "fork/main-z-1");
   assert.equal(forks.get("pw-1")?.handoff, undefined);
   forks.reported("pw-1", "unstated");
+  assert.equal(forks.get("pw-1")?.returned, undefined);
   forks.settled("pw-1", "merged", "late");
   assert.deepEqual(forks.get("pw-1")?.handoff, { status: "unstated" });
+  assert.equal(forks.get("pw-1")?.returned, true);
+  forks.resumed("a1", "fork/main-z-1");
+  assert.equal(forks.get("pw-1")?.returned, undefined);
+  forks.reported("pw-1", "unstated");
+  assert.equal(forks.get("pw-1")?.returned, undefined, "a previous return does not settle another attempt");
   forks.reported("pw-2", "blocked", "missing input");
   assert.deepEqual(forks.get("pw-2")?.handoff, { status: "blocked", detail: "missing input" });
 });

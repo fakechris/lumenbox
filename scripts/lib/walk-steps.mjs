@@ -2178,12 +2178,23 @@ export const STEPS = [
         await seat(words.back).waitFor({ state: "visible", timeout: 8000 });
         c.seatRestored = await seats.count() === 1 && (await seats.innerText()).includes("✓ " + words.aisle);
         c.nameRestored = await field.inputValue({ timeout: 8000 });
+        const download = async id => {
+          await c.page.click("#thread-more");
+          const saved = c.page.waitForEvent("download", { timeout: 8000 });
+          await c.page.click(id);
+          return readFileSync(await (await saved).path(), "utf8");
+        };
+        const latest = await download("#thread-export"), history = await download("#thread-history");
+        const safe = doc => !doc.includes('[Action "') && !doc.includes(words.entered) && doc.includes(words.steps[0]) && doc.includes("✓ " + words.aisle);
+        c.cardExport = safe(latest) && safe(history) && !latest.includes(words.window) && history.includes("✓ " + words.window);
+
       } finally {
         if (size) await c.page.setViewportSize(size);
         await c.page.unroute(pattern, serve);
       }
     },
     expect: async c => [
+      ...want(c.cardExport, "Markdown lost the last seat, included drafts or protocol text, or did not distinguish history"),
       ...want(c.seatRestored, "the revised seat is missing or shown on more than one card"),
       ...want(c.nameRestored === CARD[c.lang].entered, "revising a seat lost the name on the other card"),
       ...[["after a read", c.cardRead], ["after a reload", c.cardReloaded]].flatMap(([when, seen]) => [
@@ -3443,11 +3454,11 @@ export const STEPS = [
       await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
       const pairTask = (await sent())[0]; // read here: opening a run's own page leaves this conversation's list of runs behind
       const missing = c.page.locator(".thread .fork-chip").filter({ has: c.page.locator(".fork-chip-title", { hasText: / B$/ }) }).first();
-      await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.unstated") }).waitFor({ timeout: 15000 });
+      await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.returned") }).waitFor({ timeout: 15000 });
       c.missingReason = await missing.locator(".fork-chip-sub").innerText();
       await missing.click();
       const pane = c.page.locator(".fork-pane");
-      await pane.getByText(c.t("ui.next.fork.noVerdict"), { exact: true }).waitFor({ timeout: 10000 });
+      await pane.getByText(c.t("ui.next.fork.returnedHint"), { exact: true }).waitFor({ timeout: 10000 });
       // What is said about it is said to the agent that sent it: the press goes to that conversation with the opening words drafted.
       await pane.getByRole("button", { name: c.t("ui.next.fork.followUp") }).click();
       c.closedMissing = await c.page.evaluate(() => chat.conversation === "main") && (await c.page.locator("#composer-text").inputValue()) !== "";
@@ -3478,8 +3489,8 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
-      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.noVerdict"), "a run that ended without a verdict must lead back to the conversation that sent it, with the follow-up drafted"),
-      ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.unstated") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
+      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.returnedHint"), "a run that ended without a verdict must lead back to the conversation that sent it, with the follow-up drafted"),
+      ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.returned") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
       ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
       ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
       ...want(c.pairInspector === c.pairChips?.[0]?.title, `the run did not open on its own page: "${c.pairInspector}"`),
@@ -4488,8 +4499,12 @@ export const STEPS = [
       const second = c.lang === "zh" ? "联系下一期作者" : "Contact the next contributors";
       await c.page.locator("#work-create").click({ timeout: 5000 });
       await form.locator("input").fill(second);
+      await form.locator("select").selectOption({ index: 1 });
       await form.locator('button[type="submit"]').click();
       await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
+      const assigned = c.page.locator("#view [data-work]").filter({ hasText: second });
+      await assigned.getByText(c.t("ui.next.state.assigned"), { exact: true }).waitFor({ timeout: 5000 });
+      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned"), { exact: true }).isVisible();
       c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
       await c.page.locator("#agent-new").click({ timeout: 5000 });
       await c.page.locator("#member").waitFor({ state: "visible", timeout: 5000 });
@@ -4500,6 +4515,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.oneDrawer && c.restoredWork, "the agent drawer competes with the work panel or loses it on Escape"),
+      ...want(c.assignmentExplained, "assignment without a dispatch looks queued"),
       ...want(c.newRecordSelected, "the previous task is still actionable after creating another"),
       ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { normaliseTags } from "../agents/team-names.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { recorded, type AdminAct, type WriteAdminAct } from "../host/admin-ledger.ts";
 import { isMcpEntry } from "../host/scopes.ts";
@@ -27,7 +28,11 @@ export function agentAudit(write: WriteAdminAct, refused: (event: AdminAct) => b
     },
     created(agentId: string, box: string) { change({ act: "agent.create", agentId, box }, true); },
     update(agentId: string, body: Record<string, unknown>) {
+      const tags = Array.isArray(body.tags) ? normaliseTags(body.tags) : undefined;
+      const before = tags ? (registry.get(agentId).profile.tags ?? []).join(", ") : "";
+      const after = tags?.join(", ");
       return { act: "agent.update", agentId, box: registry.boxOf(agentId).id,
+        ...(after !== undefined && before !== after ? { before, after } : {}),
         operation: settings.filter(key => Object.hasOwn(body, key)).join(",") };
     },
     upload(agentId?: string, fileId?: string, complete?: boolean) {

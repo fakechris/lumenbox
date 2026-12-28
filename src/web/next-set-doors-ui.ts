@@ -22,9 +22,24 @@ ${CHANNEL_SETUP_JS}
 var doors = { data: null, connectors: null, error: "", adding: false, editing: null, note: "", adminOpen: true };
 
 function loadDoors() {
-  getJson("/api/channels").then(function (got) { doors.data = got; doors.error = ""; }, function (error) { doors.data = {}; doors.error = error.message; })
-    .then(function () { if (next.view === "settings") render(); });
-  getJson("/api/connectors").then(function (got) { doors.connectors = got; if (next.view === "settings") render(); }, function () { doors.connectors = null; });
+  var request = doors.request = {};
+  getJson("/api/channels").then(function (got) {
+    if (doors.request !== request) return;
+    doors.data = got; doors.error = "";
+  }, function (error) {
+    if (doors.request !== request) return;
+    doors.data = {}; doors.error = error.message;
+  }).then(function () {
+    if (doors.request !== request) return;
+    doors.loading = false;
+    if (next.view === "settings") render();
+  });
+  doors.loading = true;
+  getJson("/api/connectors").then(function (got) {
+    if (doors.request !== request) return;
+    doors.connectors = got;
+    if (next.view === "settings" && !doors.loading) render();
+  }, function () { if (doors.request === request) doors.connectors = null; });
 }
 
 /** What saving a channel led to, in words: it is connecting now, or it needs a restart to. */
@@ -97,7 +112,9 @@ function channelsBlock(channels) {
     if (missing) options.push(["?", t("ui.next.auto.choose")]);
     var who = selectOf(options, missing ? "?" : record.defaultAgent || "");
     if (missing) who.lastChild.disabled = true;
+    who.disabled = !!doors.loading;
     var groups = selectOf([["addressed", t("ui.next.doors.addressed")], ["all", t("ui.next.doors.all")]], record.groupMessages || "addressed");
+    who.dataset.focusOnly = "1"; groups.dataset.focusOnly = "1";
     who.setAttribute("aria-label", t("ui.next.doors.answers")); groups.setAttribute("aria-label", t("ui.next.doors.groups"));
     who.addEventListener("change", function () { change(record, { defaultAgent: who.value }); });
     groups.addEventListener("change", function () { change(record, { groupMessages: groups.value }); });
@@ -250,7 +267,7 @@ function renderDoorsPane(view) {
   if (activeTab === "apps") {
     if (typeof renderAppsConnectorsBlock === "function") renderAppsConnectorsBlock(view);
     if (!canOperateInstallation()) return;
-    if (doors.data === null) { loadDoors(); return; }
+    if (doors.data === null) { if (!doors.loading) loadDoors(); return; }
     if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
     var oauthBox = connectorsBlock();
     if (oauthBox) view.appendChild(oauthBox);
@@ -258,7 +275,7 @@ function renderDoorsPane(view) {
   }
   if (typeof renderChatChannelsWorkspace === "function") renderChatChannelsWorkspace(view);
   if (!canOperateInstallation()) return;
-  if (doors.data === null) { loadDoors(); return; }
+  if (doors.data === null) { if (!doors.loading) loadDoors(); return; }
   if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
   [knocksBlock(), contactsBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) {
     if (block) view.appendChild(block);
