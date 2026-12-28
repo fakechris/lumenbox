@@ -9,9 +9,14 @@ var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: 
 /** Each thing here is read whole, through its own slot (page-read.ts): a late answer never replaces a later one, or what a save left. */
 function boxMoreSlot(path) { return boxMore.reads[path] || (boxMore.reads[path] = readSlot()); }
 function readQuotas() { readLatest(boxMoreSlot("/api/quotas"), "/api/quotas", function (got) { boxMore.quotas = got; if (next.view === "settings") render(); }, function () {}); }
+function readBrowserSites() { readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; if (next.view === "settings") render(); }, function () {}); }
+/** A change to the browser's sites, which answers with the whole list: taken in, or read again if another change was on its way. */
+function writeBrowserSites(body, refused) {
+  writeLatest(boxMoreSlot("/api/browser-sites"), postJson("/api/browser-sites", body), { whole: function (got) { boxMore.sites = got; render(); }, again: readBrowserSites, failed: refused || failed });
+}
 function loadBoxMore(organisationOnly) {
   var also = function (path, keep) { readLatest(boxMoreSlot(path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
-  if (!organisationOnly && settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
+  if (!organisationOnly && settings.me && settings.me.role === "admin") readBrowserSites();
   boxMore.waitingForSetup = !settings.setup;
   if (!isOrganisation()) return;
   readQuotas();
@@ -27,7 +32,7 @@ function browserSitesBlock() {
   var sites = boxMore.sites;
   if (!sites || !(settings.me && settings.me.role === "admin")) return null;
   var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
-  var save = function (next2) { postJson("/api/browser-sites", { sites: next2 }).then(function (got) { boxMore.sites = got; render(); }, failed); };
+  var save = function (next2) { writeBrowserSites({ sites: next2 }); };
   box.appendChild(el("h2", "group", t("ui.bsites.title")));
   if (sites.embeddedHost) box.appendChild(el("p", "tc-say", t("ui.bsites.embedded")));
   // The rule in force, in one sentence for this edition (owner's decision 2026-11-30): open on a personal computer unless its switch is on.
@@ -41,7 +46,7 @@ function browserSitesBlock() {
     flip.setAttribute("role", "switch"); flip.setAttribute("aria-checked", String(sites.onlyListed === true)); flip.setAttribute("aria-label", t("ui.bsites.switch"));
     flip.addEventListener("click", function () {
       flip.disabled = true;
-      postJson("/api/browser-sites", { onlyListed: !sites.onlyListed }).then(function (got) { boxMore.sites = got; render(); }, function (error) { flip.disabled = false; failed(error); });
+      writeBrowserSites({ onlyListed: !sites.onlyListed }, function (error) { flip.disabled = false; failed(error); });
     });
     head.appendChild(text); head.appendChild(flip); box.appendChild(head);
   }

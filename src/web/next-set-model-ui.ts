@@ -48,7 +48,8 @@ function loadModel(options) {
   });
   // An admin's to read: for anybody else these simply are not shown. Only redraw once the main config has landed.
   var readAux = function (key, path, take, empty) {
-    getJson(path).then(function (got) {
+    // Through its own slot as well (page-read.ts): what a save to it left is not replaced by this load's read from before.
+    readLatest(slotIn(model, "read:" + key), path, function (got) {
       if (seq !== model.loadSeq) return;
       if (model.auxErrors) delete model.auxErrors[key];
       take(got);
@@ -662,14 +663,16 @@ function judgeBlock() {
     var pick = selectOf((point.modes || []).map(function (mode) { return [mode, t("ui.next.model.judge." + mode)]; }), point.mode), change = {};
     pick.addEventListener("change", function () {
       change[point.point] = pick.value;
-      postJson("/api/jev", { points: change }).then(function (got) { model.jev = got; toast(t("ui.next.settings.saved2")); }, function (error) { failed(error); loadModel(); });
+      writeLatest(slotIn(model, "read:jev"), postJson("/api/jev", { points: change }), {
+        whole: function (got) { model.jev = got; }, again: loadModel, done: function () { toast(t("ui.next.settings.saved2")); }, failed: function (error) { failed(error); loadModel(); } });
     });
     box.appendChild(labelled(point.label, pick));
   });
   key.type = "password"; key.autocomplete = "off"; key.placeholder = t("ui.next.model.key");
   keep.addEventListener("click", function () {
     if (!key.value.trim()) { key.focus(); return; }
-    postJson("/api/jev", { key: key.value.trim() }).then(function (got) { model.jev = got; key.value = ""; toast(t("ui.next.settings.saved2")); render(); }, failed);
+    writeLatest(slotIn(model, "read:jev"), postJson("/api/jev", { key: key.value.trim() }), {
+      whole: function (got) { model.jev = got; }, again: loadModel, done: function () { key.value = ""; toast(t("ui.next.settings.saved2")); render(); }, failed: failed });
   });
   row.appendChild(key); row.appendChild(keep); box.appendChild(row);
   return box;

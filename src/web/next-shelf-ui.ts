@@ -143,7 +143,7 @@ function newAgentChoices() {
 /** Back to the three ways, from any one of them. */
 function newAgentBack() {
   var back = el("button", "way-back", t("ui.next.new.back"));
-  back.addEventListener("click", function () { member.way = ""; shelf.incoming = null; shelf.importError = ""; renderMember(); });
+  back.addEventListener("click", function () { member.way = ""; readDrop(slotIn(shelf, "incomingRead")); shelf.reading = false; shelf.incoming = null; shelf.importError = ""; renderMember(); });
   return back;
 }
 
@@ -209,8 +209,10 @@ function templateFileBody(name, size, text, base64) {
 /** Reads what was chosen or pasted and shows what it holds; nothing is made until Import is pressed. */
 function readIncoming(body) {
   shelf.reading = true; shelf.importName = null; shelf.importError = ""; renderMember();
-  postJson("/api/templates/preview", body, undefined, { keepEdits: true }).then(function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
-    .then(function () { shelf.reading = false; if (member.creating && member.way === "import") renderMember(); });
+  // What is shown and imported is the file chosen last (page-read.ts): an earlier file's preview arriving late is dropped.
+  askLatest(slotIn(shelf, "incomingRead"), "preview", postJson("/api/templates/preview", body, undefined, { keepEdits: true }),
+    function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
+    .then(function (outcome) { if (outcome === "old") return; shelf.reading = false; if (member.creating && member.way === "import") renderMember(); });
 }
 
 /** A template somebody sent: the file or its text, then what it holds, then Import. A shared link lands here already read. */
@@ -244,7 +246,7 @@ function importBlock() {
         shelfMade([{ id: made.id, name: made.name }], made.waiting);
       }, function (error) { go.disabled = false; failed(error); });
     });
-    no.addEventListener("click", function () { shelf.shared = null; shelf.incoming = null; shelf.importName = null; renderMember(); });
+    no.addEventListener("click", function () { readDrop(slotIn(shelf, "incomingRead")); shelf.reading = false; shelf.shared = null; shelf.incoming = null; shelf.importName = null; renderMember(); });
     acts.appendChild(go); acts.appendChild(no); card.appendChild(acts); box.appendChild(card);
     return box;
   }

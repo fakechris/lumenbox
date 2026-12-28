@@ -52,7 +52,7 @@ function page() {
     getJson: () => Promise.resolve({ threads: [] }), toast: (text: string) => toasts.push(text), failed: (e: unknown) => { throw e; }, setTimeout: () => 0,
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body }); return Promise.resolve({ outcome: "sent" }); },
   };
-  const fns = pageFunctions(["readSlot", "slotIn", "readLatest", "commentKey", "commentQuery", "commentState", "loadComments", "anchorLabel", "commentWhen", "commentThreadNode", "commentComposer",
+  const fns = pageFunctions(["readSlot", "slotIn", "readLatest", "askLatest", "commentKey", "commentQuery", "commentState", "loadComments", "anchorLabel", "commentWhen", "commentThreadNode", "commentComposer",
     "drawComments", "pickComment", "csvCells", "commentableText", "cardAnchorAt", "cardNodeFor"], globals);
   return { fns, posts, toasts, globals };
 }

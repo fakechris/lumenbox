@@ -12,17 +12,19 @@ var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
 function loadPhones() {
   // A list that could not be read says so, with a way to ask again: never "no phone" when it does not know.
-  getJson("/api/devices").then(function (got) {
+  readLatest(slotIn(phones, "devicesRead"), "/api/devices", function (got) {
     phones.lan = got.lan; phones.relay = got.relay || null; phones.devices = got.devices || []; phones.failed = ""; phones.needsPerson = false;
   }, function (error) {
     phones.devices = []; phones.failed = error.message || String(error);
     phones.needsPerson = error.data?.code === "token-needs-person";
     if (phones.needsPerson) phones.pairing = null;
   })
-    .then(function () { if (next.view === "settings") render(); });
+    .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
   // The name phones show for this installation (INV-2751); unread, the line is simply not there.
-  getJson("/api/installation").then(function (got) { phones.identity = got.identity || null; phones.organisation = !!got.installation && got.installation.mode === "organisation"; }, function () { phones.identity = null; })
-    .then(function () { if (next.view === "settings") render(); });
+  readLatest(slotIn(phones, "identityRead"), "/api/installation", function (got) {
+    phones.identity = got.identity || null; phones.organisation = !!got.installation && got.installation.mode === "organisation";
+  }, function () { phones.identity = null; })
+    .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
 }
 
 /** "Your phones show this computer as …", and for the Owner or an Admin a way to give it another name or its own back. */
@@ -40,7 +42,10 @@ function installationNameLine(box) {
     return;
   }
   var form = el("div", "acts"), input = el("input"), save = el("button", "act", t("ui.next.mine.saveName")), cancel = el("button", "act", t("ui.next.mine.cancelName"));
-  var saveName = function (name) { postJson("/api/installation/name", { name: name }).then(function (got) { phones.identity = got.identity; phones.naming = false; render(); }, failed); };
+  var saveName = function (name) {
+    writeLatest(slotIn(phones, "identityRead"), postJson("/api/installation/name", { name: name }), {
+      whole: function (got) { phones.identity = got.identity; }, again: loadPhones, done: function () { phones.naming = false; render(); }, failed: failed });
+  };
   input.value = identity.name; input.maxLength = 60; input.setAttribute("aria-label", t("ui.next.mine.nameLabel"));
   save.addEventListener("click", function () { saveName(input.value); });
   cancel.addEventListener("click", function () { phones.naming = false; render(); });

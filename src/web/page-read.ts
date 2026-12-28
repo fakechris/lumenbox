@@ -47,16 +47,27 @@ function slotIn(holder: Record<string, any>, name: string): ReadSlot {
  * that shows "reading" can stop on `written` (what is held is newer) and leave `old` to the later read.
  */
 function readLatest(slot: ReadSlot, path: string, onGot: (got: any) => void, onError: (error: any) => void): Promise<ReadOutcome> {
+  return askLatest(slot, path, getJson(path), onGot, onError);
+}
+
+/**
+ * The same for a question that is not a plain read of an address: `request` is already sent, and `asking` names
+ * what it asks (what a draw would compare with `readAsking`). A preview posted for a file is one.
+ */
+function askLatest(slot: ReadSlot, asking: string, request: Promise<unknown>, onGot: (got: any) => void, onError: (error: any) => void): Promise<ReadOutcome> {
   var asked = ++slot.asked, wrote = slot.wrote;
-  slot.asking = path;
+  slot.asking = asking;
   var dropped = function (): "old" | "written" | "" {
     if (asked !== slot.asked) return "old";
     slot.asking = "";
     return wrote !== slot.wrote ? "written" : "";
   };
-  return getJson(path).then(function (got): ReadOutcome { var why = dropped(); if (why) return why; onGot(got); return "got"; },
+  return request.then(function (got): ReadOutcome { var why = dropped(); if (why) return why; onGot(got); return "got"; },
     function (error): ReadOutcome { var why = dropped(); if (why) return why; onError(error); return "failed"; });
 }
+
+/** What was asked is no longer wanted (the person went back, or chose nothing): its answer, when it comes, is dropped. */
+function readDrop(slot: ReadSlot): void { slot.asked++; slot.asking = ""; }
 
 /**
  * Whether the slot is already asking exactly this. A draw that starts the read while nothing is held asks this first:
@@ -97,7 +108,7 @@ function writeLatest(slot: ReadSlot, request: Promise<unknown>, end: WriteEnd): 
   });
 }
 
-export const pageRead = { readSlot, slotIn, readLatest, readAsking, writeLatest };
+export const pageRead = { readSlot, slotIn, readLatest, askLatest, readDrop, readAsking, writeLatest };
 
 /** The functions as the page runs them. */
 export const PAGE_READ_JS = Object.values(pageRead).map(fn => fn.toString()).join("\n");
