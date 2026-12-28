@@ -67,7 +67,10 @@ function stopWorkMenu(task, acts) {
 
 /** Reads the preview; stops at once when it cuts nothing off, else puts what it cuts off in place of the buttons. */
 function stopWorkStart(task, acts) {
-  getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
+  // One preview per press: pressed again while it is on its way, nothing more is asked, so the stop it may lead to is sent once.
+  var slot = slotIn(store.ui, "read:stop:" + task.id), path = "/api/work-control/preview?taskId=" + encodeURIComponent(task.id);
+  if (readAsking(slot, path)) return;
+  readLatest(slot, path, function (preview) {
     var cuts = preview.cancelled ? [] : stopWorkCuts(preview, task.id); // already cancelled: nothing left to cut off
     if (!preview.legacy && !cuts.length) { stopWorkSend(task, preview, cuts); return; }
     store.ui.forms["stopWork:" + task.id] = { preview: preview, cuts: cuts };

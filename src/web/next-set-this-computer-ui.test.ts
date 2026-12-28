@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -55,7 +56,7 @@ function page(input: { atTheMac: boolean; view?: Record<string, unknown> }) {
     getJson: (path: string) => { calls.push(["get", path]); return Promise.resolve(structuredClone(input.view ?? VIEW)); },
     render: () => { view = new Node("main"); vm.runInContext("renderMachinePane(view)", Object.assign(context, { view })); },
   });
-  vm.runInContext(NEXT_SET_THIS_COMPUTER_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_THIS_COMPUTER_JS, context);
   const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   return { calls, settle, view: () => view, draw: () => vm.runInContext("render()", context), answering(next: Record<string, unknown>) { answer = next; } };
 }

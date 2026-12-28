@@ -32,7 +32,7 @@ function clientTokenForm(kind) { return clientTokens.form[kind] || (clientTokens
 
 function loadClientTokens() {
   // A list that could not be read says so: never "no token" when it does not know.
-  getJson("/api/client-tokens").then(function (got) {
+  readLatest(slotIn(clientTokens, "slot"), "/api/client-tokens", function (got) {
     clientTokens.list = got.tokens || []; clientTokens.scopes = got.scopes || []; clientTokens.serviceScopes = got.serviceScopes || [];
     clientTokens.maxDays = got.maxDays || 365; clientTokens.failed = "";
   }, function (error) { clientTokens.list = []; clientTokens.failed = error.message || String(error); })

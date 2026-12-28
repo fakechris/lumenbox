@@ -269,7 +269,7 @@ function modelForm() {
   removeSlot.addEventListener("click", function () {
     if (!slot.value || slot.value === "default" || !window.confirm(t("ui.next.model.confirmDelete", { name: slot.value }))) return;
     var delRev = model.draftRev || 0;
-    postJson("/api/config", { deleteCustomModelSlot: slot.value }).then(function () { if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: delRev }); }, failed);
+    postJson("/api/config", { deleteCustomModelSlot: slot.value }).then(function () { if (typeof agentConfig !== "undefined") agentConfigForget(); loadModel({ force: true, resetMainAt: delRev }); }, failed);
   });
   advanced.appendChild(el("p", "why", t("ui.next.model.limitsHint")));
   var refreshList = el("button", "act", t("ui.next.model.refresh")), hint = el("p", "model-directory-note", t("ui.next.model.directory"));
@@ -335,7 +335,7 @@ function modelForm() {
       var applyModels = function (list) { (list || []).forEach(function (row) { if (incoming[row.name]) row.models = incoming[row.name]; }); };
       applyModels(presets);
       if (model.config && model.config.presets && model.config.presets !== presets) applyModels(model.config.presets);
-      if (typeof agentConfig !== "undefined") agentConfig.presets = null;
+      if (typeof agentConfig !== "undefined") agentConfigForget();
       var text = t(got.official ? "ui.next.model.official" : got.refreshed && incoming[target] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
       model.refreshHint = { provider: target, text: text };
       showNames();
@@ -441,7 +441,7 @@ function modelForm() {
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
     postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) {
       model.note = got.applied && !got.restartNeeded && !got.recreateNeeded && !got.locked?.length ? t("ui.next.model.applied") : got.note || t("ui.next.settings.saved2");
-      model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: savedRev }); refresh(); }, function (error) {
+      model.test = ""; if (typeof agentConfig !== "undefined") agentConfigForget(); loadModel({ force: true, resetMainAt: savedRev }); refresh(); }, function (error) {
       save.disabled = false;
       if (error.data && error.data.saved === true) { model.note = error.message; toast(error.message); loadModel({ force: true, resetMainAt: savedRev }); refresh(); return; }
       note.textContent = t("ui.next.failed", { error: error.message });
@@ -593,7 +593,7 @@ function fallbackBlock() {
   save.addEventListener("click", function () {
     var savedRev = model.fallbackRev || 0;
     postJson("/api/provider/fallbacks", { sharedModels: shared(), names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }).then(function (got) {
-      agentConfig.presets = null; modelReadiness.agent = ""; model.fallbacks = got;
+      agentConfigForget(); modelReadiness.agent = ""; model.fallbacks = got;
       if ((model.fallbackRev || 0) === savedRev) { model.fallbackDraft = null; model.fallbackDirty = false; }
       toast(t("ui.next.settings.saved2")); render();
     }, failed);

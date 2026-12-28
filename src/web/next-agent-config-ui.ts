@@ -5,6 +5,8 @@
  */
 export const NEXT_AGENT_CONFIG_JS = `
 var agentConfig = { presets: null, files: null, file: "AGENTS.md", cap: 0, versions: null, current: null, forId: "", template: null, templateRequest: 0 };
+/** The models changed: what is held of them is forgotten, with any read of them still on its way. */
+function agentConfigForget() { agentConfig.presets = null; readDrop(slotIn(agentConfig, "presetsSlot")); }
 var STANDING_NAMES = ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"];
 
 /** Opened on another agent, what was read for the last one is not this one's. */
@@ -116,8 +118,9 @@ function modelFields(agent) {
   providerLabel.appendChild(provider); scopeLabel.appendChild(scope);
   model.input.placeholder = t("ui.next.config.modelPlaceholder");
   fill();
-  if (agentConfig.presets === null) {
-    getJson("/api/config").then(function (got) {
+  // Asked once while none are held; a change to the models forgets them (agentConfigForget), and a read asked before it is dropped.
+  if (agentConfig.presets === null && !readAsking(slotIn(agentConfig, "presetsSlot"), "/api/config")) {
+    readLatest(slotIn(agentConfig, "presetsSlot"), "/api/config", function (got) {
       agentConfig.shared = (got.sharedModels || []).map(function (id) {
         try { var parts = JSON.parse(id.slice(7)); return { name: id, label: parts.join(" · ") }; } catch (_) { return null; }
       }).filter(Boolean);

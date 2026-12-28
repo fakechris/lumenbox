@@ -11,13 +11,14 @@
 export const NEXT_REMINDER_JS = `
 var remind = { list: null, at: 0, reading: false };
 
-function reloadReminders() { remind.list = null; render(); }
+/** After a reminder was dismissed: read anew, and the read from before it, if one is on its way, is dropped. */
+function reloadReminders() { remind.list = null; remind.reading = false; readDrop(slotIn(remind, "slot")); render(); }
 
 function renderReminders(view) {
   // Reminders are set and fire without anyone pressing anything here, so a list older than a few seconds is read again.
   if ((!remind.list || Date.now() - remind.at > 15000) && !remind.reading) {
     remind.reading = true;
-    getJson("/api/reminders").then(function (got) {
+    readLatest(slotIn(remind, "slot"), "/api/reminders", function (got) {
       var was = JSON.stringify(remind.list || []);
       remind.list = got.reminders || []; remind.at = Date.now(); remind.reading = false;
       if (next.view === "auto" && JSON.stringify(remind.list) !== was) render();

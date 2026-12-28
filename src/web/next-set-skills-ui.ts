@@ -463,7 +463,7 @@ function renderExtensions(view, data, admin) {
       if (body.action === "draft") {
         teach.open = result.id; teach.versions = null; teach.drafts = null;
         if (skillsUi.tab === "extensions") skillsUi.tab = "teaching";
-        loadTeach();
+        loadTeach(true);
       }
       if (body.action === "add") { toast(t("ui.next.extensions.added")); loadSkillsUi(); }
     }, function (error) { ui.error = error.message; }).then(function () { ui.busy = false; refreshView(); });

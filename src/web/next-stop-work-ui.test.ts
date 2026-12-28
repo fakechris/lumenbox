@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
 import { NEXT_SPLIT_MENU_JS } from "./next-split-menu-ui.ts";
@@ -39,7 +40,7 @@ function panel(preview: Record<string, unknown>) {
     toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, document: { querySelectorAll: () => [] }, // the forms a person has open (page-store.ts) renderPanel: () => {},
     updateTask: (_id: string, change: unknown, said: string) => { dropped.push(change); toasts.push(said); },
   });
-  vm.runInContext(`${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}`, context);
+  vm.runInContext(`${PAGE_READ_JS}\n${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}`, context);
   const task = { id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" };
   const acts = new Node("div", "acts");
   const menu = vm.runInContext("stopWorkMenu", context)(task, acts) as Node;
@@ -110,7 +111,7 @@ test("an old record with no root to cancel is dropped as the work the button was
     toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, document: { querySelectorAll: () => [] }, // the forms a person has open (page-store.ts)
   });
   // The panel's own updateTask, not a stand-in: which work the request names is what is asked here.
-  vm.runInContext(`${NEXT_PANEL_JS}\n${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);
+  vm.runInContext(`${PAGE_READ_JS}\n${NEXT_PANEL_JS}\n${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);
   vm.runInContext('panel.taskId = "t1"', context);
   const acts = new Node("div", "acts");
   const menu = vm.runInContext("stopWorkMenu", context)({ id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" }, acts) as Node;

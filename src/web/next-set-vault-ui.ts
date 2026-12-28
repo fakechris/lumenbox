@@ -21,13 +21,14 @@ var vaultUi = { data: null, loading: false, error: "", adding: false, kind: "web
 
 function loadVaultUi() {
   vaultUi.loading = true;
-  getJson("/api/secure-store").then(function (got) {
+  readLatest(slotIn(vaultUi, "slot"), "/api/secure-store", function (got) {
     vaultUi.data = got;
     vaultUi.error = "";
   }, function (error) {
     vaultUi.error = error.message || "";
     vaultUi.data = { websites: [], apiKeys: [] };
-  }).then(function () {
+  }).then(function (outcome) {
+    if (outcome === "old") return;
     vaultUi.loading = false;
     if (next.view === "settings" && settings.pane === "vault") render();
   });

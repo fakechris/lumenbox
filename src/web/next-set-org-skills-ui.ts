@@ -694,7 +694,7 @@ function skillLinkBlock() {
 function offerSkillBlock() {
   if (mySkillOffers.data === null) {
     mySkillOffers.data = false;
-    getJson("/api/org-skills/offers/mine").then(function (got) { mySkillOffers.data = got; render(); }, function () { mySkillOffers.data = false; });
+    readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (got) { mySkillOffers.data = got; render(); }, function () { mySkillOffers.data = false; });
     return null;
   }
   if (!mySkillOffers.data || !canDriveAgents()) return null;
@@ -740,7 +740,7 @@ function offerSkillBlock() {
           mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
         }
         // Read again in the background: the warnings are this answer's, and need no second request to show.
-        getJson("/api/org-skills/offers/mine").then(function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
+        readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
         render();
       }, function (error) { if (mySkillOffers.boxSeq === submitBoxSeq) go.disabled = false; failed(error); });
     });

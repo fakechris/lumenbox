@@ -399,8 +399,13 @@ function secretsBlock() {
   if (!team.vault) return null;
   var box = el("section", "setting"), head = el("div", "setting-head"), left = el("div", "setting-head-left"), needed = team.vault.neededBy || {};
   // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
-  var fresh = function (id, then) { getJson("/api/vault").then(function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
-  var put = function (body, after) { postJson("/api/vault", body).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); after(); render(); }, failed); };
+  // Read and written through the slot the pane reads the secrets through: a change answers with the list, taken in unless another change overlapped.
+  var vaultSlot = slotIn(team, "read:vault"), took = function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); };
+  var fresh = function (id, then) { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
+  var change = function (request, after) {
+    writeLatest(vaultSlot, request, { whole: took, again: function () { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; render(); }, failed); }, done: function () { if (after) after(); render(); }, failed: failed });
+  };
+  var put = function (body, after) { change(postJson("/api/vault", body), after); };
   box.classList.add("secrets");
   left.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   left.appendChild(el("span", "chip", t("ui.next.team.secretCount", { n: (team.vault.secrets || []).length })));
@@ -434,7 +439,7 @@ function secretsBlock() {
     });
     remove.addEventListener("click", function () {
       var sure = el("button", "act-danger", t((needed[secret.id] || []).length ? "ui.next.team.removeNeeded" : "ui.next.doors.removeSure"));
-      sure.addEventListener("click", function () { postJson("/api/vault/remove", { id: secret.id }).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); render(); }, failed); });
+      sure.addEventListener("click", function () { change(postJson("/api/vault/remove", { id: secret.id })); });
       remove.replaceWith(sure);
     });
     line.classList.add("secret-row"); line.appendChild(text); line.appendChild(remove); box.appendChild(line);

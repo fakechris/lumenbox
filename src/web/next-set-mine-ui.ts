@@ -8,7 +8,8 @@ var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson:
 var PERSON_FIELDS = ["responsibilities", "projects", "goals", "interests", "habits", "preferences"];
 
 function loadMine() {
-  Promise.allSettled([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]).then(function (got) {
+  // Read together and taken in together: only the three answers of the read asked last (it is asked again after each change here).
+  askLatest(slotIn(mine, "slot"), "mine", Promise.allSettled([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]), function (got) {
     var errs = [];
     if (got[0].status === "fulfilled") mine.person = got[0].value;
     else { mine.person = mine.person || {}; errs.push(got[0].reason && got[0].reason.message || String(got[0].reason)); }
@@ -20,7 +21,7 @@ function loadMine() {
     else { mine.policy = mine.policy || {}; errs.push(got[2].reason && got[2].reason.message || String(got[2].reason)); }
     mine.error = errs.join(" · ");
     if (next.view === "settings") render();
-  });
+  }, function () {});
 }
 
 /** Who wrote a line about the person: themselves, an agent, or a routine. */

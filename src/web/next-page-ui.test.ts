@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { pageRead } from "./page-read.ts";
 import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES, tr } from "../i18n/messages.ts";
@@ -1414,7 +1415,7 @@ test("Mine Tokens guides an unsigned fresh install to bootstrap and handles an o
   const globals = { mine, settings, el: fakeEl, t };
   const notice = pageFunction("tokenSetupNotice", globals) as () => Fake | null;
   const all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
-  const loadMine = pageFunction("loadMine", {
+  const loadMine = pageFunction("loadMine", { ...pageRead,
     mine, next: { view: "settings" }, render: () => {},
     getJson: (path: string) => Promise.resolve(path === "/api/mcp" ? { setup: { admins: 0, bootstrap: true }, tokens: [] } : {}),
   });
