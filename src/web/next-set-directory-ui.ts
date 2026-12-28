@@ -340,7 +340,13 @@ function heldSyncBox(held) {
   var box = el("div", "needbox"), names = held.people.map(function (person) { return person.name; }), acts = el("div", "acts");
   var yes = el("button", "act", t("ui.next.directory.heldConfirm")), no = el("button", "act", t("ui.next.directory.heldDismiss"));
   var answer = function (path, note) {
-    return function () { postJson(path, { channelId: directory.channelId }).then(function (got) { if (selection === directory.reads) { directory.note = note(got); loadDirectory(); } loadPeople(); }, function (error) { failed(error); loadDirectory(); }); };
+    return function () {
+      if (selection !== directory.reads) return;
+      postJson(path, { channelId: directory.channelId }).then(function (got) {
+        if (selection === directory.reads) { directory.note = note(got); loadDirectory(); }
+        loadPeople();
+      }, function (error) { failed(error); if (selection === directory.reads) loadDirectory(); });
+    };
   };
   box.setAttribute("data-directory", "held");
   box.appendChild(el("strong", "", t("ui.next.directory.held", { n: names.length })));
