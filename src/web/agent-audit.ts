@@ -40,7 +40,7 @@ export function agentAudit(write: WriteAdminAct, refused: (event: AdminAct) => b
         ...(after !== undefined && before !== after ? { before, after } : {}),
         operation: settings.filter(key => Object.hasOwn(body, key)).join(",") };
     },
-    rename(body: Record<string, unknown>, adminAct: WriteAdminAct) {
+    renameTeam(body: Record<string, unknown>, adminAct: WriteAdminAct) {
       let team = "", acts: AdminAct[] = [];
       const result = registry.renameTeam(String(body.from ?? ""), String(body.to ?? ""), (edits, target) => {
         team = target;

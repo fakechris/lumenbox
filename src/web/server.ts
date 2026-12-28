@@ -3692,7 +3692,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // A team's name lives on each member; this renames it on all of them or none (INV-119).
         if (route === "POST /api/teams/rename") {
           if (refusedRole("admin")) return;
-          const result = audit.rename(await readJson(req), adminAct);
+          const result = audit.renameTeam(await readJson(req), adminAct);
           send(res, result.status, result.body);
           return;
         }
