@@ -29,6 +29,7 @@ import { SAYS, WORDS } from "./lib/walk-script.mjs";
 import { launchBrowser, startFixture } from "./lib/walk-server.mjs";
 import { STEPS } from "./lib/walk-steps.mjs";
 import { parseShard } from "./test-shards.mjs";
+import { fillWords } from "../src/i18n/fill.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const arg = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
@@ -58,7 +59,6 @@ async function messages() {
   const mine = await load(join(here, "..")), theirs = root === resolve(here, "..") ? mine : await load(root);
   return { zh: { ...mine.zh, ...theirs?.zh }, en: { ...mine.en, ...theirs?.en } };
 }
-const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
 const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "notes.md", "acme", "ACME_BASE_URL", "ACME_COPILOT_API_KEY", "copilot"];
 
 async function walk(lang, browser, words, steps, env) {
@@ -73,7 +73,7 @@ async function walk(lang, browser, words, steps, env) {
   page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/") && request.method() === "GET") asked.push(url.pathname + url.search); });
   const c = {
     serverLog: () => fixture.log(), page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [], independentTopics: new Set(),
-    t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
+    t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fillWords(words[lang][key], vars)),
     seen: () => read(page),
     /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
     asked: (from = 0) => asked.slice(from),
