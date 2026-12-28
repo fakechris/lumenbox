@@ -22,7 +22,7 @@ html[data-theme="dark"] .health-page { --h-finished: #338ced; --h-stopped: #bf93
 `;
 
 export const NEXT_HEALTH_JS = `
-function healthState() { return next.health || (next.health = { range: "week", agent: undefined, table: false, cover: false, data: null, error: "", asked: 0, node: null, top: 0 }); }
+function healthState() { return next.health || (next.health = { range: "week", agent: undefined, table: false, cover: false, data: null, error: "", node: null, top: 0 }); }
 
 /** The system view opens the page from here. */
 function healthBlock() {
@@ -35,17 +35,15 @@ function healthBlock() {
 
 /** Reads the page. What is shown stays, dimmed, until the answer is here; an answer that was overtaken is dropped. */
 function loadHealth() {
-  var health = healthState(), asked = ++health.asked, from = new Date(), query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  var health = healthState(), from = new Date(), query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - { today: 0, week: 6, month: 29, quarter: 89 }[health.range]); query.set("from", from.getTime());
   if (health.agent !== undefined) query.set("f.agent", health.agent);
   health.error = ""; health.reading = true;
-  getJson("/api/health-report?" + query).then(function (got) {
-    if (asked !== health.asked) return;
+  readLatest(slotIn(health, "slot"), "/api/health-report?" + query, function (got) {
     // An agent that is no longer this reader's to see would keep its name in the filter, over figures of nothing.
     if (got.gone) { health.agent = undefined; loadHealth(); return; }
     health.reading = false; health.data = got; healthPaint();
   }, function (error) {
-    if (asked !== health.asked) return;
     health.reading = false; health.data = null; health.error = error.message;
     if (error.status === 401 || error.status === 403) health.agent = undefined;
     healthPaint();
@@ -226,7 +224,7 @@ function healthPaint() {
 function renderHealthPage(view) {
   var health = healthState();
   if (!health.node) healthPaint();
-  if (!health.asked) loadHealth();
+  if (!slotIn(health, "slot").asked) loadHealth();
   view.appendChild(health.node); view.scrollTop = health.top;
   if (health.watching) return;
   health.watching = true;
