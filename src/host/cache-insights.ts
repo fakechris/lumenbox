@@ -47,7 +47,7 @@ function add(b: Bucket, row: Row, at: number, inferred: boolean, cost: number | 
   const input = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
   b.calls += count; b.input += input; b.output += row.outputTokens;
   if (row.turnId) b.turns.add(row.turnId); else b.unlinkedTurns += count;
-  if (row.source?.root) b.roots.add(row.source.root); else b.unlinked += count;
+  if (row.source?.root && row.source.origin !== "shared") b.roots.add(row.source.root); else b.unlinked += count;
   if (cost === undefined) b.unpriced += count; else b.cost += cost;
   if (inferred) b.inferred += count;
   b.start = Math.min(b.start, at); b.end = Math.max(b.end, at);
@@ -132,7 +132,7 @@ export function aggregate(snapshot: Snapshot, begins: Map<string, Begin>, filter
     const batch = phase === "later" && "call" in row && row.call ? filters.batches?.get(row.call) : undefined;
     const activity = batch ? (batch.calls ? "tools/" + batch.names : "noTools") : "unknown";
     const batchName = phase === "first" ? "first" : cause === "helper" ? "helper" : activity;
-    const root = row.source?.root;
+    const root = row.source?.origin === "shared" ? undefined : row.source?.root;
     if (root && !roots.has(root)) roots.set(root, roots.size + 1);
     for (const label of ["total", "cause:" + cause, "batch:" + batchName, "root:" + (root ? roots.get(root) : "unknown"),
       ...(phase === "first" ? ["openingChange:" + [prefix, gap, reduction].join(" · ")] : []), "phase:" + phase, "model:" + row.model, "provider:" + row.provider,
@@ -170,15 +170,17 @@ export async function insights(home: string, snapshot: Snapshot, filters: Filter
   }
   const batches = batchIndex(snapshot.rows);
   const archived = new DetailArchive(calls + ".detail");
-  if (missing.size || openings.size || batches.needed) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
-    if (!missing.size && !openings.size && !batches.needed) break;
+  if (missing.size || openings.size || batches.needed()) for (const path of [calls, calls + ".previous", ...archived.pieces().reverse().map(piece => piece.path)]) {
+    const scanBatch = batches.needed();
+    if (!missing.size && !openings.size && !scanBatch) break;
     if (!existsSync(path)) continue;
     try {
       for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
-        if (!batches.needed && !(openings.size && line.includes('"cause"')) && !(missing.size && (line.includes('"prefix"') || line.includes('"reductions"')))) continue;
+        if (!scanBatch && !(openings.size && line.includes('"cause"')) && !(missing.size && (line.includes('"prefix"') || line.includes('"reductions"')))) continue;
+        if (scanBatch && !line.includes('"agentId"') && !line.includes('"tool"') && !line.includes('"result"')) continue;
         try {
           const row = JSON.parse(line);
-          if (batches.needed) batches.observe(row);
+          if (scanBatch) batches.observe(row);
           const owner = openings.get(row.id);
           if (owner && row.agentId === owner.agentId && row.turnId === owner.turnId && row.conversation === owner.conversation) {
             const kind = row.cause?.kind;

@@ -183,3 +183,25 @@ test("percentiles exclude rollups and missing reads while task and batch totals 
     assert.equal(p.input,b.input);
   }
 });
+
+test("discarded attempts cannot masquerade as the preceding response when attempt numbers restart", async () => {
+  const home = tempDir("insights-");
+  const start = { agentId:"a", conversation:"main", turnId:"turn", model:"m", provider:"example", executionId:"run", continuation:0 };
+  const entries = [{...start, id:"discarded", round:0, attempt:1}, {id:"discarded", result:{status:"completed", stop:"end_turn"}},
+    {...start, id:"producer", round:0, attempt:2}, {id:"producer", result:{status:"completed", stop:"tool_use"}},
+    {id:"producer",tool:{use:"use",name:"WebFetch"}},{id:"producer",tool:{use:"use",status:"ok",chars:123}},
+    {...start, id:"next", round:1, attempt:1}];
+  const file = join(home,"usage.jsonl.calls.jsonl");
+  writeFileSync(file, entries.map(e=>JSON.stringify(e)).join("\n"));
+  writeFileSync(file+".previous", '{"tool":broken}');
+  const rows = ["discarded","producer","next"].map((call,i)=>row({ call, round:i===2?1:0, prefixChange:"within/append",
+    requestPhase:"later", source:{role:"main", root:"a", ...(i===2 && {origin:"shared", works:["a","b"]})} }));
+  const report = await insights(home,snapshot(rows));
+  assert.equal(report.damaged,false,"the older unrelated file was not needed");
+  const b = report.builds[0]!;
+  assert.ok(!b.parts.some(p=>p.key==="batch:noTools"));
+  assert.equal(b.parts.find(p=>p.key==="batch:unknown")?.calls,3);
+  assert.equal(b.parts.find(p=>p.key==="root:1")?.calls,2);
+  assert.equal(b.parts.find(p=>p.key==="root:unknown")?.calls,1);
+  assert.equal(b.unlinked,1);
+});
