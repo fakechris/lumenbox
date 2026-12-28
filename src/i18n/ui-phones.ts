@@ -21,6 +21,7 @@ export const UI_PHONES: Record<string, readonly [string, string]> = {
   "ui.next.mine.relayEdit": ["设置中继", "Set relay"],
   "ui.next.mine.relayChange": ["更改", "Change"],
   "ui.next.mine.relayClear": ["清除", "Clear"],
+  "ui.next.mine.relayFormat": ["请填写 wss:// 地址，去掉用户信息、查询参数和片段。本机测试可用 ws://。", "Enter a wss:// address without user information, query parameters or fragments. Use ws:// only for local tests."],
   "ui.next.mine.relayLabel": ["自定义中继地址", "Custom relay address"],
   "ui.next.mine.relayPlaceholder": ["wss://relay.example.com", "wss://relay.example.com"],
   "ui.next.mine.relaySave": ["保存并连接", "Save and connect"],

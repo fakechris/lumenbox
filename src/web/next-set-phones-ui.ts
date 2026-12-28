@@ -76,6 +76,16 @@ function customRelaySection(box) {
     return;
   }
   function saveRelay(url) {
+    // Reject private URL components before sending them. The server also checks loopback and QR size.
+    if (url) {
+      var parsed;
+      try { parsed = new URL(url); } catch { parsed = null; }
+      if (!parsed || !["wss:", "ws:"].includes(parsed.protocol) || parsed.username || parsed.password || /[?#]/.test(parsed.href)) {
+        phones.relayProblem = t("ui.next.mine.relayFormat");
+        render();
+        return;
+      }
+    }
     phones.relayBusy = true; phones.relayProblem = ""; phones.pairing = null; render();
     postJson("/api/devices/relay", { url: url }).then(function (got) {
       phones.relayBusy = false; phones.relayEditing = false; phones.relayDraft = ""; phones.relay = got;
