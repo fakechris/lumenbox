@@ -1,3 +1,4 @@
+import { describeSchedule, parseSchedule } from "../host/schedule-time.ts";
 import { routineEditor } from "./routine-switch.ts";
 import { randomUUID } from "node:crypto";
 import { publishBinding, readBinding, routineDefaultPath } from "../host/routine-default.ts";
@@ -57,6 +58,9 @@ export async function schedulePage(host: Orchestrator, access: Access, admin: bo
   const mapping = admin ? loadConfig().routineModels : undefined;
   const choices = new Map<string, ReturnType<typeof chatModels>>();
   const schedules = rows.map(row => {
+    const parsed = row.schedule && parseSchedule(row.schedule);
+    return parsed && "schedule" in parsed ? { ...row, describedZh: describeSchedule(parsed.schedule, "zh") } : row;
+  }).map(row => {
     if (!admin || !row.runnerId || !access.canDrive(row.runnerId)) return row;
     const agent = registry.tryGet(row.runnerId);
     if (!agent) return row;

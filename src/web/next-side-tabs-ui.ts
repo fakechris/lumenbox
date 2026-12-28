@@ -153,7 +153,7 @@ function sideRoutineRow(agent, routine) {
   open.appendChild(el("div", "title", routine.name || routine.slug));
   var mode = autoModeChip(routine);
   if (mode) open.appendChild(mode);
-  open.appendChild(el("div", "why", [routine.described || routine.schedule || "", next].filter(Boolean).join(" · ")));
+  open.appendChild(el("div", "why", [routineCadence(routine), next].filter(Boolean).join(" · ")));
   open.addEventListener("click", function () {
     screen2.sideOpen = opened ? "" : key;
     if (!opened) sideRunsRead(routine, key);

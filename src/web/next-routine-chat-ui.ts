@@ -29,8 +29,7 @@ export const ROUTINE_CHAT_CSS = `
 export const ROUTINE_CHAT_JS = `
 
 function routineCardStatus(row, armed) {
-  var preset = AUTO_TIMES.find(function (pair) { return pair[1] === row.schedule; });
-  var when = preset ? t("ui.next.auto.time." + preset[0]) : row.schedule === "@hourly" ? t("ui.next.auto.time.hourly") : row.described || row.schedule;
+  var when = routineCadence(row);
   var state = row.ended ? t("ui.rc.ended") : row.paused ? t("ui.next.auto.paused") : row.mode === "off" ? t("ui.next.auto.mode.chip.off") :
     row.mode === "observe" ? t("ui.next.auto.mode.chip.observe") : t("ui.rc.auto");
   var due = armed && !row.paused && !row.ended && row.mode !== "off" && row.nextRun;

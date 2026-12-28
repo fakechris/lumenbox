@@ -746,7 +746,7 @@ function installAttention(got) {
 function installTasks(got) {
   var how = storeInstallTasks(store, got);
   if (how === "again") sliceSoon("tasks");
-  if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); if (next.search) refreshWorkSearch(0); }
+  if (how === "installed") { taskListInstalled(); }
 }
 function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1];
   boxes.personal = settings.setup?.edition === "organisation" ? got[2] : {};

@@ -56,6 +56,37 @@ function refreshWorkSearch(delay) {
 
 /** The work, in the list's order: what the store holds (page-store.ts, INV-2853). Views read this and keep no list of their own. */
 function taskRows() { return storeTaskRows(store); }
+
+function taskListInstalled() {
+  comeBackWhenDue(); taskRowsSoon();
+  if (next.search) refreshWorkSearch(0);
+  // A full list can settle dirty ids before their individual reads arrive.
+  // Reconcile its open detail too, including after a gap in the stream.
+  if (panel.taskId) panelChanged(panel.taskId);
+}
+
+// A write names the edited task only. Its status also appears on downstream rows,
+// and adding/removing a dependency changes the upstream task's reverse links.
+// Compare only accepted rows. Re-read the affected projections through the usual
+// cursor checks, without copying fields across tasks or following links off page.
+function reconcileTaskLinks(ids) {
+  var tasks = store.tasks, changed = ids.map(function (id) { return tasks.rows[id]; }).filter(Boolean);
+  function differs(row) {
+    return changed.some(function (other) {
+      if (other.id === row.id) return false;
+      var waits = (row.blockers || []).find(function (link) { return link.id === other.id; });
+      if (waits && waits.status !== other.status) return true;
+      var held = (row.blocks || []).includes(other.id);
+      var holds = other.status !== "done" && other.status !== "dropped" &&
+        (other.blockers || []).some(function (link) { return link.id === row.id; });
+      return held !== holds;
+    });
+  }
+  taskRows().forEach(function (row) {
+    if (!ids.includes(row.id) && differs(row)) storeTaskAsk(store, row.id);
+  });
+  if (panel.taskId && (!panel.task || differs(panel.task))) panelChanged(panel.taskId);
+}
 /**
  * The rows events named are read by id (INV-2853): once for a burst of events, one read at a time, and what is named
  * while a read is out is read when it lands. A row is drawn from the store, so a read answered late cannot put an older
@@ -72,6 +103,7 @@ function taskRowsSoon() {
     slice.loading = true;
     getJson("/api/tasks/list?records=user&limit=100&ids=" + encodeURIComponent(ids.join(","))).then(function (got) {
       if (storeInstallTaskRows(store, got, ids) !== "installed") return; // of another life of the host, or from before a gap: the read of everything that follows settles it
+      reconcileTaskLinks(ids);
       more = true; comeBackWhenDue(); render();
       if (next.search) refreshWorkSearch(0);
       if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too

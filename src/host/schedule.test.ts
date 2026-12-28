@@ -140,6 +140,9 @@ test("weekday and day-of-month schedules are respected", () => {
 });
 
 test("a schedule reads as words, not as cron", () => {
+  assert.equal(describeSchedule(scheduleOf("0 18 * * 1-5"), "zh"), "周一、周二、周三、周四、周五 18:00");
+  assert.equal(describeSchedule(scheduleOf("* 8 * * 2"), "zh"), "周二 08 时的每一分钟");
+  assert.equal(describeSchedule(scheduleOf("@every 30m"), "zh"), "每 30 分钟");
   // A cron expression is not something to make a person read back.
   assert.match(describeSchedule(scheduleOf("0 9 * * 1-5")), /at 09:00/);
   assert.match(describeSchedule(scheduleOf("0 9 * * 1-5")), /on Mon, Tue, Wed, Thu, Fri/);

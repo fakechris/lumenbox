@@ -297,3 +297,36 @@ test("a changed task refreshes the current search even beyond the first page and
   p.run('findWork("")');
   assert.equal(p.c.next.found, null);
 });
+
+test("a dependency edit refreshes both ends, including an open panel in another window, without polling unrelated work", async () => {
+  const p = page(), w = work(p);
+  const parent = { id: "t1", title: "sample", status: "open", blocks: ["t2"] };
+  const child = { id: "t2", title: "review", status: "open", blockers: [{ id: "t1", status: "open" }] };
+  w.rows.push(parent, child, { id: "t3", title: "unrelated" });
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list"))}); panel.taskId = "t1"; panel.task = taskRows()[0]; panelChanged = id => panel.reload = id`);
+  const take = async (id: string) => {
+    await p.elapse();
+    const read = w.out()[0]!;
+    assert.equal(new URL(read.url, "http://page").searchParams.get("ids"), id);
+    p.reads.splice(p.reads.indexOf(read), 1); read.resolve(w.answer(read.url)); await tick();
+  };
+  for (const linked of [false, true]) {
+    parent.blocks = linked ? ["t2"] : [];
+    child.blockers = linked ? [{ id: "t1", status: "open" }] : [];
+    w.set("t2", child.title);
+    await take("t2");
+    assert.equal(p.c.panel.reload, "t1");
+    await take("t1");
+    p.run("panel.task = taskRows()[0]; panel.reload = null");
+    await p.elapse();
+    assert.deepEqual(w.out(), []);
+  }
+  p.run("panel.taskId = 't2'; panel.task = taskRows()[1]");
+  parent.status = "done"; child.blockers = [{ id: "t1", status: "done" }];
+  w.set("t1", parent.title);
+  await take("t1");
+  assert.equal(p.c.panel.reload, "t2");
+  await take("t2"); await p.elapse();
+  assert.deepEqual(w.shown(), w.rows);
+  assert.deepEqual(w.out(), []);
+});

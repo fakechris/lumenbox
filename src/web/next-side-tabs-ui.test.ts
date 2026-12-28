@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
+import { NEXT_AUTO_JS, ROUTINE_CADENCE_JS } from "./next-auto-ui.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -37,8 +37,8 @@ function source(script: string, name: string): string {
 }
 
 const SCHEDULES = [
-  { slug: "stock", name: "库存核对", runnerId: "sec", described: "每天 08:00、20:00", nextRun: "2026-12-20T00:00:00Z", paused: false },
-  { slug: "daily", name: "每日小结", runnerId: "sec", described: "每天 18:00", paused: true },
+  { slug: "stock", name: "库存核对", runnerId: "sec", described: "at 08:00, 20:00", describedZh: "每天 08:00、20:00", nextRun: "2026-12-20T00:00:00Z", paused: false },
+  { slug: "daily", name: "每日小结", runnerId: "sec", schedule: "0 9 * * 1-5", described: "at 09:00 on Mon, Tue, Wed, Thu, Fri", paused: true },
   { slug: "brief", name: "晨报", runnerId: "ada", described: "每天 09:00", paused: false },
 ];
 const RUNS = [
@@ -60,7 +60,7 @@ function page() {
   const context = vm.createContext({
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: keyof typeof tabs) => tabs[id],
     t: (key: string, args?: Record<string, string>) => tr(key, "zh", args), String,
-    settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
+    document: { documentElement: { lang: "zh" } }, settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
     chat: { agentId: "sec", conversation: "main", loadedFor: "sec", readFailed: "", topicsFor: "sec", conversations: TALKS },
     autoKey: (row: { slug: string }) => row.slug, runsPath: (row: { slug: string }, limit: number) => `/runs?slug=${row.slug}&limit=${limit}`,
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
@@ -76,7 +76,7 @@ function page() {
     openForkPage: (fork: { child: string; parent: string; agentId: string }) => { opened.push(["beside", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(["autoModeChip", "routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(ROUTINE_CADENCE_JS + ["autoModeChip", "routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
@@ -87,6 +87,8 @@ test("the timed tasks tab lists the agent's own, each with its switch; a task op
   run(`screen2.sideRead = { agentId: "sec", read: auto.read }`); // the schedules are on the page already
   let pane = run<Node>(`routinesTab({ id: "sec", name: "Mia" })`);
   assert.deepEqual(pane.of("title").map(node => node.textContent), ["库存核对", "每日小结"], "never another agent's");
+  assert.match(pane.of("why")[0]!.textContent, /每天 08:00、20:00/);
+  assert.match(pane.of("why")[1]!.textContent, /工作日 09:00/);
   const switches = pane.of("switch");
   assert.deepEqual(switches.map(node => node.attributes.get("aria-checked")), ["true", "false"]);
   assert.deepEqual(switches.map(node => node.attributes.get("aria-label")), ["停用库存核对", "启用每日小结"]);
@@ -153,7 +155,7 @@ test("the schedules are read once for the tab, and an agent with no timed task s
   await answer({ schedules: SCHEDULES });
   pane = run<Node>(`routinesTab({ id: "iris", name: "Iris" })`);
   assert.match(pane.text(), /这个智能体没有定时任务/);
-  assert.match(pane.text(), /请告诉 Iris/);
+  assert.match(pane.text(), /「定时任务」.*告诉 Iris/);
 });
 
 test("the work sent out lists every background run, from whichever conversation sent it, and each opens beside the conversation", async () => {

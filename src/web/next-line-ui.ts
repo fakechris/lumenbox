@@ -71,8 +71,11 @@ function nowOnRow(row) {
 
 /** The sentence under a work row's title: what the person is asked, else what the member says it is doing, else where the work stands. */
 function reasonOf(row, notMine) {
-  if (nextStateOf(row).key === "unassigned") return t("ui.next.line.unassigned");
-  if (nextStateOf(row).key === "assigned" && !row.ask && !row.waitingOn) return t("ui.next.line.assigned");
+  var state = nextStateOf(row).key;
+  if ((state === "unassigned" || state === "assigned") && !row.ask && !row.waitingOn) {
+    if ((row.blockers || []).some(function (link) { return link.status !== "done" && link.status !== "dropped"; })) return t("ui.next.line.blocker.dependency");
+    return state === "assigned" ? t("ui.next.line.assigned", { id: row.id }) : t("ui.next.line.unassigned");
+  }
   var pause = goalPauseOf(row);
   if (pause) return t("ui.tf.pause." + pause);
   // What the agent itself asks of the person comes before any sentence from the table (INV-1923).
@@ -91,7 +94,6 @@ function reasonOf(row, notMine) {
     return t("ui.next.line.blocker." + reading.blocker.kind) + (tools ? " (" + tools + ")" : "");
   }
   // Finished work needs no sentence: the word says it, and the panel has the result.
-  var state = nextStateOf(row).key;
   if (state === "done" || state === "stopped") return "";
   return MSG["ui.next.line.reason." + reading.reason] ? t("ui.next.line.reason." + reading.reason) : "";
 }
