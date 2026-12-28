@@ -148,9 +148,11 @@ function sideRunRow(agent, routine, run) {
 function sideRoutineRow(agent, routine) {
   var key = autoKey(routine), opened = screen2.sideOpen === key, box = el("div", "");
   var row = el("div", "row"), open = el("button", "open"), toggle = el("button", "switch");
-  var next = routine.paused || routine.ended ? t("ui.next.auto.paused") : routine.nextRun ? t("ui.next.auto.next", { when: runWhen(routine.nextRun) }) : t("ui.next.auto.event");
+  var next = routine.paused || routine.ended ? t("ui.next.auto.paused") : routine.nextRun ? t(routine.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(routine.nextRun) }) : t("ui.next.auto.event");
   open.type = "button"; open.setAttribute("aria-expanded", String(opened));
   open.appendChild(el("div", "title", routine.name || routine.slug));
+  var mode = autoModeChip(routine);
+  if (mode) open.appendChild(mode);
   open.appendChild(el("div", "why", [routine.described || routine.schedule || "", next].filter(Boolean).join(" · ")));
   open.addEventListener("click", function () {
     screen2.sideOpen = opened ? "" : key;

@@ -386,6 +386,9 @@ test("every element the script looks up by id is in the markup", () => {
 
 test("one word per row: whose move it is decides the word (docs/99 §4)", () => {
   const word = (phase: string, blocker?: string, status?: string) => nextLogic.nextStateOf(row(phase, blocker, status)).key;
+  const manual = { ...row("queued"), status: "open", origin: { kind: "user" }, assigneeId: "a" };
+  assert.equal(nextLogic.nextStateOf(manual).key, "assigned");
+  assert.equal(nextLogic.nextStateOf({ ...manual, workRoot: { id: "root" } }).key, "queued");
   assert.equal(word("working"), "running");
   assert.equal(word("review"), "review");
   assert.equal(word("needs", "confirmation"), "answer");
@@ -1737,6 +1740,14 @@ test("Files separates workspace deliverables from collapsed System files (INV-27
   const primaryNames = list.kids.filter(k => (k as ReturnType<typeof node>).cls === "file").map(k => JSON.stringify(k));
   assert.equal(primaryNames.length, 1, "only deliverable report.md stays in the primary list");
   assert.match(primaryNames[0]!, /report\.md/);
+  Object.assign(context, { startBox() {}, getJson: async () => { throw new Error("Update the sandbox"); } });
+  vm.runInContext('readWorkFiles("own", "/work/chats")', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(JSON.stringify(view), /Update the sandbox/);
+  assert.doesNotMatch(JSON.stringify(view), /ui.next.box.start/);
+  Object.assign(boxes[0]!, { connected: false });
+  context.render();
+  assert.match(JSON.stringify(view), /ui.next.box.start/);
   const sysFold = list.kids.find(k => (k as ReturnType<typeof node>).dataset.foldKey === "files-system") as ReturnType<typeof node>;
   assert.ok(sysFold, "system files fold is rendered at the bottom");
   assert.equal((sysFold.kids[0] as ReturnType<typeof node>).text, "ui.next.files.systemFiles:5");

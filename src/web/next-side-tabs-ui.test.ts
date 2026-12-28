@@ -76,7 +76,7 @@ function page() {
     openForkPage: (fork: { child: string; parent: string; agentId: string }) => { opened.push(["beside", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(["routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(["autoModeChip", "routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
@@ -124,6 +124,7 @@ test("Run now on the tab is the timed tasks page's own: offered for what a sched
   (context.settings as { routines: unknown }).routines = [
     { slug: "hook", name: "收到回调", kind: "webhook", runnerId: "sec" },
     { slug: "word", name: "听到消息", kind: "message", runnerId: "sec" },
+    { slug: "record", name: "只登记", kind: "schedule", runnerId: "sec", mode: "observe" },
     { slug: "off", name: "已停用的", kind: "schedule", runnerId: "sec", paused: true },
     { slug: "held", name: "主机暂停的", kind: "schedule", runnerId: "sec", paused: true, hold: { reason: "failed twice" } },
   ];
@@ -131,6 +132,8 @@ test("Run now on the tab is the timed tasks page's own: offered for what a sched
   const opened = (slug: string) => { run(`screen2.sideOpen = "${slug}"; screen2.sideRuns = { key: "${slug}", rows: [], failed: false }`); return run<Node>(`routinesTab({ id: "sec", name: "Mia" })`); };
   assert.equal(opened("hook").of("act").length, 0, "a webhook's task is started by its webhook: the server refuses a run by hand, so none is offered");
   assert.equal(opened("word").of("act").length, 0);
+  assert.equal(opened("record").of("act").length, 0);
+  assert.ok(opened("record").of("chip").some(node => node.textContent === "只记录，不运行"));
 
   opened("off").of("act")[0]!.clicks[0]!(); await settle();
   assert.equal(posted.length, 0, "one a person turned off is not run behind their back");

@@ -4488,8 +4488,12 @@ export const STEPS = [
       const second = c.lang === "zh" ? "联系下一期作者" : "Contact the next contributors";
       await c.page.locator("#work-create").click({ timeout: 5000 });
       await form.locator("input").fill(second);
+      await form.locator("select").selectOption({ index: 1 });
       await form.locator('button[type="submit"]').click();
       await panel.getByText(second, { exact: true }).first().waitFor({ timeout: 5000 });
+      const assigned = c.page.locator("#view [data-work]").filter({ hasText: second });
+      await assigned.getByText(c.t("ui.next.state.assigned"), { exact: true }).waitFor({ timeout: 5000 });
+      c.assignmentExplained = await assigned.getByText(c.t("ui.next.line.assigned"), { exact: true }).isVisible();
       c.newRecordSelected = !await panel.getByText(title, { exact: true }).count();
       await c.page.locator("#agent-new").click({ timeout: 5000 });
       await c.page.locator("#member").waitFor({ state: "visible", timeout: 5000 });
@@ -4500,6 +4504,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.oneDrawer && c.restoredWork, "the agent drawer competes with the work panel or loses it on Escape"),
+      ...want(c.assignmentExplained, "assignment without a dispatch looks queued"),
       ...want(c.newRecordSelected, "the previous task is still actionable after creating another"),
       ...want(c.manualCloseOnly, "closing a manual record offers to pause unrelated work"),
       ...want(c.manualRows === 1, "work was lost or duplicated after reload"),

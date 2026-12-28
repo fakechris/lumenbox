@@ -2,6 +2,7 @@
  * Words for the unified Settings panes refactored onto docs/138: Team, Audit, Guests and Supervision.
  */
 export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.guests.confirmRemove": ["确定移除“{title}”吗？此操作无法撤销。", "Remove “{title}”? This cannot be undone."],
   "ui.next.guests.noCollection": ["仍接待访客，但无法检索任何知识集。", "Still answering guests, with no collections to search."],
   "ui.next.screen.replace": ["{path}已存在。替换会覆盖原文件，继续吗？", "{path} already exists. Replace it and lose the original contents?"],
   "ui.next.audit.requestedMode": ["请求设置默认权限为「{mode}」", "Requested default permissions change to “{mode}”"],

@@ -15,6 +15,7 @@ import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts";
 import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts";
+import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
 import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
@@ -292,7 +293,7 @@ test("Guests pane splits into 3 sub-tabs, shows audit read failure and pages pas
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderGuestsPane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_GUESTS_JS, ctx);
+  vm.runInContext(NEXT_SET_LIMITS_JS + NEXT_SET_GUESTS_JS, ctx);
   ctx.render();
   await settle();
 

@@ -52,8 +52,8 @@ function guestAnswersBlock() {
         });
         label.appendChild(tick); label.appendChild(document.createTextNode(" " + guestCollectionName(collection))); ticks.appendChild(label);
       });
-      if (!mine.length) ticks.appendChild(el("span", "why", t("ui.next.guests.noCollection")));
       row.appendChild(ticks);
+      if (!mine.length) row.appendChild(el("p", "guest-warning", t("ui.next.guests.noCollection")));
     }
     list.appendChild(row);
   });
@@ -61,7 +61,11 @@ function guestAnswersBlock() {
   var limitsCard = el("div", "gov-subcard");
   limitsCard.appendChild(el("h3", "group", t("ui.next.guests.limitsTitle")));
   cap.value = String(data.perGroupPerDay || ""); cap.inputMode = "numeric";
-  cap.addEventListener("change", function () { var value = Number(cap.value); if (Number.isInteger(value) && value >= 1) guestWrite("/api/guests/cap", { perGroupPerDay: value }); else cap.focus(); });
+  limitField(cap, "guest:day", function () {
+    var value = Number(cap.value);
+    if (Number.isInteger(value) && value >= 1) saveLimit(cap, postJson("/api/guests/cap", { perGroupPerDay: value }, undefined, { keepEdits: true }), loadGuests);
+    else cap.focus();
+  });
   limitsCard.appendChild(labelled(t("ui.next.guests.cap"), cap));
   var window2 = data.window || {}, limit = data.windowLimit || { exchanges: 20, minutes: 1440 }, keep = el("button", "act", t("ui.next.settings.save")), row = el("div", "acts");
   exchanges.value = String(window2.exchanges === undefined ? "" : window2.exchanges); minutes.value = String(window2.minutes === undefined ? "" : window2.minutes);
@@ -94,7 +98,9 @@ function guestKnowledgeBlock() {
     entries.forEach(function (entry) {
       var line = el("div", "fact"), text = el("span", ""), gone = el("button", "act", t("ui.next.doors.remove"));
       text.appendChild(el("b", "", entry.title)); text.appendChild(el("div", "why", clip(entry.text, 160)));
-      gone.addEventListener("click", function () { guestWrite("/api/guests/knowledge/remove", { id: entry.id }); });
+      gone.addEventListener("click", function () {
+        if (window.confirm(t("ui.next.guests.confirmRemove", { title: entry.title }))) guestWrite("/api/guests/knowledge/remove", { id: entry.id });
+      });
       line.appendChild(text); line.appendChild(gone); body.appendChild(line);
     });
     var title = el("input"), words = el("textarea"), add = el("button", "act-primary", t("ui.next.mine.add")), acts = el("div", "acts");
