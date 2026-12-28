@@ -291,6 +291,9 @@ export function nextFire(schedule: Schedule, after: Date, lastRun: Date | undefi
     if (lastRun !== undefined || after.getTime() - schedule.at >= ONCE_GRACE_MS) return undefined;
     return new Date(Math.max(schedule.at, after.getTime()));
   }
+  // The scheduler still checks this minute, even if the page opened partway
+  // through it. Once accounted for, isDue rules it out for previews too.
+  if (isDue(schedule, after, lastRun, timezone)) return after;
   // Minute by minute from the next whole minute, jumping a day or an hour at a time when
   // the day or the hour cannot match — a year is the horizon, as a yearly cron needs.
   const horizon = after.getTime() + 366 * 86_400_000;

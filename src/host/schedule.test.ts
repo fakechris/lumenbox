@@ -900,6 +900,21 @@ test("the agent a routine runs as reads, through its own door, that the window w
   for (const slug of ["watch", "flaky", "over"]) assert.deepEqual(own("agent-mia", slug), [], `${slug}: another agent reads none of it`);
 });
 
+test("a cron preview includes the still-due minute, then advances after the observation", async () => {
+  const now = at("2026-12-28T04:12:32Z"), next = "2026-12-28T04:13:00.000Z";
+  const scheduler = new Scheduler({
+    due: async () => [{ slug: "check", name: "check", path: "/check", schedule: scheduleOf("* * * * *"), timezone: "Asia/Shanghai", mode: "observe" as const }],
+    run: async () => { assert.fail("observe never runs"); }, defaultAgent: () => "ada", now: () => now, log() {}, path: null,
+  });
+  const before = (await scheduler.status())[0]!;
+  assert.equal(before.nextRun, now.toISOString());
+  assert.deepEqual(before.upcoming?.slice(0, 2), [now.toISOString(), next]);
+  await scheduler.tick(); await scheduler.tick();
+  const after = (await scheduler.status())[0]!;
+  assert.equal(after.nextRun, next);
+  assert.equal(after.observed?.length, 1);
+});
+
 test("observe mode records what would have run and runs nothing; off is never evaluated; auto runs (INV-1458)", async () => {
   const runs: string[] = [];
   const observed: { slug: string; would: string }[] = [];

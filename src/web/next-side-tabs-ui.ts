@@ -136,7 +136,7 @@ function sideRunRow(agent, routine, run) {
   var row = el("div", "kid"), open = el("button", "open"), kind = nextRunKind(run.outcome);
   open.type = "button";
   open.appendChild(el("div", "title", runWhen(run.at)));
-  open.appendChild(el("div", "why", [runOutcome(run), clip(run.text || run.reason || "", 80)].filter(Boolean).join(" · ")));
+  open.appendChild(el("div", "why", [runOutcome(run), clip(run.text || runReason(run) || "", 80)].filter(Boolean).join(" · ")));
   if (runHasPage(run)) row.dataset.opens = besideId(run.agentId, run.conversation, run.run); // marked while it is open (besideMarks)
   // Opened as the timed tasks page opens it (openRun, next-auto-ui.ts): its own page, or its agent's chat for an older run.
   open.addEventListener("click", function () { openRun(routine, run); });

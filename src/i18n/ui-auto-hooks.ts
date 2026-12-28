@@ -17,6 +17,7 @@ export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
   "ui.rc.always": ["每次运行", "Every run"],
   "ui.rc.ended": ["已结束", "Ended"],
   "ui.rc.disabled": ["调度器已关闭", "Scheduler disabled"],
+  "ui.next.auto.observedAs": ["原定由{name}执行，仅记录，未运行", "Scheduled for {name}. Recorded without running."],
   "ui.rc.recordNext": ["下次记录{when}", "Next record {when}"],
   "ui.rc.unavailable": ["暂时无法读取任务", "Routine unavailable"],
   "ui.rc.busy": ["暂停只影响后续触发，本轮继续运行。", "Pausing stops future starts. This run continues."],

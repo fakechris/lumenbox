@@ -328,6 +328,7 @@ function runWhen(at) {
 /** A run's outcome in words a person reads; a result with no words of its own is shown as recorded. */
 function runReason(run) {
   if (run.outcome === "unreported") return "";
+  if (run.outcome === "observed") return run.agentName ? t("ui.next.auto.observedAs", { name: run.agentName }) : t("ui.next.auto.mode.chip.observe");
   if (run.outcome === "failed" && /^(Could not resolve authentication method[.]|No credential for )/.test(run.reason || "")) return t("ui.next.auto.modelCredentials");
   return run.reason;
 }
