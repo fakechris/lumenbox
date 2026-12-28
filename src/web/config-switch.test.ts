@@ -155,7 +155,7 @@ test("a saved model is in force without a restart; a file that cannot be applied
     assert.notEqual(presets.find(p => p.name === "custom")!.model, "gpt-4.1");
     const fallbacks = await (await fetch(`${BASE}/api/provider/fallbacks`, { headers })).json();
     assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "anthropic").model, "model-file", "Anthropic keeps its own remembered model, not OpenAI's");
-    assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "deepseek").model, "deepseek-chat", "an untouched provider keeps its preset default");
+    assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "deepseek").model, "deepseek-flash", "an untouched provider keeps its preset default");
     assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "minimax-global").hasKey, false);
   } finally {
     stop?.();
@@ -547,12 +547,12 @@ test("per-provider settings remember overrides sparsely, inherit global defaults
     process.env.DEEPSEEK_API_KEY = "fixture-ds";
     process.env.MOONSHOT_API_KEY = "fixture-kimi";
     assert.equal((await post({ modelDefaults: { vision: "on", summaryModel: "global-sum", userAgent: "global-ua/1" } })).status, 200);
-    assert.equal((await post({ provider: "deepseek", model: "deepseek-reasoner", vision: "off", summaryModel: "ds-sum", userAgent: "ua-ds/1" })).status, 200);
+    assert.equal((await post({ provider: "deepseek", model: "deepseek-v4-pro", vision: "off", summaryModel: "ds-sum", userAgent: "ua-ds/1" })).status, 200);
     assert.equal((await post({ provider: "openai", model: "gpt-5.4", vision: "on", summaryModel: "openai-sum", userAgent: "ua-openai/1" })).status, 200);
     const activeA = resolveProvider(undefined, loadConfig().provider);
     const agentB = effectiveProviderFor({ provider: "deepseek" }, activeA);
     const agentC = effectiveProviderFor({ provider: "kimi" }, activeA);
-    assert.equal(agentB.model, "deepseek-reasoner");
+    assert.equal(agentB.model, "deepseek-v4-pro");
     assert.equal(agentB.vision, false, "agent B keeps its own vision=off rather than inheriting active A's vision=on");
     assert.equal(clientUserAgent(agentB), "ua-ds/1", "agent B uses its own User-Agent");
     assert.equal(resolveSummaryProvider(agentB).model, "ds-sum", "agent B uses its own summaryModel");
@@ -560,7 +560,7 @@ test("per-provider settings remember overrides sparsely, inherit global defaults
     assert.equal(clientUserAgent(agentC), "global-ua/1", "untouched agent C inherits global default User-Agent, not A's");
     assert.equal(resolveSummaryProvider(agentC).model, "global-sum", "untouched agent C inherits global default summaryModel");
     const fbRuntime = new FallbackRuntimes(() => {}, () => ({} as never)).for(["deepseek"], activeA)[0]!;
-    assert.equal(fbRuntime.provider.model, "deepseek-reasoner");
+    assert.equal(fbRuntime.provider.model, "deepseek-v4-pro");
     assert.equal(fbRuntime.provider.vision, false);
     assert.equal(clientUserAgent(fbRuntime.provider), "ua-ds/1");
   } finally {

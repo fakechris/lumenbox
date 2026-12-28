@@ -284,7 +284,7 @@ export async function cmdImprove(argv: string[], out: (line: string) => void = l
   }
   const { agentboxHome, applyConfigEnv, loadConfig } = await import("../config.ts");
   applyConfigEnv(loadConfig());
-  const { createClient, resolveProvider, summaryRuntimeFor } = await import("./provider.ts");
+  const { createClient, resolveProvider, summaryRuntimeFor, thinkingConfig } = await import("./provider.ts");
   const { Orchestrator } = await import("./orchestrator.ts");
   const { readStanding } = await import("./standing.ts");
   const provider = resolveProvider(loadConfig().provider);
@@ -302,7 +302,7 @@ export async function cmdImprove(argv: string[], out: (line: string) => void = l
     },
     ask: async prompt => {
       // Enough for three whole standing files in one JSON answer; a cut-off answer is an unreadable proposal.
-      const response = await cheap.client.messages.create({ model: cheap.profile.model, max_tokens: Math.min(6000, cheap.profile.maxTokens), messages: [{ role: "user", content: prompt }] });
+      const response = await cheap.client.messages.create({ model: cheap.profile.model, max_tokens: Math.min(6000, cheap.profile.maxTokens), ...thinkingConfig(cheap.profile), messages: [{ role: "user", content: prompt }] });
       return response.content.map(part => (part.type === "text" ? part.text : "")).join("");
     },
     runIsolated: async (agentId, request, index) => {

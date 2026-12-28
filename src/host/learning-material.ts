@@ -148,12 +148,12 @@ export async function cmdSkillsImprove(argv: string[], out: (line: string) => vo
   }
   const { join: joinPath, resolve } = await import("node:path");
   const { agentboxHome, loadConfig } = await import("../config.ts");
-  const { createClient, resolveProvider } = await import("./provider.ts");
+  const { createClient, resolveProvider, thinkingConfig } = await import("./provider.ts");
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { TeachDrafts, SkillHistory, parseTeachingResponse } = await import("./teach-drafts.ts");
   const { TEACH_MAX_TOKENS } = await import("./teach.ts");
   const provider = resolveProvider(loadConfig().provider);
-  const response = await createClient(provider).messages.create({ model: provider.model, max_tokens: Math.min(TEACH_MAX_TOKENS, provider.maxTokens), messages: [{ role: "user", content: cue }] });
+  const response = await createClient(provider).messages.create({ model: provider.model, max_tokens: Math.min(TEACH_MAX_TOKENS, provider.maxTokens), ...thinkingConfig(provider), messages: [{ role: "user", content: cue }] });
   const text = response.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
   const parsed = parseTeachingResponse(text);
   const registry = new AgentRegistry();
