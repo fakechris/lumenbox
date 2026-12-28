@@ -12,7 +12,7 @@
  */
 export const NEXT_SET_AUDIT_JS = `
 var auditExport = { busy: false, error: "" };
-var auditView = { read: 0, tab: "admin", person: "", box: "", kind: "", from: null, to: null, rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
+var auditView = { tab: "admin", person: "", box: "", kind: "", from: null, to: null, rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
 
 function auditDay(offset) { var at = new Date(Date.now() + offset * 86400000); return at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); }
 
@@ -29,9 +29,15 @@ function auditDateField(words, value, onChange) {
   return { label: label, input: input };
 }
 
-function auditSelect(words, value, choices, onChange) {
+/**
+ * A filter's choices. The one in force is always among them, selected: the choices come with each answer, and one
+ * chosen before may not be in the next (no act of that kind by the person now chosen), while the read still asks
+ * for it. Left out, the field would say "any" over rows read for something else (INV-3845).
+ */
+function auditSelect(words, value, choices, onChange, nameOf) {
   var label = el("label", "", words), select = el("select");
   select.dataset.focusOnly = "1";
+  if (value && !choices.some(function (choice) { return choice.id === value; })) choices = choices.concat([{ id: value, name: nameOf ? nameOf(value) : value }]);
   [{ id: "", name: t("ui.next.audit.any") }].concat(choices).forEach(function (choice) {
     var option = el("option", "", choice.name); option.value = choice.id; option.selected = choice.id === value; select.appendChild(option);
   });
@@ -42,12 +48,13 @@ function auditSelect(words, value, choices, onChange) {
 
 /** Reads a page of the timeline for the filters; \`more\` adds the next page under what is shown. */
 function loadAudit(more) {
-  var read = ++auditView.read;
+  var slot = slotIn(auditView, "slot");
   if (auditView.from === null) auditView.from = auditDay(-30);
   if (auditView.to === null) auditView.to = auditDay(0);
   var span = auditWindow(auditView.from, auditView.to);
   if (!more) { auditView.next = ""; auditView.rows = null; auditView.error = ""; }
   if (isNaN(span.from.getTime()) || isNaN(span.to.getTime()) || span.from > span.to) {
+    readDrop(slot);
     auditView.error = t("ui.next.audit.export.badRange"); auditView.rows = []; auditView.loading = false;
     return;
   }
@@ -55,21 +62,19 @@ function loadAudit(more) {
   ["person", "box", "kind"].forEach(function (key) { if (auditView[key]) query.set(key, auditView[key]); });
   if (more && auditView.next) query.set("before", auditView.next);
   auditView.loading = true;
-  getJson("/api/audit?" + query.toString()).then(function (got) {
-    if (read !== auditView.read) return;
+  readLatest(slot, "/api/audit?" + query.toString(), function (got) {
     auditView.rows = (more ? auditView.rows || [] : []).concat(got.rows || []); auditView.next = got.next || "";
     auditView.kinds = got.kinds || []; auditView.people = got.people || []; auditView.boxes = got.boxes || []; auditView.error = "";
   }, function (error) {
-    if (read !== auditView.read) return;
     auditView.rows = auditView.rows || []; auditView.error = error.message || String(error);
-  }).then(function () {
-    if (read !== auditView.read) return;
+  }).then(function (outcome) {
+    if (outcome === "old") return;
     auditView.loading = false; if (next.view === "settings") render();
   });
 }
 
 function invalidateAudit() {
-  auditView.read++; auditView.loading = false; auditView.rows = null; auditView.next = ""; auditView.error = "";
+  readDrop(slotIn(auditView, "slot")); auditView.loading = false; auditView.rows = null; auditView.next = ""; auditView.error = "";
 }
 function auditFilter(key, value) { auditView[key] = value; auditExport.error = ""; loadAudit(false); render(); }
 
@@ -142,7 +147,7 @@ function auditTimelineBlock() {
   fields.appendChild(auditSelect(t("ui.next.audit.sandbox"), auditView.box, auditView.boxes, function (value) { auditFilter("box", value); }));
   fields.appendChild(auditSelect(t("ui.next.audit.kind"), auditView.kind, auditView.kinds.map(function (kind) {
     return { id: kind, name: auditAreaWords(kind) };
-  }), function (value) { auditFilter("kind", value); }));
+  }), function (value) { auditFilter("kind", value); }, auditAreaWords));
   fields.appendChild(auditDateField(t("ui.next.audit.export.from"), from, function (value) { auditFilter("from", value); }).label);
   fields.appendChild(auditDateField(t("ui.next.audit.export.to"), to, function (value) { auditFilter("to", value); }).label);
   box.appendChild(fields);
