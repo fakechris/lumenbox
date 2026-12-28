@@ -1666,10 +1666,39 @@ export const STEPS = [
       await until(c.page, async () => inc(await previewText(), c.s.notesV2), 10000);
       c.notesPreview = await previewText();
       c.notesDownloads = await entries.locator("a[download]:visible").count();
+      const panel = c.page.locator("#panel-inner"), reader = c.page.locator(".delivery-reader");
+      const article = shown.locator(".report");
+      c.notesContinuous = await article.evaluate(node => node.clientHeight > innerHeight && node.scrollHeight <= node.clientHeight + 1);
+      await article.locator("p").nth(32).scrollIntoViewIfNeeded();
+      const scroll = node => node.scrollTop;
+      const position = await panel.evaluate(scroll);
+      await shown.getByRole("button", { name: c.t("ui.next.delivered.expand") }).click();
+      const first = node => {
+        const top = node.querySelector(".delivery-bar").getBoundingClientRect().bottom;
+        return Array.from(node.querySelectorAll(".report p")).find(p => p.getBoundingClientRect().bottom > top)?.textContent;
+      };
+      const start = await reader.evaluate(scroll);
+      c.notesExpanded = start > 0 && await reader.evaluate(first) === await shown.evaluate(first)
+        && await reader.evaluate(node => node.clientHeight > innerHeight * .85 && node.clientWidth > innerWidth * .9);
+      await c.page.keyboard.press("PageDown");
+      await until(c.page, async () => await reader.evaluate(scroll) > start + 200, 3000);
+      await c.page.waitForTimeout(250);
+      const passage = await reader.evaluate(first);
+      c.notesIsolated = await reader.evaluate(scroll) > start && await panel.evaluate(scroll) === position;
+      await c.page.keyboard.press("Escape");
+      await reader.waitFor({ state: "detached", timeout: 3000 });
+      c.notesReturned = !!passage && await shown.evaluate(first) === passage && await panel.evaluate(scroll) > position;
+      await shown.locator(".comment-toggle").click();
+      c.notesComment = await shown.locator(".comment-lines").isVisible();
+      await shown.locator(".comment-toggle").click();
       await c.page.locator("#panel-close").click();
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
       ...want(c.notesDownloads === 1, "the preview should keep one visible download for the latest file"),
+      ...want(c.notesContinuous, "the panel still scrolls inside the document"),
+      ...want(c.notesExpanded, "the reader did not expand at the current passage"),
+      ...want(c.notesIsolated, "PageDown should scroll only the reader"),
+      ...want(c.notesReturned && c.notesComment, "Escape must restore the passage and leave comments available"),
       ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
       ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
       ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],

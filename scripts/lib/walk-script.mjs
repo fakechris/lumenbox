@@ -332,7 +332,10 @@ export function reply(lang, said, turn) {
   const notes = (words, note) => [["write", () => call("write_file", { path: NOTES, content: words, overwrite: true }, "write")],
     ["handover", () => call("DeliverFile", { path: NOTES, note, task_id: taskOf(w.deliver) }, "handover")]];
   const submit = words => ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: words, evidence: [`${NOTES}: ${s.notesEvidence}`] }, "submit")];
-  if (has(w.sendBack)) return plan([...notes(s.notesV2, s.notesRevised), submit(s.notesV2)], s.delivered);
+  if (has(w.sendBack)) {
+    const revision = Array.from({ length: 80 }, (_, i) => (i + 1) + " · " + s.notesV2).join("\n\n");
+    return plan([...notes(revision, s.notesRevised), submit(s.notesV2)], s.delivered);
+  }
   if (notice) return plan([close(notice)], s.ok);
   if (has(w.deliver)) {
     return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }), ...notes(s.notesV1, s.notesDraft), submit(s.notesV1)], s.delivered);

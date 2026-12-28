@@ -403,7 +403,7 @@ function loadPanel() {
   }, failed);
 }
 
-function openPanel(taskId) {
+function openPanel(taskId, preview) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.snapshot = ""; panel.coverage = "";
   panel.refresh = null; panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
@@ -411,7 +411,14 @@ function openPanel(taskId) {
   $("member").inert = true;
   $("panel").inert = false;
   $("panel").hidden = false; $("scrim").hidden = false;
-  loadPanel();
+  var loaded = loadPanel();
+  if (preview) loaded.then(function () {
+    if (!preview.isConnected || panel.taskId !== taskId) return;
+    var inner = $("panel-inner");
+    inner.tabIndex = -1;
+    inner.focus({ preventScroll: true });
+    preview.scrollIntoView({ block: "start" });
+  });
 }
 /** The panel is closed: the forms the person had open in it close with it. */
 function closePanel() {

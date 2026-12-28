@@ -22,6 +22,37 @@ var PREVIEW_KIND = { png: "image", jpg: "image", jpeg: "image", gif: "image", we
 
 function deliverableAddress(taskId, id) { return "/api/tasks/deliverable?task=" + encodeURIComponent(taskId) + "&id=" + encodeURIComponent(id); }
 
+// Match the first visible block, not scrollTop: lines wrap differently in the two views.
+function openDeliveryReader(shown, bar, name) {
+  var panelBody = shown.closest("#panel-inner"), source = panelBody || shown;
+  var dialog = el("dialog", "delivery-reader"), header = el("div", "delivery-bar"), exit = el("button", "act", t("ui.next.delivered.exit"));
+  var copy = shown.cloneNode(true);
+  dialog.setAttribute("aria-label", name);
+  header.append(el("strong", "", name), exit);
+  dialog.append(header, copy);
+  document.body.appendChild(dialog);
+  function align(from, top, to, scroller, inset) {
+    var index = Array.from(from.children).findIndex(function (node) { return node.getBoundingClientRect().bottom > top + 1; });
+    var before = (from.children[index] || from).getBoundingClientRect(), after = (to.children[index] || to).getBoundingClientRect();
+    var fraction = (top - before.top) / Math.max(1, before.height);
+    scroller.scrollTop += after.top + fraction * after.height - inset;
+  }
+  function inlineTop() { return panelBody ? panelBody.getBoundingClientRect().top + bar.offsetHeight : shown.getBoundingClientRect().top; }
+  dialog.showModal();
+  if (panelBody ? shown.getBoundingClientRect().top < inlineTop() : shown.scrollTop > 0) {
+    align(shown, inlineTop(), copy, dialog, header.getBoundingClientRect().bottom);
+  }
+  var start = dialog.scrollTop;
+  function close() {
+    if (shown.isConnected && dialog.scrollTop !== start) align(copy, header.getBoundingClientRect().bottom, shown, source, inlineTop());
+    dialog.close();
+    dialog.remove();
+  }
+  exit.onclick = close;
+  dialog.oncancel = function (event) { event.preventDefault(); close(); };
+  dialog.onkeydown = function (event) { event.stopPropagation(); };
+}
+
 /** The kept copy of one delivery, shown in place: a picture, a recording or a text; anything else says so. Download is under it. */
 function deliverablePreview(taskId, file) {
   var address = deliverableAddress(taskId, file.id), kind = PREVIEW_KIND[String(file.name || "").split(".").pop().toLowerCase()];
@@ -33,10 +64,17 @@ function deliverablePreview(taskId, file) {
   hint.hidden = true; toggle.classList.add("comment-toggle");
   if (state) { state.on = false; state.toggled = null; state.marks = null; } // a preview drawn again starts reading, not commenting
   if (kind === "text") {
+    toggle.disabled = true;
     fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
       var shown = /\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), lines = null;
+      var bar = el("div", "delivery-bar"), expand = el("button", "act", t("ui.next.delivered.expand"));
+      expand.onclick = function () { openDeliveryReader(shown, bar, file.name); };
+      bar.appendChild(toggle); bar.appendChild(expand);
+      toggle.disabled = false;
+      box.insertBefore(bar, save);
       box.insertBefore(shown, save);
       state.toggled = function () {
+        expand.hidden = state.on;
         if (!lines) lines = commentableText(state, text.slice(0, 20000), /\\.csv$/i.test(file.name));
         (state.on ? shown : lines).replaceWith(state.on ? lines : shown);
       };
@@ -152,7 +190,7 @@ function openDeliveredPath(path, agentId, boxId) {
   if (!best) return false;
   var key = best.row.id + "/" + best.item.id;
   if (!store.ui.deliveredPreviews.panel[key]) store.ui.deliveredPreviews.panel[key] = deliverablePreview(best.row.id, best.item);
-  openPanel(best.row.id);
+  openPanel(best.row.id, store.ui.deliveredPreviews.panel[key]);
   return true;
 }
 `;
