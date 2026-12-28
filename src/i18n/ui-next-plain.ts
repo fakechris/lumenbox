@@ -4,6 +4,6 @@
  */
 export const UI_NEXT_PLAIN: Record<string, readonly [string, string]> = {
   "ui.next.consent.exact": ["确切的操作", "Exact action"],
-  "ui.next.chat.stepsOne": ["{n} 步", "{n} step"],
+  "ui.next.chat.stepsOne": ["{n}步", "{n} step"],
   "ui.next.diag.turnsOne": ["{n}轮", "{n} turn"],
 };

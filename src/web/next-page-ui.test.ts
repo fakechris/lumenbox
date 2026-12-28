@@ -2431,7 +2431,7 @@ test("workedFor and split folds around teammate replies", () => {
   drawEntries(one, [{ kind: "tools", tools: [{ name: "bash" }] }, { kind: "text", role: "assistant", text: "done" }]);
   assert.equal(one.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.executed(ui.next.chat.stepsOne(1))");
   const fill = (key: string, n: number, locale: "en" | "zh") => MESSAGES[locale][key]!.replace("{n}", String(n));
-  assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1 步"]);
+  assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1步"]);
   // A question put to the person is recorded with its delivery as the call's result; the card waited for "no result" and so
   // never showed after the turn (INV-2382). Asked and not refused, it is the question; the person speaking next answers it.
   const question = { name: "AskUser", question: { question: "Which template?" }, result: "Asked in the app. Your turn ends here." };
