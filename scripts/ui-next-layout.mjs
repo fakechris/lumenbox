@@ -433,7 +433,10 @@ try {
     const page = await admin.newPage();
     const row = { key: "1 @ abcdef1", firstSeen: Date.now(), start: Date.now(), end: Date.now(), calls: 1, read: 90,
       input: 100, known: 100, knownCalls: 1, roots: 2, cost: 2, hit: 0.9, coverage: 1, miss: 10, inferred: 0, writes: 0 };
-    const parts = ["cause:job", "phase:first", "hour:1", "cohort:example", "prefix:across/history"].map(key => ({ ...row, key }));
+    const parts = ["cause:job", "phase:first", "hour:1", "cohort:example", "prefix:across/history"].map(key => ({ ...row, key, sampleCount: 1, p50: 10, p95: 10 }));
+    parts.push({ ...row, key: "batch:tools/WebFetch + WebSearch", sampleCount: 1, p50: 10, p95: 10, toolCalls: 2, resultChars: 730 },
+      { ...row, key: "root:1", sampleCount: 1, p50: 10, p95: 10, output: 23 },
+      { ...row, key: "openingChange:across/history · <1m · none", sampleCount: 1, p50: 10, p95: 10 });
     const baseline = { input: 50, known: 50, hit: 0.8, read: 40, miss: 10 };
     await page.route("**/api/cache-insights*", route => route.fulfill({ json: { builds: [
       { ...row, parts }, { ...row, ...baseline, key: "0 @ abcdef0", parts: parts.map(p => ({ ...p, ...baseline })) },
@@ -446,12 +449,23 @@ try {
     assert.match(await sources.innerText(), lang === "zh" ? /后台回调/ : /Job callback/);
     assert.deepEqual(await sources.locator("td:nth-child(4)").allTextContents(), ["10", "10"]);
     assert.deepEqual(await sources.locator("td:nth-child(3)").allTextContents(), ["100", "50"]);
+    assert.deepEqual(await sources.locator("td:nth-child(10)").allTextContents(), ["10", "10"]);
     assert.deepEqual(await sources.locator("td:nth-child(5)").allTextContents(), ["90.00%", "80.00%"]);
     assert.match(await page.locator(".cache-report").innerText(), lang === "zh" ? /90\.00% 对比 80\.00% · Δ 10\.00 个百分点/ : /90\.00% vs 80\.00% · Δ 10\.00 pp/);
     await page.selectOption("#cache-base", "");
     assert.equal(await page.locator("#cache-base").inputValue(), "");
     assert.equal(await page.locator(".cache-report table").first().locator("tr").count(), 2);
     assert.match(await page.locator(".cache-report table").first().innerText(), /1\.0000/);
+    const breakdown = page.locator(".cache-report table").last();
+    await page.selectOption("#cache-group", "batch");
+    assert.match(await breakdown.innerText(), lang === "zh" ? /返回字符总数/ : /Result characters/);
+    assert.match(await breakdown.innerText(), /WebFetch \+ WebSearch/);
+    assert.deepEqual((await breakdown.locator("td").allTextContents()).slice(2,7), ["1","10","10","2","730"]);
+    await page.selectOption("#cache-group", "root");
+    assert.match(await breakdown.innerText(), lang === "zh" ? /任务 #1/ : /Task #1/);
+    assert.match(await breakdown.innerText(), /2\.0000/);
+    await page.selectOption("#cache-group", "openingChange");
+    assert.match(await breakdown.innerText(), /across\/history · <1m · none/);
     await page.selectOption("#cache-group", "prefix");
     assert.match(await page.locator(".cache-report").innerText(), /across\/history/);
     await page.close();
