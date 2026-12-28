@@ -5244,11 +5244,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               send(res, 200, await testProvider(slot.profile, slot.key, { toolCall: true }));
               return;
             }
-            const profile = modelProbeProfile(name, orchestrator.provider, config);
-            if (typeof body.model === "string" && body.model.trim() !== "") {
-              profile.model = body.model.trim();
-            }
-            if (typeof body.baseUrl === "string" && body.baseUrl.trim() !== "") profile.baseUrl = body.baseUrl.trim();
+            const profile = modelProbeProfile(name, orchestrator.provider, config, body);
             const testWire = parseWireSetting(body.wire);
             if ("wire" in testWire && testWire.wire) profile.wire = testWire.wire;
             const key =

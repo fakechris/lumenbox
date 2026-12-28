@@ -25,6 +25,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { markingClient } from "./cache-marks.ts";
 import { OpenAIWireClient } from "./openai-wire.ts";
 import { anthropicBaseUrl } from "./anthropic-base-url.ts";
+import { DEEPSEEK, deepseekModel } from "./deepseek.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
 import { buildInfo } from "./build-info.ts";
 import { modelSessionId } from "./model-session.ts";
@@ -71,6 +72,8 @@ export interface ProviderProfile {
   vision: boolean;
   /** Claude-only request fields. Sent only where they mean something. */
   adaptiveThinking: boolean;
+  /** The model thinks unless told not to, and is told not to: `thinkingConfig` sends it. */
+  thinkingOff?: true;
   effort: boolean;
   /** The effort a person-facing turn or a delegate asks for, when not medium (INV-1613): Claude's turns stayed at high before the field was split by kind. */
   turnEffort?: Effort;
@@ -180,19 +183,6 @@ const MINIMAX: ProviderProfile = {
  * while a wrong "no" merely costs a feature and says so. `AGENTBOX_VISION=1` opts a
  * capable model in without a code change.
  */
-const DEEPSEEK: ProviderProfile = {
-  label: "DeepSeek",
-  baseUrl: "https://api.deepseek.com/anthropic",
-  model: "deepseek-chat",
-  maxTokens: 8_000,
-  vision: false,
-  adaptiveThinking: false,
-  effort: false,
-  promptCaching: false,
-  auth: "bearer",
-  keyEnv: "DEEPSEEK_API_KEY",
-};
-
 const KIMI: ProviderProfile = {
   label: "Kimi",
   baseUrl: "https://api.moonshot.cn/anthropic",
@@ -494,8 +484,8 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
     );
   }
 
-  const model = process.env.AGENTBOX_MODEL || profile.model;
   const endpoint = process.env.AGENTBOX_BASE_URL || profile.baseUrl;
+  const model = deepseekModel(profile, process.env.AGENTBOX_MODEL || profile.model, endpoint);
   if (model !== profile.model || endpoint !== profile.baseUrl) resetLimits(profile);
   if (endpoint !== profile.baseUrl) delete profile.catalogPreset;
   profile.model = model;
@@ -586,7 +576,8 @@ function applyDefaultToolMode(profile: ProviderProfile) {
       profile.baseUrl === slot.baseUrl && profile.model === slot.model) profile.nonStrictTools = true;
 }
 
-function selectModel(profile: ProviderProfile, model: string) {
+function selectModel(profile: ProviderProfile, chosen: string) {
+  const model = deepseekModel(profile, chosen);
   if (profile.model === model) return;
   resetLimits(profile);
   delete profile.nonStrictTools;
@@ -881,6 +872,7 @@ export async function testProvider(
   const response = await client.messages.create({
     model: profile.model,
     max_tokens: 16,
+    ...thinkingConfig(profile),
     messages: [{ role: "user", content: "Reply with the single word: ok" }],
   });
   // Where the wire protocol is a choice (the custom provider), the plain answer above does not
@@ -961,14 +953,19 @@ export function effortForKind(kind: UsageKind, profile?: Pick<ProviderProfile, "
   return kind === "turn" || kind === "delegate" ? (profile?.turnEffort ?? "medium") : "low";
 }
 
+/** Says not to think, to a model that otherwise would. Nothing for every other profile. */
+export function thinkingConfig(profile: ProviderProfile): { thinking?: { type: "disabled" } } {
+  return profile.thinkingOff ? { thinking: { type: "disabled" } } : {};
+}
+
 /** `output_config.effort`, or nothing when this profile does not implement the field. */
 export function effortConfig(
   profile: ProviderProfile,
   kind: UsageKind,
   override?: Effort
-): { output_config: { effort: Effort } } | Record<string, never> {
-  if (!profile.effort) return {};
-  return { output_config: { effort: override ?? effortForKind(kind, profile) } };
+): { output_config?: { effort: Effort }; thinking?: { type: "disabled" } } {
+  if (!profile.effort) return thinkingConfig(profile);
+  return { ...thinkingConfig(profile), output_config: { effort: override ?? effortForKind(kind, profile) } };
 }
 
 export function describeProvider(profile: ProviderProfile): string {
