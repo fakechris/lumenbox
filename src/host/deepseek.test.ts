@@ -66,6 +66,11 @@ test("another model, another provider and another address are sent as they were 
   await withEnv({ AGENTBOX_BASE_URL: "https://relay.invalid", AGENTBOX_MODEL: "deepseek-chat" }, () => {
     assert.deepEqual(sent(resolveProvider("deepseek")), { model: "deepseek-chat", thinking: undefined }, "a proxy names its own models");
   });
+  for (const same of ["https://api.deepseek.com/anthropic/", "https://api.deepseek.com/anthropic/v1"]) {
+    await withEnv({ AGENTBOX_BASE_URL: same, AGENTBOX_MODEL: "deepseek-chat" }, () => {
+      assert.deepEqual(sent(resolveProvider("deepseek")), { model: "deepseek-flash", thinking: "disabled" }, `${same} is DeepSeek too`);
+    });
+  }
 });
 
 test("an endpoint that keeps DeepSeek's published rules answers the default and refuses the old name", async () => {

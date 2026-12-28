@@ -14,11 +14,12 @@ export async function refreshChinaModels(live: ProviderProfile, config: Agentbox
 import { lockedConfigEnv, configCredentialSource, type AgentboxConfig } from "../config.ts";
 import { completedRegionalMigrations } from "../config-migrations.ts";
 import {
-  effectiveModelDefaults, isVisionSetting, providerSettingsKey, resolveProviderSettings,
+  appliedProviderSettings, effectiveModelDefaults, isVisionSetting, providerSettingsKey, resolveProviderSettings,
   snapshotLegacyProviderSettings, sparseProviderEntry, visionToEnv,
   type ModelDefaultSettings, type ProviderSavedSettings,
 } from "../config-provider-settings.ts";
 import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot, MIN_COMPACT_AT_TOKENS } from "../config-custom-models.ts";
+import { deepseekModel } from "../host/deepseek.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
 import { defaultUserAgent, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
@@ -113,12 +114,18 @@ export function savedModelSettings(config: AgentboxConfig, effectiveProvider: st
   return { provider: provider ?? null, modelOverridesProvider, model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null, customModelSlot: customModelSlot ?? null };
 }
 
-export function modelProbeProfile(name: string, live: ProviderProfile, config: AgentboxConfig): ProviderProfile {
-  const choice = providerForChoice(name, live);
-  if (choice === live || name === "custom" || name !== config.provider?.toLowerCase()) return { ...choice };
+/** What a connection test calls: the choice with what is typed on the page over it, sent as saving it would send it. */
+export function modelProbeProfile(name: string, live: ProviderProfile, config: AgentboxConfig, typed: { model?: unknown; baseUrl?: unknown } = {}): ProviderProfile {
+  const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+  const choice = providerForChoice(name, live), profile = { ...choice };
   // An inactive preset owns only its saved proxy, not the running provider's environment overrides.
-  const baseUrl = config.baseUrl ?? config.env?.AGENTBOX_BASE_URL ?? choice.baseUrl;
-  return { ...choice, baseUrl };
+  const saved = choice !== live && name !== "custom" && name === config.provider?.toLowerCase() ? config.baseUrl ?? config.env?.AGENTBOX_BASE_URL : undefined;
+  const baseUrl = text(typed.baseUrl) ?? saved;
+  if (baseUrl) profile.baseUrl = baseUrl;
+  // A name follows the address it goes to, so the remembered one is read again once that is known.
+  const model = text(typed.model) ?? (profile.baseUrl !== choice.baseUrl ? appliedProviderSettings(name)?.model : undefined);
+  if (model) profile.model = deepseekModel(profile, model);
+  return profile;
 }
 
 export function fallbackPresets(active: ProviderProfile, config: AgentboxConfig) {

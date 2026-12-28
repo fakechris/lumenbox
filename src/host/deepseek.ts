@@ -6,6 +6,7 @@
  * LumenBox offered both names in its list, so a saved choice may still hold either.
  */
 
+import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import type { ProviderProfile } from "./provider.ts";
 
 const FLASH = "deepseek-flash";
@@ -37,7 +38,9 @@ export const DEEPSEEK: ProviderProfile = {
  */
 export function deepseekModel(profile: ProviderProfile, chosen: string, endpoint = profile.baseUrl): string {
   if (profile.label !== DEEPSEEK.label) return chosen;
-  const retired = endpoint === DEEPSEEK.baseUrl && Object.hasOwn(RETIRED, chosen) ? RETIRED[chosen] : undefined;
+  // Compared as the client will call it: a trailing slash or `/v1` is still DeepSeek.
+  const own = endpoint !== undefined && anthropicBaseUrl(endpoint) === DEEPSEEK.baseUrl;
+  const retired = own && Object.hasOwn(RETIRED, chosen) ? RETIRED[chosen] : undefined;
   const model = retired ? FLASH : chosen;
   if (model === FLASH && !retired?.thinks) profile.thinkingOff = true;
   else delete profile.thinkingOff;
