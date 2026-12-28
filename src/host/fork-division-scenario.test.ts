@@ -295,3 +295,50 @@ test("a quote review cannot replace fork findings or change the verdict reaching
     assert.match(returned, /Some quoted wording/);
   } finally { episode.cleanup(); }
 });
+
+// Exercise transport and follow-up rights. The script's choices and stub token
+// readings are not measurements of whether a model will choose to recheck.
+test("ordinary and sourced fork findings preserve uncertainty and independent checks", async t => {
+  const dir = tempDir("fork-sources-"), prior = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  t.after(() => { if (prior === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = prior; });
+  const path = "/home/box/work/bulletin.txt";
+  for (const mode of ["current", "expired", "partial", "independent", "restricted"]) {
+    for (const sourced of [false, true]) {
+      const root = join(dir, mode + Number(sourced));
+      const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+      pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+      const status = mode === "restricted" ? "blocked" : mode === "partial" ? "partial" : "done";
+      const finding = status === "blocked" ? "Access denied." : status === "partial" ? "Count unknown." : "Count 27.";
+      const date = mode === "expired" ? "2026-02-01" : "2026-02-08";
+      const receipt = sourced && status !== "blocked" ? "Bulletin 17 checked " + date + ". " + finding + " Other depots unverified." : finding;
+      let worker = 0, received = "", checked = false;
+      const episode = await runEpisode({
+        team: [{ name: "Ada" }], says: [mode === "independent" ? "Verify the inventory independently." : "Check inventory."],
+        pendingWork, files: { [path]: "Current bulletin: count 32." },
+        script: ({system, messages, offered}) => {
+          if (/You are a fork/.test(system)) {
+            worker++;
+            return { say: receipt + '\nHANDOFF: ' + JSON.stringify({status}) };
+          }
+          if (!worker) return { call: "Fork", input: {briefs:["Report depot A inventory."]} };
+          if (!received) {
+            received = JSON.stringify(messages);
+            if (mode === "independent" || mode === "expired" || mode === "partial") {
+              assert.ok(offered.includes("read_file"));
+              return { call: "read_file", input: {path} };
+            }
+          } else checked = JSON.stringify(messages).includes("Current bulletin: count 32.");
+          return { say: checked ? "Updated count 32." : finding };
+        },
+      });
+      try {
+        assert.equal(worker, 1);
+        assert.ok(received.includes(receipt), mode);
+        assert.ok(received.includes("1 " + status), mode);
+        assert.ok(!received.includes(path));
+        assert.equal(checked, ["independent","expired","partial"].includes(mode), mode);
+      } finally { episode.cleanup(); }
+    }
+  }
+});

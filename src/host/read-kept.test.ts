@@ -127,6 +127,13 @@ test("another agent's call, and another conversation's, answer as if there were 
       root
     );
 
+    keepToolResult({ text: LONG, turnId: "child", toolUseId: "toolu_child", tool: "browser_read",
+      agent: { id: nova.id, name: "Nova" }, conversation: "fork/example", at: new Date() }, root);
+    const child = await dispatchTool("ReadKept", { call: "toolu_child" }, contextFor(nova, "fork/example"));
+    const parent = await dispatchTool("ReadKept", { call: "toolu_child" }, contextFor(nova, "main"));
+    assert.ok(child.text.includes("the page went on"));
+    assert.equal(parseReadOutcome(parent.text)?.completeness, "unavailable");
+
     // Telling "not yours" from "does not exist" would be a way for one agent to ask what
     // calls another has made. Both answers are the same answer.
     const stranger = await dispatchTool("ReadKept", { call: "toolu_novas" }, contextFor(ada));
