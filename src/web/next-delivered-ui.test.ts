@@ -129,7 +129,9 @@ test("a path in the conversation that was delivered opens the newest kept copy o
   assert.equal(drawn.openDeliveredPath!("/home/box/work/notes.md", "ada", "box-1"), true);
   assert.deepEqual(opened, ["t7"]);
   const panel = drawn.resultBlock!(task) as Node;
-  assert.equal(all(panel).find(node => node.cls === "preview")?.kids[0]?.href, "/api/tasks/deliverable?task=t7&id=d2", "the newest version, opened when the panel draws it");
+  const bar = all(panel).find(node => node.cls === "preview")?.kids[0];
+  assert.equal(bar?.cls, "delivery-bar");
+  assert.equal(bar?.kids[0]?.href, "/api/tasks/deliverable?task=t7&id=d2", "download the newest version before the preview finishes loading");
   assert.equal(drawn.openDeliveredPath!("/home/box/work/draft.md", "ada", "box-1"), false, "not delivered: the box's file, as before");
   assert.equal(drawn.openDeliveredPath!("/home/box/work/notes.md", "bob", "box-1"), false, "another agent's path is its own box's file");
 });

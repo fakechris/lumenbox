@@ -20,6 +20,7 @@ a.workspace-file-path[data-document]:hover, .delivered-row .file:hover, .deliver
 .file-folder { display: block; color: var(--muted); font-weight: 400; }
 .request-file { margin: 4px 6px 4px 0; font-size: 13px; }
 .request-file .file-size { flex: none; color: var(--muted); }
+.delivered:has(.preview[data-newest=true] > .delivery-bar) > .delivered-row > a[download],
 .delivered .preview[data-newest=true] > a[download] { display: none; }
 #panel-inner { overscroll-behavior: contain; }
 #panel-inner .preview > .report, #panel-inner .preview > pre, .delivery-reader .report {
@@ -33,6 +34,7 @@ a.workspace-file-path[data-document]:hover, .delivered-row .file:hover, .deliver
 }
 #panel-inner .delivery-bar, .delivery-reader .delivery-bar { position: sticky; top: 0; z-index: 1; }
 #panel-inner .delivery-bar { top: -18px; }
+.preview .delivery-bar { flex-wrap: wrap; }
 .delivery-bar strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .delivery-reader {
   width: 96vw; height: 95dvh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--border); border-radius: 14px;

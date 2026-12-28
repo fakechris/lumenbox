@@ -28,7 +28,7 @@ function openDeliveryReader(shown, bar, name) {
   var dialog = el("dialog", "delivery-reader"), header = el("div", "delivery-bar"), exit = el("button", "act", t("ui.next.delivered.exit"));
   var copy = shown.cloneNode(true);
   dialog.setAttribute("aria-label", name);
-  header.append(el("strong", "", name), exit);
+  header.append(el("strong", "", name), bar.querySelector("a[download]").cloneNode(true), exit);
   dialog.append(header, copy);
   document.body.appendChild(dialog);
   function align(from, top, to, scroller, inset) {
@@ -66,15 +66,18 @@ function deliverablePreview(taskId, file) {
   hint.hidden = true; toggle.classList.add("comment-toggle");
   if (state) { state.on = false; state.toggled = null; state.marks = null; } // a preview drawn again starts reading, not commenting
   if (kind === "text") {
+    var bar = el("div", "delivery-bar");
+    save.classList.add("act");
+    bar.appendChild(save); bar.appendChild(toggle);
+    box.appendChild(bar);
     toggle.disabled = true;
     fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
       var shown = /\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), lines = null;
-      var bar = el("div", "delivery-bar"), expand = el("button", "act", t("ui.next.delivered.expand"));
+      var expand = el("button", "act", t("ui.next.delivered.expand"));
       expand.onclick = function () { openDeliveryReader(shown, bar, file.name); };
-      bar.appendChild(toggle); bar.appendChild(expand);
+      bar.appendChild(expand);
       toggle.disabled = false;
-      box.insertBefore(bar, save);
-      box.insertBefore(shown, save);
+      box.insertBefore(shown, hint);
       state.toggled = function () {
         expand.hidden = state.on;
         if (!lines) lines = commentableText(state, text.slice(0, 20000), /\\.csv$/i.test(file.name));
@@ -86,14 +89,15 @@ function deliverablePreview(taskId, file) {
     media.src = address + "&inline=1"; media.alt = file.name; if (kind === "video") media.controls = true;
     box.appendChild(kind === "image" ? commentablePicture(state, media) : media);
   } else box.appendChild(el("p", "why", t("ui.next.delivered.noPreview")));
-  box.appendChild(save);
+  if (kind !== "text") box.appendChild(save);
   if (!state) return box;
   toggle.addEventListener("click", function () {
     state.on = !state.on;
     toggle.textContent = t(state.on ? "ui.next.comments.stop" : "ui.next.comments.toggle"); hint.hidden = !state.on;
     if (state.toggled) state.toggled();
   });
-  box.appendChild(toggle); box.appendChild(hint); box.appendChild(state.box);
+  if (kind !== "text") box.appendChild(toggle);
+  box.appendChild(hint); box.appendChild(state.box);
   loadComments(state);
   return box;
 }
