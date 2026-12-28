@@ -652,6 +652,7 @@ function restoreEdits(view, kept) {
     if (!node.dataset.focusOnly && "value" in was) {
       if (node.type === "checkbox" || node.type === "radio") node.checked = was.checked; else if (node.type !== "file") node.value = was.value;
       node.dataset.edited = "1";
+      if (node.afterDraftRestore) node.afterDraftRestore();
     }
     if (was.focus) { try { node.focus({ preventScroll: true }); } catch (error) { node.focus(); } try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
   });

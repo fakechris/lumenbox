@@ -100,6 +100,8 @@ export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]
   "ui.next.memory.tab.org": ["组织知识库", "Organisation knowledge"],
   "ui.next.memory.agentCount": ["{n}个智能体", "{n} agents"],
   "ui.next.memory.noReview": ["当前没有待审核的组织知识提议。", "No organisation knowledge proposals waiting for review."],
+  "ui.next.memory.emptyAgent": ["还没有个人或共享记忆。以后可在这里查看来源。撤回后，记录会标为已撤回，原对话仍保留。", "No private or shared memories yet. Sources will appear here. Withdrawn entries stay marked as withdrawn. The original conversation remains."],
+  "ui.next.memory.startOrg": ["从已完成的工作详情或有效的智能体记忆提议组织知识，管理员审核通过后供全组织使用。请勿提交仅供小组查看的内容。有权限时可在这里填写原因并撤回条目。", "Propose a finding from completed work or an active agent memory. Once approved by an admin, it is available across the organisation. Keep team-only details out. With permission, withdraw an entry here by giving a reason."],
   "ui.next.memory.noOrgItems": ["组织知识库暂无条目。", "No organisation knowledge items yet."],
   "ui.next.memory.reviewFailed": ["组织知识审核队列读取失败：{error}", "Could not read knowledge review queue: {error}"],
   "ui.next.memory.orgFailed": ["组织知识库读取失败：{error}", "Could not read organisation knowledge: {error}"],

@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import { posix } from "node:path";
 import { BoxError } from "../box/client.ts";
 import type { BoxClient } from "../box/client.ts";
-import { apiError } from "./api-error.ts";
+import { apiError, localizedBody, type ApiError } from "./api-error.ts";
 
 function fileReadFailure(error: unknown): { status: number; code: "file-not-found" | "file-access-denied" | "file-unavailable" | "file-too-large" | "file-read-failed" } {
   const message = error instanceof Error ? error.message : String(error);
@@ -53,21 +53,28 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
 }): Promise<boolean> {
   const listing = route === "GET /api/files";
   if (!listing && route !== "GET /api/file") return false;
+  function refuse(status: number, body: ApiError & { root?: string }) {
+    // A direct navigation has no application shell to translate the JSON error.
+    if (!listing && res.req?.headers["sec-fetch-dest"] === "document") {
+      res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      res.end((localizedBody(body, res.req) as ApiError).error);
+    } else deps.send(res, status, body);
+  }
   const boxId = url.searchParams.get("boxId"), box = deps.box(boxId);
   if (!box) {
-    deps.send(res, 403, apiError("box-not-yours"));
+    refuse(403, apiError("box-not-yours"));
     return true;
   }
   const { work, client } = box;
   const path = listing ? url.searchParams.get("dir") ?? work : url.searchParams.get("path") ?? "";
   const confined = listing ? "browse-outside-work" : "handover-outside-work";
   if (!withinWork(path, work)) {
-    deps.send(res, 403, apiError(confined, { dir: work }));
+    refuse(403, apiError(confined, { dir: work }));
     return true;
   }
   const root = listing ? { root: work } : {};
   if (!client) {
-    deps.send(res, 503, { ...apiError("box-not-running"), ...root });
+    refuse(503, { ...apiError("box-not-running"), ...root });
     return true;
   }
   try {
@@ -76,11 +83,11 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       // alone let a link inside the work folder list whatever the box can read (INV-2094).
       const subfolder = posix.normalize(path) !== work;
       if (subfolder && (await client.listDir(work, true)).work_only !== true) {
-        deps.send(res, 503, { ...apiError("work-browsing-needs-update"), ...root });
+        refuse(503, { ...apiError("work-browsing-needs-update"), ...root });
         return true;
       }
       const dir = await client.listDir(path, true);
-      if (subfolder && dir.work_only !== true) deps.send(res, 503, { ...apiError("work-browsing-needs-update"), ...root });
+      if (subfolder && dir.work_only !== true) refuse(503, { ...apiError("work-browsing-needs-update"), ...root });
       else deps.send(res, 200, { path: dir.path, entries: dir.entries, ...root });
     } else {
       const file = await client.downloadFile(path);
@@ -101,7 +108,7 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
     }
   } catch (error) {
     const failure = fileReadFailure(error);
-    deps.send(res, failure.status, { ...apiError(failure.code), ...root });
+    refuse(failure.status, { ...apiError(failure.code), ...root });
   }
   return true;
 }

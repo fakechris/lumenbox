@@ -307,6 +307,9 @@ function scopesBlock() {
   team.scopes.forEach(function (scope, index) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), name = el("input"), tools = el("input"), secrets = el("input"), hosts = el("input"), gone = el("button", "act", t("ui.next.doors.remove"));
     name.value = scope.name || ""; tools.value = (scope.tools || []).join(", "); secrets.value = (scope.secretIds || []).join(", "); hosts.value = (scope.egressHosts || []).join(", ");
+    // A scope can move when another is removed. Its drafts and disclosure follow the id, not the row number.
+    fold.dataset.foldKey = "scope:" + scope.id;
+    [name, tools, secrets, hosts].forEach(function (input, field) { input.dataset.editKey = "scope:" + scope.id + ":" + field; });
     tools.placeholder = t("ui.next.team.allTools");
     var warning = el("p", "why");
     function checkNames() {
@@ -314,6 +317,7 @@ function scopesBlock() {
       warning.hidden = !unknown.length;
       warning.textContent = unknown.length ? t("ui.next.team.unknownTools", { names: unknown.join(", ") }) : "";
     }
+    tools.afterDraftRestore = checkNames;
     tools.addEventListener("input", checkNames);
     checkNames();
     fold.open = !!scope.fresh;

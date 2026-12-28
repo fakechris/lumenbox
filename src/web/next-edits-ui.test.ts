@@ -407,3 +407,30 @@ test("a library change retires in-flight catalog, health and comparison reads", 
   assert.equal(skillsUi.catalog, null);
   assert.equal(skillsUi.diffs.size, 0);
 });
+
+test("scope drafts and tool validation follow the scope through a team redraw and removal", () => {
+  const team = { scopes: [{ id: "a", name: "North" }, { id: "b", name: "South" }], allTools: ["read_file"] };
+  const page = pageFunctions([...EDITS, "listOf", "scopesBlock", "labelled", "editSentBy"], {
+    team, document: { activeElement: null }, t: String, render() {},
+    el(tag: string, cls: string, text: string) {
+      const node = el(tag, cls, text);
+      if (tag === "p") Object.defineProperty(node, "textContent", { writable: true, value: text });
+      return node;
+    },
+  });
+  const before = page.scopesBlock!();
+  type(fields(before)[1]!, "write_file");
+  type(fields(before)[5]!, "typo");
+  const kept = page.keepEdits!(before);
+  team.scopes.shift();
+  const after = page.scopesBlock!();
+  page.restoreEdits!(after, kept);
+  const tools = fields(after)[1]!;
+  assert.equal(tools.value, "typo");
+  const warning = all(after).find(n => n.textContent === "ui.next.team.unknownTools")!;
+  assert.equal(warning.hidden, false);
+  type(tools, "read_file"); tools.press!();
+  assert.equal(warning.hidden, true);
+  assert.equal(page.editSentBy!(tools.dataset.editKey, { id: "b" }), false);
+  assert.equal(page.editSentBy!(tools.dataset.editKey, { scopes: team.scopes }), true);
+});

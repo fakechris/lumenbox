@@ -79,8 +79,8 @@ test("Files lists and downloads from the requested box for its members only", as
     const port = await freePort();
     stop = await startWebServer({ port, host: "127.0.0.1", token: "t0k", onLog: () => {},
       boxProvisioner: new AttachedBoxProvisioner({ baseUrl: boxUrl, token: "default-fixture" }) });
-    const get = (path: string, who: string) => fetch(`http://127.0.0.1:${port}${path}`, { headers: {
-      authorization: "Bearer t0k", "x-agentbox-user": `web:${who}`, "x-agentbox-role": who === "alice" ? "member" : "viewer",
+    const get = (path: string, who: string, extra: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}${path}`, { headers: {
+      authorization: "Bearer t0k", "x-agentbox-user": `web:${who}`, "x-agentbox-role": who === "alice" ? "member" : "viewer", ...extra,
     } });
     const list = "/api/files?boxId=alice-box", download = "/api/file?boxId=alice-box&path=" + encodeURIComponent(work + "/alice-47.md");
     assert.doesNotMatch(await (await get("/api/boxes", "bob")).text(), /alice-box/);
@@ -141,6 +141,10 @@ test("Files lists and downloads from the requested box for its members only", as
     };
     await failedDownload(500, `${work}/missing.md does not exist`, 404, "file-not-found");
     await failedDownload(500, "file not found", 404, "file-not-found");
+    const missingTab = await get(download + "&download=0", "alice", { "sec-fetch-dest": "document", "accept-language": "zh" });
+    assert.equal(missingTab.status, 404);
+    assert.match(missingTab.headers.get("content-type")!, /^text\/plain/);
+    assert.match(await missingTab.text(), /不存在或已被移除/);
     await failedDownload(500, `EACCES: permission denied, open '${work}/private.md'`, 403, "file-access-denied");
     await failedDownload(503, "box unavailable", 503, "file-unavailable");
     await failedDownload(500, `${work}/large.md is 10485761 bytes, over the 10485760-byte limit for handing a file over. Archive it or split it, and say which part is which.`, 413, "file-too-large");
