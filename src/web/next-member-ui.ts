@@ -4,7 +4,7 @@
  * one is made. Opened from the agent's name; never part of the default surface.
  */
 export const NEXT_MEMBER_JS = `
-var member = { id: "", creating: false, way: "", boxId: "", paused: {}, allTools: [], open: "" };
+var member = { id: "", creating: false, way: "", boxId: "", allTools: [], open: "" };
 
 function field(labelText, value, multiline) {
   var label = el("label", "", labelText), input = el(multiline ? "textarea" : "input");
@@ -79,7 +79,31 @@ function memberTargetRedraw(force) {
   document.querySelectorAll("#member-inner [data-creates]").forEach(function (button) { button.disabled = !memberTargetReady(); });
 }
 
+// An edit belongs to the profile that populated this form. Only fields changed
+// here may overwrite it. Tools and their approval settings form one selection.
+function memberPatch(agent, values, permissions) {
+  var expected = {}, patch = { id: agent.id };
+  Object.keys(values).forEach(function (key) {
+    var old = agent[key];
+    if (key === "tools") old = old || null;
+    else if (key === "toolPermissions") old = permissions;
+    else {
+      if (old == null) old = key === "tags" || key === "fallbackProviders" ? [] : "";
+      var shown = key === "description" ? old.replace(/\\r\\n?/g, "\\n") : key === "title" || key === "name" ? old.trim() : old;
+      if (JSON.stringify(shown) === JSON.stringify(values[key])) return;
+    }
+    expected[key] = old; patch[key] = values[key];
+  });
+  if (!Object.keys(expected).length) return null;
+  if ("provider" in patch || "model" in patch || "fallbackProviders" in patch) {
+    expected.provider = agent.provider || ""; expected.model = agent.model || ""; expected.fallbackProviders = agent.fallbackProviders || [];
+  }
+  patch.expected = expected;
+  return patch;
+}
+
 function renderMember() {
+  member.syncPause = null;
   var inner = $("member-inner"), agent = member.creating ? { name: "", title: "", description: "", tools: null } : next.agents[member.id];
   inner.replaceChildren();
   if (!agent) { closeMember(); return; }
@@ -99,7 +123,7 @@ function renderMember() {
   }
   var form = el("div", "setting"), name = field(t("ui.next.member.name"), agent.name), title = field(t("ui.next.member.role"), agent.title), persona = field(t("ui.next.member.persona"), agent.description, true);
   var tools = toolChoices(agent, member.creating), save = el("button", "act-primary", t(member.creating ? "ui.next.member.create" : "ui.next.settings.save"));
-  agentConfigFor(member.creating ? "" : member.id);
+  agentConfigFor(member.creating ? "" : member.id, member.visit);
   var extra = modelFields(agent), moreBox = el("details", "fold");
   if (member.creating) { save.dataset.creates = "1"; save.disabled = !memberTargetReady(); }
   [name, title, persona].forEach(function (row) { form.appendChild(row.label); });
@@ -119,13 +143,17 @@ function renderMember() {
     var body = Object.assign({ name: name.input.value.trim(), title: title.input.value.trim(), description: persona.input.value }, tools.value(), extra.value());
     if (!canOperateInstallation()) { delete body.provider; delete body.model; delete body.fallbackProviders; }
     if (!body.name) { name.input.focus(); return; }
-    var sent = member.creating ? postJson("/api/agents", Object.assign({ boxId: member.boxId }, body)) : postJson("/api/agents/update", Object.assign({ id: member.id }, body));
-    sent.then(function (got) {
-      toast(t(member.creating ? "ui.next.member.created" : "ui.next.settings.saved2"));
-      var opened = member.creating && got && got.id ? got.id : member.id;
+    var creating = member.creating, visit = member.visit;
+    var patch = creating ? Object.assign({ boxId: member.boxId }, body) : memberPatch(agent, body, tools.permissions());
+    if (!patch) { closeMember(); return; }
+    save.disabled = true;
+    postJson(creating ? "/api/agents" : "/api/agents/update", patch, undefined, { keepEdits: true }).then(function (got) {
+      if (member.visit !== visit || $("member").hidden || !save.isConnected) { refresh(); return; }
+      toast(t(creating ? "ui.next.member.created" : "ui.next.settings.saved2"));
+      var opened = creating ? got && got.id : agent.id;
       closeMember();
-      refresh().then(function () { if (opened) openChat(opened); });
-    }, failed);
+      refresh().then(function () { if (opened && member.visit === visit) openChat(opened); });
+    }, function (error) { save.disabled = false; failed(error); });
   });
   form.appendChild(save);
   inner.appendChild(form);
@@ -133,10 +161,22 @@ function renderMember() {
   var kept = el("div", "setting");
   kept.appendChild(standingFold(agent)); kept.appendChild(historyFold(agent)); kept.appendChild(templateFold(agent));
   inner.appendChild(kept);
-  var acts = el("div", "foot-links"), isPaused = !!member.paused[member.id];
-  var pause = el("button", "", t(isPaused ? "ui.next.member.resume" : "ui.next.member.pause"));
+  var acts = el("div", "foot-links"), pause = el("button"), note = el("div", "needbox");
+  // Refresh just the status controls. Rebuilding the form would discard unsaved edits.
+  member.syncPause = function () {
+    var current = next.agents[agent.id], held = current && current.pause;
+    pause.hidden = !current || !canOperateInstallation();
+    pause.textContent = t(held ? "ui.next.member.resume" : "ui.next.member.pause");
+    note.hidden = !held;
+    note.textContent = held ? t("ui.next.member.pausedNote", { reason: held.reason || "" }) : "";
+  };
+  member.syncPause();
   pause.addEventListener("click", function () {
-    postJson(isPaused ? "/api/agents/resume" : "/api/agents/pause", { id: member.id }).then(function () { loadPauses(); readAgain(["state"]); }, failed);
+    var current = next.agents[agent.id];
+    if (!current) return;
+    pause.disabled = true;
+    postJson(current.pause ? "/api/agents/resume" : "/api/agents/pause", { id: agent.id }, undefined, { keepEdits: true })
+      .then(function () { readAgain(["state"]); }, failed).finally(function () { pause.disabled = false; });
   });
   var remove = el("button", "", t("ui.next.member.delete"));
   remove.addEventListener("click", function () {
@@ -158,18 +198,13 @@ function renderMember() {
   else if (settings.me && agent.canChooseHome === false) inner.appendChild(el("div", "why", t("ui.next.member.homeUnavailable")));
   else if (settings.me) acts.appendChild(home);
   acts.appendChild(pause); acts.appendChild(remove);
-  if (isPaused) inner.appendChild(el("div", "needbox", t("ui.next.member.pausedNote", { reason: member.paused[member.id].reason || "" })));
+  inner.appendChild(note);
   inner.appendChild(acts);
-}
-
-/** Who is paused: an admin's read; for anybody else there is simply nothing to show. */
-function loadPauses() {
-  getJson("/api/agents/pauses").then(function (got) { member.paused = got.paused || {}; if (!$("member").hidden) renderMember(); renderSide(); }, function () {});
 }
 
 function openMember(agentId) {
   if (!canDriveAgents()) return;
-  member.id = agentId || ""; member.creating = !agentId; member.open = ""; shelf.made = null;
+  member.visit = {}; member.id = agentId || ""; member.creating = !agentId; member.open = ""; shelf.made = null;
   if (typeof agentDrawer !== "undefined" && agentId) agentDrawer.tab = "identity";
   member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
   member.boxId = ""; // the person's own sandbox, not the open agent's (memberTarget, INV-2420)
@@ -180,6 +215,7 @@ function openMember(agentId) {
   renderMember();
 }
 function closeMember() {
+  member.syncPause = null;
   $("member").hidden = true;
   $("panel").inert = false;
   if ($("panel").hidden) $("scrim").hidden = true;
@@ -212,6 +248,5 @@ function memberStart() {
     if (hasDraft) return;
     closeMember();
   }, true);
-  loadPauses();
 }
 `;

@@ -104,7 +104,7 @@ export interface ListSlice {
 export interface NeedRow { kind: string; ref: string; answer?: { questionId?: string }; [field: string]: unknown }
 export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; history?: NeedRow[]; readOnly?: boolean }
 export interface AgentRow { id: string; [field: string]: unknown }
-export interface StateSnapshot { agents?: AgentRow[]; flight?: FlightSnapshot }
+export interface StateSnapshot { position?: string; agents?: AgentRow[]; flight?: FlightSnapshot }
 export interface CardRow { id: string; waitId?: string; agentId?: string; [field: string]: unknown }
 export interface CardsSnapshot { position?: string; approvals?: CardRow[]; secrets?: CardRow[]; handovers?: CardRow[] }
 export interface PageStore {
@@ -500,9 +500,9 @@ function storeInstallAttention(store: PageStore, snapshot: AttentionSnapshot): "
   return how;
 }
 
-/** Installs a read of who is here; its position is that of the turns in flight read with it. */
+/** Installs a read of who is here; older hosts supplied only the flight cursor. */
 function storeInstallState(store: PageStore, snapshot: StateSnapshot): "installed" | "stale" | "again" {
-  const how = storeListAdmit(store, store.lists.state!, snapshot && snapshot.flight && snapshot.flight.cursor);
+  const how = storeListAdmit(store, store.lists.state!, snapshot && (snapshot.position ?? snapshot.flight?.cursor));
   if (how !== "installed") return how;
   store.agents = {};
   (snapshot.agents || []).forEach(function (agent) { store.agents[agent.id] = agent; });

@@ -10,7 +10,11 @@ var gate = { forId: "", data: null, error: "" };
 /** What it waits on and what waits on it; each opens that work. The list it waits on can be rewritten. */
 function dependsBlock(task) {
   var waits = task.blockers || [], held = task.blocks || [];
-  if (!waits.length && !held.length) return null;
+  // Ending a task clears live waits. Its own last status transition records
+  // the links it released. Never revive a wait from an earlier closure.
+  var end = !liveDependency(task) && (task.history || []).slice().reverse().find(function (entry) { return entry.status; });
+  var prior = end && end.status === task.status && end.cleared && end.cleared.blockedBy || [];
+  if (!waits.length && !held.length && !prior.length) return null;
   var box = section(t("ui.next.deps.title")), line = function (label, ids) {
     if (!ids.length) return;
     var row = el("div", "fact"), links = el("span", "acts");
@@ -21,6 +25,7 @@ function dependsBlock(task) {
   waits.forEach(function (row) { (active && liveDependency(row) ? waiting : released).push(row.id); });
   line(t("ui.next.deps.waitsOn"), waiting);
   line(t("ui.next.deps.prior"), released);
+  line(t("ui.next.deps.atClose"), prior);
   line(t(active ? "ui.next.deps.heldBy" : "ui.next.deps.following"), held);
   return box;
 }

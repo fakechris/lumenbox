@@ -42,7 +42,7 @@ function toolsSaved(rows, agentTools, perms, fullAccess) {
  * cannot be read at all (not this agent's driver), the plain on/off list stands in.
  */
 function toolChoices(agent, creating) {
-  var box = el("div", "toolrows"), rows = null, plain = null, perms = {}, full = null;
+  var box = el("div", "toolrows"), rows = null, plain = null, perms = {}, full = null, initial;
   box.appendChild(el("p", "why", t("ui.next.auto.reading")));
   getJson("/api/agents/tool-permissions?agent=" + encodeURIComponent(creating ? "" : agent.id)).then(function (got) {
     perms = got.permissions || {}; rows = [];
@@ -65,7 +65,17 @@ function toolChoices(agent, creating) {
         rows.push(row); box.appendChild(line);
       });
     });
-  }, function () { plain = toolPicker(creating ? null : agent.tools); box.replaceChildren(plain.node); });
-  return { node: box, value: function () { return rows ? toolsSaved(rows, creating ? null : agent.tools, perms, full ? full.checked : perms.fullAccess === true) : plain ? { tools: plain.value() } : {}; } };
+    initial = JSON.stringify(selection());
+  }, function () {
+    plain = toolPicker(creating ? null : agent.tools); box.replaceChildren(plain.node);
+    initial = JSON.stringify(selection());
+  });
+  function selection() {
+    return rows ? toolsSaved(rows, creating ? null : agent.tools, perms, full.checked) : plain ? { tools: plain.value() } : {};
+  }
+  return { node: box, permissions: function () { return perms; }, value: function () {
+    var selected = selection();
+    return !creating && JSON.stringify(selected) === initial ? {} : selected;
+  } };
 }
 `;

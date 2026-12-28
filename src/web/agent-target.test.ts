@@ -128,6 +128,19 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     assert.deepEqual(new AgentRegistry(join(home, "agents")).get(String(made.data.id)).profile.fallbackProviders, ["kimi"]);
     assert.equal((await update({ fallbackProviders: [] })).status, 200);
     assert.equal((await readAgent()).fallbackProviders, undefined);
+    // Two windows started from the same profile. An unrelated rename survives
+    // a role edit, and a competing edit of that role is rejected as a whole.
+    assert.equal((await update({ name: "Aster", expected: { name: "Newbie" } })).status, 200);
+    assert.equal((await update({ title: "Editor", expected: { title: "Reviewer" } })).status, 200);
+    const recorded = readFileSync(ledger);
+    const stale = await update({ title: "Sales", name: "Other", expected: { title: "Reviewer", name: "Aster" } });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.code, "agent-edit-conflict");
+    assert.deepEqual(readFileSync(ledger), recorded);
+    assert.equal(registry.get(String(made.data.id)).profile.name, "Aster");
+    assert.equal((await update({ title: "Sales", expected: { title: "Editor" } })).status, 200);
+    assert.equal((await update({ tools: null, expected: { tools: ["read_file"] } })).status, 409);
+    assert.equal((await update({ toolPermissions: {}, expected: { toolPermissions: { fullAccess: true } } })).status, 409);
     const before = new AgentRegistry(join(home, "agents")).list().length;
     const refused = await call("/api/agents", { name: "Stray", boxId: grok.id });
     assert.deepEqual([refused.status, refused.data.code, refused.data.error], [409, "box-cannot-take-agent", "grok is not running, so no agent can be made in it. Start it first, or make the agent in your sandbox."]);

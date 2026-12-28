@@ -31,7 +31,6 @@ export const NEXT_AGENT_DRAWER_JS = `
 var agentDrawer = {
   tab: "identity",
   memoryFor: "", memoryCount: null, memorySnippet: "", memoryLoading: false,
-  soulFor: "", soulText: null, soulLoading: false,
 };
 
 function agentDrawerApprovals(agentId) {
@@ -67,28 +66,10 @@ function loadAgentDrawerMemory(agentId) {
   });
 }
 
-function loadAgentDrawerSoul(agentId) {
-  if (!agentId || (agentDrawer.soulFor === agentId && (agentDrawer.soulLoading || agentDrawer.soulText !== null))) return;
-  agentDrawer.soulFor = agentId;
-  agentDrawer.soulText = null;
-  agentDrawer.soulLoading = true;
-  getJson("/api/standing?agent=" + encodeURIComponent(agentId)).then(function (got) {
-    if (agentDrawer.soulFor !== agentId) return;
-    var files = (got && got.files) || {};
-    agentDrawer.soulText = typeof files["SOUL.md"] === "string" ? files["SOUL.md"].trim() : "";
-    agentDrawer.soulLoading = false;
-    if (member.id === agentId && !$("member").hidden && agentDrawer.tab === "identity") renderMember();
-  }, function () {
-    if (agentDrawer.soulFor !== agentId) return;
-    agentDrawer.soulText = "";
-    agentDrawer.soulLoading = false;
-  });
-}
-
 function agentDrawerMeta(agent, sandboxes) {
   var box = agent.boxId && boxById(agent.boxId);
   var sandbox = box && sandboxes.find(function (item) { return item.id === agent.boxId; });
-  var activity = member.paused[agent.id] ? t("ui.next.agent.paused") : agentRunning(agent) ? t("ui.next.drawer.running") : "";
+  var activity = agent.pause ? t("ui.next.agent.paused") : agentRunning(agent) ? t("ui.next.drawer.running") : "";
   var state = sandbox && box.connected != null ? t("ui.first.state." + sandbox.state) : "";
   return [agent.title, box && sandboxTitle(sandbox || box), state, activity].filter(Boolean).join(" · ");
 }
@@ -128,15 +109,16 @@ function renderAgentDrawerHeader(inner, agent, approvalsCount) {
 
 function renderAgentDrawerIdentity(inner, agent) {
   loadAgentDrawerMemory(agent.id);
-  loadAgentDrawerSoul(agent.id);
+  agentConfigFor(agent.id, member.visit);
+  readStanding(agent.id);
   var cards = el("div", "drawer-cards");
 
   var soul = el("div", "drawer-card");
   soul.appendChild(el("div", "drawer-card-head", t("ui.next.drawer.soul")));
   if (agent.description) soul.appendChild(el("div", "drawer-card-body", agent.description));
-  var soulBody = agentDrawer.soulText === null
-    ? (t("ui.next.auto.reading"))
-    : (agentDrawer.soulText || t("ui.next.drawer.soulEmpty"));
+  var soulBody = agentConfig.files === null
+    ? (agentConfig.readError || t("ui.next.auto.reading"))
+    : (String(agentConfig.files["SOUL.md"] || "").trim() || t("ui.next.drawer.soulEmpty"));
   soul.appendChild(el("div", "drawer-card-body", "SOUL.md · " + soulBody));
   var soulActs = el("div", "acts"), editSoul = el("button", "act", t("ui.next.drawer.editConfig"));
   editSoul.addEventListener("click", function () { agentDrawer.tab = "config"; renderMember(); });

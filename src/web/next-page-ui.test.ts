@@ -20,6 +20,7 @@ import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_SETTINGS_WORKSPACE_JS } from "./next-settings-workspace-ui.ts";
 import { NEXT_SIDEBAR_COLLAPSE_JS } from "./next-sidebar-collapse-ui.ts";
+import { NEXT_AGENT_CONFIG_JS } from "./next-agent-config-ui.ts";
 import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
@@ -1790,7 +1791,7 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
       vm.runInContext("renderAgentDrawerHeader(inner, next.agents.ada, agentDrawerApprovals('ada').length); renderAgentDrawerIdentity(inner, next.agents.ada);", Object.assign(ctx, { inner }));
     },
   });
-  vm.runInContext(NEXT_AGENT_DRAWER_JS, ctx);
+  vm.runInContext(NEXT_AGENT_CONFIG_JS + NEXT_AGENT_DRAWER_JS, ctx);
   vm.runInContext("renderMember()", ctx);
   await Promise.resolve();
   const flatText = (n: Fake): string => [n.text, ...n.kids.map(flatText)].filter(Boolean).join(" | ");
@@ -1849,7 +1850,7 @@ test("INV-2799: disabled/compact CSS rules, drawer /api/memory/agent + SOUL.md, 
       vm.runInContext("renderAgentDrawerIdentity(inner, next.agents.ada)", Object.assign(drawerCtx, { inner }));
     },
   });
-  vm.runInContext(NEXT_AGENT_DRAWER_JS, drawerCtx);
+  vm.runInContext(NEXT_AGENT_CONFIG_JS + NEXT_AGENT_DRAWER_JS, drawerCtx);
   vm.runInContext("renderMember()", drawerCtx);
   await Promise.resolve();
   await Promise.resolve();
@@ -2698,7 +2699,7 @@ test("the agent page's tool picker shows full access as it is saved, greys it fo
   assert.equal(JSON.parse(JSON.stringify(owner.picker.value())).toolPermissions.fullAccess, undefined, "unticked by the owner, it is saved off");
   const driver = await render({ groups: { desk: ["bash"] }, permissions: { fullAccess: true }, floors: {}, neverAsked: [], mayChangeFullAccess: false });
   assert.equal(driver.box.disabled, true, "greyed for someone who may not change it");
-  assert.equal(JSON.parse(JSON.stringify(driver.picker.value())).toolPermissions.fullAccess, true, "and their save keeps it as it was");
+  assert.deepEqual(JSON.parse(JSON.stringify(driver.picker.value())), {}, "an unrelated save never replays an old full-access grant");
 });
 
 // INV-2397: which routines do not run for want of a connector reached a person only if the new agent said it.
@@ -6224,4 +6225,42 @@ test("dependency links remain navigable after release without claiming a task st
   block({ status: "done", blocks: ["t4"] });
   assert.deepEqual(links["ui.next.deps.following"], ["t4"]);
   assert.equal(links["ui.next.deps.heldBy"], undefined);
+  const prior = { status: "done", cleared: { blockedBy: ["t7"] } };
+  block({ status: "done", history: [prior, { status: "open" }, { status: "done" }] });
+  assert.equal(links["ui.next.deps.atClose"], undefined, "do not resurrect a link cleared in a previous life");
+  for (const status of ["done", "dropped"]) {
+    block({ status, history: [prior, { status, cleared: { blockedBy: ["t9"] } }, { note: "later" }] });
+    assert.deepEqual(links["ui.next.deps.atClose"], ["t9"]);
+    delete links["ui.next.deps.atClose"];
+  }
+});
+
+test("an agent edit names only changed fields and guards model selection as one choice", () => {
+  const patch = pageFunction("memberPatch", {});
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+  const agent = { id: "ada", name: "Ada", title: "Scout", tags: ["east"], description: "one\r\ntwo" };
+  const values = { name: "Ada", title: "Scout", description: "one\ntwo", tags: ["east"], model: "", provider: "" };
+  assert.equal(patch(agent, values, {}), null);
+  assert.deepEqual(plain(patch(agent, { ...values, title: "Author" }, {})), { id: "ada", title: "Author", expected: { title: "Scout" } });
+  assert.deepEqual(plain(patch(agent, { ...values, model: "local" }, {})), {
+    id: "ada", model: "local", expected: { provider: "", model: "", fallbackProviders: [] },
+  });
+});
+
+test("standing preview and editor ignore replies from an earlier visit, even after returning to the same agent", async () => {
+  const replies: Array<(value: unknown) => void> = [];
+  const ctx = vm.createContext({
+    member: { id: "ada" }, $: () => ({ hidden: true }),
+    getJson: () => new Promise(resolve => replies.push(resolve)),
+  });
+  vm.runInContext(NEXT_AGENT_CONFIG_JS, ctx);
+  for (const id of ["ada", "bob", "ada"]) {
+    vm.runInContext('agentConfigFor(id, {}); readStanding(id); readStanding(id)', Object.assign(ctx, { id }));
+  }
+  assert.equal(replies.length, 3);
+  for (const n of [2, 0, 1]) {
+    replies[n]!({ files: { "SOUL.md": String(n) } });
+    await Promise.resolve();
+    assert.equal(vm.runInContext('agentConfig.files["SOUL.md"]', ctx), "2");
+  }
 });

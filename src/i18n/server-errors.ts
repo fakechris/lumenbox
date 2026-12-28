@@ -14,6 +14,7 @@
  */
 
 export const SERVER_ERRORS = {
+  "err.agent-edit-conflict": ["其他窗口已更新这项配置。本次未保存，请保留你的修改，重新打开配置后核对。", "These settings changed in another window. Nothing was saved. Copy your edits, then reopen the settings to compare."],
   "err.agent-model-admin": ["只有管理员可以修改智能体的默认模型、供应商和备用线路。", "Only an administrator can change the agent’s default model, provider or backups."],
   "err.model-choice-gone": ["会话模型已不可用，请重新选择。", "Choose another conversation model. This selection is no longer available."],
   "err.template-model-missing": ["安装这个模板需要模型，尚未创建或修改智能体。请在设置 → 模型中完成配置，或联系管理员，然后重试。", "Installation requires a model. No agents were created or changed. Configure Settings → Model or ask your admin, then retry."],

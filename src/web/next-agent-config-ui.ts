@@ -8,8 +8,10 @@ var agentConfig = { presets: null, files: null, file: "AGENTS.md", cap: 0, versi
 var STANDING_NAMES = ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"];
 
 /** Opened on another agent, what was read for the last one is not this one's. */
-function agentConfigFor(id) {
-  if (agentConfig.forId === id) return;
+function agentConfigFor(id, visit) {
+  if (agentConfig.visit === visit && agentConfig.forId === id) return;
+  agentConfig.visit = visit;
+  agentConfig.read = null; agentConfig.readError = "";
   agentConfig.forId = id; agentConfig.template = null;
   agentConfig.templateRequest = (agentConfig.templateRequest || 0) + 1;
   agentConfig.files = null; agentConfig.versions = null; agentConfig.current = null; agentConfig.file = STANDING_NAMES[0];
@@ -141,15 +143,28 @@ function modelFields(agent) {
   };
 }
 
+/** One snapshot for the editor and preview. A new visit or a write retires any pending read. */
+function readStanding(id, body) {
+  if (agentConfig.files !== null || agentConfig.read) return;
+  agentConfig.readError = "";
+  var request = agentConfig.read = getJson("/api/standing?agent=" + encodeURIComponent(id));
+  request.then(function (got) {
+    if (agentConfig.read !== request) return;
+    agentConfig.read = null; agentConfig.files = got.files || {}; agentConfig.cap = got.cap || 0;
+    if (member.id === id && !$("member").hidden && (agentDrawer.tab === "identity" || member.open === "standing")) renderMember();
+  }, function (error) {
+    if (agentConfig.read !== request) return;
+    agentConfig.read = null; agentConfig.readError = error.message;
+    if (body) body.replaceChildren(el("p", "why", error.message));
+  });
+}
+
 /** The files the agent reads every turn: one shown at a time, saved on its own. */
 function standingFold(agent) {
   return lazyFold(t("ui.next.config.standing"), "standing", function (body) {
     if (agentConfig.files === null) {
       body.replaceChildren(el("p", "why", t("ui.next.auto.reading")));
-      getJson("/api/standing?agent=" + encodeURIComponent(agent.id)).then(function (got) {
-        agentConfig.files = got.files || {}; agentConfig.cap = got.cap || 0;
-        if (member.id === agent.id) renderMember();
-      }, function (error) { body.replaceChildren(el("p", "why", error.message)); });
+      readStanding(agent.id, body);
       return;
     }
     var pick = el("select"), text = el("textarea"), save = el("button", "act", t("ui.next.config.saveFile")), row = el("div", "acts");
@@ -158,8 +173,11 @@ function standingFold(agent) {
     pick.addEventListener("change", function () { agentConfig.file = pick.value; text.value = agentConfig.files[pick.value] || ""; });
     save.addEventListener("click", function () {
       save.disabled = true;
+      var visit = member.visit;
       postJson("/api/standing", { agent: agent.id, name: agentConfig.file, text: text.value }).then(function (got) {
-        agentConfig.files = got.files || agentConfig.files; agentConfig.versions = null;
+        if (visit !== member.visit) return;
+        agentConfig.read = null; agentConfig.files = got.files || null; agentConfig.versions = null;
+        if (agentDrawer.tab === "identity" && !$("member").hidden) renderMember();
         save.disabled = false; toast(t("ui.next.settings.saved2"));
       }, function (error) { save.disabled = false; failed(error); });
     });
@@ -184,7 +202,9 @@ function historyFold(agent) {
   return lazyFold(t("ui.next.config.history"), "history", function (body) {
     if (agentConfig.versions === null) {
       body.replaceChildren(el("p", "why", t("ui.next.auto.reading")));
+      var visit = member.visit;
       getJson("/api/agents/config-versions?agent=" + encodeURIComponent(agent.id)).then(function (got) {
+        if (visit !== member.visit || agentConfig.versions !== null) return;
         agentConfig.versions = got.versions || []; agentConfig.current = got.current;
         if (member.id === agent.id) renderMember();
       }, function (error) { body.replaceChildren(el("p", "why", error.message)); });
@@ -203,7 +223,8 @@ function historyFold(agent) {
         back.addEventListener("click", function () {
           back.disabled = true;
           postJson("/api/agents/config-versions/restore", { agent: agent.id, version: version.n }).then(function () {
-            agentConfig.versions = null; agentConfig.files = null;
+            if (visit !== member.visit) { refresh(); return; }
+            agentConfig.versions = null; agentConfig.files = null; agentConfig.read = null;
             toast(t("ui.next.config.restored", { n: version.n })); refresh().then(renderMember);
           }, function (error) { back.disabled = false; failed(error); });
         });

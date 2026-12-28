@@ -84,7 +84,7 @@ function agentRow(agent) {
   body.appendChild(roleLine); // blocker highlighted in warn tone (INV-2546)
   row.appendChild(el("span", "who", initial(agent.name)));
   row.appendChild(body);
-  if (member.paused[agent.id]) row.appendChild(el("span", "chip", t("ui.next.agent.paused")));
+  if (agent.pause) row.appendChild(el("span", "chip", t("ui.next.agent.paused")));
   else if (owes) row.appendChild(el("span", "chip-need", t("ui.next.agent.needs")));
   else if (agentRunning(agent)) row.appendChild(el("span", "dot"));
   else if (agent.facts && agent.facts.unreadCount) row.appendChild(el("span", "count", agent.facts.unreadCount));

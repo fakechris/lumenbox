@@ -1,7 +1,8 @@
 import { apiError } from "./api-error.ts";
 import { randomUUID } from "node:crypto";
 import { normaliseTags } from "../agents/team-names.ts";
-import type { AgentRegistry } from "../agents/registry.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { AgentProfile, AgentRegistry } from "../agents/registry.ts";
 import { recorded, type AdminAct, type WriteAdminAct } from "../host/admin-ledger.ts";
 import { isMcpEntry } from "../host/scopes.ts";
 
@@ -73,4 +74,28 @@ export function readToolList(value: unknown, known: readonly string[]): readonly
     return new Error(`Unknown tools: ${unknown.join(", ")}. Known: ${known.join(", ")}.`);
   }
   return value as string[];
+}
+
+/** Existing API clients can still send a partial update without a precondition.
+ * The editor checks its previous values after authorization and before audit and mutation. */
+export function profileChanged(profile: AgentProfile, expected: unknown): boolean {
+  if (expected === undefined) return false;
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)) return true;
+  return Object.entries(expected).some(([key, value]) => {
+    if (!settings.includes(key)) return true;
+    const empty = key === "tools" ? null : key === "toolPermissions" ? {} : key === "tags" || key === "fallbackProviders" ? [] : "";
+    return !isDeepStrictEqual(profile[key as keyof AgentProfile] ?? empty, value);
+  });
+}
+
+export function agentProfilePatch(body: Record<string, unknown>, tools: readonly string[] | null | undefined, count: number, asks: AgentProfile["toolPermissions"] | null) {
+  return {
+    ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}),
+    ...(typeof body.title === "string" ? { title: body.title.trim() } : {}),
+    ...(typeof body.description === "string" ? { description: body.description } : {}),
+    ...(tools !== undefined ? { tools: tools === null || tools.length >= count ? null : tools } : {}),
+    ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
+    ...(typeof body.scopeId === "string" ? { scopeId: body.scopeId === "" ? null : body.scopeId } : {}),
+    ...(asks !== undefined ? { toolPermissions: asks } : {}),
+  };
 }

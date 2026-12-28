@@ -385,6 +385,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.deps.title": ["先后关系", "What comes first"],
   "ui.next.deps.waitsOn": ["要等这些先完成", "Waits for these"], "ui.next.deps.waitsWhy": ["填了别的工作的编号，这件工作就等它们完成后才开始。一般不用填。", "With the ids of other work here, this work starts only after they finish. Usually left empty."],
   "ui.next.deps.prerequisites": ["前置工作", "Prerequisites"],
+  "ui.next.deps.atClose": ["结束时的前置工作", "Prerequisites at closure"],
   "ui.next.deps.prior": ["已无需等待的前置工作", "No longer waiting for"],
   "ui.next.deps.following": ["后续工作", "Follow-up work"],
   "ui.next.deps.heldBy": ["这些在等它", "These wait for it"],
