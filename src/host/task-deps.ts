@@ -31,7 +31,10 @@ export { PLAN_ACTOR };
 type Lookup = { get(id: string): Task | undefined };
 type Board = Lookup & { list(): Task[] };
 
-const live = (task: Pick<Task, "status">): boolean => task.status !== "done" && task.status !== "dropped";
+/** Shared with the list and both directions of the dependency panel. */
+export function liveDependency(task: Pick<Task, "status">): boolean {
+  return task.status !== "done" && task.status !== "dropped";
+}
 
 export type BlockerProblem = { code: "task-blocker-unknown" | "task-blocker-self" | "task-blocker-cycle"; vars: { task: string; path?: string } };
 
@@ -88,7 +91,7 @@ export function refuseBlockers(tasks: Lookup, id: string | undefined, ids: reado
 
 /** The blockers still live. One that no longer exists closed long enough ago to be let go, so it holds nothing. */
 export function openBlockers(task: Pick<Task, "blockedBy"> | undefined, tasks: Lookup): string[] {
-  return (task?.blockedBy ?? []).filter(id => { const blocker = tasks.get(id); return blocker !== undefined && live(blocker); });
+  return (task?.blockedBy ?? []).filter(id => { const blocker = tasks.get(id); return blocker !== undefined && liveDependency(blocker); });
 }
 
 /** Why a task may not be started now, or undefined when it is ready. */
@@ -110,7 +113,7 @@ export function dependencyLine(task: Pick<Task, "blockedBy">, tasks: Lookup | un
 /** What a card shows (INV-1740): each blocker with its status, and the live tasks waiting on this one. */
 export function dependencyView(task: Task, board: Board): { blockers?: { id: string; status: string }[]; blocks?: string[] } {
   const blockers = (task.blockedBy ?? []).map(id => ({ id, status: board.get(id)?.status ?? "done" }));
-  const blocks = board.list().filter(other => live(other) && other.blockedBy?.includes(task.id) === true).map(other => other.id).sort();
+  const blocks = board.list().filter(other => liveDependency(other) && other.blockedBy?.includes(task.id) === true).map(other => other.id).sort();
   return { ...(blockers.length > 0 ? { blockers } : {}), ...(blocks.length > 0 ? { blocks } : {}) };
 }
 
@@ -139,13 +142,13 @@ export function watchDependencies(
   wake: (task: Task, text: string) => void
 ): void {
   const waiting = new Set<string>();
-  const look = (task: Task): void => { if (live(task) && openBlockers(task, store).length > 0) waiting.add(task.id); else waiting.delete(task.id); };
+  const look = (task: Task): void => { if (liveDependency(task) && openBlockers(task, store).length > 0) waiting.add(task.id); else waiting.delete(task.id); };
   for (const task of store.list()) look(task);
   store.onCreate(look);
   store.onChange(changed => {
     const dependents = store.list().filter(other => other.blockedBy?.includes(changed.id) === true);
     for (const candidate of [changed, ...dependents]) {
-      if (!live(candidate) || openBlockers(candidate, store).length > 0) { look(candidate); continue; }
+      if (!liveDependency(candidate) || openBlockers(candidate, store).length > 0) { look(candidate); continue; }
       if (!waiting.delete(candidate.id)) continue; // before the note below: the note is a change too
       const after = candidate.blockedBy ?? [];
       const text = after.length > 0

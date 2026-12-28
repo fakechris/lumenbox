@@ -69,15 +69,15 @@ function taskListInstalled() {
 // and adding/removing a dependency changes the upstream task's reverse links.
 // Compare only accepted rows. Re-read the affected projections through the usual
 // cursor checks, without copying fields across tasks or following links off page.
-function reconcileTaskLinks(ids) {
-  var tasks = store.tasks, changed = ids.map(function (id) { return tasks.rows[id]; }).filter(Boolean);
+function reconcileTaskLinks(changed) {
+  var ids = changed.map(function (row) { return row.id; });
   function differs(row) {
     return changed.some(function (other) {
       if (other.id === row.id) return false;
       var waits = (row.blockers || []).find(function (link) { return link.id === other.id; });
       if (waits && waits.status !== other.status) return true;
       var held = (row.blocks || []).includes(other.id);
-      var holds = other.status !== "done" && other.status !== "dropped" &&
+      var holds = liveDependency(other) &&
         (other.blockers || []).some(function (link) { return link.id === row.id; });
       return held !== holds;
     });
@@ -110,8 +110,9 @@ function taskRowsSoon(written) {
     if (!ids.length) return;
     slice.loading = true;
     getJson("/api/tasks/list?records=user&limit=100&ids=" + encodeURIComponent(ids.join(","))).then(function (got) {
-      if (storeInstallTaskRows(store, got, ids) !== "installed") return; // of another life of the host, or from before a gap: the read of everything that follows settles it
-      reconcileTaskLinks(ids);
+      var accepted = [];
+      if (storeInstallTaskRows(store, got, ids, accepted) !== "installed") return; // of another life of the host, or from before a gap: the read of everything that follows settles it
+      reconcileTaskLinks(accepted);
       more = true; comeBackWhenDue(); render();
       if (next.search) refreshWorkSearch(0);
       if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too

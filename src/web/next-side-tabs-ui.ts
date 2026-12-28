@@ -201,6 +201,7 @@ function routinesTab(agent) {
     return pane;
   }
   if (!settings.routines) { pane.appendChild(el("p", "note", t("ui.next.auto.reading"))); return pane; }
+  pollAutoStatus();
   if (!rows.length) pane.appendChild(el("p", "note", t("ui.next.overview.noRoutines")));
   rows.forEach(function (routine) { pane.appendChild(sideRoutineRow(agent, routine)); });
   pane.appendChild(el("p", "note", t("ui.next.screen.routinesHint", { name: agent.name })));

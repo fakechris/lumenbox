@@ -1,3 +1,4 @@
+import { liveDependency } from "../host/task-deps.ts";
 /**
  * The page's store (INV-2853): what the page knows that the server told it, kept by id, and changed in one place.
  *
@@ -350,7 +351,7 @@ function storeInstallTasks(store: PageStore, snapshot: TasksSnapshot): "installe
  * work it names that is not held is to be read. "stale" when the read is of another life of the host, or from before
  * the stream was lost: what it was asked for stays to be read.
  */
-function storeInstallTaskRows(store: PageStore, snapshot: TasksSnapshot, asked: string[]): "installed" | "stale" {
+function storeInstallTaskRows(store: PageStore, snapshot: TasksSnapshot, asked: string[], accepted?: TaskRow[]): "installed" | "stale" {
   const tasks = store.tasks, at = storePosition(snapshot && snapshot.position);
   if (!at || store.past[at.epoch] || (store.epoch !== "" && store.epoch !== at.epoch) || (tasks.cursor && tasks.cursor.epoch !== at.epoch) || at.seq < tasks.lost) return "stale";
   const got: Record<string, TaskRow> = {};
@@ -358,7 +359,10 @@ function storeInstallTaskRows(store: PageStore, snapshot: TasksSnapshot, asked: 
   asked.forEach(function (id) {
     const held = tasks.at[id];
     if (held === undefined || held <= at.seq) {
-      if (got[id]) tasks.rows[id] = got[id]!; else delete tasks.rows[id];
+      // A row outside the visible head can still change another row's links.
+      // Pass only admitted changes to the caller before trimming the cache.
+      if (got[id]) { tasks.rows[id] = got[id]!; if (accepted) accepted.push(got[id]!); }
+      else delete tasks.rows[id];
       tasks.at[id] = at.seq;
     }
     if (tasks.dirty[id] !== undefined && tasks.dirty[id]! <= at.seq) delete tasks.dirty[id];
@@ -649,7 +653,7 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storeStaleRead, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
+export const pageStore = { liveDependency, storeNew, storeStaleRead, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
   storeTaskEvent, storeTaskAsk, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
   storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedKey, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
   storeInstallAttention, storeInstallState, storeInstallCards,

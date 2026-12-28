@@ -198,6 +198,8 @@ test("automation refresh shows discovery, ignores an old response and renders th
   vm.runInContext(NEXT_AUTO_JS, context);
   vm.runInContext("render()", context);
   assert.match(JSON.stringify(view), /ui.next.auto.reading/);
+  vm.runInContext("render(); render()", context);
+  assert.equal(pending.length, 1, "redrawing the same view does not retire the outstanding first read");
   vm.runInContext("reloadAuto()", context);
   pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true, boxId: "mine" }],
     routineTargets: [{ id: "assistant", name: "Assistant", boxId: "mine" }] });
@@ -3997,7 +3999,7 @@ test("a row's one line: what the member asks of the person, else what it says it
   // Whether a member is working is asked of the store (agentRunning); here each row says it for itself.
   const base = { agentRunning: (agent: { running?: boolean }) => agent.running === true, t, MSG, next: page, owedWork, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
   const waitsOnPerson = pageFunction("waitsOnPerson", base), askLine = pageFunction("askLine", base), nowLine = pageFunction("nowLine", base);
-  const memberLine = pageFunction("memberLine", { ...base, waitsOnPerson, askLine, nowLine, roleOf: pageFunction("roleOf", base) }), reasonOf = pageFunction("reasonOf", { ...base, nowOnRow: pageFunction("nowOnRow", { ...base, nowLine }) });
+  const memberLine = pageFunction("memberLine", { ...base, waitsOnPerson, askLine, nowLine, roleOf: pageFunction("roleOf", base) }), reasonOf = pageFunction("reasonOf", { ...base, liveDependency: pageStore.liveDependency, nowOnRow: pageFunction("nowOnRow", { ...base, nowLine }) });
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString(), said = "Matching the October statement against the ledger";
   const mia = { id: "mia", name: "Mia", title: "Operations", running: true, facts: { unreadCount: 0, now: { text: said, at: ago(2), conversation: "main", taskId: "t1" } as Record<string, unknown> } };
   const working = { id: "t1", assigneeId: "mia", conversation: "main", status: "doing", title: "Reconcile October", updatedAt: ago(30), reading: { phase: "working", reason: "working" } };
@@ -5776,7 +5778,7 @@ test("proposing a finished work's finding asks for the sentence, says what it re
   assert.equal(world(true, false)(done), null, "receipt and promotion routes are admin-only");
   const box = world(true)(done)!, all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
   const texts = all(box).map(node => node.text);
-  assert.ok(!texts.includes("ui.next.manage.level") && !texts.includes("ui.next.deps.waitsOn"), "finished work is not adjusted");
+  assert.ok(!texts.includes("ui.next.manage.level") && !texts.includes("ui.next.deps.prerequisites"), "finished work is not adjusted");
   for (const key of ["ui.next.manage.promoteWhat", "ui.next.manage.promoteRestsFiles(Reconcile supplier A,1)", "ui.next.manage.promoteThen"]) assert.ok(texts.includes(key), key);
   const send = all(box).find(node => node.text === "ui.next.manage.promoteSend")!, say = all(box).find(node => (node as { rows?: number }).rows === 3)!;
   send.press!();
@@ -6202,4 +6204,24 @@ test("search uses the chosen board without truncating closed matches or changing
   seen.length = 0;
   next.search = ""; draw(node());
   assert.equal(seen.length, 10);
+});
+
+test("dependency links remain navigable after release without claiming a task still waits", () => {
+  const links: Record<string, string[]> = {};
+  const node = (text = "") => ({
+    text, children: [] as string[],
+    appendChild(child: { text: string; children: string[] }) { this.children.push(...(child.text ? [child.text] : child.children)); },
+    addEventListener() {},
+  });
+  const block = pageFunction("dependsBlock", {
+    t: (key: string) => key, liveDependency: pageStore.liveDependency,
+    el: (_tag: string, _cls: string, text: string) => node(text),
+    section: () => ({ appendChild(row: { children: string[] }) { links[row.children[0]!] = row.children.slice(1); } }),
+  });
+  block({ status: "open", blockers: [{ id: "t1", status: "done" }, { id: "t2", status: "dropped" }, { id: "t3", status: "open" }] });
+  assert.deepEqual(links["ui.next.deps.prior"], ["t1", "t2"]);
+  assert.deepEqual(links["ui.next.deps.waitsOn"], ["t3"]);
+  block({ status: "done", blocks: ["t4"] });
+  assert.deepEqual(links["ui.next.deps.following"], ["t4"]);
+  assert.equal(links["ui.next.deps.heldBy"], undefined);
 });

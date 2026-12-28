@@ -387,7 +387,7 @@ function loadPanel() {
   var id = panel.taskId;
   if (!id) return;
   var asked = ++panel.asked, current = function () { return panel.taskId === id && panel.asked === asked; };
-  getJson("/api/tasks/item?task=" + encodeURIComponent(id)).then(function (got) {
+  return getJson("/api/tasks/item?task=" + encodeURIComponent(id)).then(function (got) {
     if (!current()) return;
     panel.task = got.task;
     renderPanel();
@@ -406,7 +406,7 @@ function loadPanel() {
 function openPanel(taskId) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.snapshot = ""; panel.coverage = "";
-  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
+  panel.refresh = null; panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("member").inert = true;
   $("panel").inert = false;
@@ -417,13 +417,29 @@ function openPanel(taskId) {
 function closePanel() {
   var id = panel.taskId;
   Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
-  panel.taskId = ""; $("panel").hidden = true;
+  panel.refresh = null; panel.taskId = ""; $("panel").hidden = true;
   $("member").inert = false;
   $("scrim").hidden = $("member").hidden;
 }
 
-var panelTimer = 0;
-function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(panelTimer); panelTimer = setTimeout(function () { if (panel.taskId === taskId) loadPanel(); }, 500); } }
+// Keep the first deadline. While the detail and execution reads are out,
+// coalesce further events into one follow-up for the same open task.
+function panelChanged(taskId) {
+  if (!taskId || panel.taskId !== taskId) return;
+  var held = panel.refresh;
+  if (held && held.id === taskId) { if (held.loading) held.again = true; return; }
+  var pending = panel.refresh = { id: taskId };
+  setTimeout(function () {
+    if (panel.refresh !== pending) return;
+    if (panel.taskId !== taskId) { panel.refresh = null; return; }
+    pending.loading = true;
+    loadPanel().finally(function () {
+      if (panel.refresh !== pending) return;
+      panel.refresh = null;
+      if (pending.again) panelChanged(taskId);
+    });
+  }, 500);
+}
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
   $("scrim").addEventListener("click", function (event) {

@@ -352,3 +352,27 @@ test("a write receipt starts a targeted read immediately, including another save
   assert.deepEqual(w.shown(), w.rows);
   assert.equal(w.out().length, 2, "no extra read of the list");
 });
+
+test("an off-page dependency change updates the visible row and panel without adding the off-page task", async () => {
+  const p = page(), w = work(p);
+  const first = { id: "t1", title: "approval", status: "open", blocks: ["t101"] };
+  w.rows.push(first, ...Array.from({ length: 99 }, (_, i) => ({ id: "t" + (i + 2), title: "other" })));
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list"))}); panel.taskId = "t1"; panel.task = taskRows()[0]; panelChanged = id => panel.reload = id`);
+  const child = { id: "t101", title: "delivery", status: "done", blockers: [{ id: "t1", status: "open" }] };
+  w.rows.push(child);
+  first.blocks = [];
+  w.set(child.id, child.title);
+  for (const id of [child.id, first.id]) {
+    await p.elapse();
+    const read = w.out()[0];
+    assert.ok(read && read.url.endsWith("ids=" + id), "expected a targeted read of " + id);
+    p.reads.splice(p.reads.indexOf(read), 1);
+    const answer = w.answer(read.url);
+    read.resolve({ ...answer, head: answer.head!.slice(0, 100) });
+    await tick();
+  }
+  assert.equal(p.c.panel.reload, first.id);
+  assert.deepEqual(w.shown(), w.rows.slice(0, 100));
+  await p.elapse();
+  assert.deepEqual(w.out(), []);
+});

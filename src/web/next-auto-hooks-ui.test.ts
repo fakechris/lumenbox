@@ -189,6 +189,24 @@ test("a removed routine still opens the exact Box's receipt history without synt
   assert.equal(at.posts.length, 0);
 });
 
+test("the open schedule list follows the first addition, pause changes and removal in another window", async () => {
+  const rows = [{ ...ROUTINES[1], paused: true }];
+  const daily = rows.pop()!;
+  const at = page("admin", {}, rows);
+  at.draw(); await at.settle();
+  assert.equal(at.row("Daily report"), undefined);
+  rows.push(daily);
+  at.poll(); await at.settle();
+  assert.ok(at.row("Daily report").buttons(t("ui.app.turn-on")).length);
+  daily.paused = false;
+  at.poll(); await at.settle();
+  assert.ok(at.row("Daily report").buttons(t("ui.next.auto.pause")).length);
+  rows.pop();
+  at.poll(); await at.settle();
+  assert.equal(at.row("Daily report"), undefined);
+  assert.equal(at.posts.length, 0);
+});
+
 test("a rehearsal ending updates the matching row even without a webhook or a new scheduled time", async () => {
   const daily = { ...ROUTINES[1], running: true, boxId: "east" };
   const at = page("admin", {}, [daily, { ...daily, boxId: "west", name: "Western report" }]);
