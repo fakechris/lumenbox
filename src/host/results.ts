@@ -27,6 +27,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { fetchedDir, pruneFetched, readFrontmatter, retentionDays, sha256 } from "./fetched.ts";
+import { archiveView } from "./evidence-view.ts";
+import { parseReadOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { TurnLedger } from "./resume.ts";
 import { redactText } from "./secret-redaction.ts";
 
@@ -294,4 +296,28 @@ export function readKeptSources(
     });
   }
   return out;
+}
+
+// A saved page and a saved tool result are different records. The transcript
+// fallback can contain only the beginning of a page, even on an unbounded read.
+// Hide archive markers before slicing so a range cannot split a private path.
+export function readKeptText(found: FoundResult, input: Record<string, unknown>, limit: number): string {
+  const page = found.tool === "WebFetch";
+  const text = page ? archiveView(found.text) : found.text;
+  const excerpt = page && parseReadOutcome(text)?.completeness === "clipped";
+  const from = Math.min(text.length, Math.max(0, typeof input.from === "number" ? Math.floor(input.from) : 0));
+  const to = typeof input.to === "number" ? Math.max(0, Math.floor(input.to)) : text.length;
+  const slice = text.slice(from, to);
+  const shown = slice.slice(0, limit);
+  const whole = !excerpt && from === 0 && shown.length === text.length;
+  return withReadOutcome({
+    completeness: whole ? "full" : "clipped",
+    shape: { ...textShape(shown), ...(!whole && !excerpt && { totalChars: text.length }) },
+    note: `${found.tool ?? "a tool"} returned this at ${found.at}`,
+    ...(!whole && {
+      hint: excerpt ? "Only a page excerpt is available here. Recheck the source if you need the rest."
+        : `from ${from} to ${from + shown.length} exclusive of ${text.length}, ` +
+          (slice.length > limit ? "output limit reached" : "requested range only"),
+    }),
+  }, shown);
 }

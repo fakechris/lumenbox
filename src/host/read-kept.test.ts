@@ -210,3 +210,36 @@ test("old host paths are omitted from summary replay, real sandbox files still w
   showEvidence(view, true);
   assert.equal(view[0]!.content[0]!.content, spill);
 });
+
+test("ReadKept distinguishes a WebFetch transcript excerpt from a complete short page", async () => {
+  const { root, registry, nova, contextFor, cleanup } = fixture();
+  try {
+    const conversation = "main", url = "https://example.com/terms", at = new Date().toISOString();
+    const ctx = contextFor(nova, conversation);
+    for (const [id, body] of [["short", "Terms."], ["boundary", "x".repeat(1760)], ["long", "General terms. ".repeat(800)]] as const) {
+      const text = `${body} Exception at the end.`;
+      const page = await dispatchTool("WebFetch", { url }, {
+        ...ctx, webFetch: async () => ({ url, text, fullText: text, bytes: text.length, contentType: "text/html",
+          truncated: false, completeness: "full", shape: { chars: text.length, prose: 1, links: 0 }, meta: {} }),
+      });
+      assert.match(page.text, /Exception at the end/);
+      assert.match(page.text, /full page kept/);
+      const stored = storableResult({ type: "tool_result", tool_use_id: id, content: page.text }, undefined,
+        { turnId: "t", agent: { id: nova.id, name: "Nova" }, conversation, tool: "WebFetch", home: root });
+      registry.appendTranscript(nova.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id, name: "WebFetch", input: { url } }], at }, conversation);
+      registry.appendTranscript(nova.id, { role: "user", kind: "results", blocks: [stored], at }, conversation);
+      const back = await dispatchTool("ReadKept", { call: id }, ctx);
+      assert.equal(parseReadOutcome(back.text)?.completeness, id === "long" ? "clipped" : "full");
+      assert.equal(back.text.includes("Exception at the end"), id !== "long");
+      assert.ok(!back.text.includes(root));
+      if (id === "long") assert.match(parseReadOutcome(back.text)!.detail, /excerpt/);
+      const offset = (stored.content as {text:string}[])[0]!.text.indexOf(root);
+      assert.ok(offset > 0);
+      const part = await dispatchTool("ReadKept", { call: id, from: 1, to: offset + root.length + 2 }, ctx);
+      assert.equal(parseReadOutcome(part.text)?.completeness, "clipped");
+      assert.ok(!part.text.includes(root));
+      const elsewhere = await dispatchTool("ReadKept", { call: id }, contextFor(nova, "fork/example"));
+      assert.equal(parseReadOutcome(elsewhere.text)?.completeness, "unavailable");
+    }
+  } finally { cleanup(); }
+});
