@@ -28,11 +28,12 @@ export function countPageState(root) {
   const dir = join(root, "src", "web"), found = { vars: [], refreshSoon: [], getJson: [] };
   for (const name of readdirSync(dir).sort()) {
     if (!name.endsWith("-ui.ts") || name.endsWith(".test.ts")) continue;
-    const lines = readFileSync(join(dir, name), "utf8").split("\n");
+    const text = readFileSync(join(dir, name), "utf8"), lines = text.split("\n");
+    // A call may put space, or a line break, before its bracket: counted over the whole text, at the line the name is on.
+    if (name.startsWith("next-")) for (const call of text.matchAll(/(?<!function\s+)\bgetJson\s*\(/g)) found.getJson.push(`src/web/${name}:${text.slice(0, call.index).split("\n").length}`);
     lines.forEach((line, index) => {
       if (name.startsWith("next-") && /^var\s/.test(line)) found.vars.push(`src/web/${name}:${index + 1}`);
       for (const _call of line.matchAll(/(?<!function )\brefreshSoon\(\)/g)) found.refreshSoon.push(`src/web/${name}:${index + 1}`);
-      if (name.startsWith("next-")) for (const _call of line.matchAll(/(?<!function )\bgetJson\(/g)) found.getJson.push(`src/web/${name}:${index + 1}`);
     });
   }
   return found;

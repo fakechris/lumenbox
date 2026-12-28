@@ -22,15 +22,19 @@ export const NEXT_SET_ORG_SKILLS_JS = `
 var orgSkills = { read: readSlot(), offersRead: readSlot(), data: null,
   loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
 
-/** The library is read whole through its slot, the offers through theirs (page-read.ts); what a write answered is never replaced by a read asked before it. */
+/**
+ * The library is read whole through its slot, the offers through theirs (page-read.ts), both asked at once: a later
+ * load is then the question in both places from its start, and what a write answered is never replaced by a read
+ * asked before it. The reading ends when neither answer was overtaken by a later load.
+ */
 function loadOrgSkills() {
   orgSkills.loading = true;
-  readLatest(orgSkills.read, "/api/org-skills", function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; }).then(function (outcome) {
-    if (outcome === "old") return;
-    return readLatest(orgSkills.offersRead, "/api/org-skills/offers", function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }).then(function (offers) {
-      if (offers === "old") return;
-      orgSkills.loading = false; if (next.view === "settings") render();
-    });
+  Promise.all([
+    readLatest(orgSkills.read, "/api/org-skills", function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; }),
+    readLatest(orgSkills.offersRead, "/api/org-skills/offers", function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }),
+  ]).then(function (outcomes) {
+    if (outcomes.indexOf("old") >= 0) return;
+    orgSkills.loading = false; if (next.view === "settings") render();
   });
 }
 /** What the Admin is told with a publish: where an install looks to land outside what a box keeps. */

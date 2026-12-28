@@ -893,4 +893,17 @@ test("guest settings and box quotas keep what a save left: a read asked before i
   assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests/answers", "/api/guests/answers", "/api/guests"], "it is read again, once");
   guest.sent[2]!.answer({ available: false, agents: { ada: "guests", bo: "guests" } }); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("guests.data.agents", ctx))), { ada: "guests", bo: "guests" });
+
+  // A limit saved from its own field while another save is on its way: the other's answer, from before the limit changed, is not the whole.
+  guest.sent.length = 0;
+  Object.assign(ctx.document, { querySelectorAll: () => [] });
+  vm.runInContext("guests.data.perGroupPerDay = 20; guestWrite('/api/guests/answers', { id: 'cy', mode: 'guests' });", ctx);
+  Object.assign(ctx, { capField: Object.assign(new FakeNode("input"), { value: "21", dataset: { editKey: "guest:day" } }) });
+  vm.runInContext("guestLimitWrite(capField, '/api/guests/cap', { perGroupPerDay: 21 })", ctx);
+  guest.sent[1]!.answer({}); await settle();
+  guest.sent[0]!.answer({ available: false, agents: { cy: "guests" }, perGroupPerDay: 20 }); await settle();
+  assert.equal(vm.runInContext("guests.data.perGroupPerDay", ctx), 20, "nothing taken in yet");
+  assert.deepEqual(guest.sent.map(request => request.path), ["/api/guests/answers", "/api/guests/cap", "/api/guests"], "read again once, after both");
+  guest.sent[2]!.answer({ available: false, agents: { cy: "guests" }, perGroupPerDay: 21 }); await settle();
+  assert.equal(vm.runInContext("guests.data.perGroupPerDay", ctx), 21);
 });

@@ -24,6 +24,12 @@ function loadGuestAudit() {
 /** Every write answers with the whole state, which replaces what is shown unless another write was on its way with it. */
 function guestWrite(path, body) { return writeLatest(guests.read, postJson(path, body), { whole: function (got) { guests.data = got; render(); }, again: loadGuests, failed: function (error) { failed(error); loadGuests(); } }); }
 /** A write to what the audit lists: the list is read again under the filters now chosen, whatever the write answered. */
+/** A limit saved from its own field (saveLimit): the settings are read again after it, and no earlier answer is taken for them. */
+function guestLimitWrite(input, path, body) {
+  var request = postJson(path, body, undefined, { keepEdits: true });
+  saveLimit(input, request, function () {});
+  writeLatest(guests.read, request, { again: loadGuests, failed: loadGuests });
+}
 function guestAuditWrite(path, body) { return writeLatest(guests.auditRead, postJson(path, body), { again: loadGuestAudit, failed: function (error) { failed(error); loadGuestAudit(); } }); }
 
 function guestCollectionName(collection) {
@@ -66,7 +72,7 @@ function guestAnswersBlock() {
   cap.value = String(data.perGroupPerDay || ""); cap.inputMode = "numeric";
   limitField(cap, "guest:day", function () {
     var value = Number(cap.value);
-    if (Number.isInteger(value) && value >= 1) saveLimit(cap, postJson("/api/guests/cap", { perGroupPerDay: value }, undefined, { keepEdits: true }), loadGuests);
+    if (Number.isInteger(value) && value >= 1) guestLimitWrite(cap, "/api/guests/cap", { perGroupPerDay: value });
     else cap.focus();
   });
   limitsCard.appendChild(labelled(t("ui.next.guests.cap"), cap));
@@ -79,8 +85,7 @@ function guestAnswersBlock() {
     var said = Number(exchanges.value), within = Number(minutes.value);
     if (!(Number.isInteger(said) && said >= 0 && said <= limit.exchanges)) { exchanges.focus(); return; }
     if (!(Number.isInteger(within) && within >= 1 && within <= limit.minutes)) { minutes.focus(); return; }
-    var request = postJson("/api/guests/window", { exchanges: said, minutes: within }, undefined, { keepEdits: true });
-    saveLimit([exchanges, minutes], request, loadGuests);
+    guestLimitWrite([exchanges, minutes], "/api/guests/window", { exchanges: said, minutes: within });
   });
   row.appendChild(exchanges); row.appendChild(el("span", "why", t("ui.next.guests.turnsUnit")));
   row.appendChild(minutes); row.appendChild(el("span", "why", t("ui.next.guests.minutesUnit")));

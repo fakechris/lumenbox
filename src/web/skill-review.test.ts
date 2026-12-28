@@ -561,29 +561,34 @@ test("non-required shared skill link offers Install to sandbox into the selected
   assert.ok(toasts.some(m => /Installed weekly-notes \(version 3\)/i.test(m)));
 });
 
-test("the library shown is the last one read, or what a write left since: answers arriving the other way round change nothing, and reading ends", async () => {
-  const sent: { path: string; answer: (got: unknown) => void }[] = [];
-  const hold = (path: string) => new Promise<unknown>(answer => { sent.push({ path, answer }); });
+test("the library and the offers shown are the last ones read, or what a write left since: answers arriving the other way round change nothing, and reading ends", async () => {
+  const sent: { path: string; answer: (got: unknown) => void; refuse: (error: Error) => void }[] = [];
+  const hold = (path: string) => new Promise<unknown>((answer, refuse) => { sent.push({ path, answer, refuse }); });
   const state = vm.createContext({ next: { view: "settings" }, render() {}, toast() {}, t: () => "", el: () => new Element(), getJson: hold, postJson: hold });
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
   const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve)); };
   const versions = () => JSON.stringify(state.orgSkills.data && state.orgSkills.data.skills);
+  const offers = () => JSON.stringify(state.orgSkills.offers);
 
-  // Two reads, the first answered last.
-  state.loadOrgSkills(); state.loadOrgSkills();
-  sent[1]!.answer({ skills: [{ slug: "notes", version: 2 }] }); await settle();
-  sent[0]!.answer({ skills: [{ slug: "notes", version: 1 }] }); await settle();
-  sent.find(request => request.path === "/api/org-skills/offers")!.answer({ offers: [] }); await settle();
-  assert.equal(versions(), JSON.stringify([{ slug: "notes", version: 2 }]));
-  assert.deepEqual([sent.filter(request => request.path.endsWith("/offers")).length, state.orgSkills.loading], [1, false], "the earlier read asks for nothing more, and the later one ends the reading");
+  // Two loads, the first answered last: its library, then its offers as rows and as a failure.
+  for (const late of ["rows", "failure"]) {
+    sent.length = 0;
+    state.loadOrgSkills(); state.loadOrgSkills();
+    assert.deepEqual(sent.map(request => request.path), ["/api/org-skills", "/api/org-skills/offers", "/api/org-skills", "/api/org-skills/offers"]);
+    sent[2]!.answer({ skills: [{ slug: "notes", version: 2 }] }); sent[3]!.answer({ offers: [] }); await settle();
+    assert.equal(state.orgSkills.loading, false, "the later load ends the reading");
+    sent[0]!.answer({ skills: [{ slug: "notes", version: 1 }] });
+    if (late === "rows") sent[1]!.answer({ offers: [{ id: "decided-since" }] }); else sent[1]!.refuse(new Error("slow and down"));
+    await settle();
+    assert.deepEqual([versions(), offers()], [JSON.stringify([{ slug: "notes", version: 2 }]), "[]"], `the earlier load's late ${late}`);
+  }
 
-  // A read on its way, a write answered, then the read's answer from before the write.
+  // A load on its way, a write answered, then the library's answer from before the write.
   sent.length = 0;
   state.loadOrgSkills();
   void state.orgSkillsWrite(state.postJson("/api/org-skills/require"));
-  sent[1]!.answer({ skills: [{ slug: "notes", version: 3 }] }); await settle();
-  sent[0]!.answer({ skills: [{ slug: "notes", version: 2 }] }); await settle();
+  sent[2]!.answer({ skills: [{ slug: "notes", version: 3 }] }); await settle();
+  sent[0]!.answer({ skills: [{ slug: "notes", version: 2 }] }); sent[1]!.answer({ offers: [] }); await settle();
   assert.equal(versions(), JSON.stringify([{ slug: "notes", version: 3 }]));
-  sent.find(request => request.path === "/api/org-skills/offers")!.answer({ offers: [] }); await settle();
   assert.equal(state.orgSkills.loading, false, "a read a write overtook still ends the reading");
 });
