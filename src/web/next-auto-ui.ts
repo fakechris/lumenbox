@@ -417,7 +417,7 @@ function runLine(run, routine) {
 function routineModelPicker(routine) {
   var choices = (auto.modelChoices || {})[routine.runnerId] || [];
   if (routine.selectedModel === undefined || !choices.length && !routine.selectedModel) return null;
-  var rows = [["", t("ui.next.config.default")]];
+  var rows = [["", t("ui.next.session.useDefault")]];
   choices.forEach(function (row) { rows.push([row.id, row.model]); });
   if (routine.selectedModel && !choices.some(function (row) { return row.id === routine.selectedModel; })) {
     rows.push([routine.selectedModel, t("ui.next.session.unavailable")]);

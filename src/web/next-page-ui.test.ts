@@ -452,7 +452,7 @@ test("work that does not wait on you is listed by what it does wait on, and what
   for (const key of ["ui.next.group.waitingElse", "ui.next.group.shelved", "ui.next.work.older", "ui.next.panel.sliceOver", "ui.next.panel.pausedHow"]) {
     for (const lang of ["zh", "en"] as const) assert.notEqual(tr(key, lang, { n: "1", max: "31" }), key);
   }
-  assert.equal(tr("ui.next.panel.sliceOver", "zh", { max: "31" }), "已到自动续跑的上限（31 片）");
+  assert.equal(tr("ui.next.panel.sliceOver", "zh", { max: "31" }), "已达运行上限（31 轮）");
 });
 
 test("progress is shown only where something was counted, and never from a stale or verifying source", () => {

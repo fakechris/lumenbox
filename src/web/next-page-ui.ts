@@ -281,7 +281,7 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 @supports (appearance: base-select) {
   #chat-model, #chat-model::picker(select), #task-control, #task-control::picker(select) { appearance: base-select; }
   #chat-model { align-items: center; field-sizing: content; white-space: nowrap; overflow: hidden; }
-  #chat-model::picker-icon { display: none; }
+  #chat-model::picker-icon, #chat-model option .model-summary, #chat-model selectedcontent .model-action { display: none; }
   #chat-model > button { min-width: 0; overflow: hidden; padding: 0; border: none; background: transparent; color: inherit; font: inherit; }
   #chat-model selectedcontent { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #chat-model::picker(select), #task-control::picker(select) {
