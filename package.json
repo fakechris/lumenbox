@@ -18,6 +18,7 @@
     "build:xwatchdog": "node scripts/build-xwatchdog.mjs",
     "build:box": "npm run build:boxd && npm run build:hostd && npm run build:vendor && npm run build:xwatchdog",
     "pack:dropin": "npm run build:boxd && node scripts/pack-dropin.mjs",
+    "pack:relay-npm": "node scripts/pack-relay-npm.mjs",
     "build:image": "npm run build:box && node scripts/build-image.mjs",
     "push:image": "npm run build:box && node scripts/build-image.mjs --push",
     "typecheck": "tsc -p tsconfig.json",
