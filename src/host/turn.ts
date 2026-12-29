@@ -1479,7 +1479,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       // One lane per turn (bus.ts), so the first message's lane is the turn's (INV-780).
       ...(inbound.length > 0 ? { lane: laneOf(inbound[0]!) } : {}),
       ...(standing !== undefined ? { standing } : {}), ...(person !== undefined ? { person } : {}), ...(orgKnowledge !== undefined ? { orgKnowledge } : {}), ...(memoryConflicts !== undefined ? { memoryConflicts } : {}),
-    });
+    }, deps.contextDeltaBudget?.descriptionsOnly);
   const builtPromptParts = buildParts(memoryRecall);
   if (sideWork) builtPromptParts.stable += SIDE_TURN_NOTE;
   if (work?.isolated) builtPromptParts.stable += WORK_SCOPE_NOTE;

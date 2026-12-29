@@ -931,10 +931,10 @@ export function sectionsPresent(context: PromptContext): string[] {
   return rendered(VOLATILE_SECTIONS, context).map(({ name }) => name);
 }
 
-export function buildSystemPromptParts(context: PromptContext): SystemPromptParts {
+export function buildSystemPromptParts(context: PromptContext, compact = false): SystemPromptParts {
   const sections = rendered(VOLATILE_SECTIONS, context);
   const roster = sections.find(s => s.name === "team");
-  if (roster) roster.brief = () => teamSection(context, true);
+  if (compact && roster) roster.brief = () => teamSection(context, true);
   return { stable: joined(rendered(STABLE_SECTIONS, context)), volatile: joined(sections), sections };
 }
 
