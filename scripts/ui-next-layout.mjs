@@ -751,21 +751,29 @@ try {
     // Pending tool approvals render inline in the conversation thread (INV-2545), with a split primary button for broader scopes.
     assert.equal(await page.locator(".thread .card-inline-approval").count(), 2, `waiting ${lang} ${width}×${height}: both pending approvals render inline in the thread`);
     const ap2 = page.locator('.thread .card-inline-approval[data-held="ap2"]');
-    await ap2.locator(".split-caret").click();
+    // Brought into view first, and drawn: at the end the line that leads back there goes away and the conversation moves by its height,
+    // before the next picture. Nobody presses inside that frame; a script does.
+    const inView = async control => {
+      await control.scrollIntoViewIfNeeded();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return control;
+    };
+    const pressCaret = async card => (await inView(card.locator(".split-caret"))).click();
+    await pressCaret(ap2);
     await ap2.locator(".split-menu").waitFor({ state: "visible" });
     assert.ok(await ap2.locator(".split-menu button").count() >= 3, `waiting ${lang} ${width}×${height}: ap2 split menu lists session, exact always, and prefix always`);
     await page.keyboard.press("Escape");
     assert.equal(await ap2.locator(".split-menu").isHidden(), true, `waiting ${lang} ${width}×${height}: Esc closes the split menu`);
     // One menu open at a time (INV-2559): opening the second card's closes the first's, which would otherwise cover the second card.
     const ap1 = page.locator('.thread .card-inline-approval[data-held="ap1"]');
-    await ap1.locator(".split-caret").click();
-    await ap2.locator(".split-caret").click();
+    await pressCaret(ap1);
+    await pressCaret(ap2);
     assert.deepEqual([await ap1.locator(".split-menu").isHidden(), await ap2.locator(".split-menu").isVisible(), await page.locator(".split-menu:not([hidden])").count()], [true, true, 1],
       `waiting ${lang} ${width}×${height}: opening a second scope menu closes the first`);
     await page.keyboard.press("Escape");
     // A card just above the composer opens its menu where every choice can be pressed (INV-2560): not cut off by the composer or the conversation's edge.
     await ap2.evaluate(card => card.scrollIntoView({ block: "end" }));
-    await ap2.locator(".split-caret").click();
+    await pressCaret(ap2);
     const cutNow = () => page.evaluate(() => {
       const view = document.getElementById("view").getBoundingClientRect(), composer = document.getElementById("composer-form").getBoundingClientRect();
       const items = [...document.querySelectorAll('.card-inline-approval[data-held="ap2"] .split-menu button')].map(node => node.getBoundingClientRect());
@@ -775,8 +783,29 @@ try {
     // At the very end of the conversation, where a redraw puts whoever is within reach of it, there is the least room above (INV-3922).
     await page.keyboard.press("Escape");
     await page.evaluate(() => scrollToEnd(document.getElementById("view")));
-    await ap2.locator(".split-caret").click();
+    await pressCaret(ap2);
     assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu at the end of the conversation is cut off`);
+    // Held down while the page is drawn again, a control is still the one let go (INV-3947): what it does is done, once, and the drawing comes after.
+    await page.keyboard.press("Escape");
+    let approved = 0; await page.route("**/api/approve", route => { approved++; return route.fulfill({ json: { ok: true } }); });
+    const pressThrough = async control => {
+      await page.locator("#composer-text").focus(); // as somebody who was typing: the field they leave blurs under the press
+      await (await inView(control)).hover(); const held = await control.elementHandle();
+      await page.mouse.down(); await page.evaluate(() => { render(); renderSide(); });
+      assert.equal(await held.evaluate(node => node.isConnected), true, `waiting ${lang} ${width}×${height}: a redraw took away the control held down`);
+      await page.mouse.up(); await page.waitForFunction(node => !node.isConnected, held, { timeout: 3000 }); // drawn again once it is over
+    };
+    await pressThrough(ap2.locator(".split-caret"));
+    assert.equal(await ap2.locator(".split-menu").isVisible(), true, `waiting ${lang} ${width}×${height}: the menu whose button was held down through a redraw did not open`);
+    await page.keyboard.press("Escape");
+    await pressThrough(ap2.locator(".split-main"));
+    assert.equal(approved, 1, `waiting ${lang} ${width}×${height}: Allow once held down through a redraw sent ${approved} answers`);
+    // Let go somewhere else it is no press, and the page is drawn all the same.
+    await (await inView(ap2.locator(".split-main"))).hover(); const left = await ap2.locator(".split-main").elementHandle();
+    await page.mouse.down(); await page.evaluate(() => render()); await page.mouse.move(5, 5); await page.mouse.up();
+    await page.waitForFunction(node => !node.isConnected, left, { timeout: 3000 });
+    assert.equal(approved, 1, `waiting ${lang} ${width}×${height}: a press let go elsewhere was taken for one`);
+    await page.unroute("**/api/approve");
     // A little way up from the end, inside the room made under it, a redraw leaves them where they are, and so does the next (INV-3946).
     await page.keyboard.press("Escape");
     for (const up of [85, 90, 120, 200]) {

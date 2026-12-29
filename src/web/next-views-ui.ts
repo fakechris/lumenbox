@@ -650,9 +650,8 @@ function restoreEdits(view, kept) {
 
 function render() {
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
-  var press = store.ui.answerPress;
-  if (press && press.drawing === drawing) { press.redraw = true; return; }
-  store.ui.answerPress = null;
+  if (store.ui.press && store.ui.press.drawing === drawing && pressHolds(render)) return;
+  store.ui.press = null; // gone elsewhere: nothing of what was held down is there
   if (typeof cancelLivePatch === "function") cancelLivePatch();
   var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
   if (!kept && (next.view === "settings" || next.view === "system")) view.scrollTop = 0;
@@ -891,7 +890,7 @@ function nextStart() {
   var linked = new URLSearchParams(location.search).get("task");
   readViewAddress();
   panelStart();
-  editsStart();
+  editsStart(); document.addEventListener("pointerdown", holdPress, true); // next-land-ui.ts
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
   chatStart(); draftsStart(); typingStart();
