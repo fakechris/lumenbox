@@ -1161,6 +1161,35 @@ test("a read asked before a change is not what is shown after it: the change rea
   assert.equal(stop.sent.length, 1);
   stop.sent[0]!.answer({ cancelled: true }); await settle();
   assert.deepEqual(stops, ["t1"]);
+
+  // Two lent secrets changed one after the other before either is read: both changes are sent, each built from its own read, the second after the first.
+  const lent = heldRequests();
+  const held = { secrets: ["FIRST_KEY", "SECOND_KEY"].map(id => ({ id, grants: [{ holder: "agent:ada", sandbox: true }] })), neededBy: {}, lastUsed: {} };
+  const vault = vm.createContext(baseCtx({ next: { view: "elsewhere", agents: { ada: { id: "ada", name: "Ada" } } }, settings: { pane: "" }, toast() {}, failed() {}, render() {},
+    getJson: (path: string) => lent.hold("GET " + path), postJson: (path: string, body: unknown) => lent.hold("POST " + path, body) }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, vault);
+  Object.assign(vault, { held });
+  vm.runInContext("team.vault = held; secretsBlock().all().filter(function (n) { return n.tag === 'button' && n.textContent.indexOf('Ada') >= 0; }).forEach(function (flip) { flip.click(); })", vault);
+  for (const id of ["FIRST_KEY", "SECOND_KEY"]) {
+    await settle();
+    const read = lent.sent.at(-1)!;
+    assert.equal(read.path, "GET /api/vault", id);
+    read.answer(held); await settle();
+    const write = lent.sent.at(-1)!;
+    assert.deepEqual([write.path, JSON.parse(JSON.stringify(write.body))], ["POST /api/vault", { id, grants: [{ holder: "agent:ada" }] }]);
+    write.answer({ secrets: held.secrets }); await settle();
+  }
+  assert.equal(lent.sent.length, 4);
+
+  // My own settings drawn again while their first read is on its way: that read is waited for, not asked again and dropped.
+  const own = heldRequests();
+  const me = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "mine", me: { role: "member" } }, failed() {}, render() {}, getJson: (path: string) => own.hold(path) }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_MINE_JS, me);
+  vm.runInContext("renderMinePane(el('div')); renderMinePane(el('div'))", me);
+  assert.equal(own.sent.length, 3);
+  for (const request of own.sent) request.answer({ mark: "read" });
+  await settle();
+  assert.equal(vm.runInContext("mine.person.mark", me), "read");
 });
 
 test("an audit filter in force is shown as chosen even when the answer no longer lists it, and can be cleared (INV-3845)", async () => {

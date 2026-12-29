@@ -75,6 +75,7 @@ function stopWorkStart(task, acts) {
     if (!preview.legacy && !cuts.length) { stopWorkSend(task, preview, cuts); return; }
     store.ui.forms["stopWork:" + task.id] = { preview: preview, cuts: cuts };
     acts.replaceChildren(stopWorkConfirm(task, preview, cuts));
+    if (acts.isConnected === false) render(); // the panel was drawn again meanwhile: the confirmation goes where the person is looking
   }, failed);
 }
 /** The confirmation the person has open for this work, drawn again in place of the buttons. */

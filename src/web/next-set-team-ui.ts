@@ -401,11 +401,17 @@ function secretsBlock() {
   // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
   // Read and written through the slot the pane reads the secrets through: a change answers with the list, taken in unless another change overlapped.
   var vaultSlot = slotIn(team, "read:vault"), took = function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); };
-  var fresh = function (id, then) { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
-  var change = function (request, after) {
-    writeLatest(vaultSlot, request, { whole: took, again: function () { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; render(); }, failed); }, done: function () { if (after) after(); render(); }, failed: failed });
+  // The read a change is built from is that change's own, never dropped for a later one; such changes go one at a time (page-read.ts, third rule).
+  var fresh = function (id, then) {
+    writeNext(slotIn(team, "write:vault"), function () {
+      return getJson("/api/vault").then(function (got) { return then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); });
+    }, { whole: function () {}, failed: failed });
   };
-  var put = function (body, after) { change(postJson("/api/vault", body), after); };
+  var change = function (request, after) {
+    return writeLatest(vaultSlot, request, { whole: took, again: function () { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; render(); }, failed); },
+      done: function () { if (after) after(); render(); }, failed: failed });
+  };
+  var put = function (body, after) { return change(postJson("/api/vault", body), after); };
   box.classList.add("secrets");
   left.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   left.appendChild(el("span", "chip", t("ui.next.team.secretCount", { n: (team.vault.secrets || []).length })));
@@ -432,7 +438,7 @@ function secretsBlock() {
       flip.addEventListener("click", function () {
         fresh(secret.id, function (now) {
           var grants = now.map(function (other) { if (other.holder !== grant.holder) return other; var next = Object.assign({}, other); if (grant.sandbox) delete next.sandbox; else next.sandbox = true; return next; });
-          put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
+          return put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
         });
       });
       text.appendChild(flip);
@@ -459,7 +465,7 @@ function secretsBlock() {
       // A holder it already had keeps where it may use it: replacing the value is not taking its sandbox away.
       var had = {}; now.forEach(function (grant) { had[grant.holder] = grant; });
       body.grants = holders.map(function (holder) { return had[holder] ? Object.assign({}, had[holder]) : { holder: holder }; });
-      put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
+      return put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
     });
   });
   [labelled(t("ui.next.team.secretId"), id), labelled(t("ui.next.team.secretValue"), value), labelled(t("ui.next.team.holders"), holders2), labelled(t("ui.next.team.sites"), sites), save]

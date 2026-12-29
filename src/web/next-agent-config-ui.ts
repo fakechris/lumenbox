@@ -118,6 +118,7 @@ function modelFields(agent) {
   providerLabel.appendChild(provider); scopeLabel.appendChild(scope);
   model.input.placeholder = t("ui.next.config.modelPlaceholder");
   fill();
+  agentConfig.fill = fill; // the form open when the read is answered is the one filled, whichever form asked
   // Asked once while none are held; a change to the models forgets them (agentConfigForget), and a read asked before it is dropped.
   if (agentConfig.presets === null && !readAsking(slotIn(agentConfig, "presetsSlot"), "/api/config")) {
     readLatest(slotIn(agentConfig, "presetsSlot"), "/api/config", function (got) {
@@ -129,7 +130,7 @@ function modelFields(agent) {
       (got.customModelSlots || []).forEach(function (row) {
         agentConfig.presets.push({ name: "custom:" + row.name, label: t("ui.next.model.slotLabel", { name: row.name }), model: row.model, keySource: row.keySource, keyPresent: row.keyPresent });
       });
-      fill();
+      agentConfig.fill();
     }, function () {});
   }
   // A late or refused read must never turn an unrelated edit into a scope removal.

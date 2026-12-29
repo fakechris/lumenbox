@@ -137,7 +137,7 @@ function standingBlock() {
 }
 
 function renderMinePane(view) {
-  if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMine(); return; }
+  if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(mine, "slot"), "mine")) loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
   var linked = typeof skillLinkBlock === "function" ? skillLinkBlock() : null;
   if (linked) view.appendChild(linked);
