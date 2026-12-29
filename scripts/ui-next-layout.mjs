@@ -777,6 +777,18 @@ try {
     await page.evaluate(() => scrollToEnd(document.getElementById("view")));
     await ap2.locator(".split-caret").click();
     assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu at the end of the conversation is cut off`);
+    // A little way up from the end, inside the room made under it, a redraw leaves them where they are, and so does the next (INV-3946).
+    await page.keyboard.press("Escape");
+    for (const up of [85, 90, 120, 200]) {
+      const moved = await page.evaluate(up => {
+        const view = document.getElementById("view"), top = () => document.querySelector('.card-inline-approval[data-held="ap2"]').getBoundingClientRect().top;
+        scrollToEnd(view); view.scrollTop -= up; const before = top();
+        return [1, 2, 3].map(() => { render(); return Math.round(top() - before); });
+      }, up);
+      assert.ok(moved.every(by => Math.abs(by) <= 4), `waiting ${lang} ${width}×${height}: redraws moved somebody ${up} px from the end by ${moved.join(", ")} px`);
+    }
+    await page.evaluate(() => scrollToEnd(document.getElementById("view")));
+    await ap2.locator(".split-caret").click();
     // Drawn again with the menu open, for somebody at the end and for somebody further up: the card stays, and the menu is whole at once.
     for (const up of [0, 90]) {
       const moved = await page.evaluate(up => {

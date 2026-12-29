@@ -277,6 +277,7 @@ function captureJumpPlace(view) {
   var saved = { key: chatTarget(), scrollTop: view.scrollTop, under: view.scrollHeight - view.scrollTop - view.clientHeight, anchors: [] };
   var thread = view.querySelector && view.querySelector(".thread");
   if (!thread || !view.getBoundingClientRect) return saved;
+  saved.room = thread.style && thread.style.paddingBottom || "";
   var edge = view.getBoundingClientRect();
   jumpAnchors(thread).forEach(function (one) {
     var box = one.node.getBoundingClientRect();
@@ -287,6 +288,12 @@ function captureJumpPlace(view) {
 
 function restoreJumpPlace(view, saved) {
   var thread = view.querySelector && view.querySelector(".thread");
+  // The room scrollToEnd had made under the end went with the old drawing: somebody a little way up from it is held by that room,
+  // and without it would be near enough to the end to be taken there by the next drawing (INV-3946).
+  var go = function (to) {
+    if (saved.room && thread && view.scrollHeight - view.clientHeight - to < saved.under - 1) thread.style.paddingBottom = saved.room;
+    view.scrollTop = to;
+  };
   if (saved.anchors.length && thread && view.getBoundingClientRect) {
     var drawn = jumpAnchors(thread);
     for (var i = 0; i < saved.anchors.length; i++) {
@@ -298,11 +305,11 @@ function restoreJumpPlace(view, saved) {
         at = drawn.filter(function (one) { return one.node.dataset.turn === turn && one.node.classList.contains("msg"); }).pop();
       }
       if (!at) continue;
-      view.scrollTop = Math.max(0, view.scrollTop + (at.node.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.anchors[i].offset));
+      go(Math.max(0, view.scrollTop + (at.node.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.anchors[i].offset)));
       return;
     }
   }
-  view.scrollTop = saved.scrollTop;
+  go(saved.scrollTop);
 }
 
 /**
