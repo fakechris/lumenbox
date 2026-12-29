@@ -127,3 +127,36 @@ The browser entrance permits only the selected DingTalk flow before sign-in.
 After admission, web APIs still check the member's permissions. Device APIs,
 other sign-in methods and internal services stay off this listener. The web
 settings page can still read client metadata after authentication.
+
+## Offline check before opening the entrance
+
+For the single-organisation layout above, prepare a local Kubernetes JSON
+`List` of **all** Services, Ingresses and NetworkPolicies in the application
+namespace. Include the private Service and the controller's route. Do not
+include Secrets or other kinds. The reference check expects the labels shown
+above and a single TLS host with an explicit certificate secret reference.
+The root Prefix must use the numeric Service port 7780.
+
+```sh
+node scripts/check-pilot-ingress.mjs trial.example agentbox ingress-nginx < resources.json
+```
+
+The arguments are the public hostname, application namespace and controller
+namespace. Exit 0 means the supplied resources passed these checks. A missing
+resource, an ambiguous selector or an unsupported layout requires manual review.
+This command reads stdin only. It cannot establish inventory completeness,
+actual pod labels, CNI enforcement, DNS, forwarding headers, TLS termination,
+Gateway API routes, host ports or cloud firewall rules. Verify those separately.
+
+## Trial capacity
+
+The pilot listener accepts up to 256 concurrent sockets, with 10 seconds for
+headers and 120 seconds to receive a request. The request timeout covers
+uploading the body. Established streams keep their own lifetime policies.
+A rolling minute allows 24 login starts per forwarded client address and
+90 per instance. Callback processing has separate limits of three concurrent
+attempts per address and eight per instance. Each identity provider request
+has a ten-second deadline. At capacity a new attempt returns the neutral
+sign-in page. Already admitted users do not need a new login for each request.
+Keep request, connection and upload limits at the TLS proxy. Users sharing a
+VPN egress address share the per-address budget.
