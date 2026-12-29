@@ -15,9 +15,11 @@ export interface MinimalWebSocket {
   readonly queuedBytes: number;
   sendText(text: string): boolean;
   sendBinary(bytes: Uint8Array): boolean;
+  ping(payload?: Uint8Array): boolean;
   close(code?: number, reason?: string): void;
   onText(fn: (text: string) => void): void;
   onBinary(fn: (bytes: Uint8Array) => void): void;
+  onPong(fn: (payload: Uint8Array) => void): void;
   onClose(fn: (code: number, reason: string) => void): void;
   onError(fn: (err: Error) => void): void;
 }
@@ -66,6 +68,7 @@ export function attachWebSocket(
   let rxBuf: Buffer = options.initialBuffer ? Buffer.from(options.initialBuffer) : Buffer.alloc(0);
   const textListeners: Array<(t: string) => void> = [];
   const binListeners: Array<(b: Uint8Array) => void> = [];
+  const pongListeners: Array<(b: Uint8Array) => void> = [];
   const closeListeners: Array<(code: number, reason: string) => void> = [];
   const errListeners: Array<(err: Error) => void> = [];
 
@@ -158,7 +161,9 @@ export function attachWebSocket(
         return;
       } else if (opcode === 0x09) {
         writeRaw(encodeWsFrame(0x0a, payload, options.isClient));
-      } else if (opcode !== 0x0a) {
+      } else if (opcode === 0x0a) {
+        for (const fn of pongListeners) fn(payload);
+      } else {
         emitClose(1002, "Unsupported opcode");
         return;
       }
@@ -197,6 +202,9 @@ export function attachWebSocket(
     sendBinary(bytes: Uint8Array) {
       return writeRaw(encodeWsFrame(0x02, bytes, options.isClient));
     },
+    ping(payload = new Uint8Array(0)) {
+      return writeRaw(encodeWsFrame(0x09, payload.subarray(0, 125), options.isClient));
+    },
     close(code = 1000, reason = "") {
       if (!open) return;
       const reasonBytes = Buffer.from(reason, "utf8").subarray(0, 120);
@@ -210,6 +218,7 @@ export function attachWebSocket(
     },
     onText: (fn) => textListeners.push(fn),
     onBinary: (fn) => binListeners.push(fn),
+    onPong: (fn) => pongListeners.push(fn),
     onClose: (fn) => closeListeners.push(fn),
     onError: (fn) => errListeners.push(fn),
   };

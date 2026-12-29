@@ -87,6 +87,7 @@ export interface RelayServerOptions {
   readonly maxOutboundQueueBytes?: number;
   readonly memoryWatermarkBytes?: number;
   readonly memoryUsageBytes?: () => number;
+  readonly pingIntervalMs?: number;
   readonly now?: () => number;
   readonly stats?: RelayStats;
   readonly admin?: RelayAdminOptions;
@@ -188,9 +189,26 @@ export async function startRelayServer(
   const maxOutboundQueueBytes = options?.maxOutboundQueueBytes ?? 8 * 1024 * 1024;
   const watermarkBytes = options?.memoryWatermarkBytes ?? 0;
   const readMemory = options?.memoryUsageBytes ?? (() => process.memoryUsage().rss);
+  const pingIntervalMs = options?.pingIntervalMs ?? 25_000;
 
   const hosts = new Map<string, HostSlot>();
   const allSockets = new Set<MinimalWebSocket>();
+  const socketAlive = new Map<MinimalWebSocket, boolean>();
+  const pingTimer =
+    pingIntervalMs > 0
+      ? setInterval(() => {
+          for (const ws of [...allSockets]) {
+            if (!ws.isOpen) continue;
+            if (socketAlive.get(ws) === false) {
+              ws.close(1001, "Ping timeout");
+              continue;
+            }
+            socketAlive.set(ws, false);
+            ws.ping();
+          }
+        }, pingIntervalMs)
+      : undefined;
+  pingTimer?.unref?.();
   const underMemoryPressure = (): boolean => watermarkBytes > 0 && readMemory() >= watermarkBytes;
   const ownsStats = !options?.stats && Boolean(options?.admin);
   const stats =
@@ -241,7 +259,12 @@ export async function startRelayServer(
     const ws = upgradeServerSocket(req, socket, head, { maxFrameBytes, maxOutboundQueueBytes });
     if (!ws) return;
     allSockets.add(ws);
-    ws.onClose(() => allSockets.delete(ws));
+    socketAlive.set(ws, true);
+    ws.onPong(() => socketAlive.set(ws, true));
+    ws.onClose(() => {
+      allSockets.delete(ws);
+      socketAlive.delete(ws);
+    });
 
     let role: "unassigned" | "host" | "client" = "unassigned";
     let boundSlot: HostSlot | null = null;
@@ -249,6 +272,7 @@ export async function startRelayServer(
     let clientHandshakeDone = false;
 
     ws.onText((text) => {
+      socketAlive.set(ws, true);
       if (underMemoryPressure()) {
         stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
@@ -362,6 +386,7 @@ export async function startRelayServer(
     });
 
     ws.onBinary((bytes) => {
+      socketAlive.set(ws, true);
       if (underMemoryPressure()) {
         stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
@@ -466,6 +491,7 @@ export async function startRelayServer(
     ...(stats ? { stats } : {}),
     close: () =>
       new Promise<void>((resolve) => {
+        if (pingTimer) clearInterval(pingTimer);
         if (ownsStats) stats?.stop();
         for (const ws of allSockets) ws.close(1001, "Server shutting down");
         const finishMain = () => server.close(() => resolve());
