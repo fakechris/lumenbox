@@ -17,6 +17,7 @@ import { observe, shadowPlan } from "../evals/ops-shadow.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { routineDefault, routineDefaultPath, publishBinding } from "./routine-default.ts";
 import { Inbox } from "../agents/inbox.ts";
+import { PersonalLabs } from "./personal-labs.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { DeliveryRecovery } from "./delivery-recovery.ts";
@@ -172,6 +173,7 @@ test("every persistent execution writer has a restart witness", async t => {
     cuts.set(site, { image, ...progress });
   }, async () => {
     checkOwners = await episode(root, progress);
+    new PersonalLabs(root).set("reader", true);
     const docker = t.mock.method(childProcess, "spawnSync", () => ({ status: 0 }));
     try {
       syncBuiltinESMExports();
@@ -187,6 +189,13 @@ test("every persistent execution writer has a restart witness", async t => {
   assert.ok([...cuts.values()].some(c => c.dispatched && c.attempted));
   for (const [site, { image, dispatched, attempted }] of cuts) {
     process.env.AGENTBOX_HOME = image;
+    if (site.startsWith("host/personal-labs.ts:")) {
+      const restored = new PersonalLabs(image);
+      assert.equal(!!restored.pin("reader"), site.endsWith("renameSync"), site);
+      assert.equal(restored.pin("other"), undefined);
+      restored.set("reader", false);
+      assert.equal(new PersonalLabs(image).pin("reader"), undefined);
+    }
     if (site.startsWith("host/org-managed-postgres.ts:")) {
       const directory = join(image, "setup.postgres");
       const saved = () => readdirSync(directory).sort().map(file => createHash("sha256").update(readFileSync(join(directory, file))).digest("hex"));
