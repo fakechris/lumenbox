@@ -1,3 +1,6 @@
+import { safeNext } from "./auth.ts";
+import { desktopClipboardMatch } from "./desktop-clipboard.ts";
+import { desktopRouteOf } from "./desktop-path.ts";
 import type { IncomingMessage } from "node:http";
 import type { Attempt, SignInDoor, SignInGuard } from "./sign-in-limits.ts";
 import type { DoorSignInDeps } from "./door-sign-in.ts";
@@ -8,20 +11,24 @@ const methods = new Set(["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"]);
 
 /** Classify before dispatch. Only the two GET sign-in steps can run without a pilot grant. */
 export function pilotRoute(req: Request, channel: string, upgrade = false) {
-  const path = req.url?.split("?")[0];
-  if (!path?.startsWith("/") || path.startsWith("//") || !methods.has(req.method ?? "")) return "deny";
+  const path = safeNext(req.url?.split("?")[0]);
+  if (!path || !methods.has(req.method ?? "")) return "deny";
   // Match exactly the path the web server will dispatch, never a normalized alternate spelling.
   if (new URL(path, "http://localhost").pathname !== path) return "deny";
   const get = req.method === "GET";
   if (upgrade) return get && path.startsWith("/desktop/") ? "browser" : "deny";
   if (get && path === "/enter") return "enter";
   if (get && path === `/auth/${channel}/callback`) return "callback";
+  if (req.method === "POST" && path.startsWith("/desktop/")) {
+    const desktop = desktopRouteOf(path, "", true);
+    return desktop && desktopClipboardMatch(desktop.upstream) ? "browser" : "deny";
+  }
   if (get && (pages.has(path) || path.startsWith("/desktop/") || path.startsWith("/assets/fonts/"))) return "browser";
   // Browser API calls keep their own route and role checks. No alternate login
   // or machine API on this listener. System settings reads the version via meta.
   if (!path.startsWith("/api/")) return "deny";
   if (path === "/api/v1/meta" && get) return "browser";
-  if (/^\/api\/(?:v[0-9]+|login|operator-session|accounts\/switch)(?:\/|$)/.test(path)) return "deny";
+  if (/^\/api\/(?:v[0-9]+|boxes\/register|login|operator-session|accounts\/switch)(?:\/|$)/.test(path)) return "deny";
   return "browser";
 }
 

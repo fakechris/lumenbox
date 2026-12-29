@@ -200,6 +200,14 @@ test("only the selected web login can precede admission and only desktop request
     assert.equal(route(url, "GET", true), "deny");
   }
   assert.equal(route("/desktop/1/websockify", "GET", true), "browser");
+  for (const prefix of ["/desktop/1", "/desktop/b/office/2"]) {
+    assert.equal(route(prefix + "/clipboard?mode=view", "POST"), "browser");
+    assert.equal(route(prefix + "/websockify", "POST"), "deny");
+    assert.equal(route(prefix + "/other/clipboard", "POST"), "deny");
+  }
+  assert.equal(route("/api/boxes"), "browser");
+  assert.equal(route("/api/boxes/attach", "POST"), "browser");
+  assert.equal(route("/api/boxes/register", "POST"), "deny");
   assert.equal(route("/api/logout", "POST"), "browser");
   assert.equal(route("/api/v1/meta"), "browser");
 });
@@ -358,7 +366,7 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
     assert.ok(audit.some(row => row.door === "pilot-login" && row.outcome === "signed-in" && row.account === "p-ana"));
     assert.ok(audit.some(row => row.door === "door" && row.outcome === "signed-in"), "private login keeps its own ledger category");
     const headers = { cookie: jar(ok) };
-    for (const path of ["/readyz", "/bootstrap", "/auth/ding", "/api/v1/devices", "/login"]) {
+    for (const path of ["/readyz", "/bootstrap", "/auth/ding", "/api/v1/devices", "/api/boxes/register", "/login"]) {
       await refused(await fetch(outside + path, { headers, redirect: "manual" }));
     }
     await refused(await fetch(outside + "/api/login", { headers, method: "POST" }));
