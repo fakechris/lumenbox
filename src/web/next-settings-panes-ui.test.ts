@@ -227,7 +227,7 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
     render: () => { view = new FakeNode("div"); vm.runInContext("renderAuditPane(view)", Object.assign(ctx, { view })); },
   }));
   vm.runInContext(NEXT_ACTIVITY_JS, ctx);
-  vm.runInContext(NEXT_SET_AUDIT_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_AUDIT_JS, ctx);
   ctx.render();
   await settle();
 
@@ -924,6 +924,8 @@ test("a list read again while its first read is on its way shows the later answe
     { name: "permissions", script: NEXT_SET_PERMISSIONS_JS, read: "loadPermUi()", path: "/api/permissions", shown: "permUi.failed ? permUi.error : permUi.data.mark", answer: mark => ({ mark }) },
     { name: "sandbox settings", script: NEXT_SET_BOXES_JS, read: "loadBoxSet()", path: "/api/config", shown: "boxSet.error || boxSet.config.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
     { name: "phones", script: NEXT_SET_PHONES_JS, read: "loadPhones()", path: "/api/devices", shown: "phones.failed || phones.lan", answer: mark => ({ lan: mark, devices: [] }) },
+    // Already held to the read asked last by its own count; now by the same slot as the rest.
+    { name: "audit timeline", script: NEXT_SET_AUDIT_JS, read: "loadAudit(false)", path: "/api/audit?", shown: "auditView.error || auditView.rows[0]", answer: mark => ({ rows: [mark] }) },
     { name: "comments", script: NEXT_COMMENTS_JS + "\nfunction drawComments() {}", read: "loadComments(held)", path: "/api/comments?", shown: "held.threads.length ? held.threads[0].mark : 'none'", answer: mark => ({ threads: [{ mark }] }),
       globals: { held: { target: { kind: "deliverable", taskId: "t1", deliveryId: "d1" }, threads: [{ mark: "before" }] } } },
   ];
@@ -1072,6 +1074,25 @@ test("two saves at once are read again on their own; if that read fails what was
       assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
     }
   }
+});
+
+test("an audit filter in force is shown as chosen even when the answer no longer lists it, and can be cleared (INV-3845)", async () => {
+  const asked: string[] = [];
+  const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "audit", me: { role: "admin" } }, render() {},
+    // The choices an answer carries are those found under its filters: nobody chosen has acted on a connector.
+    getJson: (path: string) => { asked.push(path); return Promise.resolve({ rows: [], kinds: path.includes("person=sam") ? ["role"] : ["role", "mcp"], people: [{ id: "sam", name: "Sam" }], boxes: [] }); } }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_AUDIT_JS, ctx);
+  const chosen = () => (vm.runInContext("auditTimelineBlock()", ctx) as FakeNode).all().filter(n => n.tag === "select")
+    .map(select => select.children.filter(option => option.selected).map(option => option.value).join());
+  vm.runInContext("loadAudit(false)", ctx); await settle();
+  vm.runInContext("auditFilter('kind', 'mcp')", ctx); await settle();
+  vm.runInContext("auditFilter('person', 'sam')", ctx); await settle();
+  assert.match(asked.at(-1)!, /person=sam.*kind=mcp/, "the read still asks for the kind");
+  assert.deepEqual(chosen(), ["sam", "", "mcp"], "and the field says so");
+  const kinds = (vm.runInContext("auditTimelineBlock()", ctx) as FakeNode).all().filter(n => n.tag === "select")[2]!;
+  kinds.value = ""; kinds.handlers.get("change")!(); await settle();
+  assert.doesNotMatch(asked.at(-1)!, /kind=/);
+  assert.deepEqual(chosen(), ["sam", "", ""]);
 });
 
 test("a change worked out from what is held is worked out when its turn comes, one at a time; and a save sends only what was changed (INV-3847, INV-3848, INV-3850)", async () => {
