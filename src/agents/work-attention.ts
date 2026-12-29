@@ -8,6 +8,7 @@ import { adopt, closeDelegations, delegate, dropHolds, hold, openDelegations, ow
 
 export interface WorkStamp {
   historyLab?: string;
+  labs?: Readonly<Record<string, string | undefined>>;
   id: string;
   owner: string;
   conversation: string;
@@ -258,6 +259,7 @@ export class WorkAttention {
     persistence?: RootPersistence,
     private readonly log: (line: string) => void = () => {},
     readonly historyPin?: (person: string | undefined) => string | undefined,
+    readonly labPins?: (person?: string) => WorkStamp["labs"],
   ) {
     if (path && existsSync(path)) {
       const data = this.readFile(path);
@@ -486,6 +488,7 @@ export class WorkAttention {
           reason: undefined,
         }
       : {
+          labs: this.labPins?.(first.personId),
           historyLab: this.historyPin?.(first.personId),
           id: first.id,
           owner: agent,
@@ -777,7 +780,7 @@ export class WorkAttention {
   }
   private stamp(work: CurrentWork): WorkStamp {
     const { id, owner, conversation, generation, epoch, isolated, previous, taskId, historyLab } = work;
-    return { id, owner, conversation, generation, epoch, isolated, previous, taskId, ...(historyLab ? { historyLab } : {}) };
+    return { id, owner, conversation, generation, epoch, isolated, previous, taskId, ...(historyLab ? { historyLab } : {}), ...(work.labs ? { labs: work.labs } : {}) };
   }
   private checkpoint(records = [...this.roots.values()], cancellations = [...this.terminations.values()]): void {
     this.committed = structuredClone({ records, cancellations });

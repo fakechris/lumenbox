@@ -37,6 +37,7 @@ import { forgotten } from "./recap.ts";
 
 /** One named piece of the volatile tier. */
 export interface ContextSection {
+  brief?: string;
   name: string;
   text: string;
 }
@@ -73,7 +74,7 @@ export interface HostContextInput {
   triggerTokens: number;
   /** Opt-in allowance for replaceable section bodies only. Never trims the initial snapshot,
    * withdrawals, mandatory instructions or the framing around a change. */
-  deltaBudget?: { bytes: number; deferrable: readonly string[] };
+  deltaBudget?: { bytes: number; deferrable: readonly string[]; descriptionsOnly?: boolean; active?: () => boolean };
 }
 
 type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string; blocks?: { type?: string; name?: string }[] };
@@ -155,6 +156,7 @@ function read(path: string): Sent[] {
 
 /** One turn's view of what earlier turns of the same audience were sent. */
 export class HostContext {
+  private sizes?: { base: boolean; sections: Record<string, number>; delayed: number; restored: number };
   private readonly path: string;
   private readonly audience: string;
   private readonly allowed: ReadonlySet<string>;
@@ -180,7 +182,7 @@ export class HostContext {
    * next message carries the whole tier.
    */
   place<T>(history: readonly T[]): T[] {
-    this.pending = undefined;
+    this.pending = undefined; this.sizes = undefined;
     const records = this.chain();
     const chain = new Map(records.map(one => [keyOf(one), one]));
     const window = activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[];
@@ -216,14 +218,28 @@ export class HostContext {
   tail(all: readonly ContextSection[], volatile: string): string {
     const sections = all.filter(section => section.text.trim() !== "");
     let state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
-    const prepare = (rendered: string) => {
+    const budget = this.input.deltaBudget;
+    let delayed = 0, restored = 0;
+    const prepare = (rendered: string, shown = sections) => {
+      if (budget?.descriptionsOnly) this.sizes = { base: !this.state, delayed, restored,
+        sections: Object.fromEntries(shown.map(s => [s.name, Buffer.byteLength(s.text)])) };
       this.pending = { record: { base: this.state === undefined, state }, rendered };
       return rendered;
     };
     if (this.state === undefined) return prepare(wholeContext(volatile));
     const before = new Map(this.state.map(([name, was]) => [name, was]));
-    const budget = this.input.deltaBudget;
-    if (budget) {
+    if (budget?.descriptionsOnly) {
+      const index = sections.findIndex(s => s.name === "team");
+      const team = sections[index], old = before.get("team");
+      if (team && old?.startsWith("brief:")) restored = Buffer.byteLength(team.text);
+      else if (team?.brief && old && old !== state[index]![1] && Buffer.byteLength(team.text) > budget.bytes &&
+          team.brief.length < team.text.length && (budget.active?.() ?? true)) {
+        delayed = Buffer.byteLength(team.text) - Buffer.byteLength(team.brief);
+        const reduced = { name: "team", text: team.brief };
+        sections[index] = reduced;
+        state[index] = ["team", "brief:" + digest(reduced.text), headingsOf(reduced)];
+      }
+    } else if (budget) {
       let remaining = Number.isSafeInteger(budget.bytes) ? Math.max(0, budget.bytes) : 0;
       // A deferred replacement must retire its previous value now. Absence from the
       // resulting state also makes its latest authorized value new on the next turn.
@@ -250,7 +266,12 @@ export class HostContext {
     const shares = (name: string) => now.get(name)!.headings.some(one => dropped.includes(one));
     const changed = sections.filter(({ name }) => now.has(name) && (ALWAYS.has(name) || this.written.has(name) || before.get(name) !== now.get(name)!.is || shares(name)));
     const gone = dropped.filter(one => !state.some(([, , headings]) => headings.includes(one)));
-    return prepare(changedContext(changed, gone));
+    return prepare(changedContext(changed, gone), changed);
+  }
+
+  delivered(after: string) {
+    if (this.pending && after.includes(this.pending.rendered)) return this.sizes;
+    return;
   }
 
   /** Records what the message that opened this turn was sent with, before it is sent. */

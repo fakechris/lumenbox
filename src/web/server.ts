@@ -158,7 +158,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   sessionKey,
 } from "./session.ts";
-import { PersonalLabs } from "../host/personal-labs.ts";
+import { PersonalLabs, experiments } from "../host/personal-labs.ts";
 import { PreferenceStore } from "./preferences.ts";
 /**
  * The one directory a person may browse, and the one that survives a rebuild: the work directory of
@@ -711,7 +711,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   let probeKeeper: ProbeKeeper | undefined; // set on admin notification setup; a probe before that is only broadcast (INV-1553)
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
-  const orchestrator = new Orchestrator({ historyPin: person => labs.pin(person),
+  const orchestrator = new Orchestrator({ labs, historyPin: person => labs.pin(person),
     // Unlike resumption, recall needs a current local membership decision even for a gateway request.
     mayRecall: (agent, id) => { principals.reload(); return personMayDrive(principals, id, registry.boxOf(agent)); },
     observeHistory: row => log("[history] " + JSON.stringify(row)), local: lateReach(() => thisComputer.reach),
@@ -3665,7 +3665,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             role: callerRole,
             ...(duties().length ? { delegatedAdmin: true } : {}),
             // How this person arranges the list, wherever they open it from (INV-121).
-            historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
+            ...labs.flags(personOf()), historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
             authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
             accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
@@ -3684,14 +3684,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/me/preferences") {
           const body = await readJson(req);
-          if ("historyLab" in body) {
+          const feature = "historyLab" in body ? "history" : experiments.find(name => Object.hasOwn(body, name + "Lab"));
+          if (feature) {
+            const key = feature + "Lab", enabled = body[key];
             principals.reload();
             const id = personOf();
             if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
-            if (typeof body.historyLab !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
-            if (body.historyLab && refusedRole("driver", currentCallerRole())) return;
-            labs.set(id, body.historyLab);
-            send(res, 200, { historyLab: !!labs.pin(id) }); return;
+            if (typeof enabled !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
+            if (enabled && refusedRole("driver", currentCallerRole())) return;
+            labs.set(id, enabled, feature);
+            send(res, 200, { [key]: !!labs.pin(id, feature) }); return;
           }
           send(res, 200, { preferences: preferences.set(caller.userId, body) });
           return;

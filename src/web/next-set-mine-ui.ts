@@ -137,31 +137,32 @@ function standingBlock() {
   return box;
 }
 
-function historyLabSetting() {
+function labSetting(name) {
+  var key = name + "Lab";
   var me = settings.me || {}, box = el("section", "setting"), label = el("label", "fact"), tick = el("input");
   var canStart = me.principalId && (me.role === "driver" || me.role === "admin");
-  tick.type = "checkbox"; tick.dataset.historyLab = "1"; tick.checked = me.historyLab === true;
-  tick.indeterminate = !!me.principalId && me.historyLab === null;
+  tick.type = "checkbox"; tick.dataset[key] = "1"; tick.checked = me[key] === true;
+  tick.indeterminate = !!me.principalId && me[key] === null;
   tick.disabled = tick.indeterminate || !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
   tick.addEventListener("change", function () {
     if (mine.savingLab || settings.me !== me) { render(); return; }
     mine.savingLab = true; tick.disabled = true;
     function finish() { mine.savingLab = false; if (next.view === "settings") render(); }
     function take(got) {
-      if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = got.historyLab === true;
+      if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = got[key] === true;
     }
-    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { historyLab: tick.checked, person: me.principalId }), {
+    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { [key]: tick.checked, person: me.principalId }), {
       // Other homeSlot writers update different fields. Only one Labs write can be in flight.
       again: rereadRole, done: function (got) { take(got); finish(); },
       failed: function (error) {
-        if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = null;
+        if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = null;
         finish(); rereadRole(); failed(error);
       }
     });
   });
-  label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.mine.history")));
+  label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.mine." + name)));
   box.appendChild(label);
-  box.appendChild(el("p", "why", t(canStart ? "ui.next.mine.historyNote" : "ui.next.mine.historySignIn")));
+  box.appendChild(el("p", "why", t(canStart ? "ui.next.mine." + name + "Note" : "ui.next.mine.historySignIn")));
   return box;
 }
 
@@ -195,7 +196,7 @@ function renderMinePane(view) {
   view.appendChild(tabs);
   var blocks = [];
   if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
-  else if (active === "labs") blocks = [historyLabSetting()];
+  else if (active === "labs") blocks = ["history", "context"].map(labSetting);
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
   else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];
