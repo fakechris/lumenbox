@@ -4189,6 +4189,20 @@ export const STEPS = [
       const redraw = () => c.page.evaluate(() => render());
       await search.click(); await redraw(); await c.page.keyboard.type("zzz-no-"); await redraw(); await c.page.keyboard.type("settings-match");
       c.filterTyped = await search.inputValue();
+      // The model's forms keep their words in a draft; somebody typing in one stays in it all the same (INV-3920).
+      await c.page.evaluate(() => { settings.filter = ""; openSettingsPane("model"); });
+      await until(c.page, () => c.page.evaluate(() => !!model.config && !!document.querySelector("#set-user-agent")), 10000, 50); await c.idle();
+      await c.page.evaluate(() => document.querySelectorAll("[data-own-state] details").forEach(fold => { fold.open = true; }));
+      c.modelTyped = [];
+      for (const type of ["text", "password", "number"]) {
+        const fields = c.page.locator(`[data-own-state] input[type="${type}"]:visible, ${type === "text" ? "[data-own-state] input:not([type]):visible" : "x-none"}`);
+        for (let i = 0; i < await fields.count(); i++) {
+          const field = fields.nth(i); await field.fill(""); await field.click();
+          await c.page.keyboard.type("12"); await redraw(); await c.page.keyboard.type("34");
+          c.modelTyped.push([type, await field.inputValue()]);
+        }
+      }
+      await c.page.evaluate(() => { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; openSettingsPane("mine"); settings.filter = "zzz-no-settings-match"; render(); });
       await c.page.getByRole("button", { name: c.t("ui.next.settings.filterClear") }).click({ timeout: 5000 });
       c.filterCleared = await search.inputValue() === "";
       c.settingsGroups = await c.page.locator("[data-settings-group]").evaluateAll(nodes => nodes.map(n => n.dataset.settingsGroup));
@@ -4212,6 +4226,7 @@ export const STEPS = [
     expect: async c => [
       ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
       ...want(c.filterTyped === "zzz-no-settings-match", `settings search lost what was typed when the page was drawn again: "${c.filterTyped}"`),
+      ...want(["text", "password", "number"].every(type => c.modelTyped.some(one => one[0] === type)) && c.modelTyped.every(one => one[1] === "1234"), `a model form lost what was typed when the page was drawn again: ${JSON.stringify(c.modelTyped)}`),
       ...want(c.filterCleared, "settings search still shows the cleared filter"),
       ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),

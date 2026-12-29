@@ -533,3 +533,27 @@ test("somebody in the settings search stays in it, caret and all, when a read re
   settings.filter = ""; render();
   assert.deepEqual([search().value, document.activeElement === search()], ["", true]);
 });
+
+test("somebody typing in a form that keeps its own draft stays in it through a redraw; its words are the draft's, never put back over it (INV-3920)", () => {
+  const document = { activeElement: null as Node | null }, view = el("div");
+  const model: Record<string, any> = { config: { modelDefaults: {}, settings: {} } };
+  const page = pageFunctions([...EDITS, "modelDefaultsBlock", "selectOf", "labelled"], {
+    document, model, settings: { me: { role: "admin" } }, t: String,
+    el(tag: string, cls: string, text: string) {
+      const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+  });
+  const outside = () => { const box = el("input"); box.placeholder = "Name"; return box; };
+  const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(page.modelDefaultsBlock!(), outside()); document.activeElement = null; page.restoreEdits!(view, kept); };
+  redraw();
+  const agent = () => fields(view)[2]! as Node & { selectionEnd: number };
+  agent().focus(); type(agent(), "Bot/1"); Object.assign(agent(), { selectionStart: 3, selectionEnd: 3 }); agent().press!();
+  type(fields(view)[3]!, "Ada");
+  redraw();
+  assert.deepEqual([document.activeElement === agent(), agent().value, agent().selectionStart, agent().selectionEnd], [true, "Bot/1", 3, 3]);
+  assert.equal(fields(view)[3]!.value, "Ada", "a field that keeps no draft is carried over whole, as ever");
+  type(agent(), "Bot/2"); model.defaultsDraft = null; redraw();
+  assert.deepEqual([agent().value, document.activeElement === agent()], ["", true], "a draft that was dropped stays dropped");
+});
