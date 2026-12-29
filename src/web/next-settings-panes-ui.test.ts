@@ -1113,6 +1113,33 @@ test("two saves at once are read again on their own; if that read fails what was
   }
 });
 
+test("a press that makes something new makes one: a second press while the first is on its way sends nothing (INV-3887, INV-3853)", async () => {
+  const press = "function (text) { return function (n) { return n.tag === 'button' && n.textContent === text; }; }";
+  const cases: { name: string; script: string; before?: string; make: string; path: string; answer: unknown; globals?: Record<string, unknown> }[] = [
+    { name: "invitation", script: NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, make: "newCode({ role: 'viewer', note: 'Sam' })", path: "/api/channels/invite", answer: { code: "ONE" }, globals: { loadPeople() {} } },
+    { name: "guest collection", script: NEXT_SET_GUESTS_JS, before: "guests.data = { available: true, agents: {}, collections: [], knowledge: [], ticks: {} }; var block = guestKnowledgeBlock(); block.all().filter(function (n) { return n.tag === 'input'; })[0].value = 'Prices'",
+      make: `block.all().filter((${press})(t('ui.next.guests.addCollection')))[0].click()`, path: "/api/guests/collections", answer: { available: true, agents: {}, collections: [], knowledge: [], ticks: {} } },
+    { name: "personal token", script: NEXT_SET_CLIENT_TOKENS_JS, make: "issueClientToken('personal')", path: "/api/client-tokens", answer: { credential: { id: "c1" }, token: "shown once" }, globals: { loadClientTokens() {} } },
+    { name: "token for an outside tool", script: NEXT_SET_MINE_JS, before: "mine.tokens = []; mine.setup = null; var block = tokensBlock()",
+      make: `block.all().filter((${press})(t('ui.next.mine.issue')))[0].click()`, path: "/api/mcp/tokens", answer: { token: "shown once" }, globals: { loadMine() {} } },
+  ];
+  for (const one of cases) {
+    const { sent, hold } = heldRequests();
+    const ctx = vm.createContext(baseCtx({ next: { view: "settings", agents: {} }, settings: { pane: "", me: { role: "admin" } }, toast() {}, failed() {}, render() {},
+      getJson: () => new Promise(() => {}), postJson: (path: string) => hold(path), ...one.globals }));
+    vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+    if (one.before) vm.runInContext(one.before, ctx);
+    vm.runInContext(one.make, ctx); vm.runInContext(one.make, ctx); await settle();
+    assert.deepEqual(sent.map(request => request.path), [one.path], `${one.name}: pressed twice, made once`);
+    sent[0]!.answer(one.answer); await settle();
+    vm.runInContext(one.make, ctx); await settle();
+    assert.equal(sent.length, 2, `${one.name}: once it is answered, another can be made`);
+    sent[1]!.refuse(new Error("refused")); await settle();
+    vm.runInContext(one.make, ctx); await settle();
+    assert.equal(sent.length, 3, `${one.name}: and after a refusal`);
+  }
+});
+
 test("a read asked before a change is not what is shown after it: the change reads anew, and the earlier answer, arriving last, is dropped (INV-3831, batch 4)", async () => {
   // Each: the script, what starts the first read, what the person's change does (a save's own function, or what its handler calls once saved), the address read, what is shown.
   const cases: { name: string; script: string; read: string; change: string; path: string; write?: string; shown: string; answer: (mark: string) => unknown; globals?: Record<string, unknown> }[] = [

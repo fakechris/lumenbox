@@ -125,7 +125,9 @@ function clientTokenRequest(kind) {
 function issueClientToken(kind) {
   var body = clientTokenRequest(kind);
   if (typeof body === "string") { toast(body); return; }
-  postJson("/api/client-tokens", body).then(function (got) {
+  // One token per press (INV-3853): the second of two would be live and its value never shown.
+  var request = sendOnce(clientTokens, "issuing:" + kind, function () { return postJson("/api/client-tokens", body); });
+  if (request) request.then(function (got) {
     clientTokens.issued = { kind: kind, id: got.credential.id, token: got.token }; clientTokens.again = "";
     clientTokens.form[kind] = CLIENT_TOKEN_FORMS[kind]();
     loadClientTokens();

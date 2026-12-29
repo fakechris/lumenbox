@@ -1,7 +1,7 @@
 /**
  * How the page takes an answer in (INV-3827), for what it reads and writes by request and no event tells it of.
  *
- * Three rules, and these functions are the one place they are kept:
+ * Three rules, and these functions are the one place they are kept (with one small companion, sendOnce, for a press that makes something new):
  *
  *   1. An answer is taken in only while it still answers what is being asked. A place on the page that holds what
  *      was read (a list under its filters, one thing's detail, a form's saved values) has a slot. Each read through
@@ -136,7 +136,19 @@ function writeNext(slot: ReadSlot, build: () => Promise<unknown> | null | undefi
   if (slot.waiting.length === 1) slot.waiting[0]!();
 }
 
-export const pageRead = { readSlot, slotIn, readLatest, askLatest, readDrop, readAsking, writeLatest, writeNext };
+/**
+ * A press that makes something new — a token, an invitation, a collection — makes one: while the request sent for `name` is on
+ * its way, another press sends none and gets nothing back. Two things made by one impatient press are two that exist (INV-3887).
+ */
+function sendOnce(holder: Record<string, any>, name: string, send: () => Promise<unknown>): Promise<unknown> | null {
+  if (holder[name]) return null;
+  var request = send(), over = function () { holder[name] = false; };
+  holder[name] = true;
+  request.then(over, over);
+  return request;
+}
+
+export const pageRead = { readSlot, slotIn, readLatest, askLatest, readDrop, readAsking, writeLatest, writeNext, sendOnce };
 
 /** The functions as the page runs them. */
 export const PAGE_READ_JS = Object.values(pageRead).map(fn => fn.toString()).join("\n");

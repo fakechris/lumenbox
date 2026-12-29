@@ -99,7 +99,8 @@ function tokensBlock() {
   });
   label.placeholder = t("ui.next.mine.tokenLabel");
   issue.addEventListener("click", function () {
-    postJson("/api/mcp/tokens", { label: label.value.trim() }).then(function (got) {
+    var request = sendOnce(mine, "issuing", function () { return postJson("/api/mcp/tokens", { label: label.value.trim() }); });
+    if (request) request.then(function (got) {
       mine.needsPerson = false; mine.issued = got.token || ""; mine.again = ""; loadMine();
     }, function (error) {
       if (error.data && error.data.code === "sign-in-again") { mine.again = error.message; render(); return; }

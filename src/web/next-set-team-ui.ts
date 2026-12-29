@@ -118,7 +118,8 @@ function minutesPick() {
 }
 
 function newCode(body, after) {
-  postJson("/api/channels/invite", Object.assign({ minutes: Number(invitePick.minutes) }, body)).then(function (got) { team.invite = got; if (after) after(); loadPeople(); }, failed);
+  var request = sendOnce(team, "inviting", function () { return postJson("/api/channels/invite", Object.assign({ minutes: Number(invitePick.minutes) }, body)); });
+  if (request) request.then(function (got) { team.invite = got; if (after) after(); loadPeople(); }, failed);
 }
 
 /** A person's own actions. Removing takes a second press that says what it does; the last admin has none (INV-2053). */

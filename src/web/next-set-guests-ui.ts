@@ -22,7 +22,8 @@ function loadGuestAudit() {
   });
 }
 /** Every write answers with the whole state, which replaces what is shown unless another write was on its way with it. */
-function guestWrite(path, body) { return writeLatest(guests.read, postJson(path, body), { whole: function (got) { guests.data = got; render(); }, again: loadGuests, failed: function (error) { failed(error); loadGuests(); } }); }
+function guestTake(request) { return writeLatest(guests.read, request, { whole: function (got) { guests.data = got; render(); }, again: loadGuests, failed: function (error) { failed(error); loadGuests(); } }); }
+function guestWrite(path, body) { return guestTake(postJson(path, body)); }
 /** A write to what the audit lists: the list is read again under the filters now chosen, whatever the write answered. */
 /** A limit saved from its own field (saveLimit): the settings are read again after it, and no earlier answer is taken for them. */
 function guestLimitWrite(input, path, body) {
@@ -142,7 +143,11 @@ function guestKnowledgeBlock() {
   });
   var addPanel = el("div", "invite-panel"), name = el("input"), make = el("button", "act", t("ui.next.guests.addCollection")), row = el("div", "acts");
   name.placeholder = t("ui.next.guests.collectionName");
-  make.addEventListener("click", function () { if (name.value.trim()) guestWrite("/api/guests/collections", { name: name.value.trim() }); else name.focus(); });
+  make.addEventListener("click", function () {
+    if (!name.value.trim()) { name.focus(); return; }
+    var request = sendOnce(guests, "making", function () { return postJson("/api/guests/collections", { name: name.value.trim() }); });
+    if (request) guestTake(request);
+  });
   row.appendChild(name); row.appendChild(make); addPanel.appendChild(row); box.appendChild(addPanel);
   return box;
 }
