@@ -95,11 +95,13 @@ export function campaign(input: Experiment, execute: Execute) {
   async function attempt(version: string, change: Change, { expected, applicable: _applicable, ...root }: Root, rows: Row[]) {
     const evidence: string[] = [];
     let spent = 0;
+    let refused = false;
     const start = performance.now();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     function check() {
       if (performance.now() >= deadline) throw Error("timeout");
+      if (refused) throw Error("cost budget exceeded");
       if (controller.signal.aborted || stopped) throw Error("stopped");
     }
     check();
@@ -113,7 +115,7 @@ export function campaign(input: Experiment, execute: Execute) {
         charge(amount) {
           check();
           if (!Number.isFinite(amount) || amount < 0 || cost + amount > limits.cost || spent + amount > limits.perRoot) {
-            stopped = true;
+            refused = true;
             throw Error("cost budget exceeded");
           }
           cost += amount;

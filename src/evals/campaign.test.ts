@@ -51,6 +51,11 @@ test("limits stop further calls even when the driver ignores cancellation", asyn
   await assert.rejects(cheap.dev(change), /budget/);
   assert.equal(cheap.report().cost, 3);
   assert.equal(cheap.report().history[0]?.rows.length, 2);
+  const swallowed = campaign(plan, async ({ charge }) => {
+    try { charge(11); } catch { /* a host may map the error to an empty model answer */ }
+    return [];
+  });
+  await assert.rejects(swallowed.dev(change), /budget/);
   const once = campaign({ ...plan, limits: { ...plan.limits, rounds: 1 } }, execute);
   await once.dev(change);
   await assert.rejects(once.dev({ ...change, version: "other" }), /round/);
