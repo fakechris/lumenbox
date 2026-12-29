@@ -3682,10 +3682,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/me/preferences") {
           const body = await readJson(req);
           if ("historyLab" in body) {
+            principals.reload();
             const id = personOf();
             if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
             if (typeof body.historyLab !== "boolean") { send(res, 400, apiError("value-required")); return; }
-            if (body.historyLab && refusedRole("driver")) return;
+            if (body.historyLab && refusedRole("driver", currentCallerRole())) return;
             labs.set(id, body.historyLab);
             send(res, 200, { historyLab: !!labs.pin(id) }); return;
           }

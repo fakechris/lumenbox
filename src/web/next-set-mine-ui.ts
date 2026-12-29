@@ -141,17 +141,21 @@ function historyLabSetting() {
   var me = settings.me || {}, box = el("section", "setting"), label = el("label", "fact"), tick = el("input");
   var canStart = me.principalId && (me.role === "driver" || me.role === "admin");
   tick.type = "checkbox"; tick.dataset.historyLab = "1"; tick.checked = me.historyLab === true;
-  tick.disabled = !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
+  tick.indeterminate = !!me.principalId && me.historyLab === null;
+  tick.disabled = tick.indeterminate || !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
   tick.addEventListener("change", function () {
     if (mine.savingLab || settings.me !== me) { render(); return; }
     mine.savingLab = true; tick.disabled = true;
     function finish() { mine.savingLab = false; if (next.view === "settings") render(); }
-    writeNext(slotIn(settings, "homeSlot"), function () {
-      return postJson("/api/me/preferences", { historyLab: tick.checked, person: me.principalId });
-    }, {
-      whole: function (got) { if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = got.historyLab === true; },
-      done: finish,
-      failed: function (error) { finish(); failed(error); }
+    function take(got) {
+      if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = got.historyLab === true;
+    }
+    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { historyLab: tick.checked, person: me.principalId }), {
+      whole: take, again: rereadRole, done: finish,
+      failed: function (error) {
+        if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = null;
+        finish(); rereadRole(); failed(error);
+      }
     });
   });
   label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.mine.history")));

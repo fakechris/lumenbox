@@ -165,7 +165,12 @@ function rereadRole() {
   readLatest(slotIn(settings, "homeSlot"), "/api/me", function (got) {
     var before = settings.me && settings.me.role, now = got && got.role;
     // This read may have taken the place of the read back after two home-agent choices: what it says of that is taken in too.
-    if (settings.me && now && before === now && settings.me.homeAgentId !== got.homeAgentId) { settings.me.homeAgentId = got.homeAgentId; render(); }
+    if (settings.me && now && before === now) {
+      if (settings.me.principalId !== got.principalId) return;
+      if (settings.me.homeAgentId !== got.homeAgentId || settings.me.historyLab !== got.historyLab) {
+        settings.me.homeAgentId = got.homeAgentId; settings.me.historyLab = got.historyLab; render();
+      }
+    }
     if (!now || before === now) return;
     settings.me = got; draftsRestore();
     if (before) toast(t("ui.next.composer.roleChanged", { role: t("ui.role." + now) }));
