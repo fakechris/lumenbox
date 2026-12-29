@@ -91,11 +91,12 @@ function renderDefaultAgentPicker() {
   var save = el("button", "act-primary", t("ui.next.settings.save"));
   save.addEventListener("click", function () {
     if (!sel.value) return;
-    postJson("/api/me/home-agent", { agentId: sel.value }).then(function (got) {
-      if (settings.me) settings.me.homeAgentId = got.homeAgentId || sel.value;
-      toast(t("ui.next.chatChannels.defaultAgentSaved"));
-      render();
-    }, failed);
+    // Through the slot the agent drawer makes the same choice through: two choices on their way at once are read back.
+    var slot = slotIn(settings, "homeSlot"), chosen = sel.value;
+    writeLatest(slot, postJson("/api/me/home-agent", { agentId: chosen }), {
+      whole: function (got) { if (settings.me) settings.me.homeAgentId = got.homeAgentId || chosen; },
+      again: function () { readLatest(slot, "/api/me", function (got) { if (settings.me) settings.me.homeAgentId = got.homeAgentId; render(); }, function (error) { failed(error); render(); }); },
+      done: function () { toast(t("ui.next.chatChannels.defaultAgentSaved")); render(); }, failed: failed });
   });
   var row = el("div", "chat-agent-row");
   row.appendChild(sel);

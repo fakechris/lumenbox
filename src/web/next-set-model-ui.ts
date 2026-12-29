@@ -592,11 +592,16 @@ function fallbackBlock() {
   });
   save.addEventListener("click", function () {
     var savedRev = model.fallbackRev || 0;
-    postJson("/api/provider/fallbacks", { sharedModels: shared(), names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }).then(function (got) {
-      agentConfigForget(); modelReadiness.agent = ""; model.fallbacks = got;
-      if ((model.fallbackRev || 0) === savedRev) { model.fallbackDraft = null; model.fallbackDirty = false; }
-      toast(t("ui.next.settings.saved2")); render();
-    }, failed);
+    // The save answers with the list of stand-ins; of two saves on their way at once neither answer is the list, so it is read again.
+    var slot = slotIn(model, "fallbackSlot");
+    writeLatest(slot, postJson("/api/provider/fallbacks", { sharedModels: shared(), names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }), {
+      whole: function (got) { model.fallbacks = got; },
+      again: function () { readLatest(slot, "/api/provider/fallbacks", function (got) { model.fallbacks = got; render(); }, function (error) { failed(error); render(); }); },
+      done: function () {
+        agentConfigForget(); modelReadiness.agent = "";
+        if ((model.fallbackRev || 0) === savedRev) { model.fallbackDraft = null; model.fallbackDirty = false; }
+        toast(t("ui.next.settings.saved2")); render();
+      }, failed: failed });
   });
   box.appendChild(save);
   return box;
