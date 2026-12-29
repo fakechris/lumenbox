@@ -6275,3 +6275,12 @@ test("standing preview and editor ignore replies from an earlier visit, even aft
     assert.equal(vm.runInContext('agentConfig.files["SOUL.md"]', ctx), "2");
   }
 });
+
+test("Mac uses the host label even with stale task fields and counts only running work as in progress", () => {
+  const rows = (["running", "answered", "waiting", "handoff", "stuck"] as const)
+    .map(displayState => ({ id: displayState, status: "doing", reading: { phase: "working", displayState } }));
+  const sections = nextLogic.nextWorkSections(nextLogic.nextWorkGroups(rows, []), Date.now());
+  const ids = (name: string) => sections[name]!.map(row => row.id);
+  assert.deepEqual([ids("running"), ids("queued"), ids("waiting"), ids("shelved"), ids("waitingElse")],
+    [["running"], ["answered"], ["waiting"], ["handoff"], ["stuck"]]);
+});

@@ -681,10 +681,10 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
-    // Answered once and a turn has ended on the answer: the same question is not put again; what stops the work now is listed as that.
-    // (Answered and not yet taken up is the member's move, which the stage says: task-stage.ts.)
-    const taken = task.status === "blocked" && answerStands(task) === "taken";
-    if (!taken && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && owns(waitsFor)) {
+    // An answered card handed back by the request has no new question, even on old records without turn receipts.
+    const answer = task.status === "blocked" ? answerStands(task) : undefined;
+    const settled = answer === "taken" || (answer === "given" && stages[task.id] === "person/blocked");
+    if (!settled && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && owns(waitsFor)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
@@ -693,7 +693,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
     // Put off is put off for a request with answers to pick too, as for one written out above: listed again when the day comes.
-    if (!taken && !askedElsewhere && !later && stages[task.id] === "person/answer" && stale === undefined && owns(waitsFor)) {
+    if (!settled && !askedElsewhere && !later && stages[task.id] === "person/answer" && stale === undefined && owns(waitsFor)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
         ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),

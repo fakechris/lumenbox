@@ -29,7 +29,7 @@ const say = (text: string) => reply([{ type: "text", text, citations: [] }]);
 const WORLD = { undelivered: false, questionPending: false, active: false };
 
 /** Ada is asked for something, blocks her card with a question, and mia answers on the card; `after` is what her next turn does. */
-async function askedAndAnswered(after: () => Anthropic.Message, typed?: string) {
+async function askedAndAnswered(after: (stop: () => void) => Anthropic.Message | Promise<Anthropic.Message>, typed?: string) {
   const root = tempDir("agentbox-answer-");
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents"));
@@ -41,7 +41,7 @@ async function askedAndAnswered(after: () => Anthropic.Message, typed?: string) 
     client: fakeModel(() => {
       if (!asked) { asked = true; return reply([{ type: "tool_use", id: "toolu_ask", name: "Tasks", input: { action: "update", id: card().id, status: "blocked", note: typed === undefined ? "Which account should it go from?" : "Please tell me: which account it should go from" } }], "tool_use"); }
       if (!told) { told = true; return say("I have asked on the task."); }
-      return after();
+      return after(() => host.stopAgent(ada.id, "p-mia"));
     }),
   });
   await host.prompt(ada.id, "Send the supplier the corrected invoice", { userId: "p-mia" }, fixturePrompt({ userId: "p-mia" }, {}));
@@ -140,7 +140,7 @@ test("answered, the turn given the answer fails, the person says carry on and th
 // ── the record itself, on a real board ──────────────────────────────────────────────────────────────────────────────
 import { TaskStore, type Task } from "./tasks.ts";
 import { continueAcrossBudget } from "./long-request.ts";
-import { answerTyped } from "./person-word.ts";
+import { answerTyped, watchPersonWord } from "./person-word.ts";
 import { closesWithTurn } from "./task-attention.ts";
 import { attentionFor } from "./attention.ts";
 import type { CurrentWork } from "../agents/work-attention.ts";
@@ -247,4 +247,54 @@ test("the card ending afterwards does not write over what the person said or whi
   store.update(other.id, { status: "blocked", note: "Which flavour?" }, "ada", "turn-1");
   store.update(other.id, { status: "done", closed: "delivery" }, "ada", "turn-2");
   assert.equal(store.get(other.id)!.wait?.answer?.what, "closed");
+});
+
+test("after restart a handed-back reply without a turn receipt is not queued or asked twice", () => {
+  const path = join(tempDir("answer-restart-"), "tasks.jsonl");
+  const store = new TaskStore(path);
+  store.agents = { has: id => AGENTS.has(id) };
+  const task = request(store, "Compare two proposals");
+  store.deliveryCommand(task.id, "handoff", "ada", { note: "One quote is missing.", stopReason: "turn_budget" }, "first");
+  store.update(task.id, { note: "Use the draft quote" }, "p-mia");
+  const answer = store.get(task.id)!.wait!.answer!;
+  assert.equal(answer.what, "answered");
+  // Older turns did not record which reply they consumed. Only the handoff survived.
+  store.workRoots.save([rootState(task.id, { status: "waiting", wait: "handoff", reason: "no registered continuation" })], []);
+  const restored = new TaskStore(path);
+  const card = restored.get(task.id)!;
+  assert.equal(taskStage(card, WORLD), "person/blocked");
+  assert.deepEqual(mine(restored, task.id), []);
+  assert.deepEqual(listed(restored, task.id, "theirs"), ["waiting:handoff"]);
+  assert.deepEqual(card.wait?.answer, answer, "do not invent a receipt for an old turn");
+  assert.equal(taskStage(card, { ...WORLD, active: true }), "working");
+  const delivered: string[] = [];
+  watchPersonWord(restored, id => AGENTS.has(id), (_task, _text, _by, id) => delivered.push(id));
+  restored.workRoots.save([rootState(task.id, { status: "running", generation: 2 })], []);
+  assert.deepEqual(delivered, [], "resuming the work must not deliver the previous answer a second time");
+});
+
+test("an old answered request handed back without a turn receipt does not reopen the approval", () => {
+  const store = board(), task = request(store, "Print the draft");
+  store.update(task.id, { status: "blocked", note: "Please approve: Print two copies" }, "ada", "first");
+  assert.deepEqual(mine(store, task.id), ["question (decision)"]);
+  store.update(task.id, { note: "Use one copy" }, "p-mia");
+  store.workRoots.save([rootState(task.id, { status: "waiting", wait: "handoff" })], []);
+  assert.deepEqual(mine(store, task.id), []);
+  assert.deepEqual(listed(store, task.id, "theirs"), ["waiting:handoff"]);
+});
+
+test("stopping the turn that took the reply records the interruption and never queues another attempt", async () => {
+  let attempts = 0;
+  const f = await askedAndAnswered(stop => {
+    attempts++;
+    queueMicrotask(stop);
+    return new Promise<Anthropic.Message>(() => {}); // The transport is still awaiting the model when stopped.
+  });
+  try {
+    const card = f.card();
+    assert.equal(attempts, 1);
+    assert.equal(card.wait?.answer?.taken?.outcome, "interrupted");
+    assert.notEqual(taskStage(card, WORLD), "working/queued");
+    assert.deepEqual(mine(f.host.tasks!, card.id), []);
+  } finally { f.cleanup(); }
 });

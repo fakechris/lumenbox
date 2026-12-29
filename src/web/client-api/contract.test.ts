@@ -242,7 +242,11 @@ test("agents, work and the board show what the page shows this person: their box
   const seen: string[] = [];
   let cursor: string | undefined;
   do {
-    const page: Page<Work> = await read<Page<Work>>("listWork", dee, { query: `?limit=1${cursor !== undefined ? `&cursor=${cursor}` : ""}` });
+    const page: Page<Work> & { counts: Record<string, number> } = await read<Page<Work> & { counts: Record<string, number> }>(
+      "listWork", dee, { query: `?includeCounts=true&limit=1${cursor !== undefined ? `&cursor=${cursor}` : ""}` });
+    const { waitsOnMe, ...activities } = page.counts;
+    assert.equal(waitsOnMe, 1, "the caller's attention is counted independently on every page");
+    assert.equal(Object.values(activities).reduce((a, b) => a + b, 0), 3, "counts exclude both private tasks, even on later pages");
     seen.push(...page.items.map(item => item.id));
     cursor = page.nextCursor;
   } while (cursor !== undefined);
@@ -754,8 +758,8 @@ test("the page's Needs you and /api/v1/inbox are one list for the same person: o
 
 test("the page and /api/v1 say the same of where each piece of work stands, for the same person: its stage, why it waits and what ends that, how its wait ended, and whether it waits on them (INV-2709, INV-2750)", async t => {
   const box = await server(t);
-  type PageTask = { id: string; stage?: string; reading?: { blocker?: { kind: string; endsWhen: string } }; receipt?: { what: string } };
-  type Standing = { id: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string; waitsOnMe: boolean; waitKind?: string };
+  type PageTask = { id: string; stage?: string; reading?: { displayState?: string; activity?: string; blocker?: { kind: string; endsWhen: string } }; receipt?: { what: string } };
+  type Standing = { id: string; displayState?: string; activity?: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string; waitsOnMe: boolean; waitKind?: string };
   const owedTo: Record<string, string[]> = {}, pageGroups: Record<string, { you: string[]; others: string[] }> = {};
   for (const [principalId, identity] of [["dee", "ding:dee-staff"], ["ann", "ding:ann-staff"]] as const) {
     const token = (await box.mint({ principalId, label: "stage", scopes: SCOPE_NAMES })).token;
@@ -768,6 +772,8 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
     for (const item of work) {
       const shown = page.get(item.id);
       assert.ok(shown !== undefined, `${principalId}: ${item.id} is on the page too`);
+      assert.ok(item.displayState && item.activity);
+      assert.deepEqual([item.displayState, item.activity], [shown.reading?.displayState, shown.reading?.activity]);
       assert.deepEqual([item.stage, item.waitReason, item.waitEndsWhen, item.settled], [shown.stage, shown.reading?.blocker?.kind, shown.reading?.blocker?.endsWhen, shown.receipt?.what], `${principalId}: ${item.id}`);
       assert.equal(item.needsPerson, item.stage!.startsWith("person/"));
       assert.deepEqual([item.waitsOnMe, item.waitKind], [marked.has(item.id), marked.get(item.id)], `${principalId}: ${item.id} waits on them on both, for the same thing`);
