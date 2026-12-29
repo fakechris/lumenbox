@@ -332,7 +332,7 @@ test("a request answered another way leaves no times open on what it asks next, 
 test("clearing audit filters owns all dates and choices through draft replay", () => {
   const auditView = { from: "2025-01-01", to: "2025-01-02", person: "ann", kind: "", box: "", people: [{ id: "ann", name: "Ann" }], boxes: [], kinds: [], rows: [] };
   const document = { activeElement: null as Node | null };
-  const page = pageFunctions([...EDITS, "auditTimelineBlock", "auditDay", "auditDateField", "auditSelect"], {
+  const page = pageFunctions([...EDITS, "auditTimelineBlock", "auditDay", "auditDateField", "auditSelect", "auditAreaWords", "auditKnown"], {
     auditView, auditExport: {}, document, el, t: String, loadAudit() {}, render() {},
   });
   const before = page.auditTimelineBlock!();

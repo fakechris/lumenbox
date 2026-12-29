@@ -22,7 +22,7 @@ export const NEXT_AUTO_HOOKS_CSS = `
 
 export const NEXT_AUTO_HOOKS_JS = `
 // rows: routine key → { url, secret, previousUntil, fired, lastFiredAt, lastResult }, or null until read.
-var autoHooks = { rows: null, reachable: true, failed: "", read: 0, shown: "", asking: null };
+var autoHooks = { rows: null, reachable: true, failed: "", shown: "", asking: null };
 var AUTO_HOOK_DOTS = "\\u2022".repeat(24);
 
 /** Forget what was read, and hide a secret that was shown: the next render reads afresh. */
@@ -30,16 +30,13 @@ function autoHooksForget() { autoHooks.rows = null; autoHooksHide(); }
 function autoHooksHide() { autoHooks.shown = ""; autoHooks.asking = null; }
 
 function loadAutoHooks() {
-  var read = ++autoHooks.read;
   autoHooks.rows = {}; autoHooks.failed = "";
-  getJson("/api/hooks").then(function (got) {
-    if (read !== autoHooks.read) return;
+  readLatest(slotIn(autoHooks, "slot"), "/api/hooks", function (got) {
     var rows = {};
     (got.hooks || []).forEach(function (row) { rows[autoKey(row)] = row; });
     autoHooks.rows = rows; autoHooks.reachable = got.reachable !== false;
     if (next.view === "auto") render();
   }, function (error) {
-    if (read !== autoHooks.read) return;
     autoHooks.failed = error.message || String(error);
     if (next.view === "auto") render();
   });

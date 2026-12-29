@@ -298,6 +298,34 @@ try {
   }
   await setLimit("The default for everyone","5");
   assert.equal((await quotas()).personalBoxQuota,5);
+  // A save on its way holds the pane, and what came of it is not said on a pane opened meanwhile (INV-3846).
+  {
+    let answer;
+    await page.route("**/api/quotas",async route=>{if(route.request().method()==="POST")await new Promise(go=>{answer=go});await route.continue()});
+    const save=async value=>{
+      const r=row("The default for everyone");
+      await r.locator("input").fill(value);
+      await r.getByRole("button",{name:"Save",exact:true}).click();
+      const sent=page.waitForRequest(x=>x.method()==="POST"&&new URL(x.url()).pathname==="/api/quotas");
+      await r.getByRole("button",{name:"Confirm",exact:true}).click();
+      await sent;
+    };
+    await save("6");
+    assert.equal(await page.locator("section.setting").evaluate(el=>el.inert),true,"the pane is held while the save is on its way");
+    answer();
+    await page.getByText("Submitted.",{exact:false}).waitFor();
+    assert.equal(await page.locator("section.setting").evaluate(el=>el.inert),false);
+    await save("5");
+    await page.evaluate(()=>{location.hash="#storage"});
+    const saved=page.waitForResponse(x=>x.request().method()==="POST"&&new URL(x.url()).pathname==="/api/quotas");
+    answer();await saved;
+    await page.locator("nav [aria-current=page][href='#storage']").waitFor();
+    await page.locator(".row").first().waitFor();
+    assert.equal(await page.locator("#notice").textContent(),"","a save's notice is not shown on another pane");
+    await page.unroute("**/api/quotas");
+    await open("quotas");
+    assert.equal((await quotas()).personalBoxQuota,5);
+  }
   const departmentText=await row("By department").textContent();
   assert.ok(departmentText.includes("fixture") && departmentText.includes("10"));
   assert.ok(!departmentText.includes((await quotas()).departments[0].key));

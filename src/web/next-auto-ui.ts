@@ -495,6 +495,22 @@ function followRuns(routine) {
   owner.timer = setTimeout(read, busy ? 3000 : 15000);
 }
 
+function leaveEffectsButton(routine, ids) {
+  var snapshot = ids.slice(), count = { n: snapshot.length, name: routine.name || routine.slug };
+  var leave = el("button", "act", t("ui.next.auto.leave", count));
+  leave.addEventListener("click", async function () {
+    if (leave.disabled || !window.confirm(t("ui.next.auto.leaveConfirm", count))) return;
+    leave.disabled = true;
+    try {
+      await postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, leaveUnknown: snapshot });
+    } catch (error) { leave.disabled = false; failed(error); }
+    finally {
+      if (next.view === "auto") { auto.runs = null; reloadAuto(); }
+      readAgain(["attention", "state"]);
+    }
+  });
+  return leave;
+}
 function autoRuns(routine) {
   // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
   // and, folded after those, the address and permissions that are set once.
@@ -532,18 +548,7 @@ function autoRuns(routine) {
     var count = { n: effects.length, name: routine.name || routine.slug };
     details.appendChild(el("summary", "group", t("ui.next.auto.effects", count)));
     box.appendChild(details);
-    if (canDriveAgents()) {
-      var leave = el("button", "act", t("ui.next.auto.leave", count));
-      leave.addEventListener("click", async function () {
-        if (leave.disabled || !window.confirm(t("ui.next.auto.leaveConfirm", count))) return;
-        leave.disabled = true;
-        try {
-          await postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, leaveUnknown: effects.map(function (row) { return row.receipt.id; }) });
-        } catch (error) { failed(error); }
-        finally { auto.runs = null; reloadAuto(); readAgain(["attention", "state"]); }
-      });
-      box.appendChild(leave);
-    }
+    if (canDriveAgents()) box.appendChild(leaveEffectsButton(routine, effects.map(function (row) { return row.receipt.id; })));
   }
   pending.forEach(function (run) {
     var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";

@@ -23,6 +23,7 @@ test("parseRelayCliArgs supports defaults, env vars, flags, and rejects invalid 
     adminHost: "127.0.0.1",
     adminPort: null,
     adminToken: "",
+    adminShowIp: false,
     statsFile: "",
   });
 
@@ -41,6 +42,7 @@ test("parseRelayCliArgs supports defaults, env vars, flags, and rejects invalid 
       "8788",
       "--admin-token",
       "topsecret",
+      "--admin-show-ip",
       "--stats-file",
       "/tmp/relay-rrd.json",
     ],
@@ -54,6 +56,7 @@ test("parseRelayCliArgs supports defaults, env vars, flags, and rejects invalid 
   assert.equal(configured.adminHost, "0.0.0.0");
   assert.equal(configured.adminPort, 8788);
   assert.equal(configured.adminToken, "topsecret");
+  assert.equal(configured.adminShowIp, true);
   assert.equal(configured.statsFile, "/tmp/relay-rrd.json");
 
   assert.equal(parseRelayCliArgs(["--help"], {}).action, "help");

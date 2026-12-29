@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -65,7 +66,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ ok: true }); },
     render: () => { view = new Node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
   });
-  vm.runInContext(NEXT_AUTO_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_AUTO_JS, context);
   const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const draw = () => { vm.runInContext("render()", context); return view; };
   const row = (name: string) => view.all().find(node => node.cls === "row" && node.text().includes(name))!;

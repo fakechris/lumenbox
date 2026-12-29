@@ -69,6 +69,7 @@ export function relayAddressOf(raw: string | undefined): string | undefined {
 
 export interface PhoneRelayDeps {
   relayUrl?: string;
+  relayConfigRevision?: number;
   home: string;
   /** The client API's device store, its `holds`, and what lets go of a device's streams and desktops (mount.ts `relayDevices`). */
   devices: { store: DeviceStore; holds(holder: DeviceHolder): boolean; ended(): void };
@@ -90,12 +91,15 @@ export interface DirectListener {
   allowDirectPeer(remoteAddress: string, localAddress?: string): boolean;
 }
 
+export type RelayUpstreamState = "off" | "connecting" | "connected" | "error";
+
 export interface PhoneRelay {
   readonly routeId: string;
   listen(listener: DirectListener): Promise<string>;
   stopDirect(): Promise<void>;
   directPort(): number | undefined;
   setDirectCandidates(urls: readonly string[]): void;
+  setRelayConfig(relayUrl: string | null, revision: number): void;
   /** A QR code a phone pairs with, for two minutes, once, as `pairing`'s person; or why not. */
   pair(pairing: PairingFor, by: string): { link: string; expiresAt: string; qrSvg: string } | ApiError;
   /** The Mac is going to sleep: every connected phone is told now. False when no phone transport is up. */
@@ -104,6 +108,8 @@ export interface PhoneRelay {
   recheck(): void;
   connected(): boolean;
   upstreamConnected(): boolean;
+  upstreamState(): RelayUpstreamState;
+  upstreamError(): string | undefined;
   close(): Promise<void>;
 }
 
@@ -247,8 +253,12 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
 
   let relayConnector: RunningHostConnector | undefined;
   let directConnector: RunningHostConnector | undefined;
+  let relayState: RelayUpstreamState = deps.relayUrl ? "connecting" : "off";
+  let relayError: string | undefined;
   let currentDirectUrls: string[] = [];
   let candidateRevision = 0;
+  let currentRelayUrl: string | null = deps.relayUrl ?? null;
+  let relayConfigRevision = deps.relayConfigRevision ?? 0;
   let stopped = false, attempt = 0, timer: NodeJS.Timeout | undefined;
   const host = {
     routeId: identity.routeId,
@@ -257,19 +267,36 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
     deviceStore: phones,
     handlers,
     getDirectCandidates: () => (currentDirectUrls.length > 0 ? { revision: candidateRevision, urls: currentDirectUrls } : undefined),
+    getRelayConfig: () => ({ revision: relayConfigRevision, relayUrl: currentRelayUrl }),
+  };
+  const describeError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    return raw.replace(/[\r\n\t]+/g, " ").trim().slice(0, 160) || "Connection failed";
   };
   const connect = async (relayUrl: string): Promise<void> => {
+    if (attempt === 0) {
+      relayState = "connecting";
+      relayError = undefined;
+    }
     try {
       const connector = await startHostRelayConnector({ ...host, relayUrl });
       if (stopped) { await connector.close(); return; }
       relayConnector = connector;
+      relayState = "connected";
+      relayError = undefined;
       attempt = 0;
       deps.log("phone relay: connected");
       await connector.relayClosed;
       if (relayConnector === connector) relayConnector = undefined;
-      if (!stopped) deps.log("phone relay: connection closed; connecting again");
-    } catch {
-      if (attempt === 0) deps.log("phone relay: cannot reach configured address; trying again");
+      if (!stopped) {
+        relayState = "connecting";
+        relayError = undefined;
+        deps.log("phone relay: connection closed; connecting again");
+      }
+    } catch (err) {
+      relayState = "error";
+      relayError = describeError(err);
+      if (attempt === 0) deps.log(`phone relay: cannot reach configured address (${relayError}); trying again`);
       attempt += 1;
     }
     if (stopped) return;
@@ -302,6 +329,12 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       currentDirectUrls = next;
       candidateRevision += 1;
       relayConnector?.broadcastDirectCandidates(currentDirectUrls, candidateRevision);
+    },
+    setRelayConfig(nextRelayUrl, revision) {
+      currentRelayUrl = nextRelayUrl;
+      relayConfigRevision = revision;
+      relayConnector?.broadcastRelayConfig(nextRelayUrl, revision);
+      directConnector?.broadcastRelayConfig(nextRelayUrl, revision);
     },
     pair(pairing, by) {
       if (relayConnector === undefined && directConnector === undefined) {
@@ -351,6 +384,8 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       }
     },
     upstreamConnected: () => relayConnector !== undefined,
+    upstreamState: () => relayState,
+    upstreamError: () => relayError,
     connected: () => relayConnector !== undefined || directConnector !== undefined,
     async close() {
       stopped = true;

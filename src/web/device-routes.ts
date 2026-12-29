@@ -38,7 +38,15 @@ export interface DeviceRouteDeps {
    * turn phone access on. Absent in an organisation, which pairs through its public address.
    */
   lan?: { ownerId: string; state: string; change(enabled: boolean): Promise<ApiError | undefined> };
-  relaySettings?: { ownerId: string; url: string | null; connected: boolean; locked: boolean; set(url: string | null): Promise<ApiError | undefined> };
+  relaySettings?: {
+    ownerId: string;
+    url: string | null;
+    connected: boolean;
+    state?: "off" | "connecting" | "connected" | "error";
+    error?: string;
+    locked: boolean;
+    set(url: string | null): Promise<ApiError | undefined>;
+  };
   relay?: { on: false } | { on: true; pair(pairing: PairingFor, by: string): { link: string; expiresAt: string; qrSvg: string } | ApiError };
 }
 
@@ -58,13 +66,20 @@ export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise
 
   const lan = deps.role === "admin" && deps.lan?.ownerId === me ? deps.lan : undefined;
   const relaySettings = deps.role === "admin" && deps.relaySettings?.ownerId === me ? deps.relaySettings : undefined;
+  const relayView = (s: NonNullable<DeviceRouteDeps["relaySettings"]>) => ({
+    url: s.url,
+    connected: s.connected,
+    ...(s.state !== undefined ? { state: s.state } : {}),
+    ...(s.error !== undefined ? { error: s.error } : {}),
+    locked: s.locked,
+  });
   if (route === "GET /api/devices") {
     return {
       status: 200,
       body: {
         devices: deps.devices.list(me),
         ...(lan ? { lan: lan.state } : {}),
-        ...(relaySettings ? { relay: { url: relaySettings.url, connected: relaySettings.connected, locked: relaySettings.locked } } : {}),
+        ...(relaySettings ? { relay: relayView(relaySettings) } : {}),
       },
     };
   }
@@ -96,7 +111,7 @@ export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise
       const status = error.code === "phone-relay-env-locked" ? 409 : error.code === "phone-relay-invalid" || error.code === "phone-relay-too-long" ? 400 : 503;
       return { status, body: error };
     }
-    return { status: 200, body: { url: relaySettings.url, connected: relaySettings.connected, locked: relaySettings.locked } };
+    return { status: 200, body: relayView(relaySettings) };
   }
   if (lan && lan.state !== "on") return { status: 503, body: apiError(lan.state === "offline" ? "phone-lan-network" : "phone-lan-off") };
   const pairing: PairingFor = deps.userId === undefined

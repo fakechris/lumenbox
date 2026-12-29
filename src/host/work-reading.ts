@@ -1,4 +1,6 @@
 /** One read contract for user work. It explains existing facts; it grants no execution authority. */
+import { displayStateOf, workActivity } from "./work-display.ts";
+import { receiptOf } from "./person-word.ts";
 import { requestWait } from "./request-settlement.ts";
 import type { Task } from "./tasks.ts";
 import { taskStage, type StageWorld } from "./task-stage.ts";
@@ -19,6 +21,8 @@ export interface WorkReference {
 export interface WorkReading {
   id: string;
   title: string;
+  displayState?: ReturnType<typeof displayStateOf>;
+  activity?: ReturnType<typeof workActivity>;
   phase: string;
   reason: string;
   source: WorkSource;
@@ -81,9 +85,39 @@ export function workWait(task: Task, stage: Pick<StageWorld, "questionPending">)
   return { kind, tools: [...new Set((root.unavailable ?? []).map(row => row.tool))], endsWhen: WAIT_ENDS[kind] };
 }
 
+/** Same facts for Mac and v1. The caller supplies the stage and the receipt it can read. */
+export function workStatus(task: Task, stage: ReturnType<typeof taskStage>, context: StageWorld, receipt: unknown) {
+  const wait = workWait(task, context);
+  const channelFailed = wait === undefined && stage === "person/blocked" && blockedFor(task) === "channel-failure";
+  const phase = task.proposedBy
+    ? "proposal"
+    : task.status === "dropped"
+      ? "dropped"
+      : stage === "ended"
+        ? "ended"
+        : stage === "working"
+          ? "working"
+          : stage === "working/queued"
+            ? "queued"
+            : stage === "review"
+              ? "checking"
+              : stage === "person/review"
+                ? "review"
+                : stage.startsWith("person/") && !channelFailed
+                  ? "needs"
+                  : "waiting";
+  const blocker: WorkWaitReading | undefined = channelFailed ? { kind: "failed", tools: [], endsWhen: WAIT_ENDS.failed } : wait;
+  const pausedReason = task.pursuit?.status === "paused" ? task.pursuit.pausedReason : undefined;
+  const reading = { phase, ...(blocker ? { blocker } : {}), ...(pausedReason ? { pausedReason } : {}) };
+  const displayState = displayStateOf({ ...task, receipt, reading, ...(task.workRoot?.cancellation ? { work: { phase: "cancelled" } } : {}) });
+  return { ...reading, displayState, activity: workActivity(displayState) };
+}
+
 export function workReading(
   task: Task,
-  world: { stage: StageWorld; checks: CheckSnapshot; references?: WorkReference[]; verdicts?: VerificationRecord[]; /** Whether the reader may resume its paused goal (goal-loop.ts `resumeProblem`). */ resumable?: boolean },
+  world: { isAgent?: (id: string) => boolean;
+    stage: StageWorld; checks: CheckSnapshot; references?: WorkReference[]; verdicts?: VerificationRecord[];
+    /** Whether the reader may resume its paused goal (goal-loop.ts `resumeProblem`). */ resumable?: boolean },
 ): WorkReading {
   const latest = world.checks.plans.filter(plan => plan.taskId === task.id).at(-1);
   const current = latest?.digest === evidenceDigest(task) ? latest : undefined;
@@ -115,37 +149,16 @@ export function workReading(
     reservedCost: world.checks.reservedCost,
   };
   const stage = taskStage(task, { ...world.stage, checkPending: checks.state === "running" });
-  const wait = workWait(task, world.stage);
-  const channelFailed = wait === undefined && stage === "person/blocked" && blockedFor(task) === "channel-failure";
-  const phase = task.proposedBy
-    ? "proposal"
-    : task.status === "dropped"
-      ? "dropped"
-      : stage === "ended"
-        ? "ended"
-        : stage === "working"
-          ? "working"
-          : stage === "working/queued"
-            ? "queued"
-            : stage === "review"
-              ? "checking"
-              : stage === "person/review"
-                ? "review"
-                : stage.startsWith("person/") && !channelFailed
-                  ? "needs"
-                  : "waiting";
+  const status = workStatus(task, stage, world.stage, receiptOf(task, world.isAgent));
+  const { phase, pausedReason } = status;
   const boundary = task.workRoot?.state.unresolved ? "unverified" : task.workRoot ? "linked" : "historical";
   const reason = phase === "waiting" && boundary !== "linked" ? "historicalWaiting" : phase;
   const references = world.references ?? [];
-  const blocker: WorkWaitReading | undefined = channelFailed ? { kind: "failed", tools: [], endsWhen: WAIT_ENDS.failed } : wait;
-  const pausedReason = task.pursuit?.status === "paused" ? task.pursuit.pausedReason : undefined;
   return {
-    ...(blocker ? { blocker } : {}),
-    ...(pausedReason ? { pausedReason } : {}),
+    ...status,
     ...(pausedReason && world.resumable === true && phase !== "dropped" && phase !== "ended" ? { resumable: true as const } : {}),
     id: task.id,
     title: task.title,
-    phase,
     reason,
     source: workSource(task),
     boundary,

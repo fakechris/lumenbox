@@ -36,6 +36,12 @@ import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
+import { NEXT_MANAGE_OPERATION_JS } from "./next-manage-operation-ui.ts";
+import { NEXT_HISTORY_SEARCH_JS } from "./next-history-search-ui.ts";
+import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_HEALTH_JS } from "./next-health-ui.ts";
+import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
+import { ROUTINE_CHAT_JS } from "./next-routine-chat-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -235,7 +241,7 @@ test("Audit pane places export strip above timeline, uses event-row and honest p
     render: () => { view = new FakeNode("div"); vm.runInContext("renderAuditPane(view)", Object.assign(ctx, { view })); },
   }));
   vm.runInContext(NEXT_ACTIVITY_JS, ctx);
-  vm.runInContext(NEXT_SET_AUDIT_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_AUDIT_JS, ctx);
   ctx.render();
   await settle();
 
@@ -889,7 +895,7 @@ test("guest settings and box quotas keep what a save left: a read asked before i
     view.all().find(n => n.tag === "input")!.value = "5";
     view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.settings.save"))!.click();
     const save = quotas.sent.at(-1)!;
-    assert.equal(JSON.stringify(save.body), JSON.stringify({ personalBoxQuota: 5, personBoxQuotas: {}, departmentBoxQuotas: {} }));
+    assert.equal(JSON.stringify(save.body), JSON.stringify({ personBoxQuotas: {}, departmentBoxQuotas: {}, personalBoxQuota: 5 }));
     for (const which of order) { (which === "read" ? read : save).answer({ personalBoxQuota: which === "read" ? 2 : 5, people: [], departments: [] }); await settle(); }
     assert.equal(quota(), "5", `answered ${order.join(" then ")}`);
     quotas.sent.length = 0;
@@ -936,6 +942,18 @@ test("a list read again while its first read is on its way shows the later answe
     { name: "client tokens", script: NEXT_SET_CLIENT_TOKENS_JS, read: "loadClientTokens()", path: "/api/client-tokens", shown: "clientTokens.failed || clientTokens.list[0]", answer: mark => ({ tokens: [mark] }) },
     { name: "secure store", script: NEXT_SET_VAULT_JS, read: "loadVaultUi()", path: "/api/secure-store", shown: "vaultUi.error || vaultUi.data.mark", answer: mark => ({ mark }) },
     { name: "mine", script: NEXT_SET_MINE_JS, read: "loadMine()", path: "/api/person", shown: "mine.error || mine.person.mark", answer: mark => ({ mark }) },
+    // These held to the read asked last by a count of their own; they now do it through the same slot as the rest.
+    { name: "past operations", script: NEXT_MANAGE_OPERATION_JS, read: "loadManagePast()", path: "/api/work-management/operations?", shown: "managePast.error || managePast.data.mark", answer: mark => ({ mark }) },
+    { name: "history search", script: NEXT_HISTORY_SEARCH_JS, read: "historySearch.q = 'words'; runHistorySearch()", path: "/api/history/search?", shown: "historySearch.error || historySearch.hits[0]", answer: mark => ({ hits: [mark] }) },
+    { name: "spend", script: NEXT_SPEND_JS + "\nfunction usagePaint() {}", read: "loadUsage()", path: "/api/usage-report?", shown: "spend.error || spend.data.mark", answer: mark => ({ mark, goneFilters: [] }) },
+    { name: "spend detail", script: NEXT_SPEND_JS + "\nfunction usagePaint() {}", read: "spend.path = [level]; usageRead(level)", path: "/api/usage-report?", shown: "level.error || level.got.mark", answer: mark => ({ mark }),
+      globals: { level: { query: { group: "agent" } } } },
+    { name: "health", script: NEXT_HEALTH_JS + "\nfunction healthPaint() {}", read: "loadHealth()", path: "/api/health-report?", shown: "healthState().error || healthState().data.mark", answer: mark => ({ mark }) },
+    { name: "webhook addresses", script: NEXT_AUTO_HOOKS_JS + "\nfunction autoKey(row) { return row.slug; }", read: "loadAutoHooks()", path: "/api/hooks", shown: "autoHooks.failed || autoHooks.rows.daily.mark", answer: mark => ({ hooks: [{ slug: "daily", mark }] }) },
+    { name: "routine cards", script: ROUTINE_CHAT_JS, read: "refreshRoutineCards(true)", path: "/api/schedules", shown: "auto.chatCards.snapshot.mark", answer: mark => ({ mark }),
+      globals: { auto: {}, document: { querySelectorAll: () => [], querySelector: () => null } } },
+    // Already held to the read asked last by its own count; now by the same slot as the rest.
+    { name: "audit timeline", script: NEXT_SET_AUDIT_JS, read: "loadAudit(false)", path: "/api/audit?", shown: "auditView.error || auditView.rows[0]", answer: mark => ({ rows: [mark] }) },
     { name: "comments", script: NEXT_COMMENTS_JS + "\nfunction drawComments() {}", read: "loadComments(held)", path: "/api/comments?", shown: "held.threads.length ? held.threads[0].mark : 'none'", answer: mark => ({ threads: [{ mark }] }),
       globals: { held: { target: { kind: "deliverable", taskId: "t1", deliveryId: "d1" }, threads: [{ mark: "before" }] } } },
   ];
@@ -996,7 +1014,7 @@ test("what a save left stays: a read asked before it and answered after does not
       shown: "settings.long.mark", answer: mark => ({ mark }) },
     { name: "sandbox limits", script: NEXT_SET_BOXES_JS, before: "boxSet.limits = { chosen: '1' }", read: "readBoxLimits()", press: `limitsAndResetBlock().all().filter(${button})[0].click()`,
       readPath: "/api/box/limits", writePath: "/api/box/limits", shown: "boxSet.limits.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
-    { name: "browser sites", script: NEXT_SET_BOXES_MORE_JS, read: "readBrowserSites()", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", writePath: "/api/browser-sites",
+    { name: "browser sites", script: NEXT_SET_BOXES_MORE_JS, read: "readBrowserSites()", press: "changeBrowserSites(function () { return { sites: [] }; })", readPath: "/api/browser-sites", writePath: "/api/browser-sites",
       shown: "boxMore.sites.mark", answer: mark => ({ mark }) },
     { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.jev = { keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }", read: "loadModel({ force: true })",
       press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", writePath: "/api/jev",
@@ -1057,9 +1075,7 @@ test("two files chosen one after the other: the one chosen last is shown, whiche
 
 test("two saves at once are read again on their own; if that read fails what was held stays, the person is told, and the pane answers again (INV-3831, batch 2)", async () => {
   const button = "function (n) { return n.tag === 'button' && n.className === 'act-primary'; }";
-  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; told?: string; again?: string; globals?: Record<string, unknown> }[] = [
-    // Saved whole from what is held: after a failed read again the list is not offered for editing, only the read again.
-    { name: "browser sites", told: "boxMore.sitesUnread", again: "browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; }).length", script: NEXT_SET_BOXES_MORE_JS, before: "boxMore.sites = { mark: 'held', sites: [] }", press: "writeBrowserSites({ sites: [] })", readPath: "/api/browser-sites", held: "boxMore.sites.mark" },
+  const cases: { name: string; script: string; before: string; press: string; readPath: string; held: string; globals?: Record<string, unknown> }[] = [
     // The pane's own read of everything is still on its way (the configuration has not answered): the judge is read again all the same.
     { name: "judge model", script: NEXT_SET_MODEL_JS, before: "model.config = {}; model.jev = { mark: 'held', keyPresent: true, points: [{ point: 'p', label: 'P', modes: ['off', 'on'], mode: 'off' }] }; model.loading = true",
       press: "var pick = judgeBlock().all().filter(function (n) { return n.tag === 'select'; })[0]; pick.value = 'on'; pick.handlers.get('change')()", readPath: "/api/jev", held: "model.jev.mark",
@@ -1082,15 +1098,8 @@ test("two saves at once are read again on their own; if that read fails what was
       if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [] }); else sent[2]!.refuse(new Error("unreachable"));
       await settle();
       assert.equal(vm.runInContext(one.held, ctx), answered ? "what the server holds" : "held", `${one.name}: ${answered ? "the read again is shown" : "what was held stays"}`);
-      assert.deepEqual(one.told ? [vm.runInContext(one.told, ctx)].filter(Boolean) : told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
+      assert.deepEqual(told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);
       assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
-      if (one.again && !answered) {
-        assert.equal(vm.runInContext(one.again, ctx), 1, `${one.name}: one control is left, the read again`);
-        vm.runInContext("browserSitesBlock().all().filter(function (n) { return n.tag === 'button'; })[0].click()", ctx); await settle();
-        assert.deepEqual(sent.map(request => request.path).slice(3), ["GET " + one.readPath], `${one.name}: reading again sends a read and nothing else`);
-        sent[3]!.answer({ mark: "read at last", sites: [] }); await settle();
-        assert.deepEqual([vm.runInContext(one.held, ctx), vm.runInContext(one.told!, ctx)], ["read at last", ""]);
-      }
     }
   }
 });
@@ -1152,4 +1161,75 @@ test("a read asked before a change is not what is shown after it: the change rea
   assert.equal(stop.sent.length, 1);
   stop.sent[0]!.answer({ cancelled: true }); await settle();
   assert.deepEqual(stops, ["t1"]);
+});
+
+test("an audit filter in force is shown as chosen even when the answer no longer lists it, and can be cleared (INV-3845)", async () => {
+  const asked: string[] = [];
+  const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "audit", me: { role: "admin" } }, render() {},
+    // The choices an answer carries are those found under its filters: nobody chosen has acted on a connector.
+    getJson: (path: string) => { asked.push(path); return Promise.resolve({ rows: [], kinds: path.includes("person=sam") ? ["role"] : ["role", "mcp"], people: [{ id: "sam", name: "Sam" }], boxes: [] }); } }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_AUDIT_JS, ctx);
+  const chosen = () => (vm.runInContext("auditTimelineBlock()", ctx) as FakeNode).all().filter(n => n.tag === "select")
+    .map(select => select.children.filter(option => option.selected).map(option => option.value).join());
+  vm.runInContext("loadAudit(false)", ctx); await settle();
+  vm.runInContext("auditFilter('kind', 'mcp')", ctx); await settle();
+  vm.runInContext("auditFilter('person', 'sam')", ctx); await settle();
+  assert.match(asked.at(-1)!, /person=sam.*kind=mcp/, "the read still asks for the kind");
+  assert.deepEqual(chosen(), ["sam", "", "mcp"], "and the field says so");
+  const kinds = (vm.runInContext("auditTimelineBlock()", ctx) as FakeNode).all().filter(n => n.tag === "select")[2]!;
+  kinds.value = ""; kinds.handlers.get("change")!(); await settle();
+  assert.doesNotMatch(asked.at(-1)!, /kind=/);
+  assert.deepEqual(chosen(), ["sam", "", ""]);
+});
+
+test("a change worked out from what is held is worked out when its turn comes, one at a time; and a save sends only what was changed (INV-3847, INV-3848, INV-3850)", async () => {
+  const start = (script: string, globals: Record<string, unknown> = {}) => {
+    const requests = heldRequests(), told: string[] = [];
+    const ctx = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "supervision", me: { role: "admin" } }, toast() {}, failed(error: Error) { told.push(error.message); }, render() {},
+      getJson: requests.hold, postJson: requests.hold, ...globals }));
+    vm.runInContext(PAGE_READ_JS + "\n" + script, ctx);
+    return { ctx, told, sent: requests.sent, bodies: () => requests.sent.map(request => JSON.parse(JSON.stringify(request.body))) };
+  };
+  const pressSite = (ctx: vm.Context, how: string) => vm.runInContext(`var block = browserSitesBlock(); ${how}`, ctx);
+  const add = (site: string) => `block.all().filter(function (n) { return n.tag === 'input'; })[0].value = '${site}'; block.all().filter(function (n) { return n.tag === 'button' && n.className === 'act'; })[0].click()`;
+
+  // Two sites added before the first is answered: the second is added to the list the first left.
+  for (const firstSaved of [true, false]) {
+    const sites = start(NEXT_SET_BOXES_MORE_JS);
+    vm.runInContext("boxMore.sites = { sites: ['kept.example'], edition: 'organisation' }", sites.ctx);
+    pressSite(sites.ctx, add("a.example")); pressSite(sites.ctx, add("b.example")); await settle();
+    assert.deepEqual(sites.bodies(), [{ sites: ["kept.example", "a.example"] }], "the second waits for the first");
+    if (firstSaved) sites.sent[0]!.answer({ sites: ["kept.example", "a.example"], edition: "organisation" }); else sites.sent[0]!.refuse(new Error("refused"));
+    await settle();
+    assert.deepEqual(sites.bodies()[1], { sites: firstSaved ? ["kept.example", "a.example", "b.example"] : ["kept.example", "b.example"] }, "built from what the first left");
+    assert.deepEqual(sites.told, firstSaved ? [] : ["refused"]);
+    // A site removed twice before the first is answered is removed once.
+    sites.sent[1]!.answer({ sites: ["kept.example", "b.example"], edition: "organisation" }); await settle();
+    const drop = "block.all().filter(function (n) { return n.className === 'tc-x'; })[0].click()";
+    pressSite(sites.ctx, drop); pressSite(sites.ctx, drop); await settle();
+    sites.sent[2]!.answer({ sites: ["b.example"], edition: "organisation" }); await settle();
+    assert.deepEqual(sites.bodies().slice(2), [{ sites: ["b.example"] }], "the second removal finds it gone and sends nothing");
+  }
+
+  // The other approval policy chosen, then the first chosen back before that is answered: the last choice is what stays.
+  const perm = start(NEXT_SET_PERMISSIONS_JS);
+  vm.runInContext("permUi.data = { defaultMode: 'important_only', counts: {}, items: {} }", perm.ctx);
+  const choose = (mode: string) => vm.runInContext(`var view = el('div'); renderPermissionsLedger(view); view.all().filter(function (n) { return n.dataset.permMode === '${mode}'; })[0].click()`, perm.ctx);
+  choose("always_ask"); choose("important_only"); await settle();
+  assert.deepEqual(perm.bodies(), [{ defaultMode: "always_ask" }]);
+  perm.sent[0]!.answer({ defaultMode: "always_ask" }); await settle();
+  assert.deepEqual(perm.bodies(), [{ defaultMode: "always_ask" }, { defaultMode: "important_only" }], "chosen back: sent once the first is answered");
+  perm.sent[1]!.answer({ defaultMode: "important_only" }); await settle();
+  assert.equal(vm.runInContext("permUi.data.defaultMode", perm.ctx), "important_only");
+  choose("important_only"); await settle();
+  assert.equal(perm.sent.length, 2, "what is held already says so: nothing is sent");
+
+  // One person's number changed: the default shown, which may have been changed elsewhere since, is not sent back.
+  const quota = start(NEXT_SET_BOXES_MORE_JS, { labelled: (_words: string, node: FakeNode) => node });
+  vm.runInContext("boxMore.quotas = { personalBoxQuota: 2, departments: [], people: [{ id: 'ada', name: 'Ada', override: null, held: 0 }, { id: 'bo', name: 'Bo', override: 1, held: 0 }] }", quota.ctx);
+  const block = vm.runInContext("quotaBlock()", quota.ctx) as FakeNode, fields = block.all().filter(n => n.tag === "input");
+  assert.deepEqual(fields.map(field => field.value), ["2", "", "1"]);
+  fields[1]!.value = "3";
+  block.all().find(n => n.tag === "button" && n.textContent === t("ui.next.settings.save"))!.click(); await settle();
+  assert.deepEqual(quota.bodies(), [{ personBoxQuotas: { ada: 3 }, departmentBoxQuotas: {} }]);
 });

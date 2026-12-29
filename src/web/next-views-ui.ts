@@ -157,7 +157,7 @@ function workCard(row, notMine) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "unassigned", "waitingElse", "shelved", "done"];
+var WORK_GROUPS = ["running", "queued", "waiting", "you", "unassigned", "waitingElse", "shelved", "done"];
 
 /* What LumenBox and the agents opened themselves (INV-2676): unfinished by default, so one holding a conversation can be stopped. */
 function loadSystemWork() {
@@ -211,7 +211,7 @@ function renderWork(view) {
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
     var folded = name === "shelved" ? groups.older : [], notMine = name === "waitingElse" || name === "shelved";
-    if ((next.layout === "list" || name === "unassigned") && groups[name].length === 0 && folded.length === 0) return;
+    if ((next.layout === "list" || name === "unassigned" || name === "queued" || name === "waiting") && groups[name].length === 0 && folded.length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
     var draw = function (row) { return next.layout === "board" ? workCard(row, notMine) : workRow(row, notMine); };
     into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + (groups[name].length + folded.length) : "")));
@@ -329,6 +329,10 @@ function inboxRow(item, readOnly) {
     var go = el("button", "act-primary", place.label);
     go.addEventListener("click", place.go);
     acts.appendChild(go);
+  }
+  var check = item.receiptCheck;
+  if (item.decision === false && check && check.count > 0 && check.effectIds?.length === check.count && item.place?.view === "auto") {
+    acts.appendChild(leaveEffectsButton({ slug: check.routine, boxId: item.place.boxId }, check.effectIds));
   }
   if (item.resolution) {
     var mode = item.resolution.kind;

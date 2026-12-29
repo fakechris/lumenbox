@@ -2173,8 +2173,11 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const t = (key: string) => key;
   const owedText = pageFunction("owedText", { t, next: { rows: [] }, reauthorizationLine: () => "why", stallWay: () => "why" });
   assert.equal(owedText({ kind: "waiting", requestWait: "handoff", detail: "fallback" }), "ui.wr.blocker.handoff");
+  const refreshed: string[] = [];
   const inboxRow = pageFunction("inboxRow", {
     el, t, itemTitle: titleOf(), owedText, initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
+    leaveEffectsButton: pageFunction("leaveEffectsButton", { el, t, window: { confirm: () => true }, next: { view: "inbox" },
+      readAgain: (lists: string[]) => refreshed.push(...lists), postJson: async (path: string, body: unknown) => { posted.push([path, body]); } }),
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {}, readAgain: () => {},
@@ -2183,6 +2186,13 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   });
   const actions = (row: Fake) => row.kids.slice(1).flatMap(kid => kid.kids).flatMap(kid => (kid.kids.length ? kid.kids : [kid]));
   const buttons = (kind: string, ref = "r1") => actions(inboxRow({ kind, ref, title: "x" }) as Fake);
+  const check = { kind: "exception", decision: false, place: { view: "auto", boxId: "east" }, receiptCheck: { routine: "daily", count: 1, effectIds: ["seen"] } };
+  assert.equal(actions(inboxRow(check, true) as Fake).length, 0);
+  const leave = actions(inboxRow(check) as Fake).find(button => button.text === "ui.next.auto.leave");
+  check.receiptCheck.effectIds.push("new");
+  await leave!.press!();
+  assert.deepEqual(refreshed, ["attention", "state"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.pop())), ["/api/schedules/receipt", { slug: "daily", boxId: "east", leaveUnknown: ["seen"] }]);
   buttons("outbox")[0]!.press!(); buttons("close-proposal")[0]!.press!();
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/outbox/decide", { id: "r1", decision: "approve" }], ["/api/tasks/oppose-close", { id: "r1" }]]);
@@ -6265,4 +6275,13 @@ test("standing preview and editor ignore replies from an earlier visit, even aft
     await Promise.resolve();
     assert.equal(vm.runInContext('agentConfig.files["SOUL.md"]', ctx), "2");
   }
+});
+
+test("Mac uses the host label even with stale task fields and counts only running work as in progress", () => {
+  const rows = (["running", "answered", "waiting", "handoff", "stuck"] as const)
+    .map(displayState => ({ id: displayState, status: "doing", reading: { phase: "working", displayState } }));
+  const sections = nextLogic.nextWorkSections(nextLogic.nextWorkGroups(rows, []), Date.now());
+  const ids = (name: string) => sections[name]!.map(row => row.id);
+  assert.deepEqual([ids("running"), ids("queued"), ids("waiting"), ids("shelved"), ids("waitingElse")],
+    [["running"], ["answered"], ["waiting"], ["handoff"], ["stuck"]]);
 });

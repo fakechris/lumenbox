@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_HEALTH_JS } from "./next-health-ui.ts";
@@ -51,7 +52,7 @@ function page() {
     t: (key: string, data: Record<string, unknown> = {}) => { assert.ok(words[key], key); return words[key]!.replace(/\{(\w+)\}/g, (_, name) => { assert.ok(name in data, `${key} has no ${name}`); return String(data[name]); }); },
     getJson: (url: string) => new Promise((answer, refuse) => reads.push({ url: new URL(url, "http://x"), answer, refuse })) });
   // The served page has its words put in and its escapes cooked; neither is what is tested here.
-  vm.runInContext([NEXT_CONTEXT_VIEW_JS, NEXT_SPEND_JS, NEXT_HEALTH_JS].join("\n").replaceAll("{{@locale}}", "en"), scope);
+  vm.runInContext([PAGE_READ_JS, NEXT_CONTEXT_VIEW_JS, NEXT_SPEND_JS, NEXT_HEALTH_JS].join("\n").replaceAll("{{@locale}}", "en"), scope);
   const press = (text: string) => { const found = view.all.find(node => node.tag === "button" && node.text === text); assert.ok(found, text); found.fire("click"); };
   const row = (first: string) => view.all.filter(node => node.tag === "tr").map(node => node.kids.map(cell => cell.textContent)).find(cells => cells[0]!.startsWith(first));
   return { view, reads, next, press, row, open: () => vm.runInContext("renderHealthPage(view)", scope) };
