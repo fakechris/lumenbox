@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { parseCookies } from "./auth.ts";
 import { doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
 import { HSTS, type Exposure } from "./exposure.ts";
+import { PilotCapacity, pilotHttp } from "./pilot-capacity.ts";
 import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
 
@@ -93,8 +94,13 @@ export async function startPilot(config: { channel: string | undefined; port: nu
   // Ordinary sessions (including invitations and account switching) cannot substitute for this browser flow.
   const grants = new Map<string, { session: string; person: string; expires: number }>();
   const audit = pilotAudit(deps);
+  const capacity = new PilotCapacity();
   const login = doorSignInHandler({
     ...doors, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
+    fetch(input, init) {
+      const deadline = AbortSignal.timeout(10_000);
+      return doors.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+    },
     admit(channel, subject) {
       doors.principals.reload();
       return active() && channel === id && doors.principals.isKnown(id + ":" + subject) ? "admitted" : "refused";
@@ -130,7 +136,7 @@ export async function startPilot(config: { channel: string | undefined; port: nu
       req.socket.destroy();
     }
   };
-  const listener = createServer((req, res) => {
+  const listener = createServer(pilotHttp, (req, res) => {
     if (!permitted(req)) return hidden(res);
     res.setHeader("cache-control", "private, no-store");
     res.setHeader("referrer-policy", "no-referrer");
@@ -140,9 +146,16 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     try {
       const route = pilotRoute(req, id);
       if (route === "enter" || route === "callback") {
-        if (!active() || (route === "enter" && audit.attempts.blocked(res) !== undefined)) return deny(res);
-        const url = new URL(route === "enter" ? "/auth/" + id : req.url!, origin);
-        void login(url, res).catch(() => deny(res));
+        const address = req.headers["x-forwarded-for"] as string; // a single IP validated by permitted()
+        if (route === "enter") {
+          if (!capacity.start(address) || !active() || audit.attempts.blocked(res) !== undefined) return deny(res);
+          void login(new URL("/auth/" + id, origin), res).catch(() => deny(res));
+        } else {
+          void capacity.callback(address, async () => {
+            if (!active()) return deny(res);
+            await login(new URL(req.url!, origin), res);
+          }).then(accepted => { if (!accepted) deny(res); }).catch(() => deny(res));
+        }
       } else if (route === "browser" && allowed(req)) {
         streams.add(req);
         res.once("close", () => streams.delete(req));
@@ -159,6 +172,7 @@ export async function startPilot(config: { channel: string | undefined; port: nu
       }
     } catch { deny(res); }
   });
+  listener.maxConnections = 256;
   listener.on("upgrade", (req, socket, head) => {
     try {
       if (!permitted(req)) { socket.destroy(); return; }

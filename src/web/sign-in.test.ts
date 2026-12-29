@@ -249,9 +249,11 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
   const employees: Record<string, { userid: string; contact_type?: number }> = {
     "union-ana": { userid: "ana-staff", contact_type: 0 }, "union-bob": { userid: "bob-staff", contact_type: 0 }, "union-eve": { userid: "eve-ext", contact_type: 1 },
   };
+  const providerDeadlines: boolean[] = [];
   const lookups: { token: string | null; unionid: string }[] = [];
   const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
+    providerDeadlines.push(init?.signal instanceof AbortSignal);
     const body = init?.body === undefined ? {} : JSON.parse(String(init.body));
     if (url.href === "https://api.dingtalk.com/v1.0/oauth2/userAccessToken") {
       assert.deepEqual({ clientId: body.clientId, grantType: body.grantType }, { clientId: "ding-app", grantType: "authorization_code" });
@@ -349,7 +351,11 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
       if (!internal) assert.equal(entry.headers.getSetCookie().some(value => /agentbox|lumen/i.test(value)), false);
       const state = new URL(entry.headers.get("location")!).searchParams.get("state");
       const cookie = entry.headers.getSetCookie()[0]!.split(";")[0]!;
-      return fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+      const first = providerDeadlines.length;
+      const result = await fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+      const deadlines = providerDeadlines.slice(first);
+      assert.ok(deadlines.length > 0 && deadlines.every(value => value === !internal), "only the pilot wraps every identity call with its deadline");
+      return result;
     }
     employees["unknown-type"] = { userid: "ana-staff" };
     for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type", "union-eve", "union-eve", "union-eve"]) await refused(await signIn(user));
@@ -390,6 +396,15 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
     const again = await signIn("union-ana");
     assert.equal(again.status, 302);
     const restored = { cookie: jar(again) };
+    let exhausted = false;
+    for (let i = 0; i < 25; i++) {
+      const entry = await fetch(outside + "/enter", { redirect: "manual" });
+      if (entry.status === 302) continue;
+      await refused(entry);
+      exhausted = true;
+      break;
+    }
+    assert.ok(exhausted, "excess starts get the same neutral page and no provider redirect");
     assert.equal((await fetch(outside + "/admin", { headers: restored })).status, 200);
     writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
     await refused(await fetch(outside + "/admin", { headers: restored }));
