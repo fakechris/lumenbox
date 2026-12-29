@@ -126,6 +126,21 @@ test("RelayStats consolidates RRD buckets, bounds capacity, persists atomically,
   assert.equal(snap.points.length, oneHourSpec.capacity);
   assert.equal(snap.active.length, 0);
 
+  // Opt-in showIp surfaces client IP in memory only and never persists it to disk or Prometheus.
+  const ipStatsFile = join(dir, "rrd-ip.json");
+  const ipStats = new RelayStats({ showIp: true, statsFile: ipStatsFile, sampleIntervalMs: 0, persistIntervalMs: 0 });
+  const h = {};
+  const c = {};
+  ipStats.registerHost(h, "route-a", () => 1, "203.0.113.10");
+  ipStats.registerSession(c, "sess-a", "203.0.113.20");
+  const ipSnap = ipStats.snapshot("1h");
+  assert.equal(ipSnap.showIp, true);
+  assert.equal(ipSnap.active.find((a) => a.role === "host")?.ip, "203.0.113.10");
+  assert.equal(ipSnap.active.find((a) => a.role === "session")?.ip, "203.0.113.20");
+  assert.equal(ipStats.renderPrometheusMetrics().includes("203.0.113."), false);
+  ipStats.save();
+  assert.equal(new RelayStats({ statsFile: ipStatsFile, sampleIntervalMs: 0, persistIntervalMs: 0 }).snapshot("1h").showIp, undefined);
+
   // Corrupt stats file falls back gracefully with a warning.
   const warnings: string[] = [];
   const corruptFile = join(dir, "corrupt.json");

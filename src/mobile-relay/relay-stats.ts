@@ -109,6 +109,7 @@ export interface SeriesSummary {
 export interface ActiveConnectionView {
   readonly id: string;
   readonly role: "host" | "session";
+  readonly ip?: string;
   readonly connectedAtMs: number;
   readonly uptimeSec: number;
   readonly sessionCount?: number;
@@ -153,11 +154,13 @@ export interface RelayStatsSnapshot {
   readonly points: readonly RrdPointView[];
   readonly active: readonly ActiveConnectionView[];
   readonly activeTruncated: boolean;
+  readonly showIp?: boolean;
 }
 
 interface TrackedConnection {
   readonly id: string;
   readonly role: "host" | "session";
+  readonly ip?: string;
   readonly connectedAtMs: number;
   upBytes: number;
   downBytes: number;
@@ -353,6 +356,7 @@ export interface RelayStatsOptions {
   readonly readMemory?: () => number;
   readonly readSocketCount?: () => number;
   readonly statsFile?: string;
+  readonly showIp?: boolean;
   readonly sampleIntervalMs?: number;
   readonly persistIntervalMs?: number;
   readonly onWarn?: (message: string) => void;
@@ -364,6 +368,7 @@ export class RelayStats {
   private readonly readMemory: () => number;
   private readonly readSocketCount: () => number;
   private readonly statsFile?: string;
+  private readonly showIp: boolean;
   private readonly onWarn: (message: string) => void;
   private readonly idSalt = randomBytes(16).toString("hex");
   private readonly startedAtMs: number;
@@ -405,6 +410,7 @@ export class RelayStats {
     this.readMemory = options?.readMemory ?? (() => process.memoryUsage().rss);
     this.readSocketCount = options?.readSocketCount ?? (() => this.connections.size);
     this.statsFile = options?.statsFile;
+    this.showIp = options?.showIp === true;
     this.onWarn = options?.onWarn ?? (() => {});
     this.sampleIntervalMs = options?.sampleIntervalMs ?? 2_000;
     this.persistIntervalMs = options?.persistIntervalMs ?? 30_000;
@@ -448,11 +454,12 @@ export class RelayStats {
     return createHash("sha256").update(`${this.idSalt}:${rawId}`).digest("hex").slice(0, 10);
   }
 
-  registerHost(handle: object, routeId: string, getSessionCount: () => number): void {
+  registerHost(handle: object, routeId: string, getSessionCount: () => number, clientIp?: string): void {
     const nowMs = this.now();
     this.connections.set(handle, {
       id: `h_${this.anonymize(`host:${routeId}:${nowMs}`)}`,
       role: "host",
+      ...(this.showIp && clientIp ? { ip: clientIp } : {}),
       connectedAtMs: nowMs,
       upBytes: 0,
       downBytes: 0,
@@ -468,11 +475,12 @@ export class RelayStats {
     this.totals.hostConnects += 1;
   }
 
-  registerSession(handle: object, sessionId: string): void {
+  registerSession(handle: object, sessionId: string, clientIp?: string): void {
     const nowMs = this.now();
     this.connections.set(handle, {
       id: `c_${this.anonymize(`session:${sessionId}`)}`,
       role: "session",
+      ...(this.showIp && clientIp ? { ip: clientIp } : {}),
       connectedAtMs: nowMs,
       upBytes: 0,
       downBytes: 0,
@@ -591,6 +599,7 @@ export class RelayStats {
       const entry: ActiveConnectionView = {
         id: conn.id,
         role: conn.role,
+        ...(this.showIp && conn.ip ? { ip: conn.ip } : {}),
         connectedAtMs: conn.connectedAtMs,
         uptimeSec: Math.max(0, Math.floor((nowMs - conn.connectedAtMs) / 1_000)),
         upBytes: conn.upBytes,
@@ -684,6 +693,7 @@ export class RelayStats {
       points,
       active,
       activeTruncated,
+      ...(this.showIp ? { showIp: true } : {}),
     };
   }
 

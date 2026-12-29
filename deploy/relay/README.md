@@ -30,6 +30,7 @@ lumenbox-relay --host 127.0.0.1 --port 8787 --trusted-proxy 127.0.0.1
 | `--admin-host <addr>` | `RELAY_ADMIN_HOST` | `127.0.0.1` | Bind address for the optional dashboard & `/metrics` server |
 | `--admin-port <num>` | `RELAY_ADMIN_PORT` | *(disabled)* | Enable the Cacti-style dashboard & `/metrics` on this port |
 | `--admin-token <token>` | `RELAY_ADMIN_TOKEN` | *(none)* | Require Basic / Bearer / `X-Admin-Token` auth for dashboard & `/metrics` |
+| `--admin-show-ip` | `RELAY_ADMIN_SHOW_IP` | `false` | Show live client IPs in the dashboard table (in memory only; never persisted or exported to `/metrics`) |
 | `--stats-file <path>` | `RELAY_STATS_FILE` | *(in-memory)* | Optional RRD ring-buffer JSON file to persist history across restarts |
 
 ## Health endpoints

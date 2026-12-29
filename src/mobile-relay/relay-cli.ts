@@ -18,6 +18,7 @@ export interface RelayCliConfig {
   readonly adminHost: string;
   readonly adminPort: number | null;
   readonly adminToken: string;
+  readonly adminShowIp: boolean;
   readonly statsFile: string;
 }
 
@@ -35,6 +36,7 @@ Options:
   --admin-host <addr>         Dashboard bind address (default: 127.0.0.1, env: RELAY_ADMIN_HOST)
   --admin-port <num>          Enable dashboard & /metrics on a separate port (env: RELAY_ADMIN_PORT)
   --admin-token <token>       Require token (Basic/Bearer/X-Admin-Token) for dashboard & /metrics (env: RELAY_ADMIN_TOKEN)
+  --admin-show-ip             Show live client IPs in the dashboard only, never persisted (env: RELAY_ADMIN_SHOW_IP)
   --stats-file <path>         Optional RRD ring-buffer JSON file for history across restarts (env: RELAY_STATS_FILE)
   -h, --help                  Show this help message
   -v, --version               Show version
@@ -90,6 +92,7 @@ export function parseRelayCliArgs(
     ? parseIntInRange(env.RELAY_ADMIN_PORT, "RELAY_ADMIN_PORT", 0, 65_535)
     : null;
   let adminToken = env.RELAY_ADMIN_TOKEN ?? "";
+  let adminShowIp = /^(1|true|yes)$/i.test((env.RELAY_ADMIN_SHOW_IP ?? "").trim());
   let statsFile = env.RELAY_STATS_FILE?.trim() || "";
 
   const requireValue = (flag: string, i: number): string => {
@@ -109,6 +112,7 @@ export function parseRelayCliArgs(
     adminHost,
     adminPort,
     adminToken,
+    adminShowIp,
     statsFile,
   });
 
@@ -164,6 +168,9 @@ export function parseRelayCliArgs(
       case "--admin-token":
         adminToken = takeValue();
         break;
+      case "--admin-show-ip":
+        adminShowIp = true;
+        break;
       case "--stats-file":
         statsFile = takeValue().trim();
         if (!statsFile) throw new Error("--stats-file cannot be empty");
@@ -218,6 +225,7 @@ export async function runRelayCli(
             host: config.adminHost,
             port: config.adminPort,
             token: config.adminToken || undefined,
+            showIp: config.adminShowIp,
             statsFile: config.statsFile || undefined,
             version,
             onWarn: (message: string) => stderr(`warn: ${message}`),

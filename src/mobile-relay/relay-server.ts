@@ -73,6 +73,7 @@ export interface RelayAdminOptions {
   readonly port: number;
   readonly token?: string;
   readonly statsFile?: string;
+  readonly showIp?: boolean;
   readonly version?: string;
   readonly sampleIntervalMs?: number;
   readonly persistIntervalMs?: number;
@@ -220,6 +221,7 @@ export async function startRelayServer(
           readMemory,
           readSocketCount: () => allSockets.size,
           statsFile: options.admin.statsFile,
+          showIp: options.admin.showIp,
           sampleIntervalMs: options.admin.sampleIntervalMs,
           persistIntervalMs: options.admin.persistIntervalMs,
           onWarn: options.admin.onWarn,
@@ -300,7 +302,7 @@ export async function startRelayServer(
           const slot: HostSlot = { routeId, ws, sessions: new Map() };
           boundSlot = slot;
           hosts.set(routeId, slot);
-          stats?.registerHost(ws, routeId, () => slot.sessions.size);
+          stats?.registerHost(ws, routeId, () => slot.sessions.size, clientIp);
           ws.sendText(JSON.stringify({ type: "host_registered", routeId }));
           ws.onClose(() => {
             stats?.unregister(ws);
@@ -326,7 +328,7 @@ export async function startRelayServer(
           boundSlot = slot;
           clientSessionId = `s_${randomBytes(8).toString("base64url")}`;
           slot.sessions.set(clientSessionId, ws);
-          stats?.registerSession(ws, clientSessionId);
+          stats?.registerSession(ws, clientSessionId, clientIp);
           slot.ws.sendText(JSON.stringify({ type: "session_open", sessionId: clientSessionId }));
           ws.sendText(JSON.stringify({ type: "client_connected", sessionId: clientSessionId }));
           ws.onClose(() => {
