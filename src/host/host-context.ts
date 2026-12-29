@@ -48,6 +48,8 @@ interface Sent {
   at: string;
   /** Carries the whole tier; the records after it carry changes to it. */
   base: boolean;
+  /** The exact predecessor this change requires, absent for legacy records. */
+  previous?: string;
   /** Every section as it stood after this message: its name, a digest of its text, its headings. */
   state: [name: string, digest: string, headings: string[]][];
   /** The memories it showed (memory.ts `memoryProjectionManifest`). */
@@ -69,6 +71,9 @@ export interface HostContextInput {
   limit: number;
   /** Where this model's history is compacted: what the changes may add up to is a share of it. */
   triggerTokens: number;
+  /** Opt-in allowance for replaceable section bodies only. Never trims the initial snapshot,
+   * withdrawals, mandatory instructions or the framing around a change. */
+  deltaBudget?: { bytes: number; deferrable: readonly string[] };
 }
 
 type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string; blocks?: { type?: string; name?: string }[] };
@@ -145,7 +150,8 @@ export class HostContext {
   private readonly allowed: ReadonlySet<string>;
   private readonly input: HostContextInput;
   private state: Sent["state"] | undefined;
-  private pending: Pick<Sent, "base" | "state"> | undefined;
+  private pending: { record: Pick<Sent, "base" | "state">; rendered: string } | undefined;
+  private revision?: string;
   /** Sections the agent wrote to after the last of them was sent. */
   private written: ReadonlySet<string> = new Set();
 
@@ -162,14 +168,16 @@ export class HostContext {
    * next message carries the whole tier.
    */
   place<T>(history: readonly T[]): T[] {
-    const chain = new Map(this.chain().map(one => [keyOf(one), one]));
+    this.pending = undefined;
+    const records = this.chain();
+    const chain = new Map(records.map(one => [keyOf(one), one]));
     const window = activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[];
     const carries = (entry: Entry) => entry.role === "user" && entry.kind === undefined && (entry.text ?? "").trim() !== "" && chain.has(keyOf(entry));
     const seen = window.filter(carries).map(entry => chain.get(keyOf(entry))!);
     this.written = new Set(window.slice(window.findLastIndex(carries) + 1)
       .flatMap(entry => entry.kind === "blocks" ? entry.blocks ?? [] : [])
       .flatMap(block => block.type === "tool_use" ? WRITTEN_BY[block.name ?? ""] ?? [] : []));
-    const whole = seen.length > 0 && seen.length === chain.size;
+    const whole = seen.length > 0 && seen.length === records.length && seen.every((r, i) => r === records[i]);
     this.state = whole ? seen.at(-1)!.state : undefined;
     return history.map(entry => {
       const one = chain.get(keyOf(entry as Entry));
@@ -183,8 +191,10 @@ export class HostContext {
   /** The newest whole tier this audience was sent and the changes after it, while all of it may still be shown. */
   private chain(): Sent[] {
     const mine = read(this.path).filter(one => one.audience === this.audience);
+    this.revision = mine.length ? digest(mine.at(-1)) : undefined;
     const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
     if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
+    if (chain.some((r, i) => i > 0 && r.previous !== undefined && r.previous !== digest(chain[i - 1]))) return [];
     const room = this.input.triggerTokens * CHARS_PER_TOKEN, size = (some: Sent[]) => some.reduce((sum, one) => sum + one.after.length, 0);
     return size(chain) > room * CHAIN_SHARE || size(chain.slice(1)) > room * CHANGES_SHARE ? [] : chain;
   }
@@ -192,27 +202,57 @@ export class HostContext {
   /** What the newest message carries: the whole tier, or what differs from what the history already holds. */
   tail(all: readonly ContextSection[], volatile: string): string {
     const sections = all.filter(section => section.text.trim() !== "");
-    const state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
-    this.pending = { base: this.state === undefined, state };
-    if (this.state === undefined) return wholeContext(volatile);
-    const now = new Map(state.map(([name, is, headings]) => [name, { is, headings }]));
+    let state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
+    const prepare = (rendered: string) => {
+      this.pending = { record: { base: this.state === undefined, state }, rendered };
+      return rendered;
+    };
+    if (this.state === undefined) return prepare(wholeContext(volatile));
     const before = new Map(this.state.map(([name, was]) => [name, was]));
+    const budget = this.input.deltaBudget;
+    if (budget) {
+      let remaining = Number.isSafeInteger(budget.bytes) ? Math.max(0, budget.bytes) : 0;
+      // A deferred replacement must retire its previous value now. Absence from the
+      // resulting state also makes its latest authorized value new on the next turn.
+      const headings = new Map<string, Set<string>>();
+      for (const [name, , titles] of [...this.state, ...state]) {
+        for (const title of titles) {
+          if (!headings.has(title)) headings.set(title, new Set());
+          headings.get(title)!.add(name);
+        }
+      }
+      state = state.filter(([name, hash, titles], index) => {
+        if (!budget.deferrable.includes(name) || ALWAYS.has(name) || this.written.has(name) ||
+            before.get(name) === hash || titles.some(title => headings.get(title)!.size > 1)) return true;
+        const bytes = Buffer.byteLength(sections[index]!.text);
+        if (bytes > remaining) return false;
+        remaining -= bytes;
+        return true;
+      });
+    }
+    const now = new Map(state.map(([name, is, headings]) => [name, { is, headings }]));
     // A heading that went is named, also where the rest of its section stands: silence would leave it in force.
     const dropped = this.state.flatMap(([name, , headings]) => headings.filter(one => !now.get(name)?.headings.includes(one)));
     // Where another section has the same heading, naming it would put that one out of force too: that one is said again, which replaces both.
     const shares = (name: string) => now.get(name)!.headings.some(one => dropped.includes(one));
-    const changed = sections.filter(({ name }) => ALWAYS.has(name) || this.written.has(name) || before.get(name) !== now.get(name)!.is || shares(name));
+    const changed = sections.filter(({ name }) => now.has(name) && (ALWAYS.has(name) || this.written.has(name) || before.get(name) !== now.get(name)!.is || shares(name)));
     const gone = dropped.filter(one => !state.some(([, , headings]) => headings.includes(one)));
-    return changedContext(changed, gone);
+    return prepare(changedContext(changed, gone));
   }
 
   /** Records what the message that opened this turn was sent with, before it is sent. */
   keep(opened: { turnId: string; at: string }, after: string): void {
-    if (this.pending === undefined || forgotten.times !== (this.input.forgets ?? forgotten.times)) return;
+    const pending = this.pending;
+    this.pending = undefined;
+    if (!pending || !after.includes(pending.rendered) || forgotten.times !== (this.input.forgets ?? forgotten.times)) return;
+    // A stale compaction or retry must not publish against another turn's snapshot.
+    const records = read(this.path);
+    const latest = records.findLast(r => r.audience === this.audience);
+    if ((latest && digest(latest)) !== this.revision) return;
     const quoting = oneLine(this.input.quoting ?? "");
     const quoted = { records: this.input.kept.filter(record => quoting.includes(oneLine(record.text))), omitted: 0 };
     const memory = [...this.input.shown, quoted].map(memoryProjectionManifest).flatMap(one => [...one.body, ...one.index]);
-    const one: Sent = { audience: this.audience, ...opened, ...this.pending, memory: [...new Set(memory)], after };
+    const one: Sent = { audience: this.audience, ...opened, ...pending.record, previous: pending.record.base ? undefined : this.revision, memory: [...new Set(memory)], after };
     const line = JSON.stringify(redactEntry(one));
     try {
       mkdirSync(dirname(this.path), { recursive: true });
@@ -221,7 +261,7 @@ export class HostContext {
         return;
       }
       // A new base ends the chain before it, so the file stays as small as what is still sent.
-      const others = read(this.path).filter(other => other.audience !== this.audience);
+      const others = records.filter(other => other.audience !== this.audience);
       const recent = new Set([...new Set(others.map(other => other.audience).reverse())].slice(0, KEPT_AUDIENCES - 1));
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, others.filter(other => recent.has(other.audience)).map(other => `${JSON.stringify(other)}\n`).join("") + `${line}\n`, "utf8");
