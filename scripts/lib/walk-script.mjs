@@ -305,7 +305,7 @@ p=\arg\min_{k\in\{0,\ldots,9\}}
   const askDefault = lang === "zh" ? "默认按北区处理。" : "Default to North.";
   if (has(w.askInboxTopic)) return plan([["ask-inbox-topic", () => call("AskUser", { question: s.region, default: askDefault }, "ask-inbox-topic")]], s.askWait);
   if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region, default: askDefault }, "ask-topic")]], s.askWait);
-  if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region, default: askDefault }, "ask")]], s.askWait);
+  if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region + "\nsh scripts/install.sh\nsh scripts/verify.sh", default: askDefault }, "ask")]], s.askWait);
   // The host telling the agent what the person said on a card: the agent carries on from it and moves the work on, as it should.
   const notice = /answered on (t\d+)/.exec(said)?.[1];
   // `wait`: the agent takes a moment before moving it on, so the line the answer left can be read before it becomes "ended".

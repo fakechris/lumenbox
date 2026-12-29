@@ -1,17 +1,19 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { ORG_SKILL_PREVIEW_GUIDE } from "./export-template-skill.ts";
 
 export const packTemplateTool: Anthropic.Tool = {
   name: "PackTemplate",
   description:
-    "Stage a bot template or preview one skill for organisation review. Follow the " +
-    "export-template skill. For a skill pass description and skill_draft only. For a bot pass the description, memories (job or " +
+    "Prepare a private preview of one skill for organisation review, or stage a whole-bot template. " +
+    "For a skill pass description and skill_draft only:\n\n" + ORG_SKILL_PREVIEW_GUIDE + "\n\n" +
+    "For a whole-bot template, follow the export-template skill if installed. Pass the description, memories (job or " +
     "convention facts only, in their original words minus anything private), the skills and " +
     "routines by slug (with a rewritten body only where a detail had to be generalised — the " +
     "host reads the live files and uses your body text for the part below the frontmatter, " +
     "nothing else), and the connector names the work needs. The host drops what it cannot " +
     "pack and names it; a credential or a memory about a person refuses the whole call — " +
-    "take it out and call again. Nothing is shared until the person publishes from the " +
-    "card; never say a template is shared before they do. Call this once, after one short " +
+    "take it out and call again. A whole-bot template is shared only when the person publishes from the " +
+    "card. For a whole-bot template, call this after one short " +
     "line of what you are keeping and leaving out; do not paste a draft in chat.",
   input_schema: {
     type: "object",
@@ -20,8 +22,7 @@ export const packTemplateTool: Anthropic.Tool = {
       description: {
         type: "string",
         description:
-          "One to three sentences telling someone who has never seen you what you do and who " +
-          "you are for. Shown on the card and the share page. Detail goes in skills and memories.",
+          "One to three sentences describing the skill or whole-bot template and who it is for.",
       },
       name: { type: "string", description: "The template's name. Defaults to your own." },
       title: { type: "string", description: "A short role label. Defaults to your own." },
