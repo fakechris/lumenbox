@@ -174,6 +174,14 @@ test("links only the active box workspace in prose and inline code, leaving link
   vm.runInContext("linkifyWorkspacePaths(target, 'personal')", Object.assign(context, { target }));
   await settle();
 
+  const chunk = element("div", element("p", text("/home/box/work/README")));
+  const row = element("div");
+  vm.runInContext("linkifyWorkspacePaths(chunk, 'personal', 'ada', row)", Object.assign(context, { chunk, row }));
+  row.appendChild(chunk.childNodes[0]!);
+  chunk.isConnected = false;
+  await settle();
+  assert.ok(descendants(row).some(node => node.className === "workspace-file-path"), "a streamed block stays clickable after being moved into its row");
+
   const paths = descendants(target).filter(node => node.className === "workspace-file-path");
   assert.deepEqual(paths.map(node => node.textContent), [
     "/home/box/work/examples/demo/report.md",

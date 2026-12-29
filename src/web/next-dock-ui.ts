@@ -233,6 +233,7 @@ function clearChatJump() { chatJump.saved = null; chatJump.landed = false; chatJ
 function jumpAnchorKey(node) {
   var data = node && node.dataset;
   if (!data) return "";
+  if ((data.liveBubble || data.finishing) && data.turn) return "live:" + data.turn;
   if (data.entryKey !== undefined) return "entry:" + data.entryKey; // a message by what it is, not its place (04-F7)
   if (data.foldKey) return "fold:" + data.foldKey;
   if (data.topic) return "topic:" + data.topic;
@@ -270,6 +271,12 @@ function restoreJumpPlace(view, saved) {
     var drawn = jumpAnchors(thread);
     for (var i = 0; i < saved.anchors.length; i++) {
       var at = drawn.filter(function (one) { return one.key === saved.anchors[i].key; })[0];
+      // The live bubble became the last assistant message of this turn. Match only
+      // that turn, even when its earlier tool steps also have messages.
+      if (!at && saved.anchors[i].key.startsWith("live:")) {
+        var turn = saved.anchors[i].key.slice(5);
+        at = drawn.filter(function (one) { return one.node.dataset.turn === turn && one.node.classList.contains("msg"); }).pop();
+      }
       if (!at) continue;
       view.scrollTop = Math.max(0, view.scrollTop + (at.node.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.anchors[i].offset));
       return;
@@ -380,7 +387,8 @@ function scrollToEnd(view) {
   var thread = view.querySelector(".thread");
   if (thread && thread.style) thread.style.paddingBottom = "";
   view.scrollTop = view.scrollHeight;
-  if (thread) {
+  // During a stream the top edge moves on every frame. Align only the bottom.
+  if (thread && !(typeof chat !== "undefined" && chat.live)) {
     var edge = view.getBoundingClientRect().top, cut = Array.prototype.filter.call(thread.children, function (node) { var box = node.getBoundingClientRect(); return box.top < edge && box.bottom > edge; })[0];
     var over = cut ? cut.getBoundingClientRect().bottom - edge : 0;
     if (over > 0 && over < view.clientHeight / 3) { thread.style.paddingBottom = Math.ceil(over) + "px"; view.scrollTop = view.scrollHeight; }

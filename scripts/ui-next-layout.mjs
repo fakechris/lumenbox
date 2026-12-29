@@ -1,4 +1,5 @@
 /** Real browser geometry, alongside the bookmark and control checks in ui-layout.mjs. See docs/92. */
+import { checkLiveStream } from "./live-stream-layout.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -59,6 +60,7 @@ try {
     await page.locator(".agent").first().click();
     // Waiting work collapses to a single-line pill above the composer; clicking it opens the centered focus dialog (INV-2546).
     await page.waitForSelector("#need-pill .need-pill"); await fits("the conversation");
+    await checkLiveStream(page, where);
     const menus = page.locator("#thread-menu:visible, #plus-menu:visible, #acct-menu:visible");
     for (const [trigger, menu] of [["#thread-more", "thread-menu"], ["#composer-plus", "plus-menu"], ...(width > 720 ? [["#acct-btn", "acct-menu"]] : [])]) {
       await page.locator(trigger).click();

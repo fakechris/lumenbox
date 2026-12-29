@@ -221,7 +221,7 @@ function clearMessageQuote(key) {
   return true;
 }
 
-function bubble(entry, bare) {
+function bubble(entry, bare, owner) {
   if (entry.routine && entry.told) return routineChatCard(entry);
   if (entry.aside && !entry.live) {
     var aside = el("div", "aside", entry.text), asideTime = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
@@ -272,7 +272,7 @@ function bubble(entry, bare) {
   } else if (markdown) node.innerHTML = markdown.render(entry.text, { live: bare }); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
-  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId);
+  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId, owner);
   var footer = node;
   if (entry.role === "user" && entry.handed && entry.handed.length) {
     footer = el("div", "msg-files");
@@ -607,7 +607,7 @@ function renderThread(view) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
     if (own && chat.live.text) {
-      var liveBubble = bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true);
+      var liveBubble = typeof streamBubble === "function" ? streamBubble(chat.live) : bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true);
       if (liveBubble.dataset) liveBubble.dataset.liveBubble = "1";
       thread.appendChild(liveBubble);
     }
@@ -919,7 +919,7 @@ function applyChatEvent(event) {
   else if (event.type === "turn_interrupted" && chatStopping()) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
-    if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
+    if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at, turnId: chat.live.turnId, finishing: true }]);
     storeStopOver(store, chat.agentId, chat.conversation); chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
   // Kept by the store, by the question's id (page-store.ts): said here too, for whoever tells this function directly.
