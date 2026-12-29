@@ -26,6 +26,7 @@ export const register = [
   ["host/org-managed-postgres.ts#module", "writeFileSync writeFileSync", "managed PostgreSQL deployment", "organisation operator", "operator", "private Compose project and URI", "inspect retained project before retrying setup"],
   ["host/outbox.ts#Outbox", "appendLineDurably renameSync writeFileSync", "receipts", "Outbox", "transport", "dispatch identity", "reconcile unknown delivery"],
   ["host/pending-work.ts#PendingWork", "appendLine appendLineDurably appendLineDurably renameSync writeFileSync", "pending", "PendingWork", "work owner", "admission", "recheck pending handoff"],
+  ["host/personal-labs.ts#PersonalLabs", "renameSync writeFileSync", "personal history opt-in", "signed-in person", "preference store", "installation, roster person and current pin", "missing choice is off; re-enabling applies to new roots only"],
   ["host/person-waits.ts#PersonWaits", "appendLine", "waits", "PersonWaits", "wait owner", "wait identity", "restore outstanding requests"],
   ["host/push-budget.ts#PushBudget", "appendLine", "push-budget", "PushBudget", "push scheduler", "day and channel", "restore allowance and digest"],
   ["host/question-expiry.ts#QuestionWatch", "appendLine", "questions", "QuestionWatch", "question watcher", "question deadline", "deliver expiry if still owed"],
