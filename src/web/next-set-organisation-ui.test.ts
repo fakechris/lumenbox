@@ -45,6 +45,7 @@ const emptyTokens = { tokens: [], scopes: [], serviceScopes: [], maxDays: 365 };
 const emptyAudit = { rows: [], kinds: [] };
 
 function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, auditResponse: unknown, organisation = true) {
+  const draws = { count: 0 };
   const reads: string[] = [], opened: string[] = [], documentListeners = new Map<string, ((event: { target: Node }) => void)[]>();
   const document = { body: new Node("body"), addEventListener(name: string, handler: (event: { target: Node }) => void) {
     documentListeners.set(name, [...(documentListeners.get(name) || []), handler]);
@@ -69,10 +70,12 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     directory: { data: {} },
     directoryBlock: () => null,
     publicUrlBlock: () => new Node("div"),
-    render() {},
+    render() { draws.count++; },
+    // As next-settings-ui.ts has it: the pane chosen, or the first.
+    settingsShown: () => context.settings.pane || "organisation",
   });
   vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_TOPOLOGY_JS + "\n" + NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
-  const { renderSettings } = pageFunctions(["renderSettings"], {
+  const { renderSettings } = pageFunctions(["renderSettings", "settingsShown"], {
     ...context, settingsPanes: () => ["boxes", "audit", "topology"],
     $: () => ({ content: { cloneNode: () => new Node("div") } }),
     renderSettingsPaneContent: (stage: Node, key: string) => {
@@ -87,7 +90,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     return view;
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { reads, opened, draw, renderSettings: renderSettings!, settle, context, document, documentListeners };
+  return { reads, opened, draw, draws, renderSettings: renderSettings!, settle, context, document, documentListeners };
 }
 
 test("a device list needing a person directs the operator to setup and recovers after sign-in", async () => {
@@ -247,6 +250,25 @@ test("the security overview reads public token metadata and API-shaped audit row
   assert.match(switched.text(), /Loading the security overview/);
   await admin.settle();
   assert.equal(admin.reads.length, 6, "a changed identity discards the old view and reloads it");
+});
+
+test("the overview read again is drawn when it is answered, with Settings opened on this pane by choice or with no pane chosen (INV-3884)", async () => {
+  for (const pane of ["organisation", ""]) {
+    const admin = page("admin", emptyTokens, emptyAudit);
+    admin.context.settings.pane = pane;
+    admin.draw(); await admin.settle();
+    const before = admin.draws.count;
+    vm.runInContext("retryOrganisationSecurity()", admin.context); await admin.settle();
+    assert.ok(admin.draws.count >= before + 2, `pane ${JSON.stringify(pane)}: drawn when asked and again when answered`);
+    assert.ok(!admin.draw().all().some(n => n.textContent === t("ui.org.security.loading")), `pane ${JSON.stringify(pane)}: no longer loading`);
+  }
+  // Another pane chosen meanwhile: its answer draws nothing over that pane.
+  const away = page("admin", emptyTokens, emptyAudit);
+  away.draw(); await away.settle();
+  vm.runInContext("retryOrganisationSecurity()", away.context);
+  const asked = away.draws.count;
+  away.context.settings.pane = "audit"; await away.settle();
+  assert.equal(away.draws.count, asked);
 });
 
 test("empty, failed, and signed-out overview reads have distinct retry and sign-in actions", async () => {

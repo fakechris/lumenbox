@@ -66,10 +66,13 @@ function renderSettingsPaneContent(stage, key, admin) {
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
 
+/** The pane Settings shows: the one chosen, or the first when none is (Settings opened from the side has chosen none). */
+function settingsShown() { var panes = settingsPanes(); return panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0]; }
+
 function renderSettings(view, sysStage) {
   var panes = settingsPanes(), admin = canOperateInstallation(), isSys = typeof sysStage === "function";
   if (!panes.length && !isSys) return;
-  var active = isSys ? "system" : panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0];
+  var active = isSys ? "system" : settingsShown();
   var shell = el("div", "settings-shell"), nav = el("nav", "settings-nav"), stage = el("div", "settings-stage");
   nav.setAttribute("aria-label", t("ui.next.side.settings"));
   var filterInput = el("input", "settings-nav-search");
