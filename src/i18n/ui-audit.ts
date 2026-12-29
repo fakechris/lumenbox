@@ -77,6 +77,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.act.people.add": ["加入了一个人", "added a person"],
   "ui.next.audit.act.people.role": ["改了角色", "changed a role"],
   "ui.next.audit.act.people.remove": ["移除了一个人", "removed a person"],
+  "ui.next.audit.act.people.invite-policy": ["更改邀请码登录设置", "changed invite code sign-in"],
   "ui.next.audit.act.people.sign-out": ["让人退出登录", "signed a person out"],
   "ui.next.audit.act.people.sign-in-link": ["关联了一个登录方式", "linked a sign-in"],
   "ui.next.audit.act.people.sign-in-revoke": ["收回了一个登录方式", "took a sign-in away"],

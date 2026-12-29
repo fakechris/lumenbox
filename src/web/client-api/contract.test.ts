@@ -637,6 +637,8 @@ test("minting a token or showing a pairing code needs a sign-in in the last ten 
   const connect = await post("/api/boxes/connect-codes", staleAnn, {});
   assert.deepEqual([connect.status, ((await connect.json()) as { code: string }).code], [403, "sign-in-again"], "a box's connection code from a stale sign-in");
   // Fresh, the invite works, and redeeming it is a sign-in of its own; what it was made with is on the record.
+  assert.equal((await post("/api/people/invite-policy", staleAnn, { enabled: true })).status, 403);
+  assert.equal((await post("/api/people/invite-policy", box.session("ding:ann-staff"), { enabled: true })).status, 200);
   const freshInvite = await post("/api/channels/invite", box.session("ding:ann-staff"), { principalId: "ann" });
   assert.equal(freshInvite.status, 200);
   const inviteLine = readFileSync(join(box.home, "tokens.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.kind === "invite")!;
@@ -646,7 +648,13 @@ test("minting a token or showing a pairing code needs a sign-in in the last ten 
   // Nor may a stale sign-in read a live invite's code off the people list: it would redeem into a fresh session.
   const listed = async (cookie: string) => JSON.stringify(await (await fetch(`${box.base}/api/people`, { headers: { cookie } })).json());
   assert.ok(!(await listed(staleAnn)).includes(inviteCode), "a stale sign-in sees the invite, not its code");
-  assert.ok((await listed(box.session("ding:ann-staff"))).includes(inviteCode), "a recent one sees the code");
+  const recent = box.session("ding:ann-staff");
+  assert.ok(!(await listed(recent)).includes(inviteCode), "even a recent session cannot read back an admin code");
+  const memberInvite = await post("/api/channels/invite", recent, { role: "viewer" });
+  assert.equal(memberInvite.status, 200);
+  const memberCode = ((await memberInvite.json()) as { code: string }).code;
+  assert.ok(!(await listed(staleAnn)).includes(memberCode));
+  assert.ok((await listed(recent)).includes(memberCode), "a recent session sees the ordinary member code");
 
   // Signed in again through the door: the new cookie carries the time, and the mint names it on the record.
   const entry = await fetch(`${box.base}/auth/ding`, { redirect: "manual" });

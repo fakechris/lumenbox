@@ -156,7 +156,9 @@ test("\"these are not all me\" keeps six people as an organisation, unchanged, a
     assert.equal(existsSync(join(home, MERGE_JOURNAL)), false, "no merge pending");
     const again = await call("/api/installation/merge");
     assert.deepEqual([again.body.offered, again.body.reason, again.body.severalPeople, again.body.edition], [false, "decided", true, { mode: "organisation", why: "recorded" }], "the notice instead of the offer");
-    assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 200, "nothing restricted: an organisation still invites");
+    assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 403);
+    assert.equal((await call("/api/people/invite-policy", { enabled: true })).status, 200);
+    assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 200);
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

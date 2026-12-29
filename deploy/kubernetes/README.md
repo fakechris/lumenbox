@@ -167,16 +167,22 @@ missing and which callback address to register; once one is, it shows "Sign in w
 Feishu): read the code with `kubectl -n agentbox exec deploy/agentbox-organisation -- cat
 /state/bootstrap-code`, enter it, and sign in. The other way to configure a channel is from inside the pod: the
 settings routes (`/api/channels/records`) still answer a call over loopback with the bearer token
-in `/state/ui-token`, as the invitation below does.
+in `/state/ui-token`.
 
-If nobody can sign in (the bootstrap was used and the Admins are gone), mint an invitation from
-inside the pod:
+### Organisation sign-in and recovery
 
-```sh
-kubectl -n agentbox exec deploy/agentbox-organisation -- sh -c \
-  'curl -s -X POST -H "Authorization: Bearer $(cat /state/ui-token)" -H "content-type: application/json" \
-     -d "{\"role\":\"admin\"}" http://127.0.0.1:7777/api/channels/invite'
-```
+Before upgrading, verify that an administrator can sign in through a configured channel.
+Organisations moving from a version without the invitation switch start with invitations
+off. Pending codes are cancelled. Existing sessions remain valid.
+
+An administrator who signed in recently can enable invitations under Settings → Team →
+People. If all administrators are locked out, restore the channel first. For emergency
+recovery, an authorised operator inside the pod can use the loopback bearer credential
+to POST `{"enabled":true}` to `/api/people/invite-policy`, then POST `{"role":"admin"}`
+to `/api/channels/invite`. The response contains a single-use code for the web sign-in
+page. It expires after 15 minutes. Keep it out of logs and URLs. Once access is restored,
+check the administrator's channel access and POST `{"enabled":false}` to the policy
+endpoint to cancel any remaining codes.
 
 The Ingress controller must set `X-Forwarded-For` with the client's address as its last entry
 (ingress-nginx and Traefik do): it is how the server tells a member's request from the CLI's, and

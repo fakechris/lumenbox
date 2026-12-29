@@ -291,7 +291,7 @@ export async function accountRoute(
 
 export interface InviteLoginDeps extends AccountRouteDeps {
   principals: Principals;
-  invites: Pick<InviteStore, "get" | "delete">;
+  invites: Pick<InviteStore, "get" | "delete" | "enabled">;
   waitFor(source: string): number | undefined;
   recordCodeFailure(source: string): boolean;
   source: string;
@@ -305,15 +305,25 @@ export async function inviteLoginRoute(
   req: IncomingMessage,
   deps: InviteLoginDeps,
 ): Promise<AccountRouteReply & { retryAfter?: number }> {
-  const wait = deps.waitFor(deps.source);
-  if (wait !== undefined) {
+  if (!deps.invites.enabled) {
+    deps.signInFailed("invites-disabled");
+    return { status: 403, body: apiError("invites-disabled") };
+  }
+  const limited = () => {
+    const wait = deps.waitFor(deps.source);
+    if (wait === undefined) return;
     return {
-      status: 429,
-      body: apiError("code-attempts", { seconds: wait }),
+      status: 429, body: apiError("code-attempts", { seconds: wait }),
       ...(deps.retryHeader ? { retryAfter: wait } : {}),
     };
-  }
+  };
+  const early = limited();
+  if (early) return early;
   const body = await deps.readJson();
+  // Other redemptions or a policy change may have finished while the request body arrived.
+  const late = limited();
+  if (late) return late;
+  if (!deps.invites.enabled) return { status: 403, body: apiError("invites-disabled") };
   const code = String(body.code ?? "").trim().toUpperCase();
   const invite = deps.invites.get(code);
   if (invite === undefined || invite.expiresAt < Date.now()) {

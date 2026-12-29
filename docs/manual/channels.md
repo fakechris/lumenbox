@@ -35,7 +35,12 @@ Channels.
   contact to message this connection’s default agent. This requires a default agent in the
   connection’s shared sandbox. Revoke messaging there at any time. Contacts cannot sign in
   or answer approvals. To link your own account, use a code for your existing member.
-- **Let people in:** Settings → Team → *New invite code*. A code works once, for 15 minutes.
+- **Let people in:** Organisations use their configured sign-in channels by default. To issue codes,
+  sign in again as an admin and choose Settings → Team → People → *Allow invite code sign-in*.
+  Member codes work once and default to 15 minutes. Admin invitations and recovery use a
+  16-character code shown once, valid on the web for 15 minutes. Turning codes off cancels
+  pending codes for both web and chat. Turning them back on never restores those codes.
+  Signed-in members stay signed in.
   People who wrote before they were let in wait under Settings → Channels → *Waiting to be let
   in*; one click lets them in.
 - **Let an organisation's people in:** on an organisation installation, Settings → Team → People
@@ -66,7 +71,7 @@ Channels.
 
 ### In a chat
 
-- `bind <code>` (or `绑定 <码>`) — join with an invite code.
+- `bind <code>` (or `绑定 <码>`) — join by direct message with a member code when enabled.
 - `@name <message>` — talk to one agent you can reach; any other message goes to the default
   agent, or, in an organisation, a direct message goes to your own agent.
 - `/help` — list every command this chat understands.

@@ -75,7 +75,15 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.ok(door, "the sign-in page has a door button");
   assert.equal(door[1], "/auth/fixture");
   assert.equal(door[2], "Sign in with Fixture");
-  assert.match(login, /id="code"/, "and the invite code beside it");
+  assert.doesNotMatch(login, /id="code"|invite code|api\/login/i);
+  const postPolicy = (enabled: boolean, cookie?: string) => fetch(base + "/api/people/invite-policy", {
+    method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : { authorization: "Bearer fixture" }) },
+    body: JSON.stringify({ enabled }),
+  });
+  const redeem = (code: string) => fetch(base + "/api/login", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: "Member" }),
+  });
+  assert.equal((await redeem("INVALID")).status, 403);
 
   const signIn = async (openId: string, path = door[1]) => {
     const begin = await fetch(base + path, { redirect: "manual" });
@@ -100,7 +108,7 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
     assert.equal(new URL(response.url).pathname, "/login");
     const page = await response.text();
     assert.match(page, /data-sign-in-door="fixture"/);
-    assert.match(page, /id="code"/);
+    assert.doesNotMatch(page, /id="code"|api\/login/);
     assert.doesNotMatch(page, /op-unlock|ui-token|kubectl|operator-session|href="\/bootstrap"/);
     return page;
   };
@@ -113,7 +121,7 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.match(await operator.text(), /id="op-unlock" data-next="\/"/);
   const preview = "/?view=settings&pane=mine&skillDraft=weekly-notes&source=personal&digest=abc&lang=en";
   const previewLogin = await memberLogin(preview);
-  assert.equal(/id="go" data-next="([^"]+)"/.exec(previewLogin)?.[1]?.replaceAll("&amp;", "&"), preview);
+  assert.equal(/data-next="([^"]+)"/.exec(previewLogin)?.[1]?.replaceAll("&amp;", "&"), preview);
   const previewDoor = /<a class="door"[^>]*href="([^"]+)"/.exec(previewLogin)?.[1];
   assert.ok(previewDoor);
   const returned = await signIn("ou_ana", previewDoor);
@@ -153,6 +161,17 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(stranger.headers.getSetCookie().length, 0, "and gets no session");
 
   const invite = async () => (await fetch(`${base}/api/channels/invite`, { method: "POST", headers: { authorization: "Bearer fixture", "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as Promise<{ code: string; link?: string; linkUnavailable?: string }>;
+  assert.equal((await invite()).code, "invites-disabled");
+  assert.equal((await postPolicy(true)).status, 200);
+  assert.match(await (await fetch(base + "/login")).text(), /id="code"/);
+  const member = await redeem((await invite()).code);
+  assert.equal(member.status, 200);
+  assert.equal((await postPolicy(false, member.headers.getSetCookie()[0]!.split(";")[0]!)).status, 403);
+  const pending = await invite();
+  assert.equal((await postPolicy(false)).status, 200);
+  assert.equal((await redeem(pending.code)).status, 403);
+  assert.equal((await postPolicy(true)).status, 200);
+  assert.equal((await redeem(pending.code)).status, 400);
   const withLink = await invite();
   assert.equal(withLink.link, `${publicUrl}/login?code=${withLink.code}`);
   assert.deepEqual(orgs.parseOrganisationAddress(withLink.link), { origin: publicUrl, code: withLink.code }, "the app takes the link as pasted");

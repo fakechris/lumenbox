@@ -587,7 +587,7 @@ weaker than the level requires, naming what is missing.
 
 ### Sign-in limits and what a browser is held to (INV-2204 part 2, 2026-11-27)
 
-**Sign-in limits (private and public; local has none).** Every way a credential is tried asks
+**Sign-in limits (all organisation hosts, including local forwards, and non-local personal hosts).** Every way a credential is tried asks
 one limiter (`src/web/sign-in-limits.ts`): an invite code (`POST /api/login`), the first Admin's
 code (`POST /auth/<door>`), a door's sign-in callback, a side-door token (`/mcp`), the
 installation token, and the control plane's password form (`/gateway/login`). A try is counted
@@ -596,9 +596,11 @@ user name on the password form; the first Admin's code is one account). Five wro
 address cost nothing (ten against an account); after that each doubles the wait — 2 s, 4 s, 8 s …
 up to 15 minutes — and an hour without a wrong try forgets the count. While waiting, the answer
 is `429` with `Retry-After` and the code `sign-in-limited`, given before the credential is looked
-at. Signing in clears the account's count, not the address's. The counts are in memory: a
-restart clears them, as it clears nothing that was durable before. Invite codes keep their own
-installation-wide cap as well (`CodeAttempts`, INV-2078).
+at. Signing in clears the account's count, not the address's. Organisation hosts keep the counters,
+the installation-wide code cap and alert cooldowns in `<home>/login-limits.sqlite` on the
+state volume. Each host enforces its own limits. If storage fails the host logs the problem
+and keeps enforcing limits in memory. Repeated failures trigger a private administrator alert
+at most once per sign-in method in 15 minutes. Personal hosts keep counters in memory.
 
 Sign-ins that worked (part 3, every level) and tries that did not get in are recorded in `<home>/sign-ins.jsonl` — when, which way in, the
 address, the account if any, why, and one line when a wait begins; never the code, password or

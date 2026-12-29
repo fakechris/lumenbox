@@ -6,6 +6,7 @@
  * mistake that cannot be walked back, so these check the closed direction hardest.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { Principals } from "../host/principals.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -237,6 +238,7 @@ test("a published installation refuses plain HTTP unless somebody says only this
 test("a published web server keeps member sessions across restarts without logging its operator token (INV-2045, INV-2046)", async t => {
   const { startWebServer } = await import("./server.ts");
   const home = tempDir("agentbox-session-restart-");
+  enableTestInvites(home);
   // An organisation's server as it is deployed: every interface, HTTPS in front, so private (INV-2204). The operator's calls below are the CLI's, from the server itself.
   const set = { AGENTBOX_HOME: home, AGENTBOX_INSECURE: undefined, AGENTBOX_EXPOSURE: undefined, AGENTBOX_UI_TOKEN: undefined, AGENTBOX_NO_TOKEN: undefined, AGENTBOX_PUBLIC_URL: "https://box.example.test" };
   const previous = Object.fromEntries(Object.keys(set).map(key => [key, process.env[key]]));

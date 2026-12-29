@@ -99,6 +99,7 @@ test("the app joins a throwaway organisation beside its personal installation, r
     startInstallation(t, "server", ["--token", orgToken]),
   ]);
   // The organisation's Admin hands out an invite link; the person opens it in the app.
+  assert.equal((await fetch(`${org.base}/api/people/invite-policy`, { method: "POST", headers: { authorization: `Bearer ${orgToken}`, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) })).status, 200);
   const invite = await (await fetch(`${org.base}/api/channels/invite`, { method: "POST", headers: { authorization: `Bearer ${orgToken}`, "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as { code: string };
   const address = orgs.parseOrganisationAddress(`${org.base}/login?code=${invite.code}`);
   assert.equal(address.code, invite.code);

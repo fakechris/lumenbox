@@ -64,7 +64,7 @@ const GOAL_USAGE_TEXT =
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
     key: "bind",
-    forms: [{ syntax: "bind <code>", pattern: /^(?:bind|绑定)[\s::]+([a-z0-9-]{4,12})$/i }],
+    forms: [{ syntax: "bind <code>", pattern: /^(?:bind|绑定)[\s::]+([a-z0-9-]{4,16})$/i }],
     summary: { zh: "用邀请码把自己加进来（绑定 <码> 也行）。", en: "Join with an invite code (also 绑定 <码>)." },
     doors: "every",
     who: "stranger",

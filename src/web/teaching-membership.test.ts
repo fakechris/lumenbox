@@ -1,3 +1,4 @@
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -15,6 +16,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 test("a named administrator must belong to the captured teaching box", async () => {
   const home = tempDir("agentbox-teaching-membership-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

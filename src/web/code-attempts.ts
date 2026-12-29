@@ -14,6 +14,8 @@
  * window; the refusal says how long, and the host logs each time a limit is reached.
  */
 
+import type { LoginLimitsStore } from "./login-limits-store.ts";
+
 export interface CodeAttemptLimits {
   /** Wrong codes one source may try within the window. */
   perSource: number;
@@ -31,7 +33,20 @@ export class CodeAttempts {
   constructor(
     private readonly limits: CodeAttemptLimits = CODE_ATTEMPT_LIMITS,
     private readonly now: () => number = Date.now,
-  ) {}
+    private readonly store?: LoginLimitsStore,
+    private readonly onOverallLimit?: (seconds: number) => void,
+  ) {
+    const rows = store?.load("codes:", now()).get("recent");
+    if (Array.isArray(rows)) {
+      for (const [source, times] of rows) {
+        if (typeof source !== "string" || !Array.isArray(times)) continue;
+        const recent = times.filter(at => Number.isFinite(at) && at > now() - limits.windowMs);
+        this.bySource.set(source, recent);
+        this.everyone.push(...recent);
+      }
+      this.everyone.sort((a, b) => a - b);
+    }
+  }
 
   /** Whole seconds until this source may try a code again, or undefined when it may try now. */
   waitFor(source: string): number | undefined {
@@ -53,6 +68,15 @@ export class CodeAttempts {
     const now = this.now();
     this.bySource.set(source, [...(this.bySource.get(source) ?? []), now]);
     this.everyone.push(now);
-    return this.waitFor(source) !== undefined;
+    const limited = this.waitFor(source) !== undefined;
+    for (const [key, times] of this.bySource) {
+      if (times[times.length - 1]! <= now - this.limits.windowMs) this.bySource.delete(key);
+    }
+    this.store?.save("codes:recent", [...this.bySource], now + this.limits.windowMs);
+    if (this.everyone.length === this.limits.overall) {
+      const remaining = this.everyone[0]! + this.limits.windowMs - now;
+      this.onOverallLimit?.(Math.max(1, Math.ceil(remaining / 1000)));
+    }
+    return limited;
   }
 }

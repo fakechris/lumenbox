@@ -4,6 +4,7 @@
  * the moment it first checked.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -22,6 +23,7 @@ useTempDirCleanup();
 
 test("sign-out, removal and changes to box access close open desktops; a sign-in's token acts as its person", async () => {
   const home = tempDir("open-desktops-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const upstreams: Socket[] = [];

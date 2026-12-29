@@ -1,5 +1,5 @@
 /**
- * How often a credential may be tried, off local (docs/106 §5 R4, INV-2204).
+ * How often a credential may be tried (docs/106 §5 R4, INV-2204).
  *
  * Every way of presenting a credential to this installation — an invite code, the first Admin's
  * code, a door's sign-in callback, a side-door token, the installation token, and the control
@@ -14,14 +14,10 @@
  * learns nothing. Signing in clears the account's count and not the address's: one person's
  * success says nothing about the other tries from the same address.
  *
- * **In memory.** A restart clears every count. Nothing here was durable before — no route kept a
- * lock across a restart — and the credentials a restart could help against are either long random
- * tokens or codes that `CodeAttempts` already caps for the whole installation.
- *
- * **Local has none of this.** `signInGuard` with `enabled: false` waits for nobody and records no
- * failure: a personal installation on loopback behaves as it did. A sign-in that worked is
- * recorded at every level — who came in is the other half of the record (R8).
+ * Organisation hosts persist recent failures across restarts, including on local forwards.
+ * A personal installation on loopback records successes only.
  */
+import type { LoginLimitsStore } from "./login-limits-store.ts";
 import { BlockList, isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { appendLine } from "../host/ledger-store.ts";
@@ -47,7 +43,7 @@ const MAX_KEYS = 20_000;
 interface Count { failures: number; lockedUntil: number; last: number; told: boolean }
 
 /** Which way in was tried: the limiter's namespace and the audit line's `door`. */
-export type SignInDoor = "invite-code" | "bootstrap" | "door" | "side-door" | "installation-token" | "gateway" | "client-api";
+export type SignInDoor = "all-codes" | "chat-bind" | "operator" | "invite-code" | "bootstrap" | "door" | "side-door" | "installation-token" | "gateway" | "client-api";
 
 export interface Attempt {
   door: SignInDoor;
@@ -66,7 +62,12 @@ export class SignInLimiter {
     private readonly now: () => number = Date.now,
     private readonly address: Backoff = ADDRESS_BACKOFF,
     private readonly account: Backoff = ACCOUNT_BACKOFF,
-  ) {}
+    private readonly store?: LoginLimitsStore,
+  ) {
+    for (const [key, count] of store?.load("backoff:", now()) ?? []) {
+      if (count && typeof count === "object") this.counts.set(key, count as Count);
+    }
+  }
 
   private keys(attempt: Attempt): [string, Backoff][] {
     const keys: [string, Backoff][] = [[`${attempt.door}|address|${attempt.address}`, this.address]];
@@ -79,7 +80,7 @@ export class SignInLimiter {
   private live(key: string, policy: Backoff): Count | undefined {
     const count = this.counts.get(key);
     if (count === undefined) return undefined;
-    if (this.now() - count.last > policy.forgetMs) { this.counts.delete(key); return undefined; }
+    if (this.now() - count.last >= policy.forgetMs) { this.counts.delete(key); return undefined; }
     return count;
   }
 
@@ -112,14 +113,21 @@ export class SignInLimiter {
       }
       this.counts.delete(key); // re-inserted last, so the map's order is oldest first
       this.counts.set(key, count);
+      this.store?.save("backoff:" + key, count, now + policy.forgetMs);
     }
-    while (this.counts.size > MAX_KEYS) this.counts.delete(this.counts.keys().next().value!);
+    while (this.counts.size > MAX_KEYS) {
+      const key = this.counts.keys().next().value!;
+      this.counts.delete(key);
+      this.store?.save("backoff:" + key, undefined, 0);
+    }
     return longest === 0 ? undefined : Math.ceil(longest / 1000);
   }
 
   /** A sign-in that worked: the account's count is cleared; the address keeps its own. */
   succeeded(attempt: Attempt): void {
-    if (attempt.account !== undefined) this.counts.delete(`${attempt.door}|account|${attempt.account}`);
+    if (attempt.account === undefined) return;
+    const key = `${attempt.door}|account|${attempt.account}`;
+    if (this.counts.delete(key)) this.store?.save("backoff:" + key, undefined, 0);
   }
 }
 
@@ -175,7 +183,7 @@ export function trustedProxies(value: string | undefined): BlockList | undefined
 export interface SignInRecord {
   at: string;
   door: SignInDoor;
-  /** `signed-in` is a sign-in that worked, recorded at every level (R8); the other two are off local only. */
+  /** `signed-in` is a sign-in that worked, recorded at every level (R8); failures are also recorded on local organisation hosts. */
   outcome: "failed" | "limited" | "signed-in";
   address: string;
   /**
@@ -204,6 +212,7 @@ export function signInLedger(path: string, log: (line: string) => void): (record
 }
 
 export interface SignInGuard {
+  overallCodeLimit(seconds: number): void;
   readonly enabled: boolean;
   /** Before the credential is looked at: the seconds to wait (answer 429 with `Retry-After`), or undefined. */
   blocked(attempt: Attempt): number | undefined;
@@ -214,8 +223,21 @@ export interface SignInGuard {
 }
 
 /** The limiter and the record behind one call per outcome. Disabled — local — it does nothing at all. */
-export function signInGuard(options: { enabled: boolean; limiter?: SignInLimiter; record: (record: SignInRecord) => void; log: (line: string) => void; now?: () => Date }): SignInGuard {
-  const limiter = options.limiter ?? new SignInLimiter();
+export function signInGuard(options: {
+  enabled: boolean; limiter?: SignInLimiter; store?: LoginLimitsStore;
+  alert?: (door: SignInDoor, seconds: number) => void;
+  record: (record: SignInRecord) => void; log: (line: string) => void; now?: () => Date;
+}): SignInGuard {
+  const now = () => options.now?.().getTime() ?? Date.now();
+  const limiter = options.limiter ?? new SignInLimiter(now, undefined, undefined, options.store);
+  const muted = options.store?.load("alert:", now()) ?? new Map<string, unknown>();
+  const alert = (door: SignInDoor, seconds: number) => {
+    if (!options.alert || Number(muted.get(door) ?? 0) > now()) return;
+    const until = now() + 15 * 60_000;
+    muted.set(door, until);
+    options.store?.save("alert:" + door, until, until);
+    options.alert(door, seconds);
+  };
   const line = (attempt: Attempt, outcome: SignInRecord["outcome"], more: Partial<SignInRecord>): SignInRecord => ({
     at: (options.now?.() ?? new Date()).toISOString(), door: attempt.door, outcome, address: attempt.address,
     ...(attempt.peer !== undefined && attempt.peer !== attempt.address ? { peer: attempt.peer } : {}),
@@ -223,6 +245,11 @@ export function signInGuard(options: { enabled: boolean; limiter?: SignInLimiter
   });
   return {
     enabled: options.enabled,
+    overallCodeLimit(seconds) {
+      if (!options.enabled) return;
+      options.record(line({ door: "all-codes", address: "installation" }, "limited", { seconds }));
+      alert("all-codes", seconds);
+    },
     blocked(attempt) {
       if (!options.enabled) return undefined;
       const wait = limiter.waitFor(attempt);
@@ -237,7 +264,8 @@ export function signInGuard(options: { enabled: boolean; limiter?: SignInLimiter
     failed(attempt, reason, counts = true) {
       if (!options.enabled) return;
       options.record(line(attempt, "failed", { reason }));
-      if (counts) limiter.failed(attempt);
+      const wait = counts && limiter.failed(attempt);
+      if (wait) alert(attempt.door, wait);
     },
     succeeded(attempt) {
       // Who got in, at every level: the record of sign-ins is not only the ones that failed (R8).

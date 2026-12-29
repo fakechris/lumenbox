@@ -112,3 +112,13 @@ test("an interrupted private send stays unconfirmed on restart and is never repl
   assert.equal(restored.view().recent?.[0]?.deliveries[0]?.status, "unknown");
   assert.equal(sent.length, 1);
 });
+
+test("login alerts go to the administrator privately with their own details", async () => {
+  const { alerts, sent } = fixture();
+  const item = alerts.loginLimit("invite-code", 30)!;
+  await tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /登录失败次数过多[\s\S]*invite-code[\s\S]*30 秒/);
+  assert.ok(sent[0]!.endsWith("?adminAlert=" + item.id));
+  assert.doesNotMatch(sent[0]!, /预算|用量|回合/);
+});

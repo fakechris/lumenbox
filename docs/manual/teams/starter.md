@@ -114,7 +114,7 @@ That is the case for the daily column's "Ada alone".
 1. Settings → Channels → *Add channel*, choose `feishu` or `dingtalk`, and paste the app
    credentials.
 2. On the channel's row, keep Ada as the default agent and choose *groups: only when addressed*.
-3. Settings → Team → *New invite code*; in the group, each person sends `bind <code>`.
+3. Sign in through your organisation. If an admin has enabled member invitations, send `bind <code>` in a direct message.
 4. Mention the app in the group with a request. `团队` lists the four, `看板` shows the board,
    `/help` lists every command.
 

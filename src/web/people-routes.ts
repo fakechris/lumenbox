@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 /**
  * Managing the people of an installation (INV-2053, INV-2054, INV-2056, INV-2057): the People list an
  * admin reads (each person's doors, when they were last active, their personal-box quota and use),
@@ -21,7 +21,7 @@ import type { DiskNotice } from "../host/disk-watch.ts";
 import { unrecorded, unrecordedMint } from "./admin-act.ts";
 
 /** A live code: who it admits (or links), what the admin wrote it is for, and until when. */
-export interface PendingInvite extends Invite { note?: string }
+export interface PendingInvite extends Invite { note?: string; inviteId?: string }
 
 /** How long a code may last: fifteen minutes unless the admin chose longer. */
 export const INVITE_MINUTES = [15, 60, 24 * 60, 7 * 24 * 60] as const;
@@ -108,7 +108,8 @@ type Reply = { status: number; body: unknown };
 export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Reply | undefined> {
   const removing = route === "POST /api/principals/remove";
   const revoking = route === "POST /api/principals/revoke-sign-in";
-  if (!removing && !revoking && !["GET /api/people", "POST /api/principals/logout", "POST /api/channels/invite"].includes(route)) return undefined;
+  const policy = route === "POST /api/people/invite-policy";
+  if (!policy && !removing && !revoking && !["GET /api/people", "POST /api/principals/logout", "POST /api/channels/invite"].includes(route)) return undefined;
   const delegated = () => route === "POST /api/principals/logout" && deps.sessionDelegate?.();
   if (!delegated() && deps.refusedAdmin()) return { status: 0, body: undefined };
   const now = (deps.now ?? Date.now)();
@@ -125,7 +126,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     return {
       status: 200,
       body: {
-        installation: principals.installation(),
+        installation: principals.installation(), invitesEnabled: invites.enabled,
         ...(deps.ledger !== undefined ? { ledger: deps.ledger() } : {}), ...(disk !== undefined ? { disk } : {}),
         people: people.map(person => ({
           id: person.id, name: person.name, role: person.role, identities: person.identities,
@@ -139,7 +140,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
           self: person.id === self,
         })),
         invites: invites.list().map(invite => ({
-          ...(invite.code !== undefined && showCodes ? { code: invite.code } : {}), role: invite.role, expiresAt: invite.expiresAt,
+          ...(invite.inviteId ? { inviteId: invite.inviteId } : invite.code !== undefined && showCodes ? { code: invite.code } : {}), role: invite.role, expiresAt: invite.expiresAt,
           ...(invite.principalId !== undefined ? { principalId: invite.principalId, name: principals.byId(invite.principalId)?.name } : {}),
           ...(invite.note !== undefined ? { note: invite.note } : {}),
         })),
@@ -228,20 +229,33 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
   // being signed out. Without a principalId it admits a new person at the named role (an organisation only, INV-1689).
   const fresh = deps.freshSignIn();
   if (!fresh.ok) return { status: 403, body: fresh.error };
+  const org = principals.installation().mode === "organisation";
+  if (policy) {
+    if (!org || typeof body.enabled !== "boolean") return { status: 400, body: apiError("body-invalid") };
+    const refused = unrecorded(deps.record, {
+      act: "people.invite-policy", before: String(invites.enabled), after: String(body.enabled),
+    });
+    if (refused) return refused;
+    invites.configure(body.enabled);
+    return { status: 200, body: { invitesEnabled: invites.enabled } };
+  }
+  if (!invites.enabled) return { status: 403, body: apiError("invites-disabled") };
   const principalId = typeof body.principalId === "string" && body.principalId !== "" ? body.principalId : undefined;
   const person = principalId === undefined ? undefined : principals.byId(principalId);
   if (principalId === undefined) principals.requireOrganisation();
   else if (person === undefined) return { status: 404, body: apiError("person-unknown", { person: principalId }) };
   const role: Role = person?.role ?? (body.role === "admin" || body.role === "viewer" ? body.role : "driver");
   const note = typeof body.note === "string" ? body.note.trim().slice(0, NOTE_LIMIT) : "";
-  const minutes = inviteMinutes(body.minutes);
-  const invite: PendingInvite = { role, ...(person ? { principalId: person.id } : {}), ...(note ? { note } : {}), expiresAt: now + minutes * 60_000 };
+  const privileged = org && role === "admin";
+  const minutes = privileged ? 15 : inviteMinutes(body.minutes);
+  const invite: PendingInvite = { role, ...(privileged ? { inviteId: randomUUID() } : {}), ...(person ? { principalId: person.id } : {}), ...(note ? { note } : {}), expiresAt: now + minutes * 60_000 };
   // An invite is a credential, so its record is tokens.jsonl's (token-ledger.ts), written before the code exists (INV-2313).
   const unwritten = unrecordedMint(() => deps.recordInvite({ ...(person ? { for: person.id } : {}), role, expiresAt: new Date(invite.expiresAt).toISOString(), ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}) }));
   if (unwritten) return unwritten;
-  const code = deps.newCode();
+  const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+  const code = privileged ? Array.from({ length: 16 }, () => alphabet[randomInt(alphabet.length)]).join("") : deps.newCode();
   invites.set(code, invite);
   deps.log(`channel invite: ${person ? `for ${person.name}` : role}, ${minutes} min, created`); // never the code: a log reader could redeem it
   const forPerson = person ? { principalId: person.id, name: person.name } : {};
-  return { status: 200, body: { code, ...invite, ...forPerson, minutes, ...invitationLink(deps.publicUrl, code) } }; // the link the app accepts (INV-1701)
+  return { status: 200, body: { code, ...invite, ...forPerson, minutes, ...(privileged ? {} : invitationLink(deps.publicUrl, code)) } }; // the link the app accepts (INV-1701)
 }

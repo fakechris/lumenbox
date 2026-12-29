@@ -7,6 +7,7 @@
  * check passed. The role has to decide the upstream, not just the routes.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NOVNC_BASE_PORT, NOVNC_VIEW_ONLY_BASE_PORT } from "../protocol/index.ts";
@@ -96,6 +97,7 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   const { startWebServer } = await import("./server.ts");
 
   const home = tempDir("desktop-role-");
+  enableTestInvites(home);
   const keys = ["AGENTBOX_HOME", "AGENTBOX_TRUST_GATEWAY_IDENTITY", "AGENTBOX_UI_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE"] as const;
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];

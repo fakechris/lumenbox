@@ -1,9 +1,9 @@
 /**
  * Where an installation is reachable, and what that requires of it (docs/106 §5, INV-2204).
  *
- * The first test pins `local` — every personal installation and the desktop app — as it was before
- * levels existed: it was written against the code before the change and passed there unchanged.
+ * Local organisation forwards have the same failed sign-in protection as published hosts.
  */
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
@@ -22,6 +22,7 @@ const restore = () => { for (const key of KEYS) { if (ORIGINAL[key] === undefine
 async function serve(t: TestContext, options: { host?: string; token?: string; prepare?: (home: string) => void; loginFetch?: typeof fetch }, env: Env = {}) {
   const { startWebServer } = await import("./server.ts");
   const home = tempDir("agentbox-exposure-");
+  enableTestInvites(home);
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, env, { AGENTBOX_HOME: home });
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
@@ -73,9 +74,10 @@ test("local is what it was: no token on loopback, ?token= to a cookie, the beare
   assert.equal(me.status, 200);
   assert.equal((await me.json() as { role: string }).role, "driver");
 
-  // No sign-in limiter on the token at local (INV-2204 part 2 pins this before adding one elsewhere): a wrong token is a 401 however often.
-  for (let n = 0; n < 12; n += 1) assert.equal((await get("/api/me", { authorization: "Bearer wrong" })).status, 401);
-  assert.equal((await get("/api/me", { authorization: `Bearer ${TOKEN}` })).status, 200, "and the right one still opens");
+  // The first wrong token above counts. A valid session is usable while wrong credentials are limited.
+  for (let n = 0; n < 5; n++) assert.equal((await get("/api/me", { authorization: "Bearer wrong" })).status, 401);
+  assert.equal((await get("/api/me", { authorization: "Bearer wrong" })).status, 429);
+  assert.equal((await get("/api/me", { authorization: `Bearer ${TOKEN}` })).status, 200, "the right token still opens");
   // The page's own requests carry the address it was loaded from; so do the app's, which loads http://127.0.0.1:<port>/.
   const own = new URL((await get("/login")).url).origin;
   const fromPage = await fetch(`${own}/api/channels/invite`, { method: "POST", headers: { cookie: `agentbox_ui=${TOKEN}`, origin: own, "content-type": "application/json" }, body: JSON.stringify({ role: "viewer" }) });

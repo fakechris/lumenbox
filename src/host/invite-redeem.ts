@@ -33,6 +33,9 @@ export function redeemInvite(principals: Principals, invite: Invite, identity: s
     const person = principals.byId(invite.principalId);
     const target = person === undefined ? undefined : roster.find(entry => entry.id === person.id);
     if (target === undefined) return { kind: "gone" };
+    // Recheck the current roster after reload: promotion must not turn an old
+    // member code into an administrator credential.
+    if (principals.installation().mode === "organisation" && target.role === "admin" && invite.role !== "admin") return { kind: "gone" };
     target.identities.push(identity);
     principals.save(roster, browserSignIn);
     return { kind: "linked", person: principals.byId(target.id) ?? target };
