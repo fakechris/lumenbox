@@ -28,7 +28,8 @@ export type Execute = (input: {
   version: string;
   root: Omit<Root, "expected" | "applicable">;
   observe: (strategy: string, evidence: string) => void;
-  charge: (amount: number) => void;
+  /** Reserve the maximum upfront. An unsettled call retains that maximum. */
+  charge: (amount: number) => (actual: number) => void;
   signal: AbortSignal;
 }) => Promise<readonly string[]>;
 
@@ -45,7 +46,8 @@ function metrics(rows: Row[]) {
   const cost = rows.reduce((sum, r) => sum + r.cost, 0);
   const passed = rows.filter(r => r.status === "passed").length;
   const times = rows.map(r => r.ms).sort((a, b) => a - b);
-  return { passed, cost, perSuccess: passed ? cost / passed : null, p95Ms: times[Math.ceil(times.length * 0.95) - 1] };
+  return { passed, cost, firstPassRate: passed / rows.length, p50Ms: times[Math.ceil(times.length * 0.5) - 1],
+    perSuccess: passed ? cost / passed : null, p95Ms: times[Math.ceil(times.length * 0.95) - 1] };
 }
 
 function compare(before: Row[], after: Row[]) {
@@ -120,6 +122,17 @@ export function campaign(input: Experiment, execute: Execute) {
           }
           cost += amount;
           spent += amount;
+          let settled = false;
+          return actual => {
+            check();
+            if (settled || !Number.isFinite(actual) || actual < 0 || actual > amount) {
+              refused = true;
+              throw Error("invalid cost settlement");
+            }
+            settled = true;
+            cost -= amount - actual;
+            spent -= amount - actual;
+          };
         },
         observe(strategy, detail) {
           check();

@@ -6,6 +6,11 @@
  *   npm run eval -- campaign --ref HEAD --calls 100 --timeout-ms 30000 --out /tmp/control.json
  *     Add --against <other-ref> to fix the script and vary only the product.
  *     Offline dev controls on one frozen product. Counts scripted calls, never a quality score.
+ *   npm run eval -- paired --plan FILE --provider NAME --approve-microusd N --out NEW_FILE [--verify]
+ *     Real dispatch advice versus observation. Costs money. See PairPlan in src/evals/paired-episode.ts.
+ *     Limits are microdollars. Rates are USD per million input, output, read and write tokens.
+ *     Provider must expose a known context window and complete token counts. Unknown spend retains
+ *     a full reservation. Only --verify opens validation and test after dev qualifies.
  *   npm run eval -- run                      the test split, 3 attempts a task, on the configured
  *                                            provider. Costs money. Writes the result beside the
  *                                            release scorecards and docs/evals/REPORT-<date>-<model>.md
@@ -548,7 +553,52 @@ async function campaign(args, out) {
   }
 }
 
-const COMMANDS = { campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
+async function paired(args, out) {
+  const flags = new Set(["--plan", "--provider", "--approve-microusd", "--out", "--verify"]);
+  for (let i = 0; i < args.rest.length; i++) {
+    const key = args.rest[i];
+    if (!flags.delete(key) || (key !== "--verify" && (!args.rest[++i] || args.rest[i].startsWith("--")))) throw Error("invalid paired arguments");
+  }
+  const amount = Number(args.flag("--approve-microusd"));
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw Error("paired needs explicit --approve-microusd");
+  flags.delete("--verify");
+  if (flags.size) throw Error("missing " + [...flags].join(", "));
+  const input = JSON.parse(readFileSync(args.flag("--plan"), "utf8"));
+  if (input.fake !== undefined || input.limits?.cost > amount) throw Error("invalid live plan or approval");
+  const { loadConfig, applyConfigEnv } = await import("../src/config.ts");
+  const { resolveProviderPreset, hasCredential } = await import("../src/host/provider.ts");
+  applyConfigEnv(loadConfig());
+  const provider = resolveProviderPreset(args.flag("--provider"));
+  if (!provider || provider.model !== input.model || !hasCredential(provider)) throw Error("check preset, credentials and plan model");
+  const { livePair } = await import("../src/evals/paired-episode.ts");
+  const run = livePair(input, provider, amount);
+  const target = args.flag("--out");
+  const original = process.env.AGENTBOX_HOME;
+  const scratch = mkdtempSync(join(tmpdir(), "paired-eval-"));
+  try {
+    process.env.AGENTBOX_HOME = scratch;
+    const { openSync, closeSync } = await import("node:fs");
+    const fd = openSync(target, "wx", 0o600);
+    const rounds = [];
+    try {
+      const dev = await run.dev();
+      rounds.push(dev);
+      if (args.has("--verify") && dev.reason === "shortlist") rounds.push(...await run.verify());
+      for (const r of rounds) out(r.split + " " + r.reason + " " + JSON.stringify(r.parent));
+      return 0;
+    } finally {
+      try {
+        writeFileSync(fd, JSON.stringify({ commit: git(["rev-parse", "HEAD"]), approvedMicroUSD: amount, ...run.report(), rounds }, null, 2));
+      } finally { closeSync(fd); }
+    }
+  } finally {
+    if (original === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = original;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const COMMANDS = { paired, campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
 
 export async function main(argv, out = line => console.log(line)) {
   const args = parseArgs(argv);

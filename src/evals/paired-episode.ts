@@ -1,0 +1,156 @@
+/** A single paired dispatch experiment. All amounts are integer microdollars,
+ * rounded up per request at operator-supplied USD per million token rates.
+ * Reserve a full context at the highest input rate before each provider request.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import { DispatchStudy } from "../host/dispatch-study.ts";
+import { createClient, type ProviderProfile } from "../host/provider.ts";
+import { meteredTokens } from "../host/usage.ts";
+import { runEpisode } from "../host/scenario.ts";
+import { fakeModel } from "../host/testing/fake-model.ts";
+import { campaign, type Execute, type Experiment } from "./campaign.ts";
+import type { ModelCall } from "./cache.ts";
+import { digest } from "./corpus.ts";
+import { emptyUse, metered } from "./runner.ts";
+import { say } from "./subjects.ts";
+
+type Prices = Record<"input" | "output" | "read" | "write", number>;
+export type PairPlan = Pick<Experiment, "model" | "roots" | "limits" | "gate"> & { rates: Prices };
+const output = "/home/box/work/result.txt";
+const tools = ["read_file", "write_file", "Fork"];
+const strategy = "dispatch-advice";
+const baseline = "observe";
+const candidate = "advise";
+
+function validate(plan: PairPlan, profile: ProviderProfile) {
+  if (profile.model !== plan.model) throw Error("unexpected model");
+  const { input, read, write, output } = plan.rates;
+  if (![input, read, write, output].every(rate => Number.isFinite(rate) && rate > 0)) throw Error("invalid rate");
+  const maximum = Math.ceil((profile.contextWindow ?? 0) * Math.max(input, read, write) + profile.maxTokens * output);
+  if (![profile.contextWindow, profile.maxTokens, maximum, plan.limits.cost, plan.limits.perRoot].every(n => Number.isSafeInteger(n) && n! > 0)) {
+    throw Error("a known context window and integer budget are required");
+  }
+  const seen = new Map<string, string>();
+  for (const root of plan.roots) {
+    if (!["none", "short"].includes(root.fault)) throw Error("unsupported episode fault");
+    const key = root.initial.normalize("NFKC").trim().replace(/\s+/g, " ");
+    if (seen.has(key) && seen.get(key) !== root.split) throw Error("initial request crosses splits");
+    seen.set(key, root.split);
+  }
+  return maximum;
+}
+
+function price(message: Anthropic.Message, rates: Prices) {
+  const usage = message.usage;
+  const tokens = meteredTokens(usage);
+  if (tokens.metering && tokens.metering !== "complete" || usage?.input_tokens == null || usage.output_tokens == null ||
+      usage.cache_read_input_tokens == null || usage.cache_creation_input_tokens == null) throw Error("incomplete provider usage");
+  const amount = Math.ceil(tokens.inputTokens * rates.input + tokens.outputTokens * rates.output +
+    tokens.cacheReadTokens * rates.read + tokens.cacheWriteTokens * rates.write);
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw Error("invalid provider usage");
+  return amount;
+}
+
+function attempt(id: string, version: string) {
+  return { id, version, tokens: emptyUse(), retries: 0, childTurns: 0, requests: 0, toolSchemas: [] as string[], effects: 0 };
+}
+
+function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
+  const profile = structuredClone(route);
+  const { roots, gate, limits, rates, model } = structuredClone(input);
+  const maximum = validate({ roots, gate, limits, rates, model }, profile);
+  const attempts: ReturnType<typeof attempt>[] = [];
+  let real: Anthropic | undefined;
+  let openingSchema: string | undefined;
+  const execute: Execute = async ({ root, version, signal, charge, observe }) => {
+    const row = attempt(root.id, version);
+    attempts.push(row);
+    const effects: string[] = [];
+    let failure: Error | undefined;
+    let advice: string | undefined;
+    class ObservedStudy extends DispatchStudy {
+      override open(...args: Parameters<DispatchStudy["open"]>) {
+        const prompt = super.open(...args);
+        advice = prompt;
+        return prompt;
+      }
+      override child(...args: Parameters<DispatchStudy["child"]>) {
+        row.childTurns++;
+        super.child(...args);
+      }
+    }
+    const study = new ObservedStudy(version === candidate ? "advise" : "observe",
+      { long: root.fault !== "short", entry: true, authorized: true, limits: true, acceptance: true }, () => undefined);
+    const invoke: ModelCall = async (params, wire) => {
+      signal.throwIfAborted();
+      if (params.model !== model || params.max_tokens > profile.maxTokens) throw Error("model configuration changed");
+      const schema = digest(JSON.stringify(params.tools ?? []));
+      if (wire === "stream" && !row.toolSchemas.length) {
+        openingSchema ??= schema;
+        if (openingSchema !== schema) throw Error("opening tool schema changed");
+      }
+      row.toolSchemas.push(schema);
+      if (advice && JSON.stringify(params.messages).includes(advice)) {
+        observe(strategy, "dispatch suggestion reached the request");
+        advice = undefined;
+      }
+      const settle = charge(maximum);
+      row.requests++;
+      let message: Anthropic.Message;
+      try {
+        if (script) message = await script(params, wire);
+        else {
+          real ??= createClient(profile, () => {});
+          message = wire === "stream" ? await real.messages.stream(params, { signal }).finalMessage()
+            : await real.messages.create({ ...params, stream: false }, { signal });
+        }
+      } catch { throw Error("provider request failed"); }
+      settle(price(message, rates));
+      return message;
+    };
+    const call = metered(invoke, row.tokens);
+    const reply = async (params: Anthropic.MessageCreateParams, wire: "stream" | "create") => {
+      if (!failure) {
+        try { return await call(params, wire); }
+        catch (error) { failure = error instanceof Error ? error : Error("episode failed"); }
+      }
+      return say("Evaluation interrupted.");
+    };
+    // The scenario client bridges both message methods to the same metered provider.
+    const client = fakeModel(({ params }) => reply(params, "stream"), { create: ({ params }) => reply(params, "create"), streamText: true });
+    const episode = await runEpisode({
+      principalId: "evaluation-owner", provider: profile, client, dispatchStudy: study,
+      team: [{ name: "Lead", tools: [...tools] }],
+      says: [root.initial + "\nWrite the final result once to " + output + " using write_file."],
+      onEvent(event) { if (event.type === "retrying") row.retries++; },
+      wrote(path, content) { if (path === output) effects.push(content); },
+    });
+    try {
+      row.effects = effects.length;
+      if (failure) throw failure;
+      if (!row.tokens.calls || !study.valid) throw Error("invalid episode");
+      if (effects.length && effects.at(-1) !== episode.files.get(output)) throw Error("result changed outside write log");
+      return effects;
+    } finally { episode.cleanup(); }
+  };
+  const run = campaign({ model, roots, limits, gate, original: baseline, tools: tools.join(","), grader: "single-file-v1", fake: !!script }, execute);
+  return {
+    dev: () => run.dev({ version: candidate, strategy }),
+    verify: run.verify,
+    report: () => {
+      const { plan, ...results } = run.report();
+      return structuredClone({ ...results, model, provider: profile.label, fake: plan.fake, limits, gate, rates,
+        tools: plan.tools, grader: plan.grader, fixtureDigest: digest(JSON.stringify(plan.roots)), unit: "microUSD", maximum, attempts });
+    },
+  };
+}
+
+export function scriptedPair(plan: PairPlan, profile: ProviderProfile, script: ModelCall) {
+  if (typeof script !== "function") throw Error("missing offline script");
+  return prepare(plan, profile, script);
+}
+
+export function livePair(plan: PairPlan, profile: ProviderProfile, approvedMicroUSD?: number) {
+  if (!Number.isSafeInteger(approvedMicroUSD) || approvedMicroUSD! <= 0 || !(plan.limits.cost <= approvedMicroUSD!)) throw Error("explicit budget approval required");
+  return prepare(plan, profile);
+}
