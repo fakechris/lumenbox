@@ -1,4 +1,4 @@
-import { turnPrecheck, type HistoryPolicy } from "./history-precheck.ts";
+import { historyRequest } from "./history-request.ts";
 import type { TranscriptEntry } from "./transcript-entry.ts";
 export type { TranscriptEntry } from "./transcript-entry.ts";
 import { branchMessages, isSidechat } from "../web/sidechat.ts";
@@ -272,7 +272,7 @@ function teammatesOf(registry: AgentRegistry, agentId: string): AgentRecord[] {
 const HISTORY_LIMIT = envNumber("AGENTBOX_HISTORY_LIMIT", 400);
 
 export interface TurnDeps {
-  historyPrecheck?: { allow: HistoryPolicy; held: () => ReadonlyMap<string, string> };
+  historyPrecheck?: Parameters<typeof historyRequest>[0];
   reviewWork?: import("./work-brief.ts").MeteredReview;
   client: Anthropic;
   registry: AgentRegistry;
@@ -1843,12 +1843,11 @@ ${outcome.text}`;
   const reference = branchMessages(deps.registry, bus, agent.id, conversation, isolated, policyForModel(provider).keepTailTokens);
   const messages: Anthropic.MessageParam[] = [...reference, ...historyToMessages(requestHistory(history, provider, readKept))];
   // Never keep a retrieved hint beside a transcript entry. Permission is only for this request.
-  const prior = deps.historyPrecheck && !continuing && !isolated && !sideWork && !audit && !routineContext &&
+  const prior = deps.historyPrecheck && !capture && !continuing && !isolated && !sideWork && !audit && !routineContext &&
     personOpened && inbound.length === 1 && rosterTools.some(t => t.name === "ReadHistory")
-    ? turnPrecheck(deps.registry, agent.id, historyConversation, inbound[0]!.id, speakersOf(inbound).by?.[0], turnText,
-      () => JSON.stringify(messages) + beside, deps.historyPrecheck.allow, deps.historyPrecheck.held)
+    ? historyRequest(deps.historyPrecheck, deps.registry, agent.id, historyConversation, work, speakersOf(inbound).by?.[0], inbound[0]!.id, turnText)
     : undefined;
-  if (!continuing) messages.push({ role: "user", content: turnText + beside + (prior?.text ?? "") });
+  if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
   const study = deps.dispatchStudy;
@@ -2296,7 +2295,7 @@ ${outcome.text}`;
         ...effortConfig(answering, "turn", deps.effort),
         system,
         tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
-        messages,
+        messages: prior?.request(messages, round === 0 && !steered.length) ?? messages,
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
@@ -3059,7 +3058,7 @@ ${outcome.text}`;
           {
             agent,
             registry,
-            priorRead: prior?.read,
+            priorRead: prior?.reader(toolUse.id),
             bus,
             executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck, calledTool), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
             dispatchStudy: study,

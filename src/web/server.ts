@@ -711,7 +711,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   let probeKeeper: ProbeKeeper | undefined; // set on admin notification setup; a probe before that is only broadcast (INV-1553)
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
-  const orchestrator = new Orchestrator({ historyPin: person => labs.pin(person), local: lateReach(() => thisComputer.reach),
+  const orchestrator = new Orchestrator({ historyPin: person => labs.pin(person),
+    observeHistory: row => log("[history] " + JSON.stringify(row)), local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     personWaits: (agentId, conversation) => [...questions.list().filter(item => item.expiresAt > Date.now()), ...pendingSecrets.list(), ...pendingHandovers.list()]
       .filter(item => item.agentId === agentId && (item.conversation ?? MAIN_CONVERSATION) === conversation).length,

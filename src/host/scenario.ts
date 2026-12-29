@@ -63,6 +63,7 @@ import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { saidIn, toldBy } from "./testing/told.ts";
 import { scenarioRunOf } from "./scenario-routine.ts";
+import { historyFor, type PersonalHistory } from "./history-request.ts";
 import { runTurn, type TurnEvent } from "./turn.ts";
 import { runForOutcome } from "./turn-run.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -333,6 +334,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  personalHistory?: PersonalHistory;
   signal?: AbortSignal;
   historyPrecheck?: import("./history-precheck.ts").HistoryPolicy;
   skillProvenance?: import("./skill-provenance.ts").SkillProvenance;
@@ -573,7 +575,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let turnEnded: ((turnId: string) => void) | undefined;
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
-  const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
+  const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots,undefined,options.personalHistory?.historyPin);
   if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
   const bus: AgentBus = new AgentBus(registry, (record, inbound, signal, conversation, _acknowledge, { turnId, executionId }) =>
     runGoalTurn(goalLoop, goalGate, record.id, conversation, inbound, onGoalTurn => runForOutcome(signal, async onEnd => {
@@ -601,7 +603,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
-      historyPrecheck: options.historyPrecheck && { allow: options.historyPrecheck, held: () => new Map() },
+      historyPrecheck: options.personalHistory ? historyFor(options.personalHistory, inbound[0], () => new Map()) : options.historyPrecheck && { allow: options.historyPrecheck, held: () => new Map() },
       hostRunner: options.hostRunner,
       skillProvenance: options.skillProvenance,
       dispatchStudy: options.dispatchStudy,
@@ -696,7 +698,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
 
   const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
+    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, ...(options.personalHistory ? {personId: options.principalId} : {}), principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     // A fork's report is handed over after its turn ended, once its record has what became of it: quiet is after that.

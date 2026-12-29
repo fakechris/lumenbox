@@ -48,6 +48,8 @@ test("visible, ambiguous, overly frequent and unavailable history stays out of t
   assert.equal(precheck("之前 INV-701 的方案", source([note("INV-7012", "a"), summary(1)]), ""), undefined);
   assert.equal(precheck("之前 INV-701extra", source([note("INV-701", "a"), summary(1)]), ""), undefined);
   assert.equal(precheck("之前 INV-701", source([note("INV-701extra", "a"), summary(1)]), ""), undefined);
+  assert.equal(precheck(ask, source([note("青松 一期", "a"), note("青松 二期", "b"), summary(2)]), ""), undefined);
+  assert.equal(precheck("上次 INV-701", source([note("INV-701 A", "same"), note("INV-701 B", "same"), summary(2)]), ""), undefined);
   const terms = ["AAA", "BBB", "CCC", "DDD", "EEE"];
   const hints = precheck(`上次 ${terms.join(" ")}`, source([...terms.map(t => note(t, t)), summary(terms.length)]), "")!;
   assert.equal(hints.text.match(/prior:/g)?.length, 3);
@@ -144,4 +146,84 @@ test("another principal cannot steer a turn that has a live pointer", async () =
   } finally {
     episode.cleanup();
   }
+});
+
+test("personal recall uses the admitted choice and stops at revocation, even before the next model call", async () => {
+  const { runEpisode } = await import("./scenario.ts");
+  const { PersonalLabs } = await import("./personal-labs.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { rmSync } = await import("node:fs");
+  const home = tempDir("history-choice-");
+  try {
+    const labs = new PersonalLabs(home);
+    for (const mode of ["off", "on", "disable", "revoke", "denied"]) {
+      labs.set("reader", mode !== "off");
+      let allowed = mode !== "denied";
+      const sent: string[] = [], stats: unknown[] = [], events: unknown[] = [];
+      let prepare: (conversation: string) => void;
+      const ep = await runEpisode({
+        team: [{ name: "Reader" }], says: [], principalId: "reader",
+        onEvent: event => events.push(event),
+        personalHistory: {
+          historyPin: person => labs.pin(person),
+          mayDrive: (_agent, id) => allowed && id === "reader",
+          observeHistory: row => stats.push(row),
+        },
+        turnOpening: async (agent, batch) => prepare(workHistoryConversation(batch[0]?.work, agent, "main")),
+        drive: async ({ registry, frontId, say }) => {
+          prepare = thread => {
+            registry.appendTranscript(frontId, note("INV-818 海棠" + " ".repeat(150) + "原文尾部", "source"), thread);
+            registry.appendTranscript(frontId, note("INV-818 不可见", "other", "someone"), thread);
+            registry.appendTranscript(frontId, summary(2), thread);
+          };
+          await say("上次 INV-818 怎么定的？");
+        },
+        script: ({ messages }) => {
+          sent.push(JSON.stringify(messages));
+          if (sent.length === 1 && sent[0]!.includes("prior:source")) {
+            if (mode === "disable") labs.set("reader", false);
+            if (mode === "revoke") allowed = false;
+            return { call: "ReadHistory", input: { around: "prior:source" } };
+          }
+          return { say: "Received." };
+        },
+      });
+      try {
+        const hit = !["off", "denied"].includes(mode);
+        assert.equal(sent[0]!.includes("海棠"), hit, mode);
+        assert.equal(sent.length, hit ? 2 : 1, mode);
+        assert.equal(sent.join("").includes("原文尾部"), mode === "on", mode);
+        if (mode !== "on") assert.doesNotMatch(sent[1] ?? "", /海棠/);
+        assert.doesNotMatch(sent.join(""), /不可见/);
+        if (hit) assert.ok(stats.length > 0);
+        assert.doesNotMatch(JSON.stringify(events), /海棠|原文尾部/);
+        assert.doesNotMatch(JSON.stringify(stats), /海棠|原文尾部|INV-818/);
+      } finally { ep.cleanup(); }
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a conversation reset invalidates a pending read even when the isolated thread still exists", async () => {
+  const { AgentRegistry } = await import("../agents/registry.ts");
+  const { historyRequest } = await import("./history-request.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { rmSync } = await import("node:fs");
+  const root = tempDir("recall-reset-");
+  try {
+    const registry = new AgentRegistry(root);
+    const agent = registry.create({ name: "Nova", boxId: registry.box.id }).id;
+    const work = { owner: agent, generation: 1, conversation: "main", epoch: 0, id: "w1" };
+    const thread = workHistoryConversation(work, agent, "main");
+    const query = "上次 INV-701 定在哪天？";
+    for (const entry of [note("INV-701 周三", "m1"), summary(1), note(query, "now")]) registry.appendTranscript(agent, entry, thread);
+    const request = historyRequest({ allow: () => true, held: () => new Map() }, registry, agent, thread, work, "reader", "now", query);
+    const raw = [{ role: "user" as const, content: query }];
+    assert.match(JSON.stringify(request.request(raw, true)), /周三/);
+    assert.equal(raw[0]!.content, query);
+    assert.ok(request.reader("read")("prior:m1"));
+    registry.contextStore(agent, "main").advance("reset", 0);
+    const sent = request.request([{ role: "user", content: [{ type: "tool_result", tool_use_id: "read", content: "receipt" }] }], false);
+    assert.doesNotMatch(JSON.stringify(sent), /周三/);
+    assert.equal(request.reader("later")("prior:m1"), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
