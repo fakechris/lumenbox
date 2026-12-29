@@ -331,6 +331,9 @@ test("local port-forward bootstrap breaks the 401 loop: operator unlock opens Se
   let privUrl = "";
   stop = await startWebServer({ port: 0, host: "127.0.0.1", useBox: false, onLog: () => {}, onReady: url => { privUrl = url; } });
   const privCred = readFileSync(join(privHome, "ui-token"), "utf8").trim();
+  const operatorPage = await fetch(privUrl + "/operator", { headers: { accept: "text/html" } });
+  assert.equal(operatorPage.status, 401);
+  assert.doesNotMatch(await operatorPage.text(), /id="op-unlock"|ui-token|operator-session/);
   const refusedUnlock = await fetch(`${privUrl}/api/operator-session`, {
     method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" },
     body: JSON.stringify({ credential: privCred }),

@@ -125,6 +125,13 @@ At this level the installation token is not a way in. `?token=` in an address is
 the token is accepted only as `Authorization: Bearer` from inside the pod. The first Admin opens
 `https://<host>/bootstrap`; everyone else signs in as themselves.
 
+After setup, members open `/` to sign in. For recovery on an installation explicitly
+configured with `AGENTBOX_EXPOSURE=local`, an operator can open `/operator` over a
+loopback-only port forward and enter the installation credential. Keep that forward
+bound to `127.0.0.1`. The server cannot tell who can reach the forwarded port.
+For shared access use the HTTPS and `private` configuration above, which disables
+operator credential sign-in.
+
 ### The first Admin
 
 The first Admin signs in at `/bootstrap` with a one-use code the server writes to
