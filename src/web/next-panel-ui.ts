@@ -390,6 +390,7 @@ function loadPanel() {
   return getJson("/api/tasks/item?task=" + encodeURIComponent(id)).then(function (got) {
     if (!current()) return;
     panel.task = got.task;
+    if (!panel.adjustSlot || !panel.adjustSlot.waiting.length) panel.adjusted = null; // read with no save on its way: the work is as read
     renderPanel();
     var preview = panel.pendingPreview;
     panel.pendingPreview = null;

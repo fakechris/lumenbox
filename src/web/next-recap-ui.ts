@@ -122,10 +122,13 @@ function recapSetting() {
   box.appendChild(el("p", "why", t("ui.next.recap.settingNote")));
   tick.type = "checkbox"; tick.checked = kept.recap !== "off"; tick.dataset.recap = "1";
   tick.addEventListener("change", function () {
-    postJson("/api/me/preferences", { recap: tick.checked ? null : "off" }).then(function (got) {
-      settings.me.preferences = got.preferences; if (kept.recap !== "off") chat.recap = null;
-      recapLeft(); // turned on again: the next look asks
-    }, function (error) { tick.checked = !tick.checked; failed(error); });
+    // Ticked and unticked quickly, the answers may come in either order: the preferences are then read back, not taken from the one that came last.
+    var slot = slotIn(settings, "homeSlot");
+    writeLatest(slot, postJson("/api/me/preferences", { recap: tick.checked ? null : "off" }), {
+      whole: function (got) { settings.me.preferences = got.preferences; },
+      again: function () { readLatest(slot, "/api/me", function (got) { settings.me.preferences = got.preferences || {}; render(); }, function (error) { failed(error); render(); }); },
+      done: function () { if (kept.recap !== "off") chat.recap = null; recapLeft(); }, // turned on again: the next look asks
+      failed: function (error) { tick.checked = !tick.checked; failed(error); } });
   });
   label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.recap.settingOn"))); box.appendChild(label);
   return box;

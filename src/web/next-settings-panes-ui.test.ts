@@ -47,6 +47,7 @@ import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
 import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts";
+import { NEXT_RECAP_JS } from "./next-recap-ui.ts";
 import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
@@ -1082,6 +1083,14 @@ test("two saves at once are read again on their own; if that read fails what was
       globals: { refreshModelReadiness() {}, agentConfig: { presets: null }, modelReadiness: { agent: "" } } },
     { name: "skill consents", script: NEXT_SET_ORG_SKILLS_JS, before: "myConsents.data = { mark: 'held', boxes: [{ boxId: 'b', name: 'B', skills: [{ slug: 's', version: 1, state: 'waiting', lines: ['installs a tool'] }] }] }",
       press: `consentBlock().all().filter(${button})[0].click()`, readPath: "/api/org-skills/consents/mine", held: "myConsents.data.mark" },
+    // Saves that answer with the whole of what they changed, and took that answer in as it came (INV-3882): the earlier one, arriving last, was shown.
+    { name: "scopes", script: NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, before: "team.scopes = [{ id: 'a', name: 'held', secretIds: [] }]; team.allTools = []",
+      press: `scopesBlock().all().filter(${button})[0].click()`, readPath: "/api/scopes", held: "team.scopes[0].name" },
+    { name: "the agent that answers in chat channels", script: NEXT_SET_CHAT_CHANNELS_JS, before: "next.agents = { ada: { id: 'ada', name: 'Ada' } }; settings.me.homeAgentId = 'held'",
+      press: `var pick = renderDefaultAgentPicker(); pick.all().filter(function (n) { return n.tag === 'select'; })[0].value = 'ada'; pick.all().filter(${button})[0].click()`, readPath: "/api/me", held: "settings.me.homeAgentId" },
+    { name: "recap preference", script: NEXT_RECAP_JS, before: "settings.me.preferences = { mark: 'held' }",
+      press: "var tick = recapSetting().all().filter(function (n) { return n.tag === 'input'; })[0]; tick.checked = !tick.checked; tick.handlers.get('change')()", readPath: "/api/me", held: "settings.me.preferences.mark",
+      globals: { chat: {} } },
   ];
   for (const one of cases) {
     for (const answered of [true, false]) {
@@ -1095,7 +1104,7 @@ test("two saves at once are read again on their own; if that read fails what was
       sent[0]!.answer({ mark: "first save" }); sent[1]!.answer({ mark: "second save" }); await settle();
       assert.deepEqual(sent.map(request => request.path).slice(2), ["GET " + one.readPath], `${one.name}: read again once, after both saves`);
       const before = draws;
-      if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [] }); else sent[2]!.refuse(new Error("unreachable"));
+      if (answered) sent[2]!.answer({ mark: "what the server holds", keyPresent: true, points: [], boxes: [], sites: [], scopes: [{ id: "a", name: "what the server holds", secretIds: [] }], homeAgentId: "what the server holds", preferences: { mark: "what the server holds" } }); else sent[2]!.refuse(new Error("unreachable"));
       await settle();
       assert.equal(vm.runInContext(one.held, ctx), answered ? "what the server holds" : "held", `${one.name}: ${answered ? "the read again is shown" : "what was held stays"}`);
       assert.deepEqual(told, answered ? [] : ["unreachable"], `${one.name}: a failed read again is told`);

@@ -350,7 +350,12 @@ function scopesBlock() {
     team.scopes = rows.map(function (read) { return read(); }).concat([{ id: "scope-" + Date.now().toString(36), name: "", secretIds: [], fresh: true }]); render();
   });
   save.addEventListener("click", function () {
-    postJson("/api/scopes", { scopes: rows.map(function (read) { return read(); }) }).then(function (got) { team.scopes = got.scopes || []; toast(t("ui.next.settings.saved2")); render(); }, failed);
+    // The save answers with the list. Two saves on their way at once are read again instead: the earlier answer, arriving last, is not the list (INV-3882).
+    var slot = slotIn(team, "read:scopes");
+    writeLatest(slot, postJson("/api/scopes", { scopes: rows.map(function (read) { return read(); }) }), {
+      whole: function (got) { team.scopes = got.scopes || []; },
+      again: function () { readLatest(slot, "/api/scopes", function (got) { team.scopes = got.scopes || []; team.allTools = got.allTools || []; render(); }, function (error) { failed(error); render(); }); },
+      done: function () { toast(t("ui.next.settings.saved2")); render(); }, failed: failed });
   });
   acts.appendChild(save); acts.appendChild(add); box.appendChild(acts);
   return box;
@@ -409,7 +414,7 @@ function secretsBlock() {
     }, { whole: function () {}, failed: failed });
   };
   var change = function (request, after) {
-    return writeLatest(vaultSlot, request, { whole: took, again: function () { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; render(); }, failed); },
+    return writeLatest(vaultSlot, request, { whole: took, again: function () { readLatest(vaultSlot, "/api/vault", function (got) { team.vault = got; render(); }, function (error) { failed(error); render(); }); },
       done: function () { if (after) after(); render(); }, failed: failed });
   };
   var put = function (body, after) { return change(postJson("/api/vault", body), after); };
