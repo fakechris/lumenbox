@@ -5328,6 +5328,16 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     page.chatOlder!(); wheelTo(100); page.render!();
     assert.deepEqual([view.scrollTop, chatScroll.mode, chatScroll.older], [100, "reading", ""]);
   }
+
+  // A little way up from an end with room made under it (INV-3946): the room goes with the old drawing, and they are held by it.
+  entries.splice(0, entries.length, said("one"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, said("two"), { kind: "tools", turnId: "t1", tools: steps(4, 3) }); // 480 px: the edge cuts 20 px of the first
+  page.render!(); page.scrollToEnd!(view);
+  assert.equal(root.kids[0]!.style.paddingBottom, "20px");
+  root.kids[0]!.style.paddingBottom = "90px"; view.scrollTop = view.scrollHeight; view.scrollTop -= 85; page.syncChatScrollMode!(view);
+  const place = topOf("two");
+  for (const _ of [1, 2, 3]) { page.render!(); assert.deepEqual([topOf("two"), chatScroll.mode], [place, "reading"], "no redraw moves them, nor takes them for somebody at the end"); }
+  entries.push(said("three"), said("four")); page.render!();
+  assert.deepEqual([topOf("two"), root.kids[0]!.style.paddingBottom || ""], [place, ""], "with more under them there is no need of the room");
 });
 
 test("a card pressed in the conversation is where the person is while the right side opens; a press outside it says nothing of that (INV-3544)", () => {
