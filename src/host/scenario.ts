@@ -333,6 +333,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  historyPrecheck?: import("./history-precheck.ts").HistoryPolicy;
   skillProvenance?: import("./skill-provenance.ts").SkillProvenance;
   reviewWork?: import("./work-brief.ts").ReviewWork;
   /** The ceiling on what the host continues on its own (INV-1823); absent means the defaults. Needs `goalLoop` and `tasks`. */
@@ -597,6 +598,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
+      historyPrecheck: options.historyPrecheck && { allow: options.historyPrecheck, held: () => new Map() },
       hostRunner: options.hostRunner,
       skillProvenance: options.skillProvenance,
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
