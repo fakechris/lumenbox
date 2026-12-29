@@ -3,15 +3,17 @@ var workspacePathRoots = new Map();
 var workspacePathRootRequests = new Map();
 
 /** "whose" is the agent the words are of, where that is not the one in the middle (a session read on the right). */
-function linkifyWorkspacePaths(target, boxId, whose) {
+function linkifyWorkspacePaths(fragment, boxId, whose, owner) {
+  // Live Markdown moves the fragment's children into a persistent message before the root lookup returns.
+  var target = owner || fragment;
   if (!target || !boxId || typeof openSandboxFile !== "function") return;
   var agentId = whose || chat.agentId, agent = next.agents[agentId];
   if (!agent || agent.boxId !== boxId) return;
-  var textNodes = workspacePathTextNodes(target);
+  var textNodes = workspacePathTextNodes(fragment);
   var hasPathText = textNodes.some(function (textNode) {
     return workspacePathCandidate(textNode.nodeValue || "", workspacePathInInlineCode(textNode));
   });
-  var anchors = workspacePathAnchorNodes(target).filter(workspacePathAnchorCandidate);
+  var anchors = workspacePathAnchorNodes(fragment).filter(workspacePathAnchorCandidate);
   if (!hasPathText && anchors.length === 0) return;
   var anchorStates = anchors.map(function (anchor) { return workspacePathAnchorPrepare(anchor, target, agentId, boxId); });
   workspacePathRoot(boxId).then(function (root) {

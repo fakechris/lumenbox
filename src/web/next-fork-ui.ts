@@ -135,13 +135,27 @@ function upsertChatFork(fork) {
   }
 }
 
+// Keep the transcript, selection and live paragraph in place on worker progress.
+// A new worker or an open inspector still needs the full layout and its controls.
+function patchWorkerChip(fork) {
+  if (!fork || typeof $ !== "function" || (typeof screen2 !== "undefined" && screen2.drawnKey)) return false;
+  var view = $("view"), chips = view && view.querySelectorAll && view.querySelectorAll(".thread .fork-strip [data-fork-id]");
+  var chip = chips && Array.prototype.find.call(chips, function (node) { return node.dataset.forkId === fork.id; });
+  if (!chip || chip === document.activeElement) return false;
+  var follow = chatScroll.mode === "follow", place = follow ? null : captureJumpPlace(view);
+  chip.replaceWith(renderForkChip(fork));
+  if (follow) scrollToEnd(view); else restoreJumpPlace(view, place);
+  renderSideChips();
+  return true;
+}
+
 function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
     if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
     if ((event.conversation || "main") !== chat.conversation) return false;
     upsertChatFork(event.fork);
-    if (next.view === "chat") render();
+    if (next.view === "chat" && !patchWorkerChip(chat.forks.find(function (f) { return f.id === event.fork.id; }))) render();
     return true;
   }
   var conv = event.conversation || "";
@@ -150,7 +164,7 @@ function handleForkEvent(event) {
   if (!target) return false;
   if (event.type === "tool_start") {
     target.doing = forkDoingText(event.phrase) || event.tool || "";
-    if (next.view === "chat") render();
+    if (next.view === "chat" && !patchWorkerChip(target)) render();
   } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     target.doing = "";
     if (next.view === "chat") renderSideChips();

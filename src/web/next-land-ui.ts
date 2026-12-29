@@ -163,6 +163,7 @@ function drawnSaid(entry, previous) {
   }
   said.dataset.entryKey = entryKey(entry);
   if (entry.turnId) said.dataset.turn = entry.turnId;
+  if (entry.finishing) said.dataset.finishing = "1";
   if (!entry.anchored) return said;
   said.dataset.anchored = "1"; said.className += " landed";
   var act = landedAct();
