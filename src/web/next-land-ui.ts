@@ -267,14 +267,16 @@ function editName(node) {
  * (\`data-edit-key\`: a question's, a draft's, a piece of work's) and is known by it alone, so what was typed for one
  * question is never put in another's box when the list above it changes, and an edit whose thing is gone is dropped
  * (04-F4). Any other field is known by its label and its place among fields with the same label.
+ * Part of a page that keeps its own words (\`data-own-state\`: a draft) is told so: only who is in the field, and where, is carried over (INV-3920).
  */
 function eachField(view, visit) {
   var seen = {};
   view.querySelectorAll("input, textarea, select").forEach(function (node) {
-    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) return;
-    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
-    var name = editName(node); seen[name] = (seen[name] || 0) + 1;
-    visit(node, name + "#" + seen[name]);
+    var own = false;
+    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) own = true;
+    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey, own); return; }
+    var name = (own ? "own:" : "") + (own && node.id ? "#" + node.id : editName(node)); seen[name] = (seen[name] || 0) + 1;
+    visit(node, name + "#" + seen[name], own);
   });
 }
 /** A field the person touched is theirs until it is sent or the view changes: in every part of the page that is drawn again under them (keepEdits). */

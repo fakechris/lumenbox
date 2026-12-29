@@ -6439,7 +6439,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
     await recover();
     stopPilot = await startPilot(options.pilot ?? { channel: process.env.AGENTBOX_PILOT_DINGTALK_CHANNEL, port: 7780 },
-      { server, host, exposure, organisation, doors, admit, proxyAddresses: process.env.AGENTBOX_TRUSTED_PROXIES,
+      { server, host, exposure, organisation, doors, admit, signIns, attemptFrom, proxyAddresses: process.env.AGENTBOX_TRUSTED_PROXIES,
         clientAddresses: process.env.AGENTBOX_PILOT_CLIENTS });
     phones = await phoneAccess(mobileRelayAddress(), { installation: () => principals.installation(), desktopLocal: options.desktop === true && isLoopbackHost(host), publicUrl: configuredPublicUrl,
       relayConfig: {

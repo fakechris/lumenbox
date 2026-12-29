@@ -80,13 +80,11 @@ function renderSettings(view, sysStage) {
   filterInput.value = settings.filter || "";
   filterInput.placeholder = t("ui.next.settings.filterPlaceholder");
   filterInput.dataset.settingsFilter = "1";
-  filterInput.dataset.ownState = "1"; // settings.filter also changes when Clear is clicked.
+  filterInput.dataset.focusOnly = "1"; // its words are settings.filter, which Clear changes too; somebody typing in it stays in it when the page is drawn again (INV-3905)
   filterInput.setAttribute("aria-label", t("ui.next.settings.filterPlaceholder"));
   filterInput.addEventListener("input", function () {
     settings.filter = filterInput.value;
     render();
-    var again = document.querySelector('[data-settings-filter="1"]');
-    if (again) { again.focus(); try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) {} }
   });
   filterInput.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && (filterInput.value || settings.filter)) {

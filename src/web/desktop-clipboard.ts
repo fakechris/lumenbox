@@ -23,10 +23,14 @@ export async function desktopClipboard(client: BoxClient | undefined, display: n
   }
 }
 
+export function desktopClipboardMatch(upstream: string) {
+  return /^\/vnc(?:-ro)?\/(\d+)\/clipboard(?:\?|$)/.exec(upstream);
+}
+
 export async function desktopClipboardRoute(
   upstream: string, url: URL, client: () => BoxClient | undefined, readJson: () => Promise<Record<string, unknown>>
 ) {
-  const clipboard = /^\/vnc(?:-ro)?\/(\d+)\/clipboard(?:\?|$)/.exec(upstream);
+  const clipboard = desktopClipboardMatch(upstream);
   if (!clipboard) return;
   // HTTP uses the page's live session and scope; a one-use ticket only opens the socket.
   if (upstream.startsWith("/vnc-ro/") || url.searchParams.get("mode") === "view") {

@@ -610,10 +610,10 @@ function foldKey(summary) {
 function keepEdits(view) {
   var kept = { fields: {}, open: new Set(), focusedFold: "" };
   if (!view) return kept;
-  eachField(view, function (node, key) {
+  eachField(view, function (node, key, own) {
     // Keep the actual picker only for an explicitly keyed form in the same drawing, even while the chooser is open.
     if (node.type === "file" && node.dataset.editKey) { kept.fields[key] = { picker: node }; return; }
-    if (node.dataset.focusOnly) { if (document.activeElement === node) kept.fields[key] = { focus: true }; return; }
+    if (own || node.dataset.focusOnly) { if (document.activeElement === node) kept.fields[key] = { focus: true, at: node.selectionStart, end: node.selectionEnd }; return; }
     var focus = document.activeElement === node;
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked };
     if (focus && (node.dataset.edited || node.dataset.editKey)) kept.fields[key] = Object.assign(kept.fields[key] || {}, { focus: true, at: node.selectionStart, end: node.selectionEnd });
@@ -634,10 +634,10 @@ function restoreEdits(view, kept) {
     }
     if (kept.focusedFold === key) focusedFold = summary;
   });
-  eachField(view, function (node, key) {
+  eachField(view, function (node, key, own) {
     var was = kept.fields[key];
     if (!was || was.picker) return;
-    if (!node.dataset.focusOnly && "value" in was) {
+    if (!own && !node.dataset.focusOnly && "value" in was) {
       if (node.type === "checkbox" || node.type === "radio") node.checked = was.checked; else if (node.type !== "file") node.value = was.value;
       node.dataset.edited = "1";
       if (node.afterDraftRestore) node.afterDraftRestore();

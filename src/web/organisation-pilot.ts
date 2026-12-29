@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { parseCookies } from "./auth.ts";
 import { doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
 import { HSTS, type Exposure } from "./exposure.ts";
+import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
 
 const page = '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>身份验证</title><body><a href="/enter">使用钉钉登录</a></body></html>';
@@ -23,7 +24,7 @@ function deny(res: ServerResponse) {
   res.end(page);
 }
 
-interface Dependencies {
+interface Dependencies extends PilotAudit {
   proxyAddresses: string | undefined;
   clientAddresses: string | undefined;
   server: Server;
@@ -91,8 +92,9 @@ export async function startPilot(config: { channel: string | undefined; port: nu
 
   // Ordinary sessions (including invitations and account switching) cannot substitute for this browser flow.
   const grants = new Map<string, { session: string; person: string; expires: number }>();
+  const audit = pilotAudit(deps);
   const login = doorSignInHandler({
-    ...doors, employeeOnlyDenial: deny, send: deny,
+    ...doors, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
     admit(channel, subject) {
       doors.principals.reload();
       return active() && channel === id && doors.principals.isKnown(id + ":" + subject) ? "admitted" : "refused";
@@ -136,33 +138,37 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("strict-transport-security", HSTS);
     try {
-      const path = req.url?.split("?")[0];
-      if (req.method === "GET" && (path === "/enter" || path === "/auth/" + id + "/callback")) {
-        if (!active()) return deny(res);
-        const url = new URL(path === "/enter" ? "/auth/" + id : req.url!, origin);
+      const route = pilotRoute(req, id);
+      if (route === "enter" || route === "callback") {
+        if (!active() || (route === "enter" && audit.attempts.blocked(res) !== undefined)) return deny(res);
+        const url = new URL(route === "enter" ? "/auth/" + id : req.url!, origin);
         void login(url, res).catch(() => deny(res));
-      } else if (allowed(req)) {
+      } else if (route === "browser" && allowed(req)) {
         streams.add(req);
         res.once("close", () => streams.delete(req));
-        if (req.method === "POST" && path === "/api/logout") {
+        if (req.method === "POST" && req.url?.split("?")[0] === "/api/logout") {
           const key = digest(parseCookies(req.headers.cookie).get(proof) ?? "");
           res.once("finish", () => {
             if (res.statusCode === 200) { streams.delete(req); grants.delete(key); sweep(); }
           });
         }
         server.emit("request", req, res);
+      } else {
+        if (req.url?.startsWith("/api/")) audit.denied(req, route === "deny" ? "route-unavailable" : "grant-required");
+        deny(res);
       }
-      else deny(res);
     } catch { deny(res); }
   });
   listener.on("upgrade", (req, socket, head) => {
     try {
-      if (permitted(req) && allowed(req)) {
+      if (!permitted(req)) { socket.destroy(); return; }
+      if (pilotRoute(req, id, true) === "browser" && allowed(req)) {
         streams.add(req);
         socket.once("close", () => streams.delete(req));
         server.emit("upgrade", req, socket, head);
         return;
       }
+      audit.denied(req, "upgrade-refused");
     } catch { /* fail closed */ }
     socket.destroy();
   });

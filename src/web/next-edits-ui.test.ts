@@ -508,3 +508,52 @@ test("a grouped limit keeps focus before typing and only acknowledges the submit
   assert.equal(count!.dataset.edited, undefined);
   assert.equal(duration!.dataset.edited, "1");
 });
+
+test("somebody in the settings search stays in it, caret and all, when a read redraws the page before or while they type (INV-3905)", () => {
+  const document = { activeElement: null as Node | null }, settings = { filter: "", pane: "" }, view = el("div");
+  const page = pageFunctions([...EDITS, "renderSettings"], {
+    document, settings, t: String, URLSearchParams, location: { search: "" }, settingsPanes: () => ["machine"], settingsShown: () => "machine", canOperateInstallation: () => false,
+    renderSettingsPaneContent() {}, returnFromSettings: undefined, $: () => ({ content: { cloneNode: () => el("div") } }), render: () => render(),
+    el(tag: string, cls: string, text: string) {
+      const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });
+      const events: Record<string, () => void> = {};
+      node.addEventListener = (name, run) => { events[name] = run; node.press = () => events.input!(); };
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+  });
+  // The browser's own rule: a field taken out of the page takes the focus with it.
+  const render = () => { const kept = page.keepEdits!(view); view.replaceChildren(); document.activeElement = null; page.renderSettings!(view); page.restoreEdits!(view, kept); };
+  const search = () => fields(view)[0]! as Node & { selectionEnd: number };
+  render(); search().focus(); render();
+  assert.equal(document.activeElement, search(), "in the field, and nothing typed yet");
+  Object.assign(search(), { value: "mchine", selectionStart: 1, selectionEnd: 1 }); search().press!(); render();
+  assert.deepEqual([document.activeElement === search(), search().value, search().selectionStart, search().selectionEnd], [true, "mchine", 1, 1], "typing in the middle of a word goes on there");
+  // Its words are the settings' own: emptied elsewhere, a redraw does not put them back.
+  settings.filter = ""; render();
+  assert.deepEqual([search().value, document.activeElement === search()], ["", true]);
+});
+
+test("somebody typing in a form that keeps its own draft stays in it through a redraw; its words are the draft's, never put back over it (INV-3920)", () => {
+  const document = { activeElement: null as Node | null }, view = el("div");
+  const model: Record<string, any> = { config: { modelDefaults: {}, settings: {} } };
+  const page = pageFunctions([...EDITS, "modelDefaultsBlock", "selectOf", "labelled"], {
+    document, model, settings: { me: { role: "admin" } }, t: String,
+    el(tag: string, cls: string, text: string) {
+      const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+  });
+  const outside = () => { const box = el("input"); box.placeholder = "Name"; return box; };
+  const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(page.modelDefaultsBlock!(), outside()); document.activeElement = null; page.restoreEdits!(view, kept); };
+  redraw();
+  const agent = () => fields(view)[2]! as Node & { selectionEnd: number };
+  agent().focus(); type(agent(), "Bot/1"); Object.assign(agent(), { selectionStart: 3, selectionEnd: 3 }); agent().press!();
+  type(fields(view)[3]!, "Ada");
+  redraw();
+  assert.deepEqual([document.activeElement === agent(), agent().value, agent().selectionStart, agent().selectionEnd], [true, "Bot/1", 3, 3]);
+  assert.equal(fields(view)[3]!.value, "Ada", "a field that keeps no draft is carried over whole, as ever");
+  type(agent(), "Bot/2"); model.defaultsDraft = null; redraw();
+  assert.deepEqual([agent().value, document.activeElement === agent()], ["", true], "a draft that was dropped stays dropped");
+});
