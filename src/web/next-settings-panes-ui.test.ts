@@ -468,7 +468,7 @@ test("Supervision pane hides sub-tabs for drivers, removes buried fold for admin
   assert.match(view.text(), /Obj 0/);
 });
 
-test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial read failures", async () => {
+test("Mine pane separates personal experiments, pins skill links and surfaces partial read failures", async () => {
   let view = new FakeNode("div");
   const ctx = vm.createContext(baseCtx({
     next: { view: "settings", agents: { ada: { id: "ada", name: "Ada" } } },
@@ -496,12 +496,27 @@ test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial re
   assert.match(view.text(), /SKILL_LINK/);
   assert.match(view.text(), /mcp down/);
   const tabs = view.all().filter(n => n.dataset.mineTab);
-  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "tokens", "approvals"]);
+  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "tokens", "approvals", "labs"]);
   assert.match(tabs[3]!.text(), /1/, "waiting consent badge shown on approvals tab");
   assert.match(view.text(), /Ship clean UI/);
 
   tabs[3]!.click();
   assert.match(view.text(), /暂无长期批准/);
+  tabs[4]!.click();
+  const tick = () => view.all().find(n => n.dataset.historyLab)!;
+  assert.equal(tick().disabled, true);
+  const sent: unknown[] = [];
+  Object.assign(ctx, { postJson: async (path: string, body: unknown) => {
+    sent.push(JSON.parse(JSON.stringify([path, body])));
+    return { historyLab: true };
+  } });
+  vm.runInContext("settings.me.principalId = 'reader'; settings.me.historyLab = false; render()", ctx);
+  assert.equal(tick().checked, false);
+  tick().checked = true;
+  tick().handlers.get("change")!();
+  await settle();
+  assert.deepEqual(sent, [["/api/me/preferences", { historyLab: true, person: "reader" }]]);
+  assert.equal(tick().checked, true);
 });
 
 test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and surfaces aux read errors", async () => {

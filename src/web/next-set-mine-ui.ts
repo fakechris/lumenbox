@@ -137,6 +137,29 @@ function standingBlock() {
   return box;
 }
 
+function historyLabSetting() {
+  var me = settings.me || {}, box = el("section", "setting"), label = el("label", "fact"), tick = el("input");
+  var canStart = me.principalId && (me.role === "driver" || me.role === "admin");
+  tick.type = "checkbox"; tick.dataset.historyLab = "1"; tick.checked = me.historyLab === true;
+  tick.disabled = !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
+  tick.addEventListener("change", function () {
+    if (mine.savingLab || settings.me !== me) { render(); return; }
+    mine.savingLab = true; tick.disabled = true;
+    function finish() { mine.savingLab = false; if (next.view === "settings") render(); }
+    writeNext(slotIn(settings, "homeSlot"), function () {
+      return postJson("/api/me/preferences", { historyLab: tick.checked, person: me.principalId });
+    }, {
+      whole: function (got) { if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = got.historyLab === true; },
+      done: finish,
+      failed: function (error) { finish(); failed(error); }
+    });
+  });
+  label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.mine.history")));
+  box.appendChild(label);
+  box.appendChild(el("p", "why", t(canStart ? "ui.next.mine.historyNote" : "ui.next.mine.historySignIn")));
+  return box;
+}
+
 function renderMinePane(view) {
   if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(mine, "slot"), "mine")) loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
@@ -155,6 +178,7 @@ function renderMinePane(view) {
     ["devices", t("ui.next.mine.tab.devices"), 0],
     ["tokens", t("ui.next.mine.tab.tokens"), 0],
     ["approvals", t("ui.next.mine.tab.approvals"), waitingConsent],
+    ["labs", t("ui.next.mine.tab.labs"), 0],
   ].forEach(function (entry) {
     var btn = el("button", "seg", entry[1]);
     btn.dataset.mineTab = entry[0];
@@ -166,6 +190,7 @@ function renderMinePane(view) {
   view.appendChild(tabs);
   var blocks = [];
   if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
+  else if (active === "labs") blocks = [historyLabSetting()];
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
   else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];

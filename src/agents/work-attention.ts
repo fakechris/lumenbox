@@ -7,6 +7,7 @@ import type { AgentRegistry } from "./registry.ts";
 import { adopt, closeDelegations, delegate, dropHolds, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
+  historyLab?: string;
   id: string;
   owner: string;
   conversation: string;
@@ -256,6 +257,7 @@ export class WorkAttention {
     private readonly epochOf: (agent: string, conversation: string) => number = () => 0,
     persistence?: RootPersistence,
     private readonly log: (line: string) => void = () => {},
+    readonly historyPin?: (person: string | undefined) => string | undefined,
   ) {
     if (path && existsSync(path)) {
       const data = this.readFile(path);
@@ -484,6 +486,7 @@ export class WorkAttention {
           reason: undefined,
         }
       : {
+          historyLab: this.historyPin?.(first.personId),
           id: first.id,
           owner: agent,
           conversation,
@@ -773,16 +776,8 @@ export class WorkAttention {
     return structuredClone(ended);
   }
   private stamp(work: CurrentWork): WorkStamp {
-    return {
-      id: work.id,
-      owner: work.owner,
-      conversation: work.conversation,
-      generation: work.generation,
-      epoch: work.epoch,
-      isolated: work.isolated,
-      previous: work.previous,
-      taskId: work.taskId,
-    };
+    const { id, owner, conversation, generation, epoch, isolated, previous, taskId, historyLab } = work;
+    return { id, owner, conversation, generation, epoch, isolated, previous, taskId, ...(historyLab ? { historyLab } : {}) };
   }
   private checkpoint(records = [...this.roots.values()], cancellations = [...this.terminations.values()]): void {
     this.committed = structuredClone({ records, cancellations });
