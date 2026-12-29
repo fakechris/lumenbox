@@ -11,6 +11,7 @@ test("the manifest has 180 roots, disjoint projects and families, with a develop
   assert.deepEqual(summary.counts, { history: 30, long: 30, research: 30, coding: 30, personal: 20, enterprise: 20, recovery: 20 });
   assert.deepEqual(summary.splits, { dev: 110, validation: 35, test: 35 });
   assert.equal(summary.families, 36);
+  assert.equal(audit(roots.map((r, i) => i ? r : { ...r, family: " " + r.family.toUpperCase() + " " })).families, 36);
   assert.equal(summary.version, audit(loadRoots(JSON.stringify(roots))).version);
   const small = syntheticRoots("mini");
   assert.equal(small.length, 7);

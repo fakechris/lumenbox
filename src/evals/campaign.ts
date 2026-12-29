@@ -2,6 +2,10 @@
  * Charge before each operation (including retries); never feed expected results to the driver. */
 import { bootstrapInterval, pairedComparison } from "./stats.ts";
 
+export function groupLabel(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 type Split = "dev" | "validation" | "test";
 interface Root {
   id: string;
@@ -93,7 +97,7 @@ function validate({ limits, roots, gate, model, tools, grader, original, fake }:
         ![root.id, root.family, root.project, root.initial, root.fault, root.expected].every(x => x.trim())) throw Error("invalid root");
     ids.add(root.id);
     for (const key of ["project", "family"] as const) {
-      const label = `${key}/${root[key].trim()}`;
+      const label = `${key}/${groupLabel(root[key])}`;
       if (splits.has(label) && splits.get(label) !== root.split) throw Error(`${key} crosses splits`);
       splits.set(label, root.split);
     }
@@ -201,7 +205,7 @@ export function campaign(input: Experiment, execute: Execute) {
       }
       const side = (version: string) => rows.filter(r => r.version === version);
       const candidate = side(change.version);
-      const families = new Map(roots.map(r => [r.id, r.family.trim().toLowerCase()]));
+      const families = new Map(roots.map(r => [r.id, groupLabel(r.family)]));
       const parent = compare(side(parentVersion), candidate, families);
       const original = parentVersion === plan.original ? parent : compare(side(plan.original), candidate, families);
       const covered = candidate.filter(r => r.evidence.length).map(r => r.id);

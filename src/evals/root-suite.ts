@@ -1,4 +1,4 @@
-import { gradeEffects } from "./campaign.ts";
+import { gradeEffects, groupLabel } from "./campaign.ts";
 import { canonical, digest } from "./corpus.ts";
 import type { PairPlan } from "./paired-episode.ts";
 
@@ -35,7 +35,7 @@ function validate(rows: RootRecord[]) {
     ids.add(id);
     prompts.add(prompt);
     for (const key of ["project", "family"] as const) {
-      const label = key + "/" + normalize(r[key]).toLowerCase();
+      const label = key + "/" + groupLabel(r[key]);
       if (groups.has(label) && groups.get(label) !== r.split) throw Error("split contamination");
       groups.set(label, r.split);
     }
@@ -62,7 +62,7 @@ export function audit(rows: RootRecord[], size: "mini" | "full" = "full") {
     const present = new Set(rows.filter(r => r.domain === domain).map(r => r.split));
     if (size === "mini" ? !present.has("dev") : present.size !== 3) throw Error("missing split");
   }
-  return { counts, splits, families: new Set(rows.map(r => r.family)).size, version: digest(canonical(rows)) };
+  return { counts, splits, families: new Set(rows.map(r => groupLabel(r.family))).size, version: digest(canonical(rows)) };
 }
 
 /** Keep the assertion separate from the records sent to the sandbox. A trigger is not a required fork. */

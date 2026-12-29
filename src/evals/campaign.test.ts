@@ -32,6 +32,7 @@ test("a missed branch cannot take credit for a better terminal result", async ()
 test("development cannot see a held-out project or family, even through a renamed task", async () => {
   const held = { ...plan.roots[0]!, id: "other", project: "other", split: "test" as const };
   assert.throws(() => campaign({ ...plan, roots: [...plan.roots, held] }, execute), /family/);
+  assert.throws(() => campaign({ ...plan, roots: [...plan.roots, { ...held, family: " A " }] }, execute), /family/);
   assert.throws(() => campaign({ ...plan, roots: [{ ...held, split: "test" }] }, execute), /dev/);
   assert.throws(() => campaign({ ...plan, limits: { ...plan.limits, cost: NaN } }, execute), /budget/);
   assert.throws(() => campaign({ ...plan, limits: undefined! }, execute), /budget/);
