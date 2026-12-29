@@ -94,7 +94,7 @@ import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forg
 import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
 import { callDirectory } from "./routine-calls.ts";
-import { describeHistory, historyReading, readEpochHistory, readHistory } from "./history.ts";
+import { describeHistory, historyQuery, historyReading, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
@@ -156,6 +156,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext, CommentsContext {
+  priorRead?: (pointer: string) => string | undefined;
   duty?: import("./jobs-tool.ts").DutyScope;
   executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
@@ -4297,6 +4298,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "ReadHistory": {
+      if (context.priorRead && typeof input.around === "string" && input.around.startsWith("prior:")) {
+        const text = context.priorRead(input.around);
+        return text ? { text, recordAs: "[Read earlier message]" } : { text: "Earlier message unavailable.", isError: true };
+      }
       if (input.runs !== undefined) return ownHistory(context, input);
       const who = String(input.agent ?? "").trim();
       // A teammate's history is readable on purpose: everyone here shares a box and a filesystem
@@ -4326,17 +4331,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         return { text: callDirectory(parts, current ? id : undefined, input.calls,
           { agentId: target.id, conversation: thread ?? MAIN_CONVERSATION }, context.fetchedHome) };
       }
-      const query = {
-        ...(typeof input.search === "string" && input.search.trim() !== ""
-          ? { search: input.search.trim() }
-          : {}),
-        ...(typeof input.from === "number" ? { from: input.from } : {}),
-        ...(typeof input.to === "number" ? { to: input.to } : {}),
-        ...(typeof input.epoch === "number" ? { epoch: input.epoch } : {}),
-        ...(typeof input.around === "string" && input.around.trim() !== ""
-          ? { around: input.around.trim() }
-          : typeof input.around === "number" ? { around: String(input.around) } : {}),
-      };
+      const query = historyQuery(input);
       const whose = target.id === context.agent.id ? "" : `${target.profile.name}: `;
       const history = readEpochHistory(parts, query);
       return { text: historyReading(history, query, whose) };

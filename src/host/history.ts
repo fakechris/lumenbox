@@ -400,3 +400,17 @@ export function renderHistoryBlock(entries: readonly unknown[]): string {
     "If the recording is unavailable, a fresh source read may differ. Do not repeat an action to retrieve its result.",
   ].join("\n");
 }
+
+export function historyQuery(input: Record<string, unknown>): HistoryQuery {
+  return {
+    ...(typeof input.search === "string" && input.search.trim() !== ""
+      ? { search: input.search.trim() }
+      : {}),
+    ...(typeof input.from === "number" ? { from: input.from } : {}),
+    ...(typeof input.to === "number" ? { to: input.to } : {}),
+    ...(typeof input.epoch === "number" ? { epoch: input.epoch } : {}),
+    ...(typeof input.around === "string" && input.around.trim() !== ""
+      ? { around: input.around.trim() }
+      : typeof input.around === "number" ? { around: String(input.around) } : {}),
+  };
+}
