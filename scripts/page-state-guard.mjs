@@ -20,6 +20,8 @@
  *
  *   node scripts/page-state-guard.mjs                    print the problems, exit 1 if any
  *   node scripts/page-state-guard.mjs --write-baseline   lower the baseline to what is counted (never raise it)
+ *   node scripts/page-state-guard.mjs --list             where each write's answer is taken by hand; what goes wrong there
+ *                                                        and how it looks is docs/solutions/page-wrong-after-a-press.md
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,6 +60,7 @@ export function pageStateProblems(found, baseline) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
   const path = join(root, BASELINE_FILE), baseline = JSON.parse(readFileSync(path, "utf8")), found = countPageState(root);
+  if (process.argv.includes("--list")) { for (const at of found.postAnswer) console.log(at); process.exit(0); }
   if (process.argv.includes("--write-baseline")) {
     const next = { vars: Math.min(baseline.vars, found.vars.length), refreshSoon: Math.min(baseline.refreshSoon, found.refreshSoon.length), getJson: Math.min(baseline.getJson, found.getJson.length),
       postAnswer: Math.min(baseline.postAnswer ?? found.postAnswer.length, found.postAnswer.length) };

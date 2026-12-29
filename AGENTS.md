@@ -276,7 +276,7 @@ Every file in `docs/` opens with a header block naming what it is:
   already paid for.
 - **Search `docs/solutions/` before touching `src/cua`, `src/boxd` or `docker/box`.** One page per
   pitfall (frontmatter: module, tags, problem_type, found; then Symptom / Cause / Fix / Verify),
-  outside the numbered documents. A pitfall you hit that is not there goes there, with how to verify.
+  outside the numbered documents. A page that is wrong after a press starts at `page-wrong-after-a-press.md`. A pitfall you hit that is not there goes there, with how to verify.
 - **The Dockerfile is the source of truth for the box.** Fix box problems by changing it and
   rebuilding, never by editing a running container.
 - **Verify on the artifact, not in your head.** Print the byte, read the field, take the
