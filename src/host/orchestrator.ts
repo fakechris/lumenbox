@@ -190,6 +190,7 @@ import {
 } from "./provider.ts";
 
 export interface OrchestratorOptions {
+  historyPin?: (person: string | undefined) => string | undefined;
   registry?: AgentRegistry;
   mandateWorld?: () => MandateWorld; // What a task's mandate is checked against before a goal continuation (INV-1457).
   client?: Anthropic;
@@ -1012,7 +1013,8 @@ export class Orchestrator {
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
     reconcileCustody(this.registry, this.turns, inbox);
-    const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,this.tasks?.workRoots,line=>console.error(`[work] ${line}`));
+    const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,
+      this.tasks?.workRoots, line => console.error(`[work] ${line}`), this.options.historyPin);
     this.bus = new AgentBus(
       this.registry,
       (...turn) => this.executeTurn(...turn),

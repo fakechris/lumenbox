@@ -158,6 +158,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   sessionKey,
 } from "./session.ts";
+import { PersonalLabs } from "../host/personal-labs.ts";
 import { PreferenceStore } from "./preferences.ts";
 /**
  * The one directory a person may browse, and the one that survives a rebuild: the work directory of
@@ -489,6 +490,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     };
   };
   const channelRecordsPath = join(agentboxHome(), CHANNEL_RECORDS_FILENAME);
+  const labs = new PersonalLabs(agentboxHome());
   const preferences = new PreferenceStore(join(agentboxHome(), "preferences.json"));
   const channelRecords = ensureChannelRecords(channelRecordsPath, registry.box.id, (key, box) => {
     const target = channelTarget(registry, key, box);
@@ -709,7 +711,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   let probeKeeper: ProbeKeeper | undefined; // set on admin notification setup; a probe before that is only broadcast (INV-1553)
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
-  const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
+  const orchestrator = new Orchestrator({ historyPin: person => labs.pin(person), local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     personWaits: (agentId, conversation) => [...questions.list().filter(item => item.expiresAt > Date.now()), ...pendingSecrets.list(), ...pendingHandovers.list()]
       .filter(item => item.agentId === agentId && (item.conversation ?? MAIN_CONVERSATION) === conversation).length,
@@ -3660,7 +3662,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             role: callerRole,
             ...(duties().length ? { delegatedAdmin: true } : {}),
             // How this person arranges the list, wherever they open it from (INV-121).
-            preferences: preferences.get(caller.userId),
+            historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
             authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
             accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
@@ -3679,6 +3681,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/me/preferences") {
           const body = await readJson(req);
+          if ("historyLab" in body) {
+            principals.reload();
+            const id = personOf();
+            if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
+            if (typeof body.historyLab !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
+            if (body.historyLab && refusedRole("driver", currentCallerRole())) return;
+            labs.set(id, body.historyLab);
+            send(res, 200, { historyLab: !!labs.pin(id) }); return;
+          }
           send(res, 200, { preferences: preferences.set(caller.userId, body) });
           return;
         }
