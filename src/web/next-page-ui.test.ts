@@ -1640,7 +1640,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
     renderMemberPermissionsSummary: () => rendered.push("member-permissions"),
   });
   const renderSettings = pageFunction("renderSettings", {
-    settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
+    settings, settingsPanes: settingPanes, settingsShown: pageFunction("settingsShown", { settings, settingsPanes: settingPanes }), settingsGroupsFor, renderSettingsPaneContent,
     $: () => ({ content: { cloneNode: () => fakeEl("div") } }),
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
     returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },

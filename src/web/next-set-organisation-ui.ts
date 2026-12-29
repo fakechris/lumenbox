@@ -126,7 +126,8 @@ function loadOrganisationSecurity(force) {
   Promise.all([tokens, audit]).then(function () {
     if (identity !== organisationSecurity.identity) return;
     organisationSecurity.loading = false; organisationSecurity.loaded = true;
-    if (next.view === "settings" && settings.pane === "organisation") render();
+    // Drawn again where the pane is shown, chosen or not: opened from the side, Settings shows it with no pane chosen (INV-3884).
+    if (next.view === "settings" && settingsShown() === "organisation") render();
   });
 }
 
