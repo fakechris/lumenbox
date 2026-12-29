@@ -4,6 +4,7 @@
  *
  *   npm run eval -- plan                     what a run would cost in model calls; makes none
  *   npm run eval -- campaign --ref HEAD --calls 100 --timeout-ms 30000 --out /tmp/control.json
+ *     Add --against <other-ref> to fix the script and vary only the product.
  *     Offline dev controls on one frozen product. Counts scripted calls, never a quality score.
  *   npm run eval -- run                      the test split, 3 attempts a task, on the configured
  *                                            provider. Costs money. Writes the result beside the
@@ -511,29 +512,39 @@ async function fidelity(args, out) {
 }
 
 async function campaign(args, out) {
-  const flags = new Set(["--ref", "--calls", "--timeout-ms", "--out"]);
+  const flags = new Set(["--ref", "--against", "--calls", "--timeout-ms", "--out"]);
   for (let i = 0; i < args.rest.length; i += 2) {
     const value = args.rest[i + 1];
-    if (!flags.delete(args.rest[i]) || !value || value.startsWith("-")) throw Error("campaign only accepts --ref, --calls, --timeout-ms and --out (dev only)");
+    if (!flags.delete(args.rest[i]) || !value || value.startsWith("-")) throw Error("campaign only accepts --ref, --against, --calls, --timeout-ms and --out (dev only)");
   }
   const calls = Number(args.flag("--calls"));
   const timeout = Number(args.flag("--timeout-ms"));
   if (![calls, timeout].every(n => Number.isSafeInteger(n) && n > 0)) throw Error("campaign needs positive --calls and --timeout-ms budgets");
   const { freezeRef } = await import("../src/evals/frozen.ts");
   const { probe } = await import("../src/evals/campaign-probe.ts");
-  const build = await freezeRef({ ref: args.flag("--ref") ?? "HEAD" });
-  try {
+  const { canonical, digest } = await import("../src/evals/corpus.ts");
+  const builds = [];
+  async function productAt(ref) {
+    const build = await freezeRef({ ref });
+    builds.push(build);
     const load = file => import(pathToFileURL(join(build.dir, "src/host", file)).href);
     const { runEpisode } = await load("scenario.ts");
     const { TaskStore } = await load("tasks.ts");
-    const product = { sha: build.sha, runEpisode, TaskStore };
-    const result = await probe({ base: product, next: product }, calls, timeout);
+    const surface = await build.promptSurface({ team: [{ name: "Lead" }, { name: "Worker" }] });
+    return { sha: build.sha, runEpisode, TaskStore, tools: digest(canonical(surface.tools)) };
+  }
+  try {
+    const base = await productAt(args.flag("--ref") ?? "HEAD");
+    const next = args.has("--against") ? await productAt(args.flag("--against")) : base;
+    if (base !== next && base.sha === next.sha) throw Error("--against requires a distinct commit");
+    const instrument = ["campaign-probe.ts", "campaign.ts", "stats.ts"].map(file => readFileSync(join(root, "src/evals", file), "utf8"));
+    const result = { instrument: digest(canonical(instrument)), ...await probe({ base, next }, calls, timeout) };
     const json = JSON.stringify(result, null, 2);
-    if (args.has("--out")) writeFile(args.flag("--out"), json + "\n");
+    if (args.has("--out")) writeFile(args.flag("--out"), `${json}\n`);
     out(json);
-    return result.reason === "wiring-only" && result.parent.candidate.passed === 3 && result.covered.length === 2 ? 0 : 1;
+    return result.controlsPassed ? 0 : 1;
   } finally {
-    build.release();
+    for (const build of builds) build.release();
   }
 }
 

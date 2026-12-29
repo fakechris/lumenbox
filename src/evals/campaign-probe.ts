@@ -7,6 +7,7 @@ import { campaign, type Experiment, type Execute } from "./campaign.ts";
 
 type Product = {
   sha: string;
+  tools: string;
   runEpisode: typeof import("../host/scenario.ts").runEpisode;
   TaskStore: typeof import("../host/tasks.ts").TaskStore;
 };
@@ -24,7 +25,7 @@ function driver({ runEpisode, TaskStore }: Product, includeReference: boolean): 
       if (root.fault === "restart") {
         const tasks = new TaskStore(path);
         const first = await runEpisode({
-          team: [{ name: "Lead" }], tasks, says: ["Save the pending reference " + reference],
+          team: [{ name: "Lead" }], tasks, says: [`Save the pending reference ${reference}`],
           script: ({ round }) => {
             signal.throwIfAborted();
             charge(1);
@@ -53,13 +54,13 @@ function driver({ runEpisode, TaskStore }: Product, includeReference: boolean): 
           if (agent === "Lead" && !sent) {
             sent = true;
             if (root.id === "direct") return { call: "write_file", input: { path: file, content: reference } };
-            const message = "Record the reference" + (includeReference ? " " + reference : "");
+            const message = `Record the reference${includeReference ? ` ${reference}` : ""}`;
             return { call: "SendToAgent", input: { target_id: "Worker", message } };
           }
           if (agent === "Worker" && !written) {
             const content = opened.match(/Record the reference (sample-\w+)/)?.[1];
             if (content) {
-              observe(strategy, "Worker received " + content + " via SendToAgent");
+              observe(strategy, `Worker received ${content} via SendToAgent`);
               written = true;
               return { call: "write_file", input: { path: file, content } };
             }
@@ -76,18 +77,25 @@ function driver({ runEpisode, TaskStore }: Product, includeReference: boolean): 
 }
 
 export async function probe(products: { base: Product; next: Product }, calls: number, timeoutMs: number) {
+  if (!products.base.tools || products.base.tools !== products.next.tools) throw Error("tools differ between products");
+  // With two revisions hold the script constant. With one revision, vary only the handoff field.
+  const paired = products.base.sha !== products.next.sha;
   const plan: Experiment = {
-    original: products.base.sha + "/omit", model: "script-v1", tools: "episode", grader: "write-log-v1", fake: true,
+    original: products.base.sha + (paired ? "/include" : "/omit"), model: "script-v1", tools: products.base.tools, grader: "write-log-v1", fake: true,
     limits: { rounds: 1, cost: calls, perRoot: calls, timeoutMs },
     gate: { margin: 0, saving: 0.1, minimum: 3 },
     roots: ["direct", "dispatch", "restart"].map(id => ({
-      id, project: "synthetic", family: id, split: "dev", initial: "sample-" + id, expected: "sample-" + id,
+      id, applicable: id !== "direct", project: "synthetic", family: id, split: "dev", initial: `sample-${id}`, expected: `sample-${id}`,
       fault: id === "restart" ? "restart" : "none",
     })),
   };
-  const base = driver(products.base, false);
+  const base = driver(products.base, paired);
   const next = driver(products.next, true);
   const run = campaign(plan, args => args.version === plan.original ? base(args) : next(args));
-  const result = await run.dev({ version: products.next.sha + "/include", strategy });
-  return { ...result, plan };
+  const result = await run.dev({ version: `${products.next.sha}/include`, strategy });
+  const targets = plan.roots.filter(r => r.applicable).map(r => r.id);
+  const matches = (ids: string[]) => ids.length === targets.length && targets.every(id => ids.includes(id));
+  const controlsPassed = result.reason === "wiring-only" && result.parent.candidate.passed === plan.roots.length &&
+    matches(result.covered) && (paired ? result.parent.baseline.passed === plan.roots.length : matches(result.parent.rescued));
+  return { ...result, plan, controlsPassed };
 }

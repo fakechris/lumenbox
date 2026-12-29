@@ -6,7 +6,7 @@ const plan: Experiment = {
   original: "v1", model: "fixed", tools: "fixed", grader: "ledger", fake: false,
   limits: { rounds: 4, cost: 100, timeoutMs: 5000, perRoot: 10 },
   gate: { minimum: 3, margin: 0.02, saving: 0.1 },
-  roots: ["a", "b", "c"].map(id => ({ id, family: id, project: id, split: "dev", initial: "empty", fault: "none", expected: id })),
+  roots: ["a", "b", "c"].map(id => ({ id, applicable: true, family: id, project: id, split: "dev", initial: "empty", fault: "none", expected: id })),
 };
 const change = { version: "v2", strategy: "dispatch" };
 const execute: Execute = async ({ version, root, observe, charge }) => {
@@ -46,9 +46,11 @@ test("limits stop further calls even when the driver ignores cancellation", asyn
   await assert.rejects(slow.dev(change), /timeout/);
   await assert.rejects(slow.dev(change), /stopped/);
   assert.equal(calls, 1);
+  assert.equal(slow.report().history[0]?.rows[0]?.status, "failed");
   const cheap = campaign({ ...plan, limits: { ...plan.limits, cost: 4 } }, execute);
   await assert.rejects(cheap.dev(change), /budget/);
   assert.equal(cheap.report().cost, 3);
+  assert.equal(cheap.report().history[0]?.rows.length, 2);
   const once = campaign({ ...plan, limits: { ...plan.limits, rounds: 1 } }, execute);
   await once.dev(change);
   await assert.rejects(once.dev({ ...change, version: "other" }), /round/);
@@ -60,6 +62,7 @@ test("only a covered, safe improvement can advance, with a separate final replay
   })));
   const run = campaign({ ...plan, roots }, execute);
   assert.equal((await run.dev(change)).reason, "shortlist");
+  assert.equal(JSON.stringify(run.report()).includes("testa"), false);
   const next = await run.dev({ version: "v3", strategy: "dispatch" });
   assert.equal(next.parentVersion, "v2");
   assert.equal(next.original.baseline.cost, 9);
@@ -77,6 +80,8 @@ test("wiring, low power and duplicate effects never advance", async () => {
   assert.equal((await fake.dev(change)).reason, "wiring-only");
   const small = campaign({ ...plan, gate: { ...plan.gate, minimum: 4 } }, execute);
   assert.equal((await small.dev(change)).reason, "insufficient");
+  const rare = campaign(plan, args => execute(args.root.id === "a" ? args : { ...args, observe() {} }));
+  assert.equal((await rare.dev(change)).reason, "insufficient");
   const unsafe = campaign(plan, async args => {
     const effects = await execute(args);
     return args.version === "v2" && args.root.id === "b" ? ["b", "b"] : effects;
@@ -91,9 +96,23 @@ test("scripted dispatch changes the teammate's work, including after reopening t
   const { probe } = await import("./campaign-probe.ts");
   const local = await import("../host/scenario.ts");
   const { TaskStore } = await import("../host/tasks.ts");
-  const result = await probe({ base: { ...local, TaskStore, sha: "same" }, next: { ...local, TaskStore, sha: "same" } }, 100, 15000);
+  const result = await probe({ base: { ...local, TaskStore, sha: "same", tools: "fixed" }, next: { ...local, TaskStore, sha: "same", tools: "fixed" } }, 100, 15000);
+  assert.equal(result.controlsPassed, true);
   assert.deepEqual(result.covered, ["dispatch", "restart"]);
   assert.deepEqual(result.parent.rescued, ["dispatch", "restart"]);
   assert.equal(result.parent.candidate.passed, 3);
   assert.equal(result.reason, "wiring-only");
+});
+
+test("two product refs use the identical script and reject changes to the tool fixture", async () => {
+  const { probe } = await import("./campaign-probe.ts");
+  const { runEpisode } = await import("../host/scenario.ts");
+  const { TaskStore } = await import("../host/tasks.ts");
+  const base = { runEpisode, TaskStore, sha: "original", tools: "fixed" };
+  const next = { ...base, sha: "next", tools: "other" };
+  await assert.rejects(probe({ base, next }, 100, 15000), /tools/);
+  const pair = await probe({ base, next: { ...next, tools: "fixed" } }, 100, 15000);
+  assert.equal(pair.parent.baseline.passed, 3);
+  assert.deepEqual(pair.parent.rescued, []);
+  assert.equal(pair.controlsPassed, true);
 });

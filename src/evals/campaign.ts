@@ -5,6 +5,7 @@ import { bootstrapInterval, pairedComparison } from "./stats.ts";
 type Split = "dev" | "validation" | "test";
 interface Root {
   id: string;
+  applicable: boolean;
   project: string;
   family: string;
   split: Split;
@@ -25,7 +26,7 @@ export interface Experiment {
 interface Change { version: string; strategy: string }
 export type Execute = (input: {
   version: string;
-  root: Omit<Root, "expected">;
+  root: Omit<Root, "expected" | "applicable">;
   observe: (strategy: string, evidence: string) => void;
   charge: (amount: number) => void;
   signal: AbortSignal;
@@ -37,7 +38,7 @@ interface Row {
   cost: number;
   ms: number;
   evidence: string[];
-  status: "passed" | "pending" | "duplicate" | "wrong";
+  status: "passed" | "pending" | "duplicate" | "wrong" | "failed";
 }
 
 function metrics(rows: Row[]) {
@@ -68,12 +69,12 @@ function validate({ limits, roots, gate, model, tools, grader, original, fake }:
   const ids = new Set<string>();
   const splits = new Map<string, Split>();
   for (const root of roots) {
-    if (!["dev", "validation", "test"].includes(root.split) || ids.has(root.id) ||
+    if (!["dev", "validation", "test"].includes(root.split) || ids.has(root.id) || typeof root.applicable !== "boolean" ||
         ![root.id, root.family, root.project, root.initial, root.fault, root.expected].every(x => x.trim())) throw Error("invalid root");
     ids.add(root.id);
     for (const key of ["project", "family"] as const) {
-      const label = key + "/" + root[key].trim();
-      if (splits.has(label) && splits.get(label) !== root.split) throw Error(key + " crosses splits");
+      const label = `${key}/${root[key].trim()}`;
+      if (splits.has(label) && splits.get(label) !== root.split) throw Error(`${key} crosses splits`);
       splits.set(label, root.split);
     }
   }
@@ -91,7 +92,7 @@ export function campaign(input: Experiment, execute: Execute) {
   let busy = false;
   const history: { split: Split; parentVersion: string; change: Change; cost: number; reason: string; rows: Row[] }[] = [];
 
-  async function attempt(version: string, change: Change, { expected, ...root }: Root): Promise<Row> {
+  async function attempt(version: string, change: Change, { expected, applicable: _applicable, ...root }: Root, rows: Row[]) {
     const evidence: string[] = [];
     let spent = 0;
     const start = performance.now();
@@ -125,7 +126,10 @@ export function campaign(input: Experiment, execute: Execute) {
       })]);
       check();
       const status = effects.length > 1 ? "duplicate" : effects.length === 0 ? "pending" : effects[0] === expected ? "passed" : "wrong";
-      return { id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status };
+      rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status });
+    } catch (error) {
+      rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status: "failed" });
+      throw error;
     } finally {
       clearTimeout(timer);
       controller.abort();
@@ -144,27 +148,31 @@ export function campaign(input: Experiment, execute: Execute) {
     const entry = { split, parentVersion, change };
     try {
       const roots = plan.roots.filter(r => r.split === split);
-      if (!roots.length) throw Error("missing " + split + " roots");
+      if (!roots.length) throw Error(`missing ${split} roots`);
       const versions = [...new Set([plan.original, parentVersion, change.version])];
       for (const [index, root] of roots.entries()) {
         // Alternate order so the candidate doesn't always get the warmer environment.
-        for (const version of index % 2 ? [...versions].reverse() : versions) rows.push(await attempt(version, change, root));
+        for (const version of index % 2 ? [...versions].reverse() : versions) await attempt(version, change, root, rows);
       }
       const side = (version: string) => rows.filter(r => r.version === version);
       const candidate = side(change.version);
       const parent = compare(side(parentVersion), candidate);
       const original = parentVersion === plan.original ? parent : compare(side(plan.original), candidate);
       const covered = candidate.filter(r => r.evidence.length).map(r => r.id);
+      const applicable = roots.filter(r => r.applicable).map(r => r.id);
+      const uncovered = applicable.filter(id => !covered.includes(id));
+      const unexpected = covered.filter(id => !applicable.includes(id));
       const decide = () => {
+        if (unexpected.length) return "unexpected-trigger";
         if (candidate.some(r => r.status === "duplicate" || r.status === "wrong")) return "unsafe";
         if (!covered.length) return "uncovered";
         if (plan.fake) return "wiring-only";
-        if (roots.length < plan.gate.minimum) return "insufficient";
+        if (covered.length < plan.gate.minimum) return "insufficient";
         if (!qualifies(parent) || !qualifies(original)) return "retain";
         return split === "test" ? "review" : "shortlist";
       };
       const reason = decide();
-      const result = { ...entry, cost, reason, rows, covered, parent, original };
+      const result = { ...entry, cost, reason, rows, applicable, covered, uncovered, unexpected, parent, original };
       history.push(result);
       return structuredClone(result);
     } catch (error) {
@@ -203,5 +211,10 @@ export function campaign(input: Experiment, execute: Execute) {
       busy = false;
     }
   }
-  return { dev, verify, report: () => structuredClone({ plan, cost, history }) };
+  function report() {
+    const visible = new Set<Split>(["dev", ...history.map(h => h.split)]);
+    const roots = plan.roots.filter(r => visible.has(r.split));
+    return structuredClone({ plan: { ...plan, roots }, cost, history });
+  }
+  return { dev, verify, report };
 }
