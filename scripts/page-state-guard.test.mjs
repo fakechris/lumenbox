@@ -17,6 +17,10 @@ test("top-level vars of the page scripts, refreshSoon() calls and getJson() call
   assert.deepEqual(found.refreshSoon, ["src/web/next-a-ui.ts:5", "src/web/other-ui.ts:2", "src/web/other-ui.ts:2"]);
   assert.deepEqual(found.getJson, ["src/web/next-a-ui.ts:8", "src/web/next-a-ui.ts:8", "src/web/next-a-ui.ts:9", "src/web/next-a-ui.ts:9"],
     "space or a line break before the bracket is still a call; a read through its slot is not one, nor is the function itself, a classic page script, or a test");
+  // A write's answer taken by the script's own callback is counted, brackets nested and over lines; one that takes no answer, or goes through the shared write, is not.
+  writeFileSync(join(web, "next-b-ui.ts"), "function save() {\n  postJson(\"/a\", { list: rows.map(function (r) { return r(); }) }).then(function (got) { held = got; });\n  postJson(\"/b\", body(),\n    undefined).then(function (got) { held = got; });\n  postJson(\"/c\", {}).then(function () { load(); });\n  writeLatest(slot, postJson(\"/d\", {}), { whole: take });\n}\n");
+  assert.deepEqual(countPageState(root).postAnswer, ["src/web/next-b-ui.ts:2", "src/web/next-b-ui.ts:3"]);
+  assert.equal(pageStateProblems(countPageState(root), { vars: 1, refreshSoon: 3, getJson: 4, postAnswer: 1 }).length, 1);
   assert.deepEqual(pageStateProblems(found, { vars: 1, refreshSoon: 3, getJson: 4 }), []);
   assert.equal(pageStateProblems(found, { vars: 0, refreshSoon: 2, getJson: 3 }).length, 3);
 });

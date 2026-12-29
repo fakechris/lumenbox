@@ -295,6 +295,7 @@ function quotasView(data){
   add(panel,"p","{{ui.next.boxset.quotasNote}}");
   editor("{{ui.next.boxset.quotaAll}}","{{ui.org.console.default-note}}",data.personalBoxQuota,"personalBoxQuota");
   if(!data.departments.length&&!data.people.length)return add(panel,"p","{{ui.org.console.emptyQuotas}}");
+  if(data.departments.some(d=>d.retained))add(panel,"p","{{ui.org.console.retainedDepartments}}");
   const apply=filterRows();
   for(const d of data.departments){
     const detail=["{{ui.next.boxset.quota.department}}",d.channelId,d.vendorId].filter(Boolean).join(" · ");

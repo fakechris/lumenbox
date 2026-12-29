@@ -8,6 +8,7 @@ import vm from "node:vm";
 import { MESSAGES, tr } from "../i18n/messages.ts";
 import { NEXT_RECAP_CSS, NEXT_RECAP_JS } from "./next-recap-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
+import { PAGE_READ_JS } from "./page-read.ts";
 
 class Node {
   children: Node[] = []; dataset: Record<string, string> = {}; on: Record<string, () => void> = {}; attrs: Record<string, string> = {}; type = ""; title = ""; checked = false;
@@ -38,7 +39,7 @@ function page(answers: (body: Record<string, unknown>) => unknown = () => ({ rec
     runOutcome: (run: { outcome: string }) => `outcome:${run.outcome}`, nextRunKind: (outcome: string) => (outcome === "done" ? "ok" : outcome === "unreported" ? "" : "wrong"), openRun: (...args: unknown[]) => opened.push(args),
     setTimeout: (run: () => void, ms: number) => timers.push({ run, ms }), clearTimeout: () => { timers.length = 0; }, Date: Object.assign(function () {}, { now: () => state.now, parse: Date.parse }), Number, String, JSON, Math,
   }) as vm.Context & { next: { view: string }; settings: { me: { preferences: Record<string, unknown> } } };
-  vm.runInContext(NEXT_RECAP_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_RECAP_JS, context);
   const call = <T>(code: string) => vm.runInContext(code, context) as T;
   return { context, chat, asked, listeners, timers, opened, state, document, call, settle: () => new Promise(resolve => setImmediate(resolve)), card: () => call<Node | null>("recapCard()") };
 }

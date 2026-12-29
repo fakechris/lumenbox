@@ -70,10 +70,18 @@ function adjustBlock(task) {
   waits.value = (task.blockedBy || []).join(", "); waits.placeholder = t("ui.next.deps.placeholder");
   if (!over) { body.appendChild(labelled(t("ui.next.deps.prerequisites"), waits)); body.appendChild(el("div", "why", t("ui.next.deps.waitsWhy"))); }
   save.addEventListener("click", function () {
-    var change = {};
-    if (level && Number(level.value) !== task.level) change.level = Number(level.value);
-    if (waits.value.trim() !== (task.blockedBy || []).join(", ")) change.blockedBy = waits.value;
-    if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
+    // What is sent is what differs from what the work holds when the save's turn comes, not from what this form was drawn with:
+    // an earlier save may still be on its way, and what it leaves is what this one changes (page-read.ts, third rule; INV-3883).
+    var want = { level: level ? Number(level.value) : null, waits: waits.value.trim() }, left = null;
+    writeNext(slotIn(panel, "adjustSlot"), function () {
+      var held = panel.adjusted && panel.adjusted.id === task.id ? panel.adjusted : { id: task.id, level: task.level, waits: (task.blockedBy || []).join(", ") }, change = {};
+      if (want.level !== null && want.level !== held.level) change.level = want.level;
+      if (want.waits !== held.waits) change.blockedBy = want.waits;
+      if (!Object.keys(change).length) return null;
+      left = { id: task.id, level: want.level !== null ? want.level : held.level, waits: want.waits };
+      return postJson("/api/tasks/update", Object.assign({ id: task.id }, change));
+    }, { whole: function () { panel.adjusted = left; },
+      done: function () { toast(t("ui.next.settings.saved2")); loadPanel(); readAgain(["attention", "state"], task.id); }, failed: failed });
   });
   if (!over) body.appendChild(save);
   if (knowledge) {

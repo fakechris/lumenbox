@@ -322,6 +322,7 @@ export interface TurnDeps {
   files?: FileVersions;
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
+  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   /** The door out of the box, when an operator built one. Absent means no host tool. */
   hostRunner?: HostRunner; evalMode?: boolean; // a missing tool is routed around, not a stop (host/missing-tools.ts)
   local?: LocalReach; // this computer's folders (INV-2394)
@@ -1849,6 +1850,15 @@ ${outcome.text}`;
     : undefined;
   if (!continuing) messages.push({ role: "user", content: turnText + beside + (prior?.text ?? "") });
   showEvidence(messages, readKept);
+  const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
+  const study = deps.dispatchStudy;
+  if (study && !continuing) {
+    if (activeFork) study.child(turnId, activeFork.by);
+    else if (!isolated && !audit && !rootRun && !isForkConversation(conversation) && inbound[0]?.fromId === "user") {
+      const advice = study.open(turnId, tools.some(t => t.name === "Fork"), chinese);
+      if (advice) appendUserNudge(messages, advice);
+    }
+  }
   // A continuation ending on the model’s own words needs a user message.
   if (continuing && messages[messages.length - 1]?.role !== "user") {
     messages.push({ role: "user", content: "[The host restarted while you were working. Carry on.]" });
@@ -1916,7 +1926,6 @@ ${outcome.text}`;
   // The output gate (INV-761): a reply that is a leaked tool call or a loop at the cap is
   // discarded and asked for once more; a second one ends the turn as failed.
   let malformedRetries = 0;
-  const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
 
   if (isForkConversation(conversation)) {
     deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
@@ -2942,6 +2951,7 @@ ${outcome.text}`;
       // tool's answer, with the reason, so the agent can ask rather than guess.
       const toolInput = (toolUse.input ?? {}) as Record<string, unknown>;
       const calledTool = executionTarget(toolUse.name, toolInput);
+      if (calledTool === "Fork") study?.start(turnId, toolUse.id);
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
@@ -3052,6 +3062,7 @@ ${outcome.text}`;
             priorRead: prior?.read,
             bus,
             executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck, calledTool), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
+            dispatchStudy: study,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
