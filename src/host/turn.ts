@@ -133,7 +133,8 @@ import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./del
 import type { BoxClass } from "../box/access.ts";
 import { contextAfter, HostContext } from "./host-context.ts";
 import { forgotten } from "./recap.ts";
-import { turnReminderFor } from "./turn-reminder.ts";
+import { boxNameOf, teammatesOf } from "./turn-roster.ts";
+import { appendUserNudge, turnReminderFor } from "./turn-reminder.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
   chatFilesRoot, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
@@ -248,15 +249,6 @@ function placeOf(registry: AgentRegistry, agentId: string, bundles: BundleStore 
   return { ...(installation !== undefined ? { installation } : {}), ...(boxName !== undefined ? { boxName } : {}), box: fromBundles };
 }
 
-/** The name of the box an agent lives in, for the spend ledger; undefined when the roster cannot say. */
-function boxNameOf(registry: AgentRegistry, agentId: string): string | undefined {
-  try {
-    return registry.boxOf(agentId).name;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The door a conversation came through: `web` for the main conversation, else the channel
  * id that prefixes a bound chat's conversation id (`feishu-oc_x-om_y` → `feishu`).
@@ -265,16 +257,6 @@ export function doorOf(conversation: string): string {
   if (conversation === MAIN_CONVERSATION || isSidechat(conversation)) return "web";
   const dash = conversation.indexOf("-");
   return dash > 0 ? conversation.slice(0, dash) : conversation;
-}
-
-function teammatesOf(registry: AgentRegistry, agentId: string): AgentRecord[] {
-  if (typeof (registry as { teammatesOf?: unknown }).teammatesOf !== "function") return registry.list();
-  try {
-    const self = registry.tryGet(agentId);
-    return [...(self !== undefined ? [self] : []), ...registry.teammatesOf(agentId)];
-  } catch {
-    return registry.list();
-  }
 }
 
 /**
@@ -339,6 +321,7 @@ export interface TurnDeps {
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
   /** The door out of the box, when an operator built one. Absent means no host tool. */
+  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   hostRunner?: HostRunner; evalMode?: boolean; // a missing tool is routed around, not a stop (host/missing-tools.ts)
   local?: LocalReach; // this computer's folders (INV-2394)
   /** The credential vault, for secrets a host command asks for by grant. */
@@ -1191,13 +1174,6 @@ export function historyToMessages(
   return mergeAdjacent(repairPairs(messages));
 }
 
-function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void {
-  const nudge: Anthropic.TextBlockParam = { type: "text", text };
-  const last = messages.at(-1);
-  if (last?.role !== "user") messages.push({ role: "user", content: [nudge] });
-  else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
-}
-
 export { TurnAborted };
 
 /** Thrown when a turn hits the round cap, so a stall is visible rather than silent. */
@@ -1951,6 +1927,15 @@ ${outcome.text}`;
   const messages: Anthropic.MessageParam[] = [...reference, ...historyToMessages(requestHistory(history, provider, readKept))];
   if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
+  const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
+  const study = deps.dispatchStudy;
+  if (study && !continuing) {
+    if (activeFork) study.child(turnId, activeFork.by);
+    else if (!isolated && !audit && !rootRun && !isForkConversation(conversation) && inbound[0]?.fromId === "user") {
+      const advice = study.open(turnId, tools.some(t => t.name === "Fork"), chinese);
+      if (advice) appendUserNudge(messages, advice);
+    }
+  }
   // A continuation ending on the model’s own words needs a user message.
   if (continuing && messages[messages.length - 1]?.role !== "user") {
     messages.push({ role: "user", content: "[The host restarted while you were working. Carry on.]" });
@@ -2018,7 +2003,6 @@ ${outcome.text}`;
   // The output gate (INV-761): a reply that is a leaked tool call or a loop at the cap is
   // discarded and asked for once more; a second one ends the turn as failed.
   let malformedRetries = 0;
-  const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
 
   if (isForkConversation(conversation)) {
     deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
@@ -3044,6 +3028,7 @@ ${outcome.text}`;
       // tool's answer, with the reason, so the agent can ask rather than guess.
       const toolInput = (toolUse.input ?? {}) as Record<string, unknown>;
       const calledTool = executionTarget(toolUse.name, toolInput);
+      if (calledTool === "Fork") study?.start(turnId, toolUse.id);
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
@@ -3273,6 +3258,7 @@ ${outcome.text}`;
 
       const ms = Math.max(0, Date.now() - startedAt - waitedMs);
       const status = outcome.approval ? "waiting" : outcome.outcome ?? (!outcome.isError ? "ok" : dispatched && deps.policy?.verdicts.get(toolUse.id)?.verdict !== "refused" ? "failed" : "refused");
+      if (dispatched && status === "ok" && toolUse.name === "read_file") study?.read(turnId, toolUse.id, toolInput, outcome.text);
       if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is

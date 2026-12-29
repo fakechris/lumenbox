@@ -356,6 +356,7 @@ export interface EpisodeOptions {
   policy?: PolicyGate;
   /** This computer's folders and a daemon (INV-2394), or one made for the front agent once it exists; absent: nothing on this computer is reachable. */
   local?: import("./local-reach.ts").LocalReach | ((frontId: string) => import("./local-reach.ts").LocalReach);
+  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   hostRunner?: import("./host-runner.ts").HostRunner;
   claims?: import("./claims.ts").Claims;
   /** The kind of box the team lives in; `host` is the person's own machine (INV-438, INV-1700). */
@@ -597,6 +598,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
+      dispatchStudy: options.dispatchStudy,
       hostRunner: options.hostRunner,
       skillProvenance: options.skillProvenance,
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),

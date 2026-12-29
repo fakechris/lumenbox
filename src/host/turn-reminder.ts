@@ -1,3 +1,5 @@
+import type Anthropic from "@anthropic-ai/sdk";
+
 /**
  * Model families that get the per-turn discipline reminder (docs/31 layer 2b).
  *
@@ -40,4 +42,11 @@ export function turnReminderFor(model: string, personText: string, hasSkills = f
         "- Do not ask whether to use a tool you hold: use it, then report.\n" +
         "- If you say you will check, look or run, the call is in this response.\n" +
         "</system_reminder>";
+}
+
+export function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void {
+  const nudge: Anthropic.TextBlockParam = { type: "text", text };
+  const last = messages.at(-1);
+  if (last?.role !== "user") messages.push({ role: "user", content: [nudge] });
+  else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
