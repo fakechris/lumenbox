@@ -106,13 +106,13 @@ function renderPermissionsLedger(view) {
     if (mode === "important_only") head.appendChild(el("span", "chip", t("ui.next.perm.recommended")));
     card.appendChild(head);
     card.appendChild(el("span", "perm-mode-desc", t("ui.next.perm.modeDesc." + mode)));
+    // Whether there is anything to save is asked of what is held when this choice's turn comes, not of what was drawn:
+    // chosen back while the other choice is still on its way, it is sent after it and is what stays (INV-3848).
     card.addEventListener("click", function () {
-      if (data.defaultMode === mode) return;
-      postJson("/api/permissions/default", { defaultMode: mode }).then(function (got) {
-        permUi.data = Object.assign({}, data, { defaultMode: got.defaultMode || mode });
-        toast(t("ui.next.perm.modeSaved"));
-        render();
-      }, failed);
+      writeNext(slotIn(permUi, "read"), function () {
+        return (permUi.data || data).defaultMode === mode ? null : postJson("/api/permissions/default", { defaultMode: mode });
+      }, { whole: function (got) { permUi.data = Object.assign({}, permUi.data || data, { defaultMode: got.defaultMode || mode }); render(); },
+        done: function () { toast(t("ui.next.perm.modeSaved")); }, failed: failed });
     });
     modes.appendChild(card);
   });
