@@ -59,8 +59,8 @@ test("directory API scopes quotas to authenticated links and retains snapshots o
     // and can still be changed (INV-3885). Nothing new is given out meanwhile (the 0 above).
     const kept = (await request("/api/quotas")).data.departments;
     assert.deepEqual((kept as { key: string; override?: number; retained?: boolean }[]).map(row => [row.key, row.override, row.retained]), [[key, 1, true]]);
-    const budgets = (await request("/api/admin/budgets")).data as unknown as { scope: string }[];
-    assert.ok(budgets.some(row => row.scope === "department:" + key), "the budgets list reads the same kept snapshot");
+    const budgets = (await request("/api/admin/budgets")).data as unknown as { scope: string; retained?: boolean }[];
+    assert.deepEqual(budgets.filter(row => row.scope.startsWith("department:")).map(row => [row.scope, row.retained]), [["department:" + key, true]], "the budgets list reads the same kept snapshot, and says so");
     assert.equal((await request("/api/quotas", { departmentBoxQuotas: { [key]: 2 } })).status, 200);
     assert.equal((await request("/api/quotas", { departmentBoxQuotas: { [key]: 1 } })).status, 200);
     failed = false; departed = true;

@@ -143,6 +143,7 @@ async function budgetView(id){
   const name=agentNames(inventory.boxes,Object.entries(limits.agents).map(([id,x])=>({id,name:x.name})));
   if(id!==generation)return;
   add(panel,"p","{{ui.org.console.daily-note}}");
+  if(budgets.some(x=>x.retained))add(panel,"p","{{ui.org.console.retainedBudgets}}");
   const modes=[["alert","{{ui.org.console.notify}}"],["stop","{{ui.org.console.deny}}"]];
   const save="{{ui.next.settings.save}}",apply=filterRows();
   for(const x of budgets){

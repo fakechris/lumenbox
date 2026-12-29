@@ -18,7 +18,7 @@ export class OrganisationBudgets {
   directory?: {
     enabled: () => boolean;
     people: () => Target[];
-    departments: () => {key:string;name:string;channelId?:string;vendorId?:string}[];
+    departments: () => {key:string;name:string;channelId?:string;vendorId?:string;retained?:boolean}[];
     membership: (id:string) => {eligible?:boolean; departmentKeys:readonly string[]};
   };
 
@@ -57,7 +57,9 @@ export class OrganisationBudgets {
   view() {
     const totals = this.totals(true), targets = this.targets();
     for (const key of this.rules.keys()) if (!targets.has(key)) targets.set(key,key);
-    return Array.from(targets,([scope,name]) => ({scope,name,used:totals.get(scope) ?? 0,rule:this.rules.get(scope) ?? null}));
+    // From the list before a sync that did not succeed: nobody is matched to a department until one does, so its use reads 0 (INV-3885).
+    const retained = new Set((this.directory?.departments() ?? []).filter(d => d.retained).map(d => "department:"+d.key));
+    return Array.from(targets,([scope,name]) => ({scope,name,used:totals.get(scope) ?? 0,rule:this.rules.get(scope) ?? null,...(retained.has(scope) ? {retained:true} : {})}));
   }
 
   check(person: string | undefined, notify: (scope:string, level:number, used:number, rule:BudgetRule) => void, unavailable = false) {
