@@ -634,7 +634,7 @@ function renderThread(view) {
   }
   if (focusAnchor(view)) return; // next-land-ui.ts
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
-  if (next.atEnd || chat.jump) scrollToEnd(view);
+  if (next.atEnd || chat.jump) { if (chat.jump || typeof keepChatEnd !== "function" || !keepChatEnd(view)) scrollToEnd(view); }
   else if (typeof chatScroll !== "undefined" && chatScroll.anchor && typeof restoreJumpPlace === "function") restoreJumpPlace(view, chatScroll.anchor);
   else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   if (chat.loadedFor === chat.agentId && view.clientHeight !== 0) chat.jump = false; // drawn behind a phone's list of agents, it has not been at its end yet: owed until it is seen

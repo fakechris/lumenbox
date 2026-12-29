@@ -681,7 +681,8 @@ function measureChatPlace(view) {
   else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
   next.scrollTop = view.scrollTop;
   if (typeof chatScroll !== "undefined") {
-    chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+    if (chatScroll.mode === "reading") chatScroll.older = "";
+    chatScroll.anchor = next.view === "chat" && (chatScroll.mode === "reading" || (typeof chatHoldsEnd === "function" && chatHoldsEnd())) && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
   }
 }
 
