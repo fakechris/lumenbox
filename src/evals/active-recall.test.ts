@@ -9,7 +9,7 @@ const scope = { agent: "a", box: "b", person: "p", conversation: "main", task: "
 const catalog = new Map([["云杉", "Spruce"], ["杉木组", "Spruce"]]);
 const original: MemoryRecord = {
   kind: "fact", text: "Spruce: format=CSV", about: "p", scope: "agent", at,
-  verifiedBy: "p", verifiedAt: at, from: ["main@" + at],
+  verifiedBy: "p", verifiedAt: at, from: [`main@${at}`],
 };
 const clue = { ...scope, reason: "entity", entity: "云杉" } as const;
 
@@ -57,7 +57,7 @@ test("reject future, unconfirmed, stale, cite-only and foreign facts, including 
     { held: { question: "check", confidence: 0.2 } }, { verifiedBy: undefined }, { verifiedAt: "2026-01-01" },
     { from: ["main@2026-01-01T00:00"] }, { at: "2026-01-01" }, { validFrom: "2026-01-01" },
     { surface: "cite-only" as const }, { about: "other" }, { box: "other" }, { scope: "org" as const },
-    { reviewBy: at }, { kind: "note" as const }, { text: "Spruce: " + "x".repeat(850) },
+    { reviewBy: at }, { kind: "note" as const }, { text: `Spruce: ${"x".repeat(850)}` },
   ]) {
     const run = new RecallWindow({ scope, catalog, current: () => scope, now: () => now, load: () => [{ ...original, ...patch }] }, "mid");
     assert.equal(run.observe(clue), undefined, JSON.stringify(patch));
@@ -81,4 +81,20 @@ test("foreign events, changes of reader and a stopped task cannot read or valida
   stopped.stop();
   assert.equal(stopped.observe(clue), undefined);
   assert.equal(stopped.stats.reads, 0);
+});
+
+test("a later confirmation of identical text cannot hide what was known at the cutoff", () => {
+  const late = { ...original, at: "2025-01-04", verifiedAt: "2025-02-03" };
+  const source = { scope, catalog, current: () => scope, now: () => now, load: () => [original, late] };
+  const run = new RecallWindow(source, "mid");
+  assert.equal(run.observe(clue)?.at, at);
+});
+
+test("rechecking a hint spends the same output budget as discovering it", () => {
+  const record = { ...original, text: `Spruce: ${"s".repeat(300)}` };
+  const run = new RecallWindow({ scope, catalog, current: () => scope, now: () => now, load: () => [record] }, "mid");
+  const hint = run.observe(clue)!;
+  assert.ok(hint);
+  assert.equal(run.verify(hint.id), undefined);
+  assert.ok(run.stats.bytes <= 800);
 });

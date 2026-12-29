@@ -38,7 +38,7 @@ export class RecallWindow {
     this.issued.clear();
   }
 
-  private allowed() {
+  allowed() {
     if (this.stopped) return false;
     try {
       if (same(this.scope, this.source.current())) return true;
@@ -63,16 +63,17 @@ export class RecallWindow {
         r.verifiedAt && Date.parse(r.verifiedAt) <= now && r.review?.decision !== "rejected" &&
         (r.validFrom === undefined || Date.parse(r.validFrom) <= now) &&
         r.from?.length && r.from.every(ref => {
-          const prefix = this.scope.conversation + "@";
+          const prefix = `${this.scope.conversation}@`;
           if (!ref.startsWith(prefix)) return false;
           const date = ref.slice(prefix.length);
-          return Date.parse(date.length === 16 ? date + "Z" : date) <= now;
+          return Date.parse(date.length === 16 ? `${date}Z` : date) <= now;
         }));
       const replaced = new Set(confirmed.map(r => r.supersedes));
-      const facts = recallable(dedupe(visible)).filter(r => confirmed.includes(r) &&
+      const effective = new Set(recallable(confirmed).filter(r =>
         (r.validUntil === undefined || Date.parse(r.validUntil) > now) &&
-        (r.reviewBy === undefined || Date.parse(r.reviewBy) > now));
-      const matches = facts.filter(r => !replaced.has(versionOf(r)) && r.text.startsWith(topic + ":"));
+        (r.reviewBy === undefined || Date.parse(r.reviewBy) > now)));
+      const facts = dedupe(visible.filter(r => r.kind === "retraction" || effective.has(r)));
+      const matches = facts.filter(r => !replaced.has(versionOf(r)) && r.text.startsWith(`${topic}:`));
       const record = matches[0];
       if (!this.allowed() || matches.length !== 1 || !record?.from?.length) return;
       return { id: versionOf(record), text: record.text, from: [...record.from], at: record.at, scope: scopeOf(record, "own") };
@@ -94,17 +95,22 @@ export class RecallWindow {
     this.seen.add(key);
     const hint = this.lookup(topic);
     if (!hint || this.issued.has(hint.id)) return;
-    const bytes = Buffer.byteLength(JSON.stringify(hint));
-    if (bytes + this.stats.bytes > 800) return;
-    this.stats.bytes += bytes;
+    if (!this.fits(hint)) return;
     this.issued.set(hint.id, topic);
     return hint;
+  }
+
+  private fits(hint: Hint) {
+    const bytes = Buffer.byteLength(JSON.stringify(hint));
+    if (bytes + this.stats.bytes > 800) return false;
+    this.stats.bytes += bytes;
+    return true;
   }
 
   verify(id: string): Hint | undefined {
     const topic = this.issued.get(id);
     if (!topic) return;
     const fresh = this.lookup(topic);
-    return fresh?.id === id ? fresh : undefined;
+    return fresh?.id === id && this.fits(fresh) ? fresh : undefined;
   }
 }
