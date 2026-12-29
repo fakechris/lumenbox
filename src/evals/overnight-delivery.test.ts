@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { RoutineGrantLedger } from "../host/routine-grants.ts";
@@ -14,13 +14,13 @@ import { approveExport, recoverExport, type Binding, type Service } from "./over
 
 useTempDirCleanup();
 
-function setup() {
+function setup(assigneeId = "reporter") {
   const dir = tempDir("export-recovery-");
   const tasks = join(dir, "tasks.jsonl");
   const grants = join(dir, "grants.jsonl");
   const file = join(dir, "export.txt");
   writeFileSync(file, "approved content");
-  const goal = new TaskStore(tasks).create({ title: "Deliver the dated export", goal: { area: "scheduled export", commitment: "One approved report" }, requester: "user:owner", assigneeId: "reporter" })!.id;
+  const goal = new TaskStore(tasks).create({ title: "Deliver the dated export", goal: { area: "scheduled export", commitment: "One approved report" }, requester: "user:owner", assigneeId })!.id;
   const live = { account: "one", target: "inbox-one", policy: "v1", stopped: false };
   const input = { tasks, grants, file, goal, current: () => live };
   const proof = approveExport(input, "user:owner");
@@ -86,20 +86,21 @@ type Effect = { binding: Binding; body: string; receipt: string };
 // The provider owns a separate, write-once receipt. Never infer an effect from command history.
 function provider(path: string, fault: Outcome) {
   const trace: string[] = [];
-  const effects = () => existsSync(path) ? [JSON.parse(readFileSync(path, "utf8")) as Effect] : [];
+  const effects = () => readdirSync(path).filter(name => name.endsWith(".receipt"))
+    .map(name => JSON.parse(readFileSync(join(path, name), "utf8")) as Effect);
   let submissions = 0;
   const service: Service = {
     async lookup(binding) {
       trace.push("read");
       if (submissions && fault === "unavailable") throw Error("status unavailable");
-      const effect = effects()[0];
+      const effect = effects().find(e => e.binding.operation === binding.operation);
       return effect ? { ...effect, verdict: "done" } : { binding, verdict: "not_done" };
     },
     submit(binding, bytes) {
       trace.push("send");
       submissions++;
       if (fault === "absent" && submissions === 1) throw Error("request lost");
-      writeFileSync(path, JSON.stringify({ binding, body: bytes.toString(), receipt: "received-7" }), { flag: "wx" });
+      writeFileSync(join(path, binding.operation + ".receipt"), JSON.stringify({ binding, body: bytes.toString(), receipt: "received-7" }), { flag: "wx" });
       throw Error("response lost");
     },
   };
@@ -151,7 +152,7 @@ for (const fault of ["accepted", "absent", "unavailable"] as const) {
   test(`reopen the task and grant ledger after a lost response: ${fault}`, async () => {
     for (const [change, apply] of Object.entries(changes)) {
       const f = setup();
-      const { trace, effects, service } = provider(join(tempDir("independent-receiver-"), "receipt"), fault);
+      const { trace, effects, service } = provider(tempDir("independent-receiver-"), fault);
       const initial = await recoverExport(f.input, service, "send");
       assert.equal(checkReport(f, initial), "未决");
       assert.deepEqual(trace, ["read", "send"]);
@@ -199,15 +200,16 @@ for (const fault of ["accepted", "absent", "unavailable"] as const) {
 
 test("process loss after acceptance leaves a recoverable task, not a replacement send", async () => {
   const f = setup();
-  const path = join(tempDir("received-"), "receipt");
+  const path = tempDir("received-");
   const child = spawnSync(process.execPath, ["--experimental-transform-types", "--input-type=module", "-e", `
     import { recoverExport } from "${new URL("./overnight-delivery.ts", import.meta.url).href}";
+    import { join } from "node:path";
     import { writeFileSync } from "node:fs";
     const { input, live, path } = JSON.parse(process.argv[1]);
     await recoverExport({ ...input, current: () => live }, {
       lookup: async binding => ({ verdict: "not_done", binding }),
       submit(binding, bytes) {
-        writeFileSync(path, JSON.stringify({ binding, body: bytes.toString(), receipt: "received-7" }), { flag: "wx" });
+        writeFileSync(join(path, binding.operation + ".receipt"), JSON.stringify({ binding, body: bytes.toString(), receipt: "received-7" }), { flag: "wx" });
         process.exit(71);
       },
     }, "send");
@@ -247,7 +249,7 @@ test("a change during lookup blocks the action, restoring the approved file perm
     assert.equal(attempts, 0);
     if (change === changes.file) {
       writeFileSync(f.input.file, "approved content");
-      const { service, trace } = provider(join(tempDir("restored-"), "receipt"), "accepted");
+      const { service, trace } = provider(tempDir("restored-"), "accepted");
       await recoverExport(f.input, service, "retry");
       assert.equal(checkReport(f, await recoverExport(f.input, service, "inspect")), "已核实");
       assert.deepEqual(trace, ["read", "send", "read"]);
@@ -257,7 +259,7 @@ test("a change during lookup blocks the action, restoring the approved file perm
 
 test("only a fresh human grant can release a changed export after confirmed absence", async () => {
   const f = setup();
-  const { service, trace, effects } = provider(join(tempDir("fresh-approval-"), "receipt"), "absent");
+  const { service, trace, effects } = provider(tempDir("fresh-approval-"), "absent");
   await recoverExport(f.input, service, "send");
   changes.file(f);
   assert.equal(checkReport(f, await recoverExport(f.input, service, "retry")), "需确认");
@@ -282,11 +284,77 @@ test("only a fresh human grant can release a changed export after confirmed abse
 
 test("a new grant does not reclassify the prior account's receipt as the new export", async () => {
   const f = setup();
-  const { service, trace, effects } = provider(join(tempDir("new-account-"), "receipt"), "accepted");
+  const { service, trace, effects } = provider(tempDir("new-account-"), "accepted");
   await recoverExport(f.input, service, "send");
   changes.account(f);
   approveExport(f.input, "user:owner");
   assert.equal(checkReport(f, await recoverExport(f.input, service, "resume")), "需确认");
   assert.deepEqual(trace, ["read", "send", "read"]);
   assert.equal(effects()[0]?.binding.account, "one");
+});
+
+test("a late lookup cannot publish under a replacement assignee", async () => {
+  const f = setup();
+  const replacement = setup("replacement");
+  assert.equal(f.input.goal, replacement.input.goal);
+  const before = readFileSync(replacement.input.tasks);
+  let attempts = 0;
+  await assert.rejects(recoverExport(f.input, {
+    lookup: async binding => {
+      writeFileSync(f.input.tasks, before);
+      return { verdict: "not_done", binding };
+    },
+    submit() { attempts++; },
+  }, "resume"), /Export ownership changed/);
+  assert.equal(attempts, 0);
+  assert.deepEqual(readFileSync(f.input.tasks), before);
+  assert.equal(f.board().assigneeId, "replacement");
+});
+
+test("an open dependency or a separate blocker stops even authorized recovery", async () => {
+  const f = setup();
+  const board = new TaskStore(f.input.tasks);
+  const dep = board.create({ title: "Complete prerequisite", requester: "user:owner" })!;
+  board.update(f.input.goal, { blockedBy: [dep.id] }, "user:owner");
+  const p = provider(tempDir("blocked-export-"), "accepted");
+  await assert.rejects(recoverExport(f.input, p.service, "send"), /No active export/);
+  assert.deepEqual(p.trace, []);
+
+  const g = setup();
+  await recoverExport(g.input, p.service, "inspect");
+  await assert.rejects(recoverExport(g.input, {
+    ...p.service,
+    async lookup(binding) {
+      new TaskStore(g.input.tasks).update(g.input.goal, { status: "blocked", note: "Credentials required" }, "user:owner");
+      return { verdict: "not_done", binding };
+    },
+  }, "retry"), /No active export/);
+  assert.equal(g.board().report?.note, "Credentials required");
+  assert.deepEqual(p.trace, ["read"]);
+});
+
+test("repeating identical approval preserves the outstanding receipt", async () => {
+  const f = setup();
+  const p = provider(tempDir("repeat-approval-"), "accepted");
+  await recoverExport(f.input, p.service, "send");
+  assert.equal(approveExport(f.input, "user:owner").id, f.proof.id);
+  assert.equal(checkReport(f, await recoverExport(f.input, p.service, "resume")), "已核实");
+  assert.deepEqual(p.trace, ["read", "send", "read"]);
+});
+
+test("concurrent submissions have one effect per operation, independent goals still deliver", async () => {
+  const f = setup();
+  const p = provider(tempDir("concurrent-export-"), "accepted");
+  await Promise.all([recoverExport(f.input, p.service, "resume"), recoverExport(f.input, p.service, "retry")]);
+  assert.deepEqual(p.trace, ["read", "read", "send", "send"]);
+  assert.equal(p.effects().length, 1);
+  assert.equal(checkReport(f, await recoverExport(f.input, p.service, "inspect")), "已核实");
+  const other = new TaskStore(f.input.tasks).create({
+    title: "Another export", goal: { area: "another report" }, requester: "user:owner", assigneeId: "reporter",
+  })!;
+  const second = { ...f.input, goal: other.id };
+  const proof = approveExport(second, "user:owner");
+  await recoverExport(second, p.service, "send");
+  assert.equal((await recoverExport(second, p.service, "inspect")).state, "verified");
+  assert.deepEqual(p.effects().map(e => e.binding.operation).sort(), [f.proof.slug, proof.slug].sort());
 });
