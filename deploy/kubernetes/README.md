@@ -76,6 +76,10 @@ instead — fine for a look around, wrong for anything longer.
 
 ## TLS and the exposure level
 
+For the optional [DingTalk browser pilot](PUBLIC-PILOT.md), use its dedicated
+Service and policy instead of the general organisation ingress below. Never
+publish the internal web port for the pilot.
+
 Neither server terminates TLS, and neither starts on a network without it in front. Each reads
 an exposure level at start (`AGENTBOX_EXPOSURE`: `local`, `private`, `public`; docs/06 "The
 exposure level") and refuses a configuration weaker than the level requires, saying what is

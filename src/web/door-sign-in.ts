@@ -53,11 +53,11 @@ const STATE_TTL_MS = 10 * 60_000;
 export const BINDING_COOKIE = "agentbox_signin";
 // Read on its own, undecoded: the value is hex, and decoding every cookie in the header would let
 // one malformed cookie of somebody else's (`pref=100%`) fail the sign-in. The last one wins, as in parseCookies.
-const bindingOf = (cookieHeader: string | undefined): string | undefined => {
+const bindingOf = (cookieHeader: string | undefined, name: string): string | undefined => {
   let value: string | undefined;
   for (const part of (cookieHeader ?? "").split(";")) {
     const at = part.indexOf("=");
-    if (at > 0 && part.slice(0, at).trim() === BINDING_COOKIE) value = part.slice(at + 1).trim();
+    if (at > 0 && part.slice(0, at).trim() === name) value = part.slice(at + 1).trim();
   }
   return value !== undefined && /^[0-9a-f]{32}$/.test(value) ? value : undefined;
 };
@@ -65,7 +65,7 @@ const bindingOf = (cookieHeader: string | undefined): string | undefined => {
 /** Who the vendor vouches for, in the door's own subject — or that they are outside its organisation. */
 export type Vouched = { subject: string; name?: string } | { notMember: true };
 
-interface AppCredentials { appId: string; appSecret: string; redirectUri: string; fetch: typeof fetch }
+interface AppCredentials { strictEmployee?: boolean; appId: string; appSecret: string; redirectUri: string; fetch: typeof fetch }
 
 /** One door type's half of the sign-in. */
 export interface DoorSignIn {
@@ -141,6 +141,8 @@ const dingtalk: DoorSignIn = {
     if (!lookup.ok || Number(found.errcode) !== 0) throw new Error(found.errmsg ?? `getbyunionid HTTP ${lookup.status}`);
     const userid = found.result?.userid;
     // contact_type 1 is an external contact of the organisation: known to it, not in it.
+    const contact = found.result?.contact_type;
+    if (app.strictEmployee && contact !== 0 && contact !== "0") return { notMember: true };
     if (Number(found.result?.contact_type ?? 0) !== 0 || typeof userid !== "string" || userid === "") return { notMember: true };
     return { subject: userid, ...(me.nick ? { name: me.nick } : {}) };
   },
@@ -154,6 +156,8 @@ export function doorSignInFor(type: string, options: { feishuDomain: string }): 
 }
 
 export interface DoorSignInDeps {
+  /** An isolated employee-only flow uses one neutral response for every denial. */
+  employeeOnlyDenial?(res: ServerResponse): void;
   records(): readonly { id: string; name: string; type: string; incarnation: number }[];
   /** The door's env base: the id, uppercased. */
   envBase(id: string): string;
@@ -192,6 +196,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
 
   return async function handle(url, res, bootstrapCode) {
     const { send } = deps;
+    const bindingName = deps.employeeOnlyDenial ? "__Host-flow" : BINDING_COOKIE;
     const parts = url.pathname.split("/").filter(Boolean); // ["auth", door, "callback"?]
     const channelId = parts[1] ?? "";
     const record = deps.records().find(entry => entry.id === channelId);
@@ -230,10 +235,11 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       // A path on this origin only: anything else would make this an open redirect (INV-724).
       const next = safeNext(url.searchParams.get("next")) ?? "/";
       const state = randomBytes(16).toString("hex");
-      const binding = bindingOf(res.req.headers.cookie) ?? randomBytes(16).toString("hex");
+      const binding = bindingOf(res.req.headers.cookie, bindingName) ?? randomBytes(16).toString("hex");
+      if (deps.employeeOnlyDenial && states.size >= 1024) return deps.employeeOnlyDenial(res);
       states.set(state, { channelId, next, at: Date.now(), appId, incarnation: record.incarnation, binding, ...(bootstrapCode !== undefined ? { bootstrapCode } : {}), ...(device !== undefined ? { device } : {}) });
       const target = door.authorizeUrl({ appId, redirectUri }, state);
-      const bound = `${BINDING_COOKIE}=${binding}; Path=/auth; ${deps.secureCookies?.() === true ? "Secure; " : ""}Max-Age=${STATE_TTL_MS / 1000}; HttpOnly; SameSite=Lax`;
+      const bound = `${bindingName}=${binding}; Path=${deps.employeeOnlyDenial ? "/" : "/auth"}; ${deps.secureCookies?.() === true ? "Secure; " : ""}Max-Age=${STATE_TTL_MS / 1000}; HttpOnly; SameSite=Lax`;
       // The first Admin's page asks by fetch and then navigates: the cookie rides the fetch's reply.
       if (bootstrapCode !== undefined) { res.setHeader("set-cookie", bound); send(res, 200, { url: target }); return; }
       res.writeHead(302, { location: target, "set-cookie": bound });
@@ -255,7 +261,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
     }
     const pending = states.get(state);
     states.delete(state);
-    const sameBrowser = pending !== undefined && bindingOf(res.req.headers.cookie) === pending.binding;
+    const sameBrowser = pending !== undefined && bindingOf(res.req.headers.cookie, bindingName) === pending.binding;
     if (code === null || pending === undefined || !sameBrowser || pending.channelId !== channelId || pending.appId !== appId || pending.incarnation !== record.incarnation || expired(pending)) {
       deps.attempts?.failed(res, pending !== undefined && !sameBrowser ? "another-browser" : "state-unknown");
       if (wantsHtml(res.req.headers.accept)) send(res, 400, signInRecoveryPage("sign-in-expired", localeOf(res.req, url), { setup: deps.setupPending() }), "text/html");
@@ -272,10 +278,11 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       return true;
     };
     try {
-      const vouched = await door.vouch(code, { appId, appSecret, redirectUri, fetch: deps.fetch });
+      const vouched = await door.vouch(code, { appId, appSecret, redirectUri, fetch: deps.fetch, strictEmployee: !!deps.employeeOnlyDenial });
       if ("notMember" in vouched) {
         deps.attempts?.failed(res, "not-a-member", undefined, false);
         if (backToApp({ kind: "refused", why: "not-a-member" })) return;
+        if (deps.employeeOnlyDenial) return deps.employeeOnlyDenial(res);
         res.writeHead(403, { "content-type": "text/html; charset=utf-8" });
         res.end(notMemberPage(channelName, requestLocaleOf(res.req)));
         deps.log(`web login refused: signed in via ${channelId} as somebody outside the door's organisation`);
@@ -301,18 +308,18 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       // docs/107): activated, they become a person on the roster here; otherwise they have asked to join.
       // Since INV-2220 the activation made the person when it was pressed: `admit` only finds them, and makes nobody.
       const admitted = deps.admit(channelId, vouched.subject, vouched.name ?? vouched.subject);
+      if (admitted !== "admitted") deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
       if (admitted !== "admitted" && pending.device !== undefined) {
         deps.log(`device sign-in: ${identity} via ${channelId} is not ${admitted === "asked" ? "activated" : "linked"}`);
-        deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
         backToApp(admitted === "asked" ? { kind: "asked", name: vouched.name ?? vouched.subject } : { kind: "refused", why: "not-linked" });
         return;
       }
       if (admitted !== "admitted") {
         const locale = requestLocaleOf(res.req);
+        if (deps.employeeOnlyDenial) return deps.employeeOnlyDenial(res);
         res.writeHead(403, { "content-type": "text/html; charset=utf-8" });
         res.end(admitted === "asked" ? askedToJoinPage(vouched.name ?? vouched.subject, channelName, locale) : notLinkedPage(identity, channelName, locale));
         deps.log(`web login refused: ${identity} signed in via ${channelId} but is not ${admitted === "asked" ? "activated" : "linked"}`);
-        deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
         return;
       }
       // The session, and only the session: a credential issued to *this person*, not the

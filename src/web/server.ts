@@ -119,7 +119,10 @@ import { LOGIN_PAGE, pageChoice, localeOf, requestLocaleOf } from "./page-locale
 import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { installProductBrand, readProductBrand } from "./brand.ts";
-import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
+import { desktopRouteOf } from "./desktop-path.ts";
+export { desktopRouteOf, desktopUpstreamPath } from "./desktop-path.ts";
+import { startPilot } from "./organisation-pilot.ts";
+import { doorSignInFor, doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
 import { accountRoute, inviteLoginRoute, listBrowserAccounts, signInCookies } from "./account-routes.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { organisationDiscoveryQr } from "./organisation-discovery.ts";
@@ -427,6 +430,7 @@ import { editDiffOf } from "./line-diff.ts";
 
 export interface WebOptions {
   loginFetch?: typeof fetch;
+  pilot?: { channel: string; port: number; ready(port: number): void };
   directoryFetch?: typeof fetch;
   personalBoxDriver?: PersonalBoxDriver;
   /** Where the home volume's fullness is read from (disk-watch.ts, INV-2338); a test or a screenshot fakes it. */ diskStatfs?: Statfs; shellToken?: string; // the desktop app's, handed over at start (INV-2393)
@@ -2943,7 +2947,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     get sessionSecret() { return sessionSecret; },
     get secureCookies() { return secureCookies; },
   };
-  const handleDoorAuth = doorSignInHandler({
+  const doors: DoorSignInDeps = {
     records: () => channelRecords, envBase: channelEnvBase, env: key => process.env[key] ?? (loadConfig().env ?? {})[key],
     publicUrl: configuredPublicUrl, feishuDomain: () => process.env.FEISHU_DOMAIN ?? "feishu", fetch: options.loginFetch ?? fetch,
     bootstrap, setupPending: bootstrapPending, principals, send, log, admit: (...who) => orgAdmission.admit(...who),
@@ -2954,8 +2958,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       failed: (res, reason, account, counts) => signIns.failed(attemptFrom(res.req, "door", account), reason, counts),
       succeeded: (res, account) => signIns.succeeded(attemptFrom(res.req, "door", account)),
     },
-  });
-
+  };
+  const handleDoorAuth = doorSignInHandler(doors);
+  let stopPilot: (() => void) | undefined;
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -6433,6 +6438,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
     }
     await recover();
+    stopPilot = await startPilot(options.pilot ?? { channel: process.env.AGENTBOX_PILOT_DINGTALK_CHANNEL, port: 7780 },
+      { server, host, exposure, organisation, doors, admit, proxyAddresses: process.env.AGENTBOX_TRUSTED_PROXIES,
+        clientAddresses: process.env.AGENTBOX_PILOT_CLIENTS });
     phones = await phoneAccess(mobileRelayAddress(), { installation: () => principals.installation(), desktopLocal: options.desktop === true && isLoopbackHost(host), publicUrl: configuredPublicUrl,
       relayConfig: {
         locked: () => configCredentialSource("AGENTBOX_MOBILE_RELAY") === "environment",
@@ -6495,50 +6503,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     channels.stop();
     orchestrator.scheduler.stop();
     orchestrator.mcp.stop();
+    stopPilot?.();
     server.close();
   }
-}
-
-/**
- * Where in the box a desktop request goes — and, for someone who may only watch, the view-only
- * copy of the same desktop.
- *
- * The browser's URL is identical either way, so nothing about the page depends on the role and a
- * viewer cannot reach the driving stream by editing an address: the choice is made here, from the
- * identity the gateway asserted, and boxd itself does not authenticate this path.
- *
- * Read-only used to mean only that the HTTP routes refused to mutate. The screen was proxied to
- * anyone with a session, and x11vnc was not started view-only, so a viewer could type into the
- * desktop over RFB — every mutation check passed while the person did whatever they liked.
- */
-/**
- * Rides the box-class sentence into noVNC's own page, above the screen a person is
- * about to type into. Injected server-side because the page is the vendor's, not
- * ours — and pointer-events pass through, so it labels without getting in the way.
- * An empty notice injects nothing; a page with no </body> is returned untouched.
- */
-// The desktop page carried a box-class banner until 2026-09-02; it is gone (see proxyDesktop),
-// and the sentence lives in the main UI's #boxnotice only.
-
-export function desktopUpstreamPath(
-  pathname: string,
-  search: string,
-  canDrive: boolean
-): string | undefined {
-  return desktopRouteOf(pathname, search, canDrive)?.upstream;
-}
-
-/**
- * `/desktop/<index>/…` is the installation's own box; `/desktop/b/<boxId>/<index>/…` is an
- * attached one (docs/30). Both map to boxd's `/vnc/<index>/…` on the box named.
- */
-export function desktopRouteOf(
-  pathname: string,
-  search: string,
-  canDrive: boolean
-): { boxId: string | undefined; upstream: string } | undefined {
-  const match = /^\/desktop\/(?:b\/([A-Za-z0-9_-]+)\/)?(\d+)(\/.*)?$/.exec(pathname);
-  if (!match) return undefined;
-  const rest = match[3] ?? "/";
-  return { boxId: match[1], upstream: `/${canDrive ? "vnc" : "vnc-ro"}/${match[2]}${rest}${search}` };
 }
