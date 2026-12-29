@@ -8,7 +8,8 @@ var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson:
 var PERSON_FIELDS = ["responsibilities", "projects", "goals", "interests", "habits", "preferences"];
 
 function loadMine() {
-  Promise.allSettled([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]).then(function (got) {
+  // Read together and taken in together: only the three answers of the read asked last (it is asked again after each change here).
+  askLatest(slotIn(mine, "slot"), "mine", Promise.allSettled([getJson("/api/person"), getJson("/api/mcp"), getJson("/api/policy")]), function (got) {
     var errs = [];
     if (got[0].status === "fulfilled") mine.person = got[0].value;
     else { mine.person = mine.person || {}; errs.push(got[0].reason && got[0].reason.message || String(got[0].reason)); }
@@ -20,7 +21,7 @@ function loadMine() {
     else { mine.policy = mine.policy || {}; errs.push(got[2].reason && got[2].reason.message || String(got[2].reason)); }
     mine.error = errs.join(" · ");
     if (next.view === "settings") render();
-  });
+  }, function () {});
 }
 
 /** Who wrote a line about the person: themselves, an agent, or a routine. */
@@ -136,7 +137,7 @@ function standingBlock() {
 }
 
 function renderMinePane(view) {
-  if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMine(); return; }
+  if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(mine, "slot"), "mine")) loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
   var linked = typeof skillLinkBlock === "function" ? skillLinkBlock() : null;
   if (linked) view.appendChild(linked);

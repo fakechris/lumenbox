@@ -7,11 +7,13 @@
 export const NEXT_TEACH_JS = `
 var teach = { drafts: null, loading: false, error: "", open: "", versions: null, busy: false };
 
-function loadTeach() {
-  if (teach.loading) return;
+/** Reads the drafts. A draw asks once; after a decision ("afterWrite") it is asked anew, and the read from before it is dropped (page-read.ts). */
+function loadTeach(afterWrite) {
+  if (teach.loading && afterWrite !== true) return;
   teach.loading = true;
-  getJson("/api/teaching-drafts").then(function (got) { teach.drafts = got.drafts || []; teach.error = ""; }, function (error) { teach.drafts = []; teach.error = error.message; })
-    .then(function () {
+  readLatest(slotIn(teach, "slot"), "/api/teaching-drafts", function (got) { teach.drafts = got.drafts || []; teach.error = ""; }, function (error) { teach.drafts = []; teach.error = error.message; })
+    .then(function (outcome) {
+      if (outcome === "old") return;
       teach.loading = false;
       if (next.view === "system" || (next.view === "settings" && settings.pane === "skills")) render();
     });
@@ -26,7 +28,7 @@ function teachDecide(draft, action, extra, done) {
   postJson("/api/teaching-drafts/" + action, Object.assign({ id: draft.id, digest: draft.digest }, extra || {})).then(function () {
     toast(done);
     if (action === "approve" && typeof skillsUi !== "undefined") { skillsUi.data = null; if (typeof loadSkillsUi === "function") loadSkillsUi(); }
-  }, failed).then(function () { teach.busy = false; teach.versions = null; loadTeach(); });
+  }, failed).then(function () { teach.busy = false; teach.versions = null; loadTeach(true); });
 }
 
 function teachDetail(draft) {
@@ -70,7 +72,7 @@ function teachDetail(draft) {
   if (draft.status === "published") {
     if (teach.versions === null) {
       teach.versions = [];
-      getJson("/api/teaching-drafts/versions?id=" + encodeURIComponent(draft.id)).then(function (got) { teach.versions = got.versions || []; if (teach.open === draft.id) render(); }, function () {});
+      readLatest(slotIn(teach, "versionsSlot"), "/api/teaching-drafts/versions?id=" + encodeURIComponent(draft.id), function (got) { if (teach.open !== draft.id) return; teach.versions = got.versions || []; render(); }, function () {});
     }
     var newest = Math.max.apply(null, teach.versions.map(function (version) { return version.version; }));
     teach.versions.forEach(function (version) {

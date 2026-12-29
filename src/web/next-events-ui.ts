@@ -5,14 +5,14 @@
 export const NEXT_EVENTS_JS = `
 var eventsUi = { list: null, more: false, openOnly: false, loading: false, failed: false, feedOpen: false };
 
-/** Asked once at a time; a failed read leaves the list unknown, never shown as empty. */
-function loadEvents(more) {
-  if (eventsUi.loading || (eventsUi.failed && !more)) return;
+/** Asked once at a time, except when the filter changed ("anew"): that read is asked at once and the one before it is dropped. A failed read leaves the list unknown, never shown as empty. */
+function loadEvents(more, anew) {
+  if ((eventsUi.loading && anew !== true) || (eventsUi.failed && !more)) return;
   eventsUi.loading = true;
   var current = more && eventsUi.list ? eventsUi.list : [];
   var last = current.length ? current[current.length - 1].id : "";
   var query = "/api/event-ledger?limit=30" + (eventsUi.openOnly ? "&open=true" : "") + (last ? "&after=" + encodeURIComponent(last) : "");
-  getJson(query).then(function (got) {
+  readLatest(slotIn(eventsUi, "slot"), query, function (got) {
     eventsUi.loading = false;
     eventsUi.list = current.concat((got && got.events) || []);
     eventsUi.more = !!(got && got.more);
@@ -74,7 +74,7 @@ function eventsBlock() {
   }
   head.appendChild(left);
   var only = el("button", "act", t(eventsUi.openOnly ? "ui.next.events.all" : "ui.next.events.openOnly"));
-  only.addEventListener("click", function () { eventsUi.openOnly = !eventsUi.openOnly; eventsUi.list = null; eventsUi.more = false; eventsUi.failed = false; loadEvents(false); });
+  only.addEventListener("click", function () { eventsUi.openOnly = !eventsUi.openOnly; eventsUi.list = null; eventsUi.more = false; eventsUi.failed = false; loadEvents(false, true); });
   head.appendChild(only);
   block.appendChild(head);
   block.appendChild(el("p", "guidance", t("ui.next.events.hint")));

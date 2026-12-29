@@ -339,7 +339,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
     lastUsed: { ACME_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
   // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
   const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
-  const { secretHolder, secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock"], {
+  const { secretHolder, secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock", "readSlot", "slotIn", "readLatest", "askLatest", "writeLatest", "writeNext"], {
     team, next: { agents: { ada: { id: "ada", name: "Security operations" }, bob: { id: "bob", name: "Ops, night" }, ops: { id: "ops", name: "Ops" } } }, el: fakeEl, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
     postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); }, getJson: () => Promise.resolve(now),
     labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,

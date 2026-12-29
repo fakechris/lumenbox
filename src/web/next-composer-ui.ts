@@ -161,8 +161,11 @@ function renderWatchOnly() {
 
 /** The role as the server has it now: re-read with the rest of the page, and a change is said to the person it happened to. */
 function rereadRole() {
-  getJson("/api/me").then(function (got) {
+  // Through the slot the home-agent choice writes through: a read asked before that choice was saved does not put the old one back.
+  readLatest(slotIn(settings, "homeSlot"), "/api/me", function (got) {
     var before = settings.me && settings.me.role, now = got && got.role;
+    // This read may have taken the place of the read back after two home-agent choices: what it says of that is taken in too.
+    if (settings.me && now && before === now && settings.me.homeAgentId !== got.homeAgentId) { settings.me.homeAgentId = got.homeAgentId; render(); }
     if (!now || before === now) return;
     settings.me = got; draftsRestore();
     if (before) toast(t("ui.next.composer.roleChanged", { role: t("ui.role." + now) }));

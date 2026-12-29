@@ -17,11 +17,12 @@
 export const NEXT_CALIBRATION_JS = `
 var calib = { data: null, reading: false, error: "" };
 
-function loadCalibration() {
-  if (calib.reading) return;
+/** A draw asks once; after a label is saved ("afterWrite") it is asked anew, and the read from before it is dropped. */
+function loadCalibration(afterWrite) {
+  if (calib.reading && afterWrite !== true) return;
   calib.reading = true;
-  getJson("/api/calibration").then(function (got) { calib.data = got; calib.error = ""; }, function (error) { calib.data = null; calib.error = error.message; })
-    .then(function () { calib.reading = false; if (next.view === "settings" && settings.pane === "supervision") render(); });
+  readLatest(slotIn(calib, "slot"), "/api/calibration", function (got) { calib.data = got; calib.error = ""; }, function (error) { calib.data = null; calib.error = error.message; })
+    .then(function (outcome) { if (outcome === "old") return; calib.reading = false; if (next.view === "settings" && settings.pane === "supervision") render(); });
 }
 
 function calibNumber(value) { return value === undefined || value === null ? "—" : (Math.abs(value) < 0.005 ? 0 : value).toFixed(2); }
@@ -89,7 +90,7 @@ function calibSheet() {
     var send = function (label) {
       yes.disabled = true; no.disabled = true;
       postJson("/api/calibration/label", { question: item.question, digest: item.digest, label: label }).then(function () {
-        toast(t("ui.next.cal.saved")); calib.data = null; loadCalibration();
+        toast(t("ui.next.cal.saved")); calib.data = null; loadCalibration(true);
       }, function (error) { yes.disabled = false; no.disabled = false; failed(error); });
     };
     yes.addEventListener("click", function () { send("present"); });

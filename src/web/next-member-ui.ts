@@ -190,9 +190,10 @@ function renderMember() {
   var isHome = settings.me && settings.me.homeAgentId === member.id, home = el("button", "", t("ui.next.member.makeHome"));
   home.addEventListener("click", function () {
     home.disabled = true; // one choice at a time; what is shown is then read back from the server
-    postJson("/api/me/home-agent", { agentId: member.id }).then(function () { return getJson("/api/me"); }).then(function (got) {
-      settings.me.homeAgentId = got.homeAgentId; toast(t("ui.next.member.homeSet")); renderMember(); renderSide();
-    }, function (error) { home.disabled = false; failed(error); });
+    // The choice answers with the agent now chosen; two choices on their way at once are read back instead (page-read.ts).
+    var slot = slotIn(settings, "homeSlot"), shown = function (got) { settings.me.homeAgentId = got.homeAgentId; renderMember(); renderSide(); };
+    writeLatest(slot, postJson("/api/me/home-agent", { agentId: member.id }), { whole: shown, again: function () { readLatest(slot, "/api/me", shown, function (error) { home.disabled = false; failed(error); }); },
+      done: function () { toast(t("ui.next.member.homeSet")); }, failed: function (error) { home.disabled = false; failed(error); } });
   });
   if (isHome) inner.appendChild(el("div", "note", t("ui.next.member.isHome")));
   else if (settings.me && agent.canChooseHome === false) inner.appendChild(el("div", "why", t("ui.next.member.homeUnavailable")));

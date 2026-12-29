@@ -36,8 +36,9 @@ function loadThisComputer() {
   if (thisComputer.reading) return;
   thisComputer.reading = true;
   var before = JSON.stringify(thisComputer.view);
-  getJson("/api/this-computer").then(function (got) { thisComputer.view = got; }, function (error) { thisComputer.view = { error: error.message, grants: [] }; })
-    .then(function () {
+  readLatest(slotIn(thisComputer, "slot"), "/api/this-computer", function (got) { thisComputer.view = got; }, function (error) { thisComputer.view = { error: error.message, grants: [] }; })
+    .then(function (outcome) {
+      if (outcome === "old") return;
       thisComputer.reading = false;
       // The conversation shows the same folders as chips (INV-2394): redrawn there only when something changed.
       if ((next.view === "settings" && (settings.pane === "machine" || settings.pane === "boxes")) || (next.view === "chat" && before !== JSON.stringify(thisComputer.view))) render();
@@ -47,7 +48,8 @@ function loadThisComputer() {
 /** What the app answered: the new list, or a refusal in the server's words. */
 function tcAnswer(got, done) {
   if (got && got.error) { thisComputer.note = t("ui.tc.failed", { why: got.message || got.error }); }
-  else { if (got && got.grants) thisComputer.view = got; thisComputer.note = done || ""; }
+  // The app's answer is newer than a read asked before it (one is asked every few seconds in a conversation): that read is dropped.
+  else { if (got && got.grants) { thisComputer.view = got; thisComputer.reading = false; readDrop(slotIn(thisComputer, "slot")); } thisComputer.note = done || ""; }
   thisComputer.asking = "";
   render();
 }

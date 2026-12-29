@@ -28,6 +28,14 @@ import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SHELF_JS } from "./next-shelf-ui.ts";
 import { NEXT_COMMENTS_JS } from "./next-comments-ui.ts";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
+import { NEXT_TEACH_JS } from "./next-teach-ui.ts";
+import { NEXT_REMINDER_JS } from "./next-reminder-ui.ts";
+import { NEXT_SET_SIGN_INS_JS } from "./next-set-sign-ins-ui.ts";
+import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
+import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
+import { NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts";
+import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
+import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
 import { NEXT_MANAGE_OPERATION_JS } from "./next-manage-operation-ui.ts";
 import { NEXT_HISTORY_SEARCH_JS } from "./next-history-search-ui.ts";
 import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
@@ -479,7 +487,7 @@ test("Mine pane splits into 4 sub-tabs, pins skill links and surfaces partial re
     },
     render: () => { view = new FakeNode("div"); vm.runInContext("renderMinePane(view)", Object.assign(ctx, { view })); },
   }));
-  vm.runInContext(NEXT_SET_MINE_JS, ctx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_MINE_JS, ctx);
   ctx.render();
   await settle();
 
@@ -690,7 +698,7 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
     getJson: () => Promise.reject(new Error("vault offline")),
     render: () => { vaultView = new FakeNode("div"); vm.runInContext("renderVaultPane(view)", Object.assign(vaultCtx, { view: vaultView })); },
   }));
-  vm.runInContext(NEXT_SET_VAULT_JS, vaultCtx);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_VAULT_JS, vaultCtx);
   vaultCtx.render();
   await settle();
   assert.ok(vaultView.all().some(n => n.className.includes("setting-error") && n.textContent.includes("vault offline")));
@@ -930,6 +938,10 @@ test("a list read again while its first read is on its way shows the later answe
     { name: "permissions", script: NEXT_SET_PERMISSIONS_JS, read: "loadPermUi()", path: "/api/permissions", shown: "permUi.failed ? permUi.error : permUi.data.mark", answer: mark => ({ mark }) },
     { name: "sandbox settings", script: NEXT_SET_BOXES_JS, read: "loadBoxSet()", path: "/api/config", shown: "boxSet.error || boxSet.config.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
     { name: "phones", script: NEXT_SET_PHONES_JS, read: "loadPhones()", path: "/api/devices", shown: "phones.failed || phones.lan", answer: mark => ({ lan: mark, devices: [] }) },
+    // Read again after each change with nothing compared, until batch 4.
+    { name: "client tokens", script: NEXT_SET_CLIENT_TOKENS_JS, read: "loadClientTokens()", path: "/api/client-tokens", shown: "clientTokens.failed || clientTokens.list[0]", answer: mark => ({ tokens: [mark] }) },
+    { name: "secure store", script: NEXT_SET_VAULT_JS, read: "loadVaultUi()", path: "/api/secure-store", shown: "vaultUi.error || vaultUi.data.mark", answer: mark => ({ mark }) },
+    { name: "mine", script: NEXT_SET_MINE_JS, read: "loadMine()", path: "/api/person", shown: "mine.error || mine.person.mark", answer: mark => ({ mark }) },
     // These held to the read asked last by a count of their own; they now do it through the same slot as the rest.
     { name: "past operations", script: NEXT_MANAGE_OPERATION_JS, read: "loadManagePast()", path: "/api/work-management/operations?", shown: "managePast.error || managePast.data.mark", answer: mark => ({ mark }) },
     { name: "history search", script: NEXT_HISTORY_SEARCH_JS, read: "historySearch.q = 'words'; runHistorySearch()", path: "/api/history/search?", shown: "historySearch.error || historySearch.hits[0]", answer: mark => ({ hits: [mark] }) },
@@ -1090,6 +1102,94 @@ test("two saves at once are read again on their own; if that read fails what was
       assert.ok(draws > before, `${one.name}: drawn afresh, so its controls answer`);
     }
   }
+});
+
+test("a read asked before a change is not what is shown after it: the change reads anew, and the earlier answer, arriving last, is dropped (INV-3831, batch 4)", async () => {
+  // Each: the script, what starts the first read, what the person's change does (a save's own function, or what its handler calls once saved), the address read, what is shown.
+  const cases: { name: string; script: string; read: string; change: string; path: string; write?: string; shown: string; answer: (mark: string) => unknown; globals?: Record<string, unknown> }[] = [
+    { name: "teaching drafts", script: NEXT_TEACH_JS, read: "loadTeach()", change: "teachDecide({ id: 'd', digest: 'x' }, 'reject', null, '')", write: "/api/teaching-drafts/reject", path: "/api/teaching-drafts", shown: "teach.drafts[0]", answer: mark => ({ drafts: [mark] }) },
+    { name: "sign-ins", script: NEXT_SET_SIGN_INS_JS, read: "loadSignIns()", change: "signInRevoke({ id: 'p', name: 'P' }, 'door:1', el('button'))", write: "/api/principals/revoke-sign-in", path: "/api/channels",
+      shown: "Object.keys(signIns.byId)[0]", answer: mark => ({ principals: [{ id: mark }] }), globals: { loadPeople() {}, teamPaneOpen: () => false } },
+    { name: "calibration", script: NEXT_CALIBRATION_JS, read: "loadCalibration()", change: "calib.data = null; loadCalibration(true)", path: "/api/calibration", shown: "calib.error || calib.data.mark", answer: mark => ({ mark }), globals: { renderSupervisionPane() {}, NATIVE_PANES: {} } },
+    { name: "reminders", script: NEXT_REMINDER_JS, read: "renderReminders(el('div'))", change: "reloadReminders(); renderReminders(el('div'))", path: "/api/reminders", shown: "remind.list[0]", answer: mark => ({ reminders: [mark] }), globals: { renderAuto() {} } },
+    { name: "events under another filter", script: NEXT_EVENTS_JS, read: "loadEvents(false)", change: "eventsBlock().all().filter(function (n) { return n.tag === 'button' && n.className === 'act'; })[0].click()", path: "/api/event-ledger?",
+      shown: "eventsUi.failed || eventsUi.list[0].id", answer: mark => ({ events: [{ id: mark, at: 0 }] }) },
+  ];
+  for (const one of cases) {
+    const { sent, hold } = heldRequests();
+    const ctx = vm.createContext(baseCtx({ next: { view: "elsewhere" }, settings: { pane: "" }, toast() {}, failed() {}, render() {},
+      getJson: (path: string) => path.startsWith(one.path) ? hold("GET " + path) : Promise.resolve({}), postJson: (path: string) => hold("POST " + path), ...one.globals }));
+    vm.runInContext(PAGE_READ_JS + "\n" + one.script, ctx);
+    vm.runInContext(one.read, ctx); await settle();
+    vm.runInContext(one.change, ctx); await settle();
+    if (one.write) { assert.equal(sent[1]!.path, "POST " + one.write, one.name); sent[1]!.answer({}); await settle(); }
+    const reads = sent.filter(request => request.path.startsWith("GET "));
+    assert.equal(reads.length, 2, `${one.name}: read anew after the change, though the first read is still on its way`);
+    reads[1]!.answer(one.answer("after")); await settle();
+    reads[0]!.answer(one.answer("before")); await settle();
+    assert.equal(vm.runInContext(one.shown, ctx), "after", `${one.name}: the read from before the change, answered last`);
+  }
+
+  // The system page reads eight things together: after an exception is answered they are read together again, and the first eight are dropped.
+  const system = heldRequests();
+  const sys = vm.createContext(baseCtx({ next: { view: "elsewhere" }, settings: { pane: "" }, eventsUi: {}, getJson: (path: string) => system.hold(path), render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SYSTEM_JS, sys);
+  vm.runInContext("loadSystem(); loadSystem(true)", sys);
+  assert.equal(system.sent.length, 16);
+  for (const request of system.sent.slice(8)) request.answer({ mark: "after" });
+  await settle();
+  for (const request of system.sent.slice(0, 8)) request.answer({ mark: "before" });
+  await settle();
+  assert.deepEqual([vm.runInContext("system.state.mark", sys), vm.runInContext("system.archive.mark", sys), vm.runInContext("system.loading", sys)], ["after", "after", false]);
+
+  // This computer is read every few seconds; what the app answers to a change is newer than a read asked before it.
+  const computer = heldRequests();
+  const mac = vm.createContext(baseCtx({ next: { view: "elsewhere" }, settings: { pane: "" }, window: {}, getJson: (path: string) => computer.hold(path), render() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_THIS_COMPUTER_JS, mac);
+  vm.runInContext("loadThisComputer(); tcAnswer({ grants: [], mark: 'what the app answered' })", mac);
+  computer.sent[0]!.answer({ grants: [], mark: "read before the change" }); await settle();
+  assert.equal(vm.runInContext("thisComputer.view.mark", mac), "what the app answered");
+  vm.runInContext("loadThisComputer()", mac);
+  assert.equal(computer.sent.length, 2, "and the next read is asked as usual");
+
+  // Stop pressed twice before its preview answers: one preview, so one stop.
+  const stop = heldRequests(), stops: string[] = [];
+  const work = vm.createContext(baseCtx({ store: { ui: { forms: {} } }, getJson: (path: string) => stop.hold(path), failed() {} }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_STOP_WORK_JS, work);
+  Object.assign(work, { stopWorkSend: (task: { id: string }) => { stops.push(task.id); } });
+  vm.runInContext("var task = { id: 't1' }, acts = el('div'); stopWorkStart(task, acts); stopWorkStart(task, acts)", work);
+  assert.equal(stop.sent.length, 1);
+  stop.sent[0]!.answer({ cancelled: true }); await settle();
+  assert.deepEqual(stops, ["t1"]);
+
+  // Two lent secrets changed one after the other before either is read: both changes are sent, each built from its own read, the second after the first.
+  const lent = heldRequests();
+  const held = { secrets: ["FIRST_KEY", "SECOND_KEY"].map(id => ({ id, grants: [{ holder: "agent:ada", sandbox: true }] })), neededBy: {}, lastUsed: {} };
+  const vault = vm.createContext(baseCtx({ next: { view: "elsewhere", agents: { ada: { id: "ada", name: "Ada" } } }, settings: { pane: "" }, toast() {}, failed() {}, render() {},
+    getJson: (path: string) => lent.hold("GET " + path), postJson: (path: string, body: unknown) => lent.hold("POST " + path, body) }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_LIMITS_JS + NEXT_SET_TEAM_JS, vault);
+  Object.assign(vault, { held });
+  vm.runInContext("team.vault = held; secretsBlock().all().filter(function (n) { return n.tag === 'button' && n.textContent.indexOf('Ada') >= 0; }).forEach(function (flip) { flip.click(); })", vault);
+  for (const id of ["FIRST_KEY", "SECOND_KEY"]) {
+    await settle();
+    const read = lent.sent.at(-1)!;
+    assert.equal(read.path, "GET /api/vault", id);
+    read.answer(held); await settle();
+    const write = lent.sent.at(-1)!;
+    assert.deepEqual([write.path, JSON.parse(JSON.stringify(write.body))], ["POST /api/vault", { id, grants: [{ holder: "agent:ada" }] }]);
+    write.answer({ secrets: held.secrets }); await settle();
+  }
+  assert.equal(lent.sent.length, 4);
+
+  // My own settings drawn again while their first read is on its way: that read is waited for, not asked again and dropped.
+  const own = heldRequests();
+  const me = vm.createContext(baseCtx({ next: { view: "settings" }, settings: { pane: "mine", me: { role: "member" } }, failed() {}, render() {}, getJson: (path: string) => own.hold(path) }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_MINE_JS, me);
+  vm.runInContext("renderMinePane(el('div')); renderMinePane(el('div'))", me);
+  assert.equal(own.sent.length, 3);
+  for (const request of own.sent) request.answer({ mark: "read" });
+  await settle();
+  assert.equal(vm.runInContext("mine.person.mark", me), "read");
 });
 
 test("an audit filter in force is shown as chosen even when the answer no longer lists it, and can be cleared (INV-3845)", async () => {

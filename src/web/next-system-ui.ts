@@ -15,11 +15,12 @@ function systemWindowQuery(daysBack) {
   return "tz=" + encodeURIComponent(tz) + "&from=" + from.getTime();
 }
 
-function loadSystem() {
-  if (system.loading) return;
+/** A draw or an event asks once; after an exception was answered or the archive changed ("afterWrite") it is asked anew, and the read from before is dropped. */
+function loadSystem(afterWrite) {
+  if (system.loading && afterWrite !== true) return;
   system.loading = true;
   var none = function () { return null; }, todayQ = systemWindowQuery(0), weekQ = systemWindowQuery(6);
-  Promise.all([
+  askLatest(slotIn(system, "slot"), "system", Promise.all([
     getJson("/api/state").catch(none),
     getJson("/api/exceptions").catch(none),
     getJson("/api/tasks/list?records=internal&limit=1").catch(none),
@@ -28,7 +29,7 @@ function loadSystem() {
     getJson("/api/usage-report?" + todayQ + "&by=when&group=origin").catch(none),
     getJson("/api/usage-report?" + weekQ + "&by=when&group=origin").catch(none),
     getJson("/api/health-report?" + weekQ).catch(none),
-  ]).then(function (got) {
+  ]), function (got) {
     system.loading = false;
     // A read that failed is kept as "not known", never shown as an empty, healthy answer.
     system.failed = got[0] === null;
@@ -37,7 +38,7 @@ function loadSystem() {
     system.usageToday = got[5]; system.usageWeek = got[6]; system.healthWeek = got[7];
     eventsUi.list = null; eventsUi.more = false; eventsUi.failed = false;
     if (next.view === "system") render();
-  });
+  }, function () { system.loading = false; });
 }
 
 function fact(label, value) {
@@ -109,7 +110,7 @@ function exceptionRow(entry) {
     button.addEventListener("click", function () {
       // One press, one request: the row's buttons stay off until this one has answered.
       acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-      postJson("/api/exceptions/" + pair[0], { id: entry.id }).then(loadSystem, function (error) { failed(error); loadSystem(); });
+      postJson("/api/exceptions/" + pair[0], { id: entry.id }).then(function () { loadSystem(true); }, function (error) { failed(error); loadSystem(true); });
     });
     acts.appendChild(button);
   });
@@ -291,7 +292,7 @@ function systemArchivePanel() {
 function archiveActs(ended) {
   var acts = el("div", "acts"), move = function (action, done) {
     acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-    postJson("/api/tasks/archive", { action: action }).then(function (got) { system.archived = action === "archive" ? got : null; toast(done(got)); loadSystem(); }, function (error) { failed(error); loadSystem(); });
+    postJson("/api/tasks/archive", { action: action }).then(function (got) { system.archived = action === "archive" ? got : null; toast(done(got)); loadSystem(true); }, function (error) { failed(error); loadSystem(); });
   };
   if (ended > 0) {
     var ask = el("button", "act", t("ui.next.system.archive", { n: ended }));

@@ -13,15 +13,16 @@ export const NEXT_SET_SIGN_INS_JS = `
 var signIns = { byId: null, reading: false, open: "", asking: "" };
 
 /** The roster with usable and retired sign-ins, read each time a person's list is opened and after each revocation. */
-function loadSignIns() {
-  if (signIns.reading) return;
+function loadSignIns(afterWrite) {
+  if (signIns.reading && afterWrite !== true) return;
   signIns.reading = true;
-  getJson("/api/channels").then(function (got) {
+  readLatest(slotIn(signIns, "slot"), "/api/channels", function (got) {
     signIns.byId = {};
     (got.principals || []).forEach(function (person) {
       signIns.byId[person.id] = { usable: person.usableSignIns || [], retired: person.retiredSignIns || [] };
     });
-  }, function () { signIns.byId = signIns.byId || {}; }).then(function () {
+  }, function () { signIns.byId = signIns.byId || {}; }).then(function (outcome) {
+    if (outcome === "old") return;
     signIns.reading = false;
     if (teamPaneOpen()) render();
   });
@@ -45,11 +46,11 @@ function signInDoor(identity) {
 function signInRevoke(person, identity, sure) {
   sure.disabled = true;
   postJson("/api/principals/revoke-sign-in", { principalId: person.id, identity: identity }).then(function () {
-    signIns.asking = ""; signIns.byId = null;
+    signIns.asking = ""; signIns.byId = null; loadSignIns(true);
     toast(t("ui.next.team.signIns.revoked", { name: person.name, identity: identity }));
     loadPeople();
   }, function (error) {
-    signIns.asking = ""; signIns.byId = null; failed(error); loadPeople();
+    signIns.asking = ""; signIns.byId = null; loadSignIns(true); failed(error); loadPeople();
   });
 }
 

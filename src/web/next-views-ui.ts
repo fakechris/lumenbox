@@ -161,9 +161,7 @@ var WORK_GROUPS = ["running", "queued", "waiting", "you", "unassigned", "waiting
 
 /* What LumenBox and the agents opened themselves (INV-2676): unfinished by default, so one holding a conversation can be stopped. */
 function loadSystemWork() {
-  var ended = next.systemEnded;
-  getJson("/api/tasks/list?records=internal&limit=100" + (ended ? "" : "&open=1")).then(function (got) {
-    if (next.systemEnded !== ended) return;
+  readLatest(slotIn(next, "systemSlot"), "/api/tasks/list?records=internal&limit=100" + (next.systemEnded ? "" : "&open=1"), function (got) {
     next.system = got.tasks || [];
     if (next.view === "work") render();
   }, failed);

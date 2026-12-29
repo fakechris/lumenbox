@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { PAGE_READ_JS } from "./page-read.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -54,7 +55,7 @@ function page(role: "admin" | "driver") {
     getJson: (path: string) => { assert.equal(path, "/api/client-tokens"); return Promise.resolve(structuredClone(LISTED)); },
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return answer(path); }, // the body as it goes over the wire
   });
-  vm.runInContext(NEXT_SET_CLIENT_TOKENS_JS, context);
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS, context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const draw = (name: string) => vm.runInContext(`${name}()`, context) as Node | null;
   return { posts, toasts, settle, draw, answering(run: typeof answer) { answer = run; } };
