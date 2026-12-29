@@ -102,6 +102,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.console.effective": ["生效配额", "Effective limit"],
   "ui.org.console.emptyPeople": ["当前范围内还没有成员。", "No members in this scope yet."],
   "ui.org.console.emptyDirectory": ["尚未配置通讯录。", "No directories configured yet."],
+  "ui.org.console.retainedDepartments": ["通讯录上次同步未成功，部门来自之前的名单；同步成功前不会新分配。", "The directory's last sync did not succeed. Departments are from the list before it, and nothing new is given out until a sync succeeds."],
   "ui.org.console.emptyQuotas": ["暂无可单独设置配额的成员或部门。添加成员或同步通讯录后再设置。", "No members or departments to set limits for yet. Add members or sync the directory first."],
   "ui.org.console.default-note": ["默认值留空表示不限。调低配额不会删除现有沙盒。", "A blank default means unlimited. Lowering a limit keeps existing sandboxes."],
   "ui.org.console.app-id": ["应用 ID / 客户端 ID", "App ID / Client ID"],

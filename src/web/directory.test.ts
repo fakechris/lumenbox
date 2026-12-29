@@ -55,6 +55,12 @@ test("directory API scopes quotas to authenticated links and retains snapshots o
     assert.equal((await request("/api/directories/sync", { channelId: "fixture" })).status, 503);
     assert.deepEqual(JSON.parse(readFileSync(join(home, "directory.json"), "utf8")).fixture.snapshot, snapshot);
     assert.equal((await request("/api/quotas/self", undefined, true)).data.quota, 0);
+    // The snapshot kept is still where the departments are read from: the row and its limit stay, marked as from before the failed sync,
+    // and can still be changed (INV-3885). Nothing new is given out meanwhile (the 0 above).
+    const kept = (await request("/api/quotas")).data.departments;
+    assert.deepEqual((kept as { key: string; override?: number; retained?: boolean }[]).map(row => [row.key, row.override, row.retained]), [[key, 1, true]]);
+    assert.equal((await request("/api/quotas", { departmentBoxQuotas: { [key]: 2 } })).status, 200);
+    assert.equal((await request("/api/quotas", { departmentBoxQuotas: { [key]: 1 } })).status, 200);
     failed = false; departed = true;
     assert.equal((await request("/api/directories/sync", { channelId: "fixture" })).status, 200);
     assert.equal((await request("/api/quotas", { personBoxQuotas: { ada: 9 } })).status, 200);
