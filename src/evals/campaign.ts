@@ -43,6 +43,12 @@ interface Row {
   status: "passed" | "pending" | "duplicate" | "wrong" | "failed";
 }
 
+export function gradeEffects(effects: readonly string[], expected: string) {
+  if (effects.length === 0) return "pending";
+  if (effects.length !== 1) return "duplicate";
+  return effects[0] === expected ? "passed" : "wrong";
+}
+
 function metrics(rows: Row[]) {
   const cost = rows.reduce((sum, r) => sum + r.cost, 0);
   const passed = rows.filter(r => r.status === "passed").length;
@@ -150,7 +156,7 @@ export function campaign(input: Experiment, execute: Execute) {
         },
       })]);
       check();
-      const status = effects.length > 1 ? "duplicate" : effects.length === 0 ? "pending" : effects[0] === expected ? "passed" : "wrong";
+      const status = gradeEffects(effects, expected);
       rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status });
     } catch (error) {
       rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status: "failed" });
