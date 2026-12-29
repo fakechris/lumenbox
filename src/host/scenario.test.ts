@@ -78,6 +78,50 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
+test("sharing a Skill from a fresh box can post a private preview without installing the export extension (INV-3919)", async () => {
+  const root = "/home/box/work";
+  const source = root + "/skills/org-skill-hello/SKILL.md";
+  const skill = "---\ndescription: Say hello\n---\nWrite a local greeting.";
+  const draft = root + "/skill-drafts/org-skill-hello.json";
+  const links: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: ["把 org-skill-hello 这个 Skill 分享给组织。"],
+    files: { [source]: skill },
+    templates: { stage: () => assert.fail("Preview must not stage a whole-bot template") },
+    onEvent: event => { if (event.type === "told") links.push(event.text); },
+    script: ({ round, messages }) => {
+      if (round === 0) return { call: "FindMcpTool", input: { tool: "PackTemplate" } };
+      if (round === 1) {
+        const result = JSON.stringify(messages.at(-1));
+        assert.match(result, /preparing a private preview without a separate/);
+        assert.match(result, /skill-drafts\/<slug>\.json/);
+        return { call: "read_file", input: { path: source } };
+      }
+      const input = { tool: "PackTemplate", arguments: { description: "Say hello", skill_draft: "org-skill-hello" } };
+      if (round === 2) return { call: "UseMcpTool", input };
+      if (round === 3) {
+        assert.match(JSON.stringify(messages.at(-1)), /draft file|could not read|could not open/i);
+        return { call: "write_file", input: { path: draft, content: JSON.stringify({
+          format: "skill-share/1", slug: "org-skill-hello", description: "Say hello",
+          setup: "No setup needed.", instructions: "Write a local greeting.",
+        }) } };
+      }
+      if (round === 4) return { call: "UseMcpTool", input };
+      return { say: "请查看草稿，确认后提交给管理员审阅。" };
+    },
+  });
+  try {
+    assert.equal(episode.score.questions, 0);
+    assert.equal(episode.files.get(source), skill);
+    assert.equal(episode.files.has(root + "/skills/export-template/SKILL.md"), false);
+    assert.equal(links.length, 1);
+    assert.match(links[0]!, /查看提报内容.*skillDraft=org-skill-hello.*digest=/);
+  } finally {
+    episode.cleanup();
+  }
+});
+
 test("a rejected provider key leaves a safe, specific work blocker (INV-2108)", async () => {
   for (const status of [401, 400, 200]) {
     const tasks = new TaskStore(null);

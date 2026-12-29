@@ -377,6 +377,7 @@ export interface EpisodeOptions {
   judge?: MemoryJudge | "model";
   /** Connected external tools, as the MCP manager offers them; absent means none. */
   mcp?: McpManager;
+  templates?: import("./tools.ts").ToolContext["templates"];
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
   /** The durable inbox an installation always has: with it, what is admitted has an order (INV-3601). Absent, the bus keeps none. */
@@ -607,6 +608,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.turns !== undefined ? { turns: options.turns } : {}),
       ...(options.usage !== undefined ? { usage: options.usage } : {}),
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
+      ...(options.templates !== undefined ? { templates: options.templates } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
       ...(options.comments !== undefined ? { comments: options.comments } : {}),

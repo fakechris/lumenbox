@@ -119,6 +119,9 @@ test("a deferred built-in called through UseMcpTool is gated and dispatched as i
   const found = await dispatchTool("FindMcpTool", { tool: "PackTemplate" }, context);
   assert.match(found.text, /^PackTemplate\n/, "found without any external service connected");
   assert.deepEqual(checked, ["PackTemplate", "FindMcpTool"], "discovery checks its own observe tier, not the target action");
+  assert.match(found.text, /start by preparing a private preview without a separate\s+confirmation/);
+  assert.ok(found.text.includes("skill-drafts/<slug>.json"), "discovery has the recipe without the optional skill installed");
+  assert.match(found.text, /Only the author submits the preview, and only an admin decides publication/);
   const missing = await dispatchTool("UseMcpTool", { tool: "bash" }, context);
   assert.equal(missing.isError, true, "a resident tool is not reachable through the pair; it is in the list");
 });
