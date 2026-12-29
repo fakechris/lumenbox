@@ -80,7 +80,7 @@ export class SignInLimiter {
   private live(key: string, policy: Backoff): Count | undefined {
     const count = this.counts.get(key);
     if (count === undefined) return undefined;
-    if (this.now() - count.last > policy.forgetMs) { this.counts.delete(key); return undefined; }
+    if (this.now() - count.last >= policy.forgetMs) { this.counts.delete(key); return undefined; }
     return count;
   }
 

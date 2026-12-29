@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { LoginLimitsStore } from "./login-limits-store.ts";
-import { signInGuard, type SignInRecord } from "./sign-in-limits.ts";
+import { ADDRESS_BACKOFF, SignInLimiter, signInGuard, type SignInRecord } from "./sign-in-limits.ts";
 import { CodeAttempts } from "./code-attempts.ts";
 
 useTempDirCleanup();
@@ -37,4 +37,17 @@ test("restart keeps delays and alert cooldown, isolates sign-in methods, then re
   assert.equal(later.codes.waitFor("chat:example"), undefined);
   assert.equal(later.guard.blocked(attempt), undefined);
   assert.deepEqual(errors, []);
+});
+
+test("a quiet hour clears the failure count at the same instant across a restart", () => {
+  const home = tempDir("login-expiry-");
+  let now = Date.now();
+  const open = () => new SignInLimiter(() => now, undefined, undefined, new LoginLimitsStore(home, assert.fail));
+  const live = open();
+  const attempt = { door: "invite-code", address: "192.0.2.1" } as const;
+  for (let i = 0; i <= ADDRESS_BACKOFF.free; i++) live.failed(attempt);
+  now += ADDRESS_BACKOFF.forgetMs;
+  const restarted = open();
+  assert.equal(live.failed(attempt), undefined);
+  assert.equal(restarted.failed(attempt), undefined);
 });
