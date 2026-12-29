@@ -12,7 +12,8 @@ export const NEXT_SPLIT_MENU_CSS = `
 .split-act .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split-act .split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255,255,255,.28); padding: 4px 8px; }
 html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,24,.35); }
-.split-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 25; min-width: 210px; max-width: 320px; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.split-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 25; min-width: 210px; max-width: 320px; padding: 4px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; overflow-y: auto; }
+.split-menu > * { flex: none; }
 .split-menu.up { top: auto; bottom: calc(100% + 4px); }
 .split-menu { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.14); }
 .split-menu[hidden] { display: none; }
@@ -29,8 +30,9 @@ export const NEXT_SPLIT_MENU_JS = `
 function wireSplitMenu(caret, menu, open, toggled) {
   caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", String(!!open));
   menu.setAttribute("role", "menu"); menu.hidden = !open;
-  // Drawn open by a redraw: placed once it is on the page, where there is something to measure.
-  if (open && typeof requestAnimationFrame === "function") requestAnimationFrame(function () { placeSplitMenu(menu); });
+  // Drawn open by a redraw: placed as soon as the drawing is on the page, where there is something to measure. Above until then:
+  // below, it would lengthen the conversation, and somebody reading its end was moved down by the menu's height (INV-3922).
+  if (open) { if (menu.classList && menu.classList.add) menu.classList.add("up"); Promise.resolve().then(function () { placeSplitMenu(menu); }); }
   caret.addEventListener("click", function (event) {
     if (event && event.stopPropagation) event.stopPropagation(); // the page's own click closes menus (cardsStart)
     var openNow = menu.hidden;
@@ -42,11 +44,12 @@ function wireSplitMenu(caret, menu, open, toggled) {
 
 /**
  * Below the button, unless that would cut the menu off and above has more room. What cuts it off is the nearest box that
- * clips what it holds (the conversation scrolls inside one; the composer is outside it), else the window.
+ * clips what it holds (the conversation scrolls inside one; the composer is outside it), else the window. Taller than the
+ * room on its side, it scrolls inside itself, its choices first (INV-3922).
  */
 function placeSplitMenu(menu) {
   if (menu.hidden || !menu.classList || !menu.getBoundingClientRect || typeof window === "undefined") return;
-  menu.classList.remove("up");
+  menu.classList.remove("up"); menu.style.maxHeight = "";
   var top = 0, bottom = window.innerHeight, own = menu.getBoundingClientRect(), anchor = menu.parentNode.getBoundingClientRect();
   for (var node = menu.parentNode; node && node.nodeType === 1 && node !== document.body; node = node.parentNode) {
     if (getComputedStyle(node).overflowY === "visible") continue;
@@ -54,7 +57,9 @@ function placeSplitMenu(menu) {
     top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
     break;
   }
-  if (own.bottom > bottom && anchor.top - top > bottom - anchor.bottom) menu.classList.add("up");
+  var up = own.bottom > bottom && anchor.top - top > bottom - anchor.bottom, room = (up ? anchor.top - top : bottom - anchor.bottom) - 8;
+  if (up) menu.classList.add("up");
+  if (own.bottom - own.top > room) menu.style.maxHeight = Math.max(80, Math.floor(room)) + "px";
 }
 
 /** Every menu closed, and forgotten where a redraw would draw it open again. */

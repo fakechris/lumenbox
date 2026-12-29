@@ -386,7 +386,8 @@ try {
     await Promise.all([page.waitForEvent("load"), page.selectOption("#lang", lang === "en" ? "zh" : "en")]);
     await page.waitForSelector("#theme");
     assert.equal(await page.locator("#theme").inputValue(), "dark");
-    assert.equal(await page.locator(".settings-nav").evaluate(node => getComputedStyle(node).colorScheme), "dark");
+    // Found and read in one go: a redraw in between leaves a node that is no longer in the page, which has no style (INV-3922).
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".settings-nav")).colorScheme), "dark");
     assert.equal(await page.locator("#lang").inputValue(), lang === "en" ? "zh" : "en");
     assert.equal(await page.locator("#classic").count(), 0);
     // An old link still opens the named work in place.
@@ -403,8 +404,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
     const page = await context.newPage();
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=settings&pane=doors`);
-    const chatTab = page.locator('[data-doors-tab="chat"]');
-    if (await chatTab.count()) await chatTab.click();
+    await page.locator('[data-doors-tab="chat"]').click(); // waited for: asked for before the page is drawn, it is not there yet
     const set = page.getByRole("button", { name: lang === "en" ? "Set credentials" : "填写凭据", exact: true });
     await set.first().waitFor();
     assert.equal(await set.count(), 2, `${where}: Feishu and DingTalk each offer Set credentials`);
@@ -766,12 +766,26 @@ try {
     // A card just above the composer opens its menu where every choice can be pressed (INV-2560): not cut off by the composer or the conversation's edge.
     await ap2.evaluate(card => card.scrollIntoView({ block: "end" }));
     await ap2.locator(".split-caret").click();
-    const cut = await page.evaluate(() => {
+    const cutNow = () => page.evaluate(() => {
       const view = document.getElementById("view").getBoundingClientRect(), composer = document.getElementById("composer-form").getBoundingClientRect();
       const items = [...document.querySelectorAll('.card-inline-approval[data-held="ap2"] .split-menu button')].map(node => node.getBoundingClientRect());
       return items.filter(r => r.top < view.top - 1 || r.bottom > Math.min(view.bottom, composer.top) + 1).length;
     });
-    assert.equal(cut, 0, `waiting ${lang} ${width}×${height}: a scope menu by the composer is cut off`);
+    assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu by the composer is cut off`);
+    // At the very end of the conversation, where a redraw puts whoever is within reach of it, there is the least room above (INV-3922).
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => scrollToEnd(document.getElementById("view")));
+    await ap2.locator(".split-caret").click();
+    assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu at the end of the conversation is cut off`);
+    // Drawn again with the menu open, for somebody at the end and for somebody further up: the card stays, and the menu is whole at once.
+    for (const up of [0, 90]) {
+      const moved = await page.evaluate(up => {
+        const view = document.getElementById("view"), top = () => document.querySelector('.card-inline-approval[data-held="ap2"] .split-caret').getBoundingClientRect().top;
+        scrollToEnd(view); view.scrollTop -= up; for (let i = 0; i < 3; i++) render(); const before = top(); render(); return Math.round(top() - before);
+      }, up);
+      assert.ok(Math.abs(moved) <= 4, `waiting ${lang} ${width}×${height}: a redraw moved the card with the open menu by ${moved} px, ${up} px from the end`);
+      assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a redraw cut the open menu off, ${up} px from the end`);
+    }
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, [], `waiting ${lang} ${width}×${height}: the page reported errors`);
     await context.close(); cases++;
