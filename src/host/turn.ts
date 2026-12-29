@@ -133,8 +133,7 @@ import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./del
 import type { BoxClass } from "../box/access.ts";
 import { contextAfter, HostContext } from "./host-context.ts";
 import { forgotten } from "./recap.ts";
-import { boxNameOf, teammatesOf } from "./turn-roster.ts";
-import { appendUserNudge, turnReminderFor } from "./turn-reminder.ts";
+import { turnReminderFor } from "./turn-reminder.ts";
 import { emptySectionFaults, buildSystemPromptParts, turnOpener,
   chatFilesRoot, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
@@ -249,6 +248,15 @@ function placeOf(registry: AgentRegistry, agentId: string, bundles: BundleStore 
   return { ...(installation !== undefined ? { installation } : {}), ...(boxName !== undefined ? { boxName } : {}), box: fromBundles };
 }
 
+/** The name of the box an agent lives in, for the spend ledger; undefined when the roster cannot say. */
+function boxNameOf(registry: AgentRegistry, agentId: string): string | undefined {
+  try {
+    return registry.boxOf(agentId).name;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The door a conversation came through: `web` for the main conversation, else the channel
  * id that prefixes a bound chat's conversation id (`feishu-oc_x-om_y` → `feishu`).
@@ -257,6 +265,16 @@ export function doorOf(conversation: string): string {
   if (conversation === MAIN_CONVERSATION || isSidechat(conversation)) return "web";
   const dash = conversation.indexOf("-");
   return dash > 0 ? conversation.slice(0, dash) : conversation;
+}
+
+function teammatesOf(registry: AgentRegistry, agentId: string): AgentRecord[] {
+  if (typeof (registry as { teammatesOf?: unknown }).teammatesOf !== "function") return registry.list();
+  try {
+    const self = registry.tryGet(agentId);
+    return [...(self !== undefined ? [self] : []), ...registry.teammatesOf(agentId)];
+  } catch {
+    return registry.list();
+  }
 }
 
 /**
@@ -1172,6 +1190,13 @@ export function historyToMessages(
   // degrade a turn, it ends every future turn for this agent, so the guarantee belongs at the point
   // the request is actually made.
   return mergeAdjacent(repairPairs(messages));
+}
+
+function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void {
+  const nudge: Anthropic.TextBlockParam = { type: "text", text };
+  const last = messages.at(-1);
+  if (last?.role !== "user") messages.push({ role: "user", content: [nudge] });
+  else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
 
 export { TurnAborted };

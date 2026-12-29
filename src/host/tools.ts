@@ -156,9 +156,9 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext, CommentsContext {
-  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   duty?: import("./jobs-tool.ts").DutyScope;
   executionCheck?: ExecutionCheck;
+  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
   /** A live person opened this invocation and can answer a new request. */
