@@ -144,6 +144,13 @@ export class AdminAlerts {
     const runId = turn?.routineRunId;
     const link = alertLink(this.deps.publicUrl(), id);
     const describeFor = (zh: boolean) => {
+      if (security?.door === "pilot-api" || security?.door === "pilot-admission") return [
+        zh ? "受控入口多次拒绝访问" : "Repeated access refusals on the pilot entrance",
+        at.slice(0, 19).replace("T", " ") + " UTC · " + security.door,
+        zh ? "请在登录审计中核对来源和拒绝原因。重复记录已合并，正常登录不受影响。" :
+          "Check the sign-in audit for the source and reason. Duplicate entries are grouped. Normal sign-in remains available.",
+        "sign-ins.jsonl · " + id.slice(0, 8),
+      ].join("\n");
       if (security) return [
         zh ? "登录失败次数过多" : "Repeated sign-in failures",
         at.slice(0, 19).replace("T", " ") + " UTC · " + security.door,

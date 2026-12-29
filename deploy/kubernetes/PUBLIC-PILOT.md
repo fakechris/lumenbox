@@ -103,3 +103,27 @@ whatever its roster role permits.
 To stop the test, close external access first, remove the pilot Service and unset
 both pilot variables. Restore the previous private settings and restart.
 Never redirect traffic to the original Service as a fallback.
+
+## Reviewing refused access
+
+Use the organisation sign-in audit or its existing audit export. Check the
+source address, the proxy peer, the result and the reason together.
+
+| Audit category | Meaning |
+| --- | --- |
+| `pilot-login` | Successful DingTalk sign-in or a rejected login flow, including failed callback validation. Repeated failures can temporarily delay further login from the same address. |
+| `pilot-admission` | The identity provider did not confirm an employee or the person lacked roster approval. |
+| `pilot-api` | The entrance refused a browser API request or a connection upgrade before handing it to the application. |
+
+Repeated admission and API refusals are grouped per source. A limited record
+in those two categories means repeated audit entries are suppressed temporarily.
+Neither category consumes the login retry budget. Administrator alerts are
+muted for 15 minutes per category after a notification. Ordinary role denials
+inside the web application keep their existing audit behavior. Requests outside
+the permitted network receive no application response body and do not enter the
+sign-in audit. Monitor those at the trusted proxy.
+
+The browser entrance permits only the selected DingTalk flow before sign-in.
+After admission, web APIs still check the member's permissions. Device APIs,
+other sign-in methods and internal services stay off this listener. The web
+settings page can still read client metadata after authentication.

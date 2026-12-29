@@ -3,8 +3,10 @@ import { createServer, request } from "node:http";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pilotRoute } from "./pilot-policy.ts";
+import { ADDRESS_BACKOFF, type SignInRecord } from "./sign-in-limits.ts";
 import { pilotNetwork } from "./organisation-pilot.ts";
 import { startWebServer } from "./server.ts";
 import { SESSION_COOKIE } from "./session.ts";
@@ -186,6 +188,22 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(withoutLink.linkUnavailable, "public-url-unset");
 });
 
+test("only the selected web login can precede admission and only desktop requests can upgrade", () => {
+  const route = (url: string, method = "GET", upgrade = false) => pilotRoute({ url, method }, "ding", upgrade);
+  assert.equal(route("/enter"), "enter");
+  assert.equal(route("/auth/ding/callback?state=test"), "callback");
+  for (const url of ["/new-service", "/readyz", "/auth/other/callback", "/bootstrap", "/api/v2/new", "/api/v1/devices", "/mcp"]) {
+    assert.equal(route(url), "deny");
+  }
+  for (const url of ["/enter", "/auth/ding/callback", "/api/v1/meta", "/api/accounts/switch", "/api/login", "/api/operator-session"]) {
+    assert.equal(route(url, "POST"), "deny");
+    assert.equal(route(url, "GET", true), "deny");
+  }
+  assert.equal(route("/desktop/1/websockify", "GET", true), "browser");
+  assert.equal(route("/api/logout", "POST"), "browser");
+  assert.equal(route("/api/v1/meta"), "browser");
+});
+
 test("pilot network requires both a specific proxy and a specific source range", () => {
   const origin = "https://org.example";
   for (const invalid of [undefined, "", "0.0.0.0/0", "::/0", "192.0.2.1/", "invalid", "192.0.2.0/33"]) {
@@ -308,6 +326,15 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
       await refused(await fetch(outside + path, { redirect: "manual" }));
     }
     await refused(await fetch(outside + "/login", { method: "POST" }));
+    const records = (): SignInRecord[] => readFileSync(join(home, "sign-ins.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (let i = 0; i < ADDRESS_BACKOFF.free + 4; i++) {
+      await refused(await fetch(outside + "/api/admin/operations?note=fixture-query"));
+    }
+    const denied = records().filter(row => row.door === "pilot-api");
+    assert.equal(denied.filter(row => row.outcome === "failed").length, ADDRESS_BACKOFF.free + 1);
+    assert.equal(denied.filter(row => row.outcome === "limited").length, 1);
+    assert.ok(denied.every(row => row.address === "192.0.2.10" && row.peer === "127.0.0.1"));
+    assert.doesNotMatch(JSON.stringify(denied), /fixture-query/);
     async function signIn(code: string, internal = false) {
       const entry = await fetch(internal ? base + "/auth/ding" : outside + "/enter", { redirect: "manual" });
       assert.equal(entry.status, 302);
@@ -317,14 +344,25 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
       return fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
     }
     employees["unknown-type"] = { userid: "ana-staff" };
-    for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type"]) await refused(await signIn(user));
+    for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type", "union-eve", "union-eve", "union-eve"]) await refused(await signIn(user));
     const jar = (response: Response) => response.headers.getSetCookie().map(row => row.split(";")[0]).join("; ");
     const internal = await signIn("union-ana", true);
     assert.equal(internal.status, 302);
     await refused(await fetch(outside, { headers: { cookie: jar(internal) } }));
     const ok = await signIn("union-ana");
     assert.equal(ok.status, 302);
+    const audit = records();
+    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-a-member"));
+    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-linked"));
+    assert.ok(audit.some(row => row.door === "pilot-admission" && row.outcome === "limited"));
+    assert.ok(audit.some(row => row.door === "pilot-login" && row.outcome === "signed-in" && row.account === "p-ana"));
+    assert.ok(audit.some(row => row.door === "door" && row.outcome === "signed-in"), "private login keeps its own ledger category");
     const headers = { cookie: jar(ok) };
+    for (const path of ["/readyz", "/bootstrap", "/auth/ding", "/api/v1/devices", "/login"]) {
+      await refused(await fetch(outside + path, { headers, redirect: "manual" }));
+    }
+    await refused(await fetch(outside + "/api/login", { headers, method: "POST" }));
+    assert.equal((await fetch(outside + "/api/v1/meta", { headers })).status, 200);
     source = "198.51.100.8";
     await hidden(outside + "/admin", headers.cookie);
     source = "192.0.2.10";

@@ -121,4 +121,7 @@ test("login alerts go to the administrator privately with their own details", as
   assert.match(sent[0]!, /登录失败次数过多[\s\S]*invite-code[\s\S]*30 秒/);
   assert.ok(sent[0]!.endsWith("?adminAlert=" + item.id));
   assert.doesNotMatch(sent[0]!, /预算|用量|回合/);
+  alerts.loginLimit("pilot-api", 2);
+  await tick();
+  assert.match(sent[1]!, /受控入口多次拒绝访问[\s\S]*pilot-api[\s\S]*正常登录不受影响/);
 });
