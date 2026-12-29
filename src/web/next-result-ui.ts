@@ -248,7 +248,7 @@ function statusRow(entry) {
 function earlierRow(entry, conversation) {
   var more = el("button", "elsewhere", t("ui.next.chat.earlier", { n: entry.skipped }));
   more.addEventListener("click", function () {
-    if (typeof chatStay === "function") chatStay(); // in a topic as in the conversation
+    if (typeof chatOlder === "function") chatOlder(); // in a topic as in the conversation
     if (conversation && conversation !== chat.conversation) { openTopic(conversation, false, ((chat.topics[conversation] || {}).tail || 400) * 4); return; }
     // The same conversation, read further back: what is shown stays, and so does the place in it (INV-3544).
     more.disabled = true;

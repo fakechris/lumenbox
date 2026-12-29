@@ -5232,7 +5232,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const entries: unknown[] = [said("ask", "user"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, { ...said("told"), told: true }, said("more"), { kind: "tools", turnId: "t1", tools: steps(4, 10) }, said("reply")];
   const next = { view: "chat", drawn: "", atEnd: true, scrollTop: 0, agents: { ada: { id: "ada", name: "Ada" } }, mine: [] as unknown[], keptView: null as unknown };
   const chat = { agentId: "ada", conversation: "main", loadedFor: "ada", jump: true, find: "", focus: "", anchor: null, live: null, liveSurfaces: {}, entries, unread: [] as unknown[] };
-  const chatScroll = { mode: "follow", anchor: null as unknown, hand: false, left: false };
+  const chatScroll = { mode: "follow", anchor: null as unknown, hand: false, left: false, older: "" };
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
   const body = { tagName: "BODY", dataset: { view: "chat" } };
   const globals: Record<string, unknown> = {
@@ -5246,7 +5246,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
   };
   const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "eachEntryWithLatestRoutineCards", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
-    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatStay", "chatHand", "chatScrolled"], globals);
+    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatStay", "chatHand", "chatScrolled", "chatOlder", "chatHoldsEnd", "keepChatEnd"], globals);
   const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 
   page.render!();
@@ -5309,6 +5309,25 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   (entries[0] as { tools: unknown[] }).tools.unshift(step("c0")); entries.unshift(said("older-ask", "user"), said("older"));
   page.render!();
   assert.deepEqual([told(), view.scrollTop > 0], [before, true], "what they were reading is where it was");
+
+  // Asked for from the very end (INV-3896). The end is drawn with the message its top edge would cut scrolled out, and that is another one with more above it.
+  const topOf = (id: string) => all(root).filter(node => node.dataset.entryKey === "m:" + id)[0]!.getBoundingClientRect().top;
+  const older = (n: number) => { for (let i = 0; i < n; i++) entries.unshift(said(`read-${n}-${i}`)); };
+  globals.earlierRow = () => box("li"); // the button that asks for them takes room above the first message, and is gone once they are read
+  const fold = { kind: "tools", turnId: "t1", tools: steps(1, 3) };
+  for (const shown of [[said("end"), fold], [fold, said("end")]]) {
+    entries.splice(0, entries.length, { kind: "trigger", skipped: 9 }, ...shown);
+    page.scrollToEnd!(view); page.render!();
+    const stood = topOf("end");
+    page.chatOlder!(); page.render!(); // drawn once more before they are read
+    entries.shift(); older(9);
+    for (const _ of [1, 2, 3]) { page.render!(); assert.deepEqual([topOf("end"), chatScroll.mode], [stood, "follow"], "what stood at the end stays there, on every draw after"); }
+    entries.push(said("new")); page.render!();
+    assert.deepEqual([view.scrollTop, chatScroll.mode, chatScroll.older], [view.scrollHeight - 300, "follow", ""], "a new message at the end is followed");
+    // Scrolled up after it, they are reading, and coming back to the end is following it again.
+    page.chatOlder!(); wheelTo(100); page.render!();
+    assert.deepEqual([view.scrollTop, chatScroll.mode, chatScroll.older], [100, "reading", ""]);
+  }
 });
 
 test("a card pressed in the conversation is where the person is while the right side opens; a press outside it says nothing of that (INV-3544)", () => {

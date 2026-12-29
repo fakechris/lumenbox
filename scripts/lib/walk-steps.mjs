@@ -3318,7 +3318,7 @@ export const STEPS = [
       const at = key => c.page.evaluate(key => {
         const view = document.getElementById("view"), top = view.getBoundingClientRect().top, nodes = [...view.querySelectorAll(".thread [data-entry-key]")];
         const node = key ? nodes.find(one => one.dataset.entryKey === key) : nodes.find(one => one.getBoundingClientRect().bottom > top + 5 && one.getBoundingClientRect().top < top + view.clientHeight);
-        return { key: node?.dataset.entryKey, top: node ? Math.round(node.getBoundingClientRect().top - top) : null, left: view.scrollHeight - view.scrollTop - view.clientHeight, entries: chat.entries.length };
+        return { key: node?.dataset.entryKey, top: node ? Math.round(node.getBoundingClientRect().top - top) : null, foot: node ? Math.round(node.getBoundingClientRect().bottom - top) : null, left: view.scrollHeight - view.scrollTop - view.clientHeight, entries: chat.entries.length };
       }, key);
       let taken = 0, letGo; const released = new Promise(resolve => { letGo = resolve; });
       const hold = async route => { const response = await route.fetch(); taken++; await released; await route.fulfill({ response }); };
@@ -3347,11 +3347,29 @@ export const STEPS = [
       await until(c.page, () => c.page.evaluate(() => chat.entries[0]?.skipped > 0), 10000, 50);
       const earlier = c.page.locator(".thread > button.elsewhere", { hasText: await c.page.evaluate(() => t("ui.next.chat.earlier", { n: chat.entries[0].skipped })) });
       // Topics older than the first message read stand above the button: with it at the top of the view, what is on screen is what follows it.
-      await earlier.evaluate(node => node.scrollIntoView({ block: "start" })); await c.page.waitForTimeout(200);
+      // Found and scrolled to in one go: a redraw in between leaves a button that is no longer in the page, and scrolling to that does nothing (INV-3896).
+      await until(c.page, () => earlier.evaluateAll(([node]) => {
+        const view = document.getElementById("view"); if (!node) return false;
+        node.scrollIntoView({ block: "start" }); return view.scrollHeight - view.scrollTop - view.clientHeight > 80;
+      }), 10000, 50);
+      await c.page.waitForTimeout(200);
       const read = await at(); await earlier.click();
       await until(c.page, async () => (await at()).entries > read.entries, 10000, 50); await c.page.waitForTimeout(300);
       c.readBack = [read, await at(read.key)];
       c.readNew = await c.page.evaluate(() => chatJump.unseen > 0 || document.getElementById("chat-jump").dataset.fresh === "1");
+      // The same from the very end, with the button on screen there (INV-3896), and a message after it is followed.
+      // By the foot of the message: the first one read says whose it is above its words, and no longer does with others before it.
+      c.readAtEnd = [];
+      for (const tail of [1, 2, 3]) {
+        await c.page.evaluate(tail => { chat.tail = tail; loadThread(); }, tail);
+        await until(c.page, () => c.page.evaluate(tail => chat.entries[0]?.skipped > 0 && chat.entries.length === tail + 1, tail), 10000, 50); await c.page.waitForTimeout(300);
+        await c.page.evaluate(() => scrollToEnd(document.getElementById("view"))); await c.page.waitForTimeout(150);
+        const end = await at();
+        await c.page.evaluate(() => { const words = t("ui.next.chat.earlier", { n: chat.entries[0].skipped }); [...document.querySelectorAll(".thread > button.elsewhere")].find(one => one.textContent === words).click(); });
+        await until(c.page, async () => (await at()).entries > end.entries, 10000, 50); await c.page.waitForTimeout(300);
+        c.readAtEnd.push([end, await at(end.key)]);
+      }
+      await c.send("Synthetic last word."); await c.idle(); c.endAfter = (await at()).left;
       await c.page.evaluate(() => { chat.tail = 0; loadThread(); scrollToEnd(document.getElementById("view")); }); await c.idle();
     },
     // The same message, found both times: a missing one has no place to compare.
@@ -3360,6 +3378,8 @@ export const STEPS = [
       ...want(c.jumpClear, "Latest is missing or covers the message being read"),
       ...want(c.readNew === false, "the older messages read in are announced as new"),
       ...want(c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && stayed(c.readBack), `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
+      ...want(c.readAtEnd.every(pair => pair[0].left <= 4 && pair[1].entries > pair[0].entries && !!pair[0].key && pair[0].key === pair[1].key && Math.abs(pair[0].foot - pair[1].foot) <= 4), `reading older messages in from the end moved what was on screen: ${JSON.stringify(c.readAtEnd)}`),
+      ...want(c.endAfter <= 4, `what was said after older messages were read in from the end is not followed: ${c.endAfter} px short`),
     ]; },
     needs: 0,
   },

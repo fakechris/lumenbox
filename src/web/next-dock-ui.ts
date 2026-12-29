@@ -194,7 +194,7 @@ function placeDock(dock, agent) {
 var chatJump = { saved: null, landed: false, count: -1, unseen: 0 };
 var JUMP_SHOW_GAP = 200;
 /** Single source of truth for chat viewport scroll mode: "follow" (at bottom) vs "reading" (scrolled up). */
-var chatScroll = { mode: "follow", anchor: null, hand: false, left: false };
+var chatScroll = { mode: "follow", anchor: null, hand: false, left: false, older: "" };
 
 /**
  * A message sent takes the view to the end once the record holds it (\`chat.jump\`), unless the person scrolled up meanwhile:
@@ -205,6 +205,26 @@ var chatScroll = { mode: "follow", anchor: null, hand: false, left: false };
 function chatSent() { chatScroll.hand = false; chatScroll.left = false; }
 /** They are at something in the conversation, by their own scroll or a press that brought them to it: a jump owed is let go, and so is the one Send would still ask for when its answer comes late. */
 function chatStay() { chatScroll.left = true; chat.jump = false; }
+/**
+ * Older messages were asked for by somebody reading the end: read in above, they move nothing on screen (INV-3896). The end is
+ * drawn with what its top edge would cut scrolled out (scrollToEnd), and that is another message once there are more above.
+ * It holds in this conversation until they scroll up, or something new stands at the end, which is followed as ever.
+ */
+function chatOlder() { chatStay(); chatScroll.older = chatTarget(); }
+function chatHoldsEnd() { return chatScroll.mode === "follow" && !!chatScroll.older && chatScroll.older === chatTarget(); }
+/** Draws the end where it was: by the foot of the last thing on screen, as what is above it may be new, and so may the line over its words that says whose they are. False when the end itself is new, and is to be followed. */
+function keepChatEnd(view) {
+  var was = chatScroll.anchor, thread = view.querySelector(".thread");
+  if (!chatHoldsEnd() || !was || !was.anchors.length || !thread || chat.live) return false;
+  var last = was.anchors[was.anchors.length - 1], at = jumpAnchors(thread).filter(function (one) { return one.key === last.key; })[0];
+  if (!at) return false;
+  var to = Math.max(0, view.scrollTop + at.node.getBoundingClientRect().bottom - view.getBoundingClientRect().top - last.foot);
+  var under = view.scrollHeight - view.clientHeight - to;
+  if (under > was.under + 4) return false; // more under it than there was
+  if (under < 0) thread.style.paddingBottom = Math.ceil(-under) + "px"; // the room scrollToEnd had made there
+  view.scrollTop = to;
+  return true;
+}
 function chatHand(event) {
   var view = $("view"), at = event.target, kind = event.type;
   if (next.view !== "chat") return; // the same view holds the other pages: a scroll there is not one of the conversation
@@ -254,13 +274,13 @@ function jumpAnchors(thread) {
 
 /** Where the person reads: everything on screen that has a name, first to last. The first may be gone in the next draw, as steps cut by the length of the read are other steps in a longer one. */
 function captureJumpPlace(view) {
-  var saved = { key: chatTarget(), scrollTop: view.scrollTop, anchors: [] };
+  var saved = { key: chatTarget(), scrollTop: view.scrollTop, under: view.scrollHeight - view.scrollTop - view.clientHeight, anchors: [] };
   var thread = view.querySelector && view.querySelector(".thread");
   if (!thread || !view.getBoundingClientRect) return saved;
   var edge = view.getBoundingClientRect();
   jumpAnchors(thread).forEach(function (one) {
     var box = one.node.getBoundingClientRect();
-    if (box.bottom > edge.top + 4 && (!saved.anchors.length || box.top < edge.bottom)) saved.anchors.push({ key: one.key, offset: box.top - edge.top });
+    if (box.bottom > edge.top + 4 && (!saved.anchors.length || box.top < edge.bottom)) saved.anchors.push({ key: one.key, offset: box.top - edge.top, foot: box.bottom - edge.top });
   });
   return saved;
 }
@@ -386,6 +406,7 @@ function dockStart() {
 function scrollToEnd(view) {
   var thread = view.querySelector(".thread");
   if (thread && thread.style) thread.style.paddingBottom = "";
+  if (typeof chatScroll !== "undefined") chatScroll.older = "";
   view.scrollTop = view.scrollHeight;
   // During a stream the top edge moves on every frame. Align only the bottom.
   if (thread && !(typeof chat !== "undefined" && chat.live)) {
