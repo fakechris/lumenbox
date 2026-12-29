@@ -1,0 +1,105 @@
+# Controlled browser access for a DingTalk organisation
+
+Use one organisation server replica. Finish setup privately, configure the
+organisation's internal DingTalk application and link the approved employees
+to the roster. Verify the app belongs to the intended enterprise. A wrong
+application selects a different directory. Use a dedicated HTTPS hostname
+with no old service workers, shared cookies or cached application pages.
+
+The optional listener is off by default. In the organisation Deployment set
+`AGENTBOX_EXPOSURE=public`, `AGENTBOX_PUBLIC_URL` to the exact HTTPS origin,
+`AGENTBOX_TRUSTED_PROXIES` to the direct TLS proxy addresses,
+`AGENTBOX_PILOT_CLIENTS` to the approved VPN egress or tester addresses, and
+`AGENTBOX_PILOT_DINGTALK_CHANNEL` to the exact configured channel ID. Register
+the HTTPS callback ending in `/auth/<channel-id>/callback` with DingTalk.
+Both address lists require comma-separated IP addresses or CIDRs with nonzero
+prefixes. Use the smallest ranges possible. Never trust a shared pod subnet.
+The immediate peer must be a named proxy. It must overwrite Host with the public
+authority, X-Forwarded-Proto with https and X-Forwarded-For with a single
+verified client IP. Missing, untrusted or chained values receive an empty 404,
+including on the sign-in page. Check actual source IP preservation at the edge.
+Leave gateway identity forwarding disabled. Keep a private recovery path.
+A failed prerequisite can stop the server. Test configuration on a staging
+copy first. Do not change the internal Service, probe or box routes.
+
+Create a separate ClusterIP Service for the HTTPS ingress only. The example
+below assumes an ingress-nginx controller and organisation boxes sharing the
+server namespace. Adapt the namespace and pod labels together. Verify that
+no other policy permits ingress from the controller to port 7777. Policies
+are additive. Replace the general ingress policy in the private staging
+environment first. Retain any separate, required private administration paths
+only after confirming that they cannot be reached through this controller.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: organisation-pilot
+  namespace: agentbox
+spec:
+  selector:
+    app.kubernetes.io/name: agentbox-organisation
+  ports:
+    - name: web
+      port: 7780
+      targetPort: 7780
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentbox-organisation-ingress
+  namespace: agentbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agentbox-organisation
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - { protocol: TCP, port: 7780 }
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: agentbox/box, operator: Exists }
+      ports:
+        - { protocol: TCP, port: 7777 }
+```
+
+Before admitting testers
+
+- Route every path on that hostname to the pilot Service. Remove any external
+  route to the original Service, including wildcard hosts and fallback rules.
+  Keep port 7777, databases, box endpoints and administrative services private.
+  Verify actual firewall and CNI enforcement. Allow the ingress controller
+  to reach only 7780. Keep the original service available to its internal clients.
+- Restrict source addresses or use a corporate access gateway. Pin Host,
+  replace forwarding headers, enforce HTTPS, disable proxy caching and set
+  private, no-store on all responses at the edge. Disable access logs containing
+  queries, cookies or redirect locations. Limit request rates and connections.
+  Support streaming and WebSocket upgrades.
+- Confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
+  authorised administrator, sign-out and removal using test accounts. Confirm
+  the directory returns explicit employee status. Missing status denies access.
+  Check that the ingress has no branded error pages or public asset cache.
+- Verify the normal internal service and box traffic separately. Native device
+  enrollment, invitations and anonymous API discovery are outside this entrance.
+
+The login link necessarily reveals DingTalk, a client identifier and a callback
+address. The provider may display application or organisation branding. Use an
+upstream allowlist if these must stay private. Local roster and session validity
+are checked on each request and every 15 seconds on streams. DingTalk employment
+is checked at sign-in. Revoke local access immediately on departure. Grants expire
+after one hour or a process restart. A browser with valid credentials can see
+whatever its roster role permits.
+
+To stop the test, close external access first, remove the pilot Service and unset
+both pilot variables. Restore the previous private settings and restart.
+Never redirect traffic to the original Service as a fallback.

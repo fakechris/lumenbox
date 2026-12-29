@@ -1,0 +1,2 @@
+section: Security
+Organisation operators can enable a separate browser entrance for a controlled test with AGENTBOX_PILOT_DINGTALK_CHANNEL and AGENTBOX_PILOT_CLIENTS. Configure a trusted HTTPS proxy and restrict the entrance to approved addresses. Only linked employees of the selected DingTalk organisation can open the app through this entrance. It is off by default. Keep the original service private.

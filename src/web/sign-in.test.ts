@@ -1,8 +1,11 @@
+import { once } from "node:events";
+import { createServer, request } from "node:http";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pilotNetwork } from "./organisation-pilot.ts";
 import { startWebServer } from "./server.ts";
 import { SESSION_COOKIE } from "./session.ts";
 import { invitationLink, loginPageWithDoors, SIGN_IN_DOORS_MARKER, webSignInDoors } from "./sign-in.ts";
@@ -183,7 +186,20 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(withoutLink.linkUnavailable, "public-url-unset");
 });
 
-test("a DingTalk door signs in the organisation's employee as the identity their chat messages carry; a stranger, an outsider and a stale state get no session (INV-729)", async t => {
+test("pilot network requires both a specific proxy and a specific source range", () => {
+  const origin = "https://org.example";
+  for (const invalid of [undefined, "", "0.0.0.0/0", "::/0", "192.0.2.1/", "invalid", "192.0.2.0/33"]) {
+    assert.throws(() => pilotNetwork(origin, invalid, "192.0.2.10"), /AGENTBOX_TRUSTED_PROXIES/);
+    assert.throws(() => pilotNetwork(origin, "192.0.2.10", invalid), /AGENTBOX_PILOT_CLIENTS/);
+  }
+  const permitted = pilotNetwork(origin, "192.0.2.10", "2001:db8::/64");
+  const headers = { host: "org.example", "x-forwarded-proto": "https", "x-forwarded-for": "2001:db8::1" };
+  assert.equal(permitted({ socket: { remoteAddress: "192.0.2.10" }, headers }), true);
+  assert.equal(permitted({ socket: { remoteAddress: "192.0.2.11" }, headers }), false);
+  assert.equal(permitted({ socket: {}, headers }), false);
+});
+
+for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the application only after employee and roster checks" : "a DingTalk door signs in the organisation's employee as the identity their chat messages carry; a stranger, an outsider and a stale state get no session (INV-729)", async t => {
   const home = tempDir("inv729-dingtalk-sign-in-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "https://org.example";
@@ -204,7 +220,7 @@ test("a DingTalk door signs in the organisation's employee as the identity their
   }));
   // DingTalk, faked: the authorization code is the unionId it vouches for; the organisation knows
   // Ana and Bob as employees and Eve as an external contact, and nobody else.
-  const employees: Record<string, { userid: string; contact_type: number }> = {
+  const employees: Record<string, { userid: string; contact_type?: number }> = {
     "union-ana": { userid: "ana-staff", contact_type: 0 }, "union-bob": { userid: "bob-staff", contact_type: 0 }, "union-eve": { userid: "eve-ext", contact_type: 1 },
   };
   const lookups: { token: string | null; unionid: string }[] = [];
@@ -227,8 +243,112 @@ test("a DingTalk door signs in the organisation's employee as the identity their
     }
     throw new Error(`unexpected vendor call ${url.href}`);
   }) as typeof fetch;
-  let base = "";
-  stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false, loginFetch, onLog: () => {}, onReady: url => { base = url; } });
+  let base = "", outside = "";
+  if (pilot) {
+    for (const [key, value] of Object.entries({ AGENTBOX_EXPOSURE: "public", AGENTBOX_TRUSTED_PROXIES: "127.0.0.1", AGENTBOX_PILOT_CLIENTS: "192.0.2.10/32" })) {
+      const old = process.env[key];
+      process.env[key] = value;
+      t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    }
+  }
+  stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false, loginFetch, onLog: () => {}, onReady: url => { base = url; },
+    ...(pilot && { pilot: { channel: "ding", port: 0, ready(port: number) { outside = "http://127.0.0.1:" + port; } } }) });
+
+  if (pilot) {
+    const listener = outside;
+    let source = "192.0.2.10", host = "org.example", proto = "https";
+    const proxy = createServer((req, res) => {
+      const upstream = request(listener + req.url, {
+        method: req.method,
+        headers: { ...req.headers, host, "x-forwarded-for": source, "x-forwarded-proto": proto },
+      }, reply => {
+        res.writeHead(reply.statusCode!, reply.headers);
+        reply.pipe(res);
+        res.once("close", () => reply.destroy());
+        reply.once("aborted", () => res.destroy());
+      });
+      upstream.on("error", () => res.destroy());
+      req.pipe(upstream);
+    });
+    await once(proxy.listen(0, "127.0.0.1"), "listening");
+    t.after(() => { proxy.close(); proxy.closeAllConnections(); });
+    const address = proxy.address();
+    assert.ok(address && typeof address === "object");
+    outside = "http://127.0.0.1:" + address.port;
+    async function hidden(url: string, cookie = "") {
+      const response = await fetch(url, { redirect: "manual", headers: { cookie } });
+      assert.equal(response.status, 404);
+      assert.equal(response.headers.get("location"), null);
+      assert.equal(response.headers.getSetCookie().length, 0);
+      assert.equal(await response.text(), "");
+    }
+    await hidden(listener + "/enter");
+    for (source of ["", "198.51.100.8", "192.0.2.10, 198.51.100.8"]) {
+      await hidden(outside + "/");
+      await hidden(outside + "/enter");
+    }
+    source = "192.0.2.10";
+    host = "elsewhere.example";
+    await hidden(outside + "/enter");
+    host = "org.example";
+    proto = "http";
+    await hidden(outside + "/enter");
+    proto = "https";
+    const landing = await (await fetch(outside)).text();
+    assert.match(landing, /使用钉钉登录/);
+    assert.doesNotMatch(landing, /agentbox|lumen|admin|script|api|org.example|Ana/i);
+    async function refused(response: Response) {
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.getSetCookie().length, 0);
+      assert.equal(response.headers.get("location"), null);
+      assert.match(response.headers.get("cache-control")!, /no-store/);
+      assert.equal(await response.text(), landing);
+    }
+    for (const path of ["/", "/admin", "/api/v1/meta", "/login", "/bootstrap", "/app.js", "/readyz", "/auth/ding/callback", "/unknown"]) {
+      await refused(await fetch(outside + path, { redirect: "manual" }));
+    }
+    await refused(await fetch(outside + "/login", { method: "POST" }));
+    async function signIn(code: string, internal = false) {
+      const entry = await fetch(internal ? base + "/auth/ding" : outside + "/enter", { redirect: "manual" });
+      assert.equal(entry.status, 302);
+      if (!internal) assert.equal(entry.headers.getSetCookie().some(value => /agentbox|lumen/i.test(value)), false);
+      const state = new URL(entry.headers.get("location")!).searchParams.get("state");
+      const cookie = entry.headers.getSetCookie()[0]!.split(";")[0]!;
+      return fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+    }
+    employees["unknown-type"] = { userid: "ana-staff" };
+    for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type"]) await refused(await signIn(user));
+    const jar = (response: Response) => response.headers.getSetCookie().map(row => row.split(";")[0]).join("; ");
+    const internal = await signIn("union-ana", true);
+    assert.equal(internal.status, 302);
+    await refused(await fetch(outside, { headers: { cookie: jar(internal) } }));
+    const ok = await signIn("union-ana");
+    assert.equal(ok.status, 302);
+    const headers = { cookie: jar(ok) };
+    source = "198.51.100.8";
+    await hidden(outside + "/admin", headers.cookie);
+    source = "192.0.2.10";
+    const admin = await fetch(outside + "/admin", { headers, redirect: "manual" });
+    assert.equal(admin.status, 200);
+    assert.notEqual(await admin.text(), landing);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3601000 });
+    await refused(await fetch(outside, { headers }));
+    t.mock.timers.reset();
+    const stream = await fetch(outside + "/api/events", { headers, signal: AbortSignal.timeout(5000) });
+    assert.equal(stream.status, 200);
+    const closed = stream.text().then(() => true, error => error.name === "TypeError");
+    const logout = await fetch(outside + "/api/logout", { method: "POST", headers: { ...headers, origin: "https://org.example", "content-type": "application/json" }, body: "{}" });
+    assert.equal(logout.status, 200);
+    assert.equal(await closed, true, "logout cuts off the existing event stream before the client times out");
+    await refused(await fetch(outside, { headers }));
+    const again = await signIn("union-ana");
+    assert.equal(again.status, 302);
+    const restored = { cookie: jar(again) };
+    assert.equal((await fetch(outside + "/admin", { headers: restored })).status, 200);
+    writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
+    await refused(await fetch(outside + "/admin", { headers: restored }));
+    return;
+  }
 
   const login = await (await fetch(`${base}/login?lang=en`)).text();
   assert.match(login, /<a class="door"[^>]*href="\/auth\/ding"[^>]*>Sign in with DingTalk<\/a>/, "/login offers the DingTalk door");

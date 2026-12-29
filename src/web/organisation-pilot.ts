@@ -1,0 +1,182 @@
+import { createServer, type Server, type ServerResponse, type IncomingMessage } from "node:http";
+import { isIP, type BlockList } from "node:net";
+import { trustedProxies } from "./sign-in-limits.ts";
+import { once } from "node:events";
+import { createHash, randomBytes } from "node:crypto";
+import { parseCookies } from "./auth.ts";
+import { doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
+import { HSTS, type Exposure } from "./exposure.ts";
+import { SESSION_COOKIE } from "./session.ts";
+
+const page = '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>身份验证</title><body><a href="/enter">使用钉钉登录</a></body></html>';
+const proof = "__Host-access";
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+function deny(res: ServerResponse) {
+  if (res.headersSent) { res.destroy(); return; }
+  res.removeHeader("retry-after");
+  res.removeHeader("set-cookie");
+  res.removeHeader("location");
+  res.writeHead(401, {
+    "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  });
+  res.end(page);
+}
+
+interface Dependencies {
+  proxyAddresses: string | undefined;
+  clientAddresses: string | undefined;
+  server: Server;
+  host: string;
+  exposure: Exposure;
+  organisation(): boolean;
+  doors: DoorSignInDeps;
+  admit(request: { cookie: string }): { allow: boolean; sessionIdentity?: string };
+}
+
+// A pilot accepts one direct TLS terminator. Require it to replace, rather
+// than append to, forwarded headers. Never fall back to the proxy as client.
+function network(value: string | undefined, name: string): BlockList {
+  const invalid = () => new Error(`Pilot requires explicit addresses or nonzero CIDRs in ${name}`);
+  if (!value || value.split(",").some(item => !/^[a-fA-F0-9:.]+(?:\/[1-9]\d{0,2})?$/.test(item.trim()))) throw invalid();
+  try {
+    const list = trustedProxies(value);
+    if (list) return list;
+  } catch { /* keep the operator's address list out of logs */ }
+  throw invalid();
+}
+
+function contains(list: BlockList, address: string | undefined): boolean {
+  if (!address || !isIP(address)) return false;
+  return list.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");
+}
+
+export function pilotNetwork(origin: string, proxyAddresses: string | undefined, clientAddresses: string | undefined) {
+  const proxies = network(proxyAddresses, "AGENTBOX_TRUSTED_PROXIES");
+  const clients = network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
+  const authority = new URL(origin).host;
+  return (req: { socket: { remoteAddress?: string | undefined }; headers: IncomingMessage["headers"] }) => {
+    const source = req.headers["x-forwarded-for"];
+    return contains(proxies, req.socket.remoteAddress) && req.headers.host?.toLowerCase() === authority
+      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string" && contains(clients, source);
+  };
+}
+
+function hidden(res: ServerResponse) {
+  res.writeHead(404, { "content-length": 0, "cache-control": "no-store" });
+  res.end();
+}
+
+/** A second listener, never selected by a request header. Only this port belongs behind the pilot ingress. */
+export async function startPilot(config: { channel: string | undefined; port: number; ready?(port: number): void }, deps: Dependencies) {
+  const id = config.channel;
+  if (id === undefined) {
+    if (deps.clientAddresses !== undefined) throw new Error("AGENTBOX_PILOT_CLIENTS requires AGENTBOX_PILOT_DINGTALK_CHANNEL");
+    return;
+  }
+  const { server, host, exposure, doors } = deps;
+  const origin = exposure.publicOrigin;
+  const record = () => doors.records().find(r => r.id === id && r.type === "dingtalk");
+  const generation = record()?.incarnation;
+  const base = doors.envBase(id);
+  const app = doors.env(base + "_CLIENT_ID");
+  const active = () => deps.organisation() && record()?.incarnation === generation && doors.env(base + "_CLIENT_ID") === app
+    && !!doors.env(base + "_CLIENT_SECRET") && doors.publicUrl()?.replace(/\/+$/, "") === origin;
+  if (!/^[a-zA-Z0-9_-]+$/.test(id) || generation === undefined || !app || !active() || !origin?.startsWith("https://")
+      || exposure.level !== "public" || exposure.behindGateway || !exposure.secureCookies) {
+    throw new Error("Pilot requires an organisation, a configured DingTalk channel and direct public exposure behind a trusted HTTPS proxy.");
+  }
+
+  const permitted = pilotNetwork(origin, deps.proxyAddresses, deps.clientAddresses);
+
+  // Ordinary sessions (including invitations and account switching) cannot substitute for this browser flow.
+  const grants = new Map<string, { session: string; person: string; expires: number }>();
+  const login = doorSignInHandler({
+    ...doors, employeeOnlyDenial: deny, send: deny,
+    admit(channel, subject) {
+      doors.principals.reload();
+      return active() && channel === id && doors.principals.isKnown(id + ":" + subject) ? "admitted" : "refused";
+    },
+    sessionCookie(identity, person) {
+      const issued = doors.sessionCookie(identity, person);
+      const cookies = Array.isArray(issued) ? issued : [issued];
+      const raw = parseCookies(cookies[0]).get(SESSION_COOKIE);
+      if (!raw || !active()) throw new Error("Sign-in unavailable");
+      for (const [key, grant] of grants) if (grant.expires <= Date.now()) grants.delete(key);
+      if (grants.size >= 1024) throw new Error("Sign-in unavailable");
+      const nonce = randomBytes(32).toString("hex");
+      grants.set(digest(nonce), { session: digest(raw), person, expires: Date.now() + 3600000 });
+      return [...cookies, proof + "=" + nonce + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600"];
+    },
+  });
+  function allowed(req: IncomingMessage) {
+    const cookie = req.headers.cookie;
+    if (!cookie || req.headers.authorization) return false;
+    const cookies = parseCookies(cookie);
+    const grant = grants.get(digest(cookies.get(proof) ?? ""));
+    if (!grant || grant.expires <= Date.now() || grant.session !== digest(cookies.get(SESSION_COOKIE) ?? "")) return false;
+    doors.principals.reload();
+    const decision = deps.admit({ cookie });
+    const identity = decision.sessionIdentity;
+    return decision.allow && identity?.startsWith(id + ":") && doors.principals.resolve(identity).id === grant.person && active();
+  }
+  // Streaming HTTP and upgraded connections must lose access too.
+  const streams = new Set<IncomingMessage>();
+  const sweep = () => {
+    for (const req of streams) {
+      try { if (allowed(req)) continue; } catch { /* fail closed */ }
+      req.socket.destroy();
+    }
+  };
+  const listener = createServer((req, res) => {
+    if (!permitted(req)) return hidden(res);
+    res.setHeader("cache-control", "private, no-store");
+    res.setHeader("referrer-policy", "no-referrer");
+    res.setHeader("x-robots-tag", "noindex, nofollow");
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("strict-transport-security", HSTS);
+    try {
+      const path = req.url?.split("?")[0];
+      if (req.method === "GET" && (path === "/enter" || path === "/auth/" + id + "/callback")) {
+        if (!active()) return deny(res);
+        const url = new URL(path === "/enter" ? "/auth/" + id : req.url!, origin);
+        void login(url, res).catch(() => deny(res));
+      } else if (allowed(req)) {
+        streams.add(req);
+        res.once("close", () => streams.delete(req));
+        if (req.method === "POST" && path === "/api/logout") {
+          const key = digest(parseCookies(req.headers.cookie).get(proof) ?? "");
+          res.once("finish", () => {
+            if (res.statusCode === 200) { streams.delete(req); grants.delete(key); sweep(); }
+          });
+        }
+        server.emit("request", req, res);
+      }
+      else deny(res);
+    } catch { deny(res); }
+  });
+  listener.on("upgrade", (req, socket, head) => {
+    try {
+      if (permitted(req) && allowed(req)) {
+        streams.add(req);
+        socket.once("close", () => streams.delete(req));
+        server.emit("upgrade", req, socket, head);
+        return;
+      }
+    } catch { /* fail closed */ }
+    socket.destroy();
+  });
+  listener.on("checkContinue", (_req, res) => hidden(res));
+  await once(listener.listen(config.port, host), "listening");
+  const address = listener.address();
+  if (address && typeof address !== "string") config.ready?.(address.port);
+  const timer = setInterval(sweep, 15000);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    listener.close();
+    listener.closeAllConnections();
+    grants.clear();
+    sweep();
+  };
+}
