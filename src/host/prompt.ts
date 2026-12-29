@@ -934,7 +934,7 @@ export function sectionsPresent(context: PromptContext): string[] {
 export function buildSystemPromptParts(context: PromptContext): SystemPromptParts {
   const sections = rendered(VOLATILE_SECTIONS, context);
   const roster = sections.find(s => s.name === "team");
-  if (roster && Buffer.byteLength(roster.text) > 4096) roster.brief = teamSection(context, true);
+  if (roster) roster.brief = () => teamSection(context, true);
   return { stable: joined(rendered(STABLE_SECTIONS, context)), volatile: joined(sections), sections };
 }
 

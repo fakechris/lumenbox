@@ -452,13 +452,13 @@ test("a large directory update delays descriptions once but never the current ro
   try {
     const transcript = registry.transcriptPathFor(registry.create({name:"Lead"}).id);
     const history: TranscriptEntry[] = [];
-    function send(version: string, ok = true) {
+    function send(version: string, ok = true, canKeep = true) {
       const c = new HostContext({transcript, audience:["reader"], kept:[], shown:[], limit:400, triggerTokens:60_000,
         deltaBudget: { bytes: 40, deferrable: ["team"], descriptionsOnly: true }});
       c.place(history);
-      const sections = [{name:"team", brief:"# Team\n- " + version + " (id: abc)", text:"# Team\n- " + version + " (id: abc) — " + "detail".repeat(20)},
+      const sections = [{name:"team", brief:() => "# Team\n- " + version + " (id: abc)", text:"# Team\n- " + version + " (id: abc) — " + "detail".repeat(20)},
         {name:"person",text:"# Correction\n" + version}];
-      const tail = c.tail(sections, sections.map(s=>s.text).join("\n"));
+      const tail = c.tail(sections, sections.map(s=>s.text).join("\n"), canKeep);
       const row = {role:"user" as const, at:"now", turnId:String(history.length), text:"ask"};
       history.push(row);
       if (ok) c.keep(row,tail);
@@ -466,6 +466,7 @@ test("a large directory update delays descriptions once but never the current ro
     }
     assert.match(send("first"), /detail/);
     assert.doesNotMatch(send("next", false), /detail/);
+    assert.match(send("next", false, false), /detail/);
     const retry = send("next");
     assert.match(retry, /next \(id: abc\)/);
     assert.match(retry, /Correction\nnext/);

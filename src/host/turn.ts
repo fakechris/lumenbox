@@ -1534,8 +1534,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     limit: HISTORY_LIMIT - 1, triggerTokens: policyForModel(provider).triggerTokens,
   }) : undefined;
   const placed = (entries: TranscriptEntry[]) => sentBefore?.place(entries) ?? entries;
-  const contextTail = (from: string, { sections, volatile }: typeof promptParts) => sentBefore?.tail(
-    [{ name: "sources", text: from }, ...sections, { name: "fork", text: forkLine }], [from, volatile + forkLine].filter(Boolean).join("\n\n"));
+  const contextTail = (from: string, { sections, volatile }: typeof promptParts, canKeep = false) => sentBefore?.tail(
+    [{ name: "sources", text: from }, ...sections, { name: "fork", text: forkLine }], [from, volatile + forkLine].filter(Boolean).join("\n\n"), canKeep);
   let history = placed(readHistory());
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
@@ -1832,7 +1832,8 @@ ${outcome.text}`;
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
   const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
   const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
-  const initialSources = sources(), tail = contextTail(initialSources, promptParts);
+  const canKeep = !continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "";
+  const initialSources = sources(), tail = contextTail(initialSources, promptParts, canKeep);
   if (initialSources) {
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
     if (!volatileInTail) system[1] = { type: "text", text: promptParts.volatile + forkLine, ...cache };
@@ -1840,7 +1841,7 @@ ${outcome.text}`;
   const beside = [endedNote, standingNotice, tail, opener].filter(Boolean).map(part => `\n\n${part}`).join("");
   // Only where this history holds the words it follows.
   const rememberTail = () => {
-    if (!continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "") sentBefore?.keep({ turnId, at: openedAt }, beside);
+    if (canKeep) sentBefore?.keep({ turnId, at: openedAt }, beside);
   };
   const afterDelivery = deps.contextDeltaBudget?.descriptionsOnly;
   if (!afterDelivery) rememberTail();

@@ -37,7 +37,7 @@ import { forgotten } from "./recap.ts";
 
 /** One named piece of the volatile tier. */
 export interface ContextSection {
-  brief?: string;
+  brief?: () => string;
   name: string;
   text: string;
 }
@@ -116,7 +116,7 @@ export function contextAfter(entry: object): string {
 export const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
 
 /** The whole tier, as the newest message carries it. */
-export function wholeContext(volatile: string): string {
+export function wholeContext(volatile: string, canKeep = false): string {
   return (
     `<host_context>\n${WHOLE} Not the person's words — the request is the message above.\n\n${volatile}\n</host_context>`
   );
@@ -215,7 +215,7 @@ export class HostContext {
   }
 
   /** What the newest message carries: the whole tier, or what differs from what the history already holds. */
-  tail(all: readonly ContextSection[], volatile: string): string {
+  tail(all: readonly ContextSection[], volatile: string, canKeep = false): string {
     const sections = all.filter(section => section.text.trim() !== "");
     let state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
     const budget = this.input.deltaBudget;
@@ -232,12 +232,15 @@ export class HostContext {
       const index = sections.findIndex(s => s.name === "team");
       const team = sections[index], old = before.get("team");
       if (team && old?.startsWith("brief:")) restored = Buffer.byteLength(team.text);
-      else if (team?.brief && old && old !== state[index]![1] && Buffer.byteLength(team.text) > budget.bytes &&
-          team.brief.length < team.text.length && (budget.active?.() ?? true)) {
-        delayed = Buffer.byteLength(team.text) - Buffer.byteLength(team.brief);
-        const reduced = { name: "team", text: team.brief };
-        sections[index] = reduced;
-        state[index] = ["team", "brief:" + digest(reduced.text), headingsOf(reduced)];
+      else if (canKeep && team?.brief && old && old !== state[index]![1] && Buffer.byteLength(team.text) > budget.bytes &&
+          (budget.active?.() ?? true)) {
+        const brief = team.brief();
+        if (brief.length < team.text.length) {
+          delayed = Buffer.byteLength(team.text) - Buffer.byteLength(brief);
+          const reduced = { name: "team", text: brief };
+          sections[index] = reduced;
+          state[index] = ["team", "brief:" + digest(reduced.text), headingsOf(reduced)];
+        }
       }
     } else if (budget) {
       let remaining = Number.isSafeInteger(budget.bytes) ? Math.max(0, budget.bytes) : 0;
