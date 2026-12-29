@@ -28,7 +28,9 @@ export type Execute = (input: {
   version: string;
   root: Omit<Root, "expected" | "applicable">;
   observe: (strategy: string, evidence: string) => void;
-  charge: (amount: number) => void;
+  /** Reserve the maximum upfront. An unsettled call retains that maximum. */
+  charge: (amount: number) => (actual: number) => void;
+  unpriced: () => void;
   signal: AbortSignal;
 }) => Promise<readonly string[]>;
 
@@ -45,7 +47,8 @@ function metrics(rows: Row[]) {
   const cost = rows.reduce((sum, r) => sum + r.cost, 0);
   const passed = rows.filter(r => r.status === "passed").length;
   const times = rows.map(r => r.ms).sort((a, b) => a - b);
-  return { passed, cost, perSuccess: passed ? cost / passed : null, p95Ms: times[Math.ceil(times.length * 0.95) - 1] };
+  return { passed, cost, firstPassRate: passed / rows.length, p50Ms: times[Math.ceil(times.length * 0.5) - 1],
+    perSuccess: passed ? cost / passed : null, p95Ms: times[Math.ceil(times.length * 0.95) - 1] };
 }
 
 function compare(before: Row[], after: Row[]) {
@@ -88,8 +91,14 @@ export function campaign(input: Experiment, execute: Execute) {
   const { limits } = plan;
   const deadline = performance.now() + limits.timeoutMs;
   let cost = 0;
+  let incompleteCost = false;
   let stopped = false;
   let busy = false;
+  let active: AbortController | undefined;
+  function cancel() {
+    stopped = true;
+    active?.abort();
+  }
   const history: { split: Split; parentVersion: string; change: Change; cost: number; reason: string; rows: Row[] }[] = [];
 
   async function attempt(version: string, change: Change, { expected, applicable: _applicable, ...root }: Root, rows: Row[]) {
@@ -107,7 +116,9 @@ export function campaign(input: Experiment, execute: Execute) {
     check();
     if (cost >= limits.cost) throw Error("cost budget exhausted");
     try {
+      active = controller;
       const timeout = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(Error("stopped")), { once: true });
         timer = setTimeout(() => { reject(Error("timeout")); controller.abort(); }, Math.ceil(deadline - start));
       });
       const effects = await Promise.race([timeout, execute({
@@ -120,7 +131,19 @@ export function campaign(input: Experiment, execute: Execute) {
           }
           cost += amount;
           spent += amount;
+          let settled = false;
+          return actual => {
+            check();
+            if (settled || !Number.isFinite(actual) || actual < 0 || actual > amount) {
+              refused = true;
+              throw Error("invalid cost settlement");
+            }
+            settled = true;
+            cost -= amount - actual;
+            spent -= amount - actual;
+          };
         },
+        unpriced() { check(); incompleteCost = true; },
         observe(strategy, detail) {
           check();
           if (strategy === change.strategy && detail.trim()) evidence.push(detail);
@@ -133,6 +156,7 @@ export function campaign(input: Experiment, execute: Execute) {
       rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status: "failed" });
       throw error;
     } finally {
+      active = undefined;
       clearTimeout(timer);
       controller.abort();
     }
@@ -170,6 +194,7 @@ export function campaign(input: Experiment, execute: Execute) {
         if (!covered.length) return "uncovered";
         if (plan.fake) return "wiring-only";
         if (covered.length < plan.gate.minimum) return "insufficient";
+        if (incompleteCost) return "unpriced";
         if (!qualifies(parent) || !qualifies(original)) return "retain";
         return split === "test" ? "review" : "shortlist";
       };
@@ -222,5 +247,5 @@ export function campaign(input: Experiment, execute: Execute) {
     const roots = plan.roots.filter(r => visible.has(r.split));
     return structuredClone({ plan: { ...plan, roots }, cost, history });
   }
-  return { dev, verify, report };
+  return { dev, verify, report, cancel };
 }
