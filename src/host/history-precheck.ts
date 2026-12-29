@@ -1,5 +1,6 @@
 /** Opt-in, bounded lookup over the current transcript. No team-wide search, old epochs or persistent snippet cache. */
 import { activeWindow, personAuthoredText } from "./compaction.ts";
+import { outboundRedactor } from "./redact-outbound.ts";
 import { redactLine } from "./audit-export.ts";
 import type { TranscriptEntry } from "./transcript-entry.ts";
 
@@ -7,7 +8,7 @@ export interface HistorySource {
   person: string;
   allowed(): boolean;
   load(): readonly TranscriptEntry[];
-  held(): ReadonlyMap<string, string>;
+  held(): Iterable<readonly [string, string]>;
 }
 
 function tokens(text: string): string[] {
@@ -37,7 +38,7 @@ export function precheck(query: string, source: HistorySource, visible: string) 
     if (!source.allowed()) return;
     const entries = source.load();
     const active = new Set(activeWindow(entries));
-    const held = source.held();
+    const mask = outboundRedactor(source.held());
     const matches = new Map<string, { count: number; record: NonNullable<ReturnType<typeof own>>; visible: boolean }>();
     const occurrences = new Map<string, number>();
     for (const entry of entries.slice(-512)) {
@@ -57,7 +58,7 @@ export function precheck(query: string, source: HistorySource, visible: string) 
     for (const [key, { count, record, visible: seen }] of matches) {
       if (occurrences.get(record.id) !== 1 || (!required.length && count > 1)) continue;
       if (seen || count > 5 || selected.has(`prior:${record.id}`)) continue;
-      const safe = redactLine(record.text, held).text;
+      const safe = redactLine(mask(record.text), new Map()).text;
       const pos = safe.toLowerCase().indexOf(key);
       if (pos < 0) continue;
       const part = safe.slice(Math.max(0, pos - 24), pos + 96);
@@ -77,7 +78,7 @@ export function precheck(query: string, source: HistorySource, visible: string) 
         if (!source.allowed()) return;
         const latest = source.load().slice(-512).map(entry => own(entry, source.person)).filter(r => r?.id === original.id);
         if (latest.length !== 1 || latest[0]?.at !== original.at || latest[0].text !== original.text) return;
-        return redactLine(original.text, source.held()).text;
+        return redactLine(outboundRedactor(source.held())(original.text), new Map()).text;
       } catch {
         return;
       }

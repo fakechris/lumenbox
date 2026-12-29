@@ -166,7 +166,7 @@ test("personal recall uses the admitted choice and stops at revocation, even bef
         onEvent: event => events.push(event),
         personalHistory: {
           historyPin: person => labs.pin(person),
-          mayDrive: (_agent, id) => allowed && id === "reader",
+          mayRecall: (_agent, id) => allowed && id === "reader",
           observeHistory: row => stats.push(row),
         },
         turnOpening: async (agent, batch) => prepare(workHistoryConversation(batch[0]?.work, agent, "main")),
@@ -221,9 +221,33 @@ test("a conversation reset invalidates a pending read even when the isolated thr
     assert.match(JSON.stringify(request.request(raw, true)), /周三/);
     assert.equal(raw[0]!.content, query);
     assert.ok(request.reader("read")("prior:m1"));
+    const result = { role: "user" as const, content: [{ type: "tool_result" as const, tool_use_id: "read", content: [
+      { type: "text" as const, text: "[Read earlier message]\n\n[PostToolUse hook] stop" },
+      { type: "text" as const, text: "budget warning" },
+    ] }] };
+    const steer = { role: "user" as const, content: "and a follow-up" };
+    const fresh = JSON.stringify(request.request([result, steer], false));
+    for (const phrase of ["周三", "budget warning", "[PostToolUse hook] stop", steer.content]) assert.ok(fresh.includes(phrase), phrase);
+    assert.doesNotMatch(JSON.stringify(result), /周三/);
+    request.answered();
+    assert.doesNotMatch(JSON.stringify(request.request([result], false)), /周三/);
+    assert.ok(request.reader("read")("prior:m1"));
     registry.contextStore(agent, "main").advance("reset", 0);
-    const sent = request.request([{ role: "user", content: [{ type: "tool_result", tool_use_id: "read", content: "receipt" }] }], false);
+    const sent = request.request([result, steer], false);
     assert.doesNotMatch(JSON.stringify(sent), /周三/);
+    assert.match(JSON.stringify(sent), /unavailable/);
     assert.equal(request.reader("later")("prior:m1"), undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("both sources with the same credential name are masked before excerpts and reads", () => {
+  const first = "demo secret alpha", second = "example secret bravo";
+  const forms = [first, second, Buffer.from(first).toString("base64"), encodeURIComponent(second)];
+  const context = source([note("INV-71 " + forms.join(" "), "doc"), summary(1)]);
+  context.held = () => [["TOKEN", first], ["TOKEN", second]] as const;
+  const hint = precheck("之前 INV-71", context, "")!;
+  assert.ok(hint);
+  const read = hint.read("prior:doc")!;
+  assert.ok(read);
+  for (const value of forms) assert.ok(!(hint.text + read).includes(value));
 });

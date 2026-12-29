@@ -1843,7 +1843,7 @@ ${outcome.text}`;
   const reference = branchMessages(deps.registry, bus, agent.id, conversation, isolated, policyForModel(provider).keepTailTokens);
   const messages: Anthropic.MessageParam[] = [...reference, ...historyToMessages(requestHistory(history, provider, readKept))];
   // Never keep a retrieved hint beside a transcript entry. Permission is only for this request.
-  const prior = deps.historyPrecheck && !capture && !continuing && !isolated && !sideWork && !audit && !routineContext &&
+  const prior = deps.historyPrecheck && work && !capture && !continuing && !isolated && !sideWork && !audit && !routineContext &&
     personOpened && inbound.length === 1 && rosterTools.some(t => t.name === "ReadHistory")
     ? historyRequest(deps.historyPrecheck, deps.registry, agent.id, historyConversation, work, speakersOf(inbound).by?.[0], inbound[0]!.id, turnText)
     : undefined;
@@ -2311,6 +2311,7 @@ ${outcome.text}`;
 
       response = await stream.finalMessage();
       deadline.release();
+      prior?.answered();
       captureReply(recording, response.content);
       call?.end({ status: "completed", responseModel: response.model, stop: response.stop_reason,
         input: response.usage.input_tokens, output: response.usage.output_tokens,

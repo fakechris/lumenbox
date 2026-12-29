@@ -712,6 +712,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
   const orchestrator = new Orchestrator({ historyPin: person => labs.pin(person),
+    // Unlike resumption, recall needs a current local membership decision even for a gateway request.
+    mayRecall: (agent, id) => { principals.reload(); return personMayDrive(principals, id, registry.boxOf(agent)); },
     observeHistory: row => log("[history] " + JSON.stringify(row)), local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     personWaits: (agentId, conversation) => [...questions.list().filter(item => item.expiresAt > Date.now()), ...pendingSecrets.list(), ...pendingHandovers.list()]

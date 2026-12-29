@@ -25,7 +25,7 @@ async function measure(item: typeof cases[number], enabled: boolean) {
     team: [{ name: "Reporter" }], principalId: "local", says: [],
     personalHistory: {
       historyPin: person => enabled && person === "local" ? "enabled" : undefined,
-      mayDrive: (_, person) => person === "local" && item.id !== "denied",
+      mayRecall: (_, person) => person === "local" && item.id !== "denied",
     },
     drive: async ({ say, registry, frontId }) => {
       setup = thread => {
