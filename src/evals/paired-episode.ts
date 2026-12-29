@@ -4,7 +4,7 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { DispatchStudy } from "../host/dispatch-study.ts";
-import { classifyFailure } from "../host/transient.ts";
+import { classifyFailure, serverRetryAfterMs } from "../host/transient.ts";
 import { pinModelRoute } from "../host/summary-route.ts";
 import { createClient, type ProviderProfile } from "../host/provider.ts";
 import { meteredTokens } from "../host/usage.ts";
@@ -60,7 +60,13 @@ function attempt(id: string, version: string) {
 
 class Retryable extends Error {
   status: number;
-  constructor(capacity: boolean) { super("provider temporarily unavailable"); this.status = capacity ? 503 : 500; }
+  retryAfter?: number;
+  constructor(capacity: boolean, cause: unknown) {
+    super("provider temporarily unavailable");
+    this.status = capacity ? 503 : 500;
+    const wait = serverRetryAfterMs(cause);
+    if (wait !== undefined) this.retryAfter = wait / 1000;
+  }
 }
 
 function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
@@ -91,7 +97,9 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
     }
     const study = new ObservedStudy(version === candidate ? "advise" : "observe",
       { long: root.fault !== "short", entry: true, authorized: true, limits: true, acceptance: true }, () => undefined);
-    const invoke: ModelCall = async (params, wire) => {
+    type Stream = ReturnType<Anthropic["messages"]["stream"]>;
+    type Bridge = { signal?: AbortSignal; stream?: Stream };
+    const invoke = (bridge?: Bridge): ModelCall => async (params, wire) => {
       signal.throwIfAborted();
       if (params.model !== model || params.max_tokens > profile.maxTokens) throw Error("model configuration changed");
       const schema = digest(JSON.stringify(params.tools ?? []));
@@ -112,14 +120,20 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
         if (script) message = await script(params, wire);
         else {
           real ??= createClient(profile, () => signal.throwIfAborted());
-          message = wire === "stream" ? await real.messages.stream(params, { signal }).finalMessage()
-            : await real.messages.create({ ...params, stream: false }, { signal });
+          if (wire === "stream" && bridge) {
+            const combined = bridge.signal ? AbortSignal.any([bridge.signal, signal]) : signal;
+            combined.throwIfAborted();
+            bridge.stream = real.messages.stream(params, { signal: combined });
+            message = await bridge.stream.finalMessage();
+          } else {
+            message = await real.messages.create({ ...params, stream: false }, { signal });
+          }
         }
       } catch (error) {
         const kind = classifyFailure(error);
         if (!signal.aborted && wire === "stream" && (kind === "transient" || kind === "capacity")) {
           interrupted++;
-          throw new Retryable(kind === "capacity");
+          throw new Retryable(kind === "capacity", error);
         }
         throw Error("provider request failed");
       }
@@ -130,10 +144,9 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
       row.pricedMicroUSD += actual;
       return message;
     };
-    const call = metered(invoke, row.tokens);
-    const reply = async (params: Anthropic.MessageCreateParams, wire: "stream" | "create") => {
+    const reply = async (params: Anthropic.MessageCreateParams, wire: "stream" | "create", bridge?: Bridge) => {
       if (!failure) {
-        const request = call(params, wire);
+        const request = metered(invoke(bridge), row.tokens)(params, wire);
         pending.add(request);
         try { return await request; }
         catch (error) {
@@ -145,9 +158,24 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
     };
     // The scenario client bridges both message methods to the same metered provider.
     const client = fakeModel(({ params }) => reply(params, "stream"), { create: ({ params }) => reply(params, "create"), streamText: true });
+    if (!script) {
+      // Opening the metered request creates the provider stream synchronously. Attach the
+      // turn's event handlers directly, without waiting for finalMessage or replaying text.
+      client.messages.stream = ((params: Anthropic.MessageCreateParams, options?: { signal?: AbortSignal }) => {
+        const bridge: Bridge = { signal: options?.signal };
+        const final = reply(params, "stream", bridge);
+        return {
+          on(event: "text" | "streamEvent", listener: (...args: unknown[]) => void) {
+            bridge.stream?.on(event, listener);
+            return this;
+          },
+          finalMessage: () => final,
+        };
+      }) as unknown as Anthropic["messages"]["stream"];
+    }
     pinModelRoute(client);
     const episode = await runEpisode({
-      principalId: "evaluation-owner", provider: profile, client, dispatchStudy: study,
+      signal, principalId: "evaluation-owner", provider: profile, client, dispatchStudy: study,
       team: [{ name: "Lead", tools: [...tools] }],
       says: [root.initial + "\nWrite the final result once to " + output + " using write_file."],
       onEvent(event) { if (event.type === "retrying") row.retries++; },
@@ -168,6 +196,7 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
   return {
     dev: () => run.dev({ version: candidate, strategy }),
     verify: run.verify,
+    cancel: run.cancel,
     report: () => {
       const { plan, ...results } = run.report();
       return structuredClone({ ...results, model, provider: profile.label, fake: plan.fake, limits, gate, rates,

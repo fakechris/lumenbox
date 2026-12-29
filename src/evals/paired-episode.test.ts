@@ -197,3 +197,13 @@ test("an independent summary route cannot bypass an episode's client, including 
     else process.env.AGENTBOX_SUMMARY_PROVIDER = saved;
   }
 });
+
+test("cancellation preserves in-flight reservations and rejects the next round", async () => {
+  const run = scriptedPair(plan, profile, async () => {
+    queueMicrotask(() => run.cancel());
+    return new Promise(() => {});
+  });
+  await assert.rejects(run.dev(), /stopped/);
+  assert.equal(run.report().cost, 23000);
+  await assert.rejects(run.dev(), /stopped/);
+});

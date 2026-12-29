@@ -5,6 +5,7 @@ import { livePair } from "../../src/evals/paired-episode.ts";
 
 const { input, provider, amount, target, commit, verify } = JSON.parse(readFileSync(0, "utf8"));
 const run = livePair(input, provider, amount);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, run.cancel);
 const fd = openSync(target, "wx", 0o600);
 const rounds = [];
 try {

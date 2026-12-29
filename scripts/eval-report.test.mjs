@@ -173,11 +173,13 @@ test("paired command keeps installation instructions out of requests and indepen
   const { promisify } = await import("node:util");
   const dir = mkdtempSync(join(tmpdir(), "paired-command-"));
   const requests = [];
+  let interrupt;
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", chunk => { body += chunk; });
     req.on("end", () => {
       requests.push(body);
+      if (interrupt) { interrupt.kill("SIGTERM"); return; }
       const message = { id: "fixture", model: "sample-model", type: "message", role: "assistant", content: [], stop_reason: null,
         usage: { input_tokens: 8, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
       const events = [
@@ -214,6 +216,17 @@ test("paired command keeps installation instructions out of requests and indepen
     assert.ok(report.history[0].rows.every(row => row.status === "pending"));
     assert.equal(report.rounds[0].reason, "insufficient");
     assert.doesNotMatch(JSON.stringify(report), /fixture-only|independent-check-fixture/);
+    const stopped = join(dir, "interrupted.json");
+    const exit = new Promise(resolve => {
+      interrupt = execFile(process.execPath, ["--experimental-transform-types", join(root, "scripts/eval-report.mjs"), "paired",
+        "--plan", input, "--provider", "custom", "--approve-microusd", "100000", "--out", stopped], { env }, resolve);
+    });
+    assert.ok(await exit);
+    const partial = JSON.parse(readFileSync(stopped, "utf8"));
+    assert.equal(partial.cost, partial.maximum);
+    assert.equal(partial.history[0].rows[0].status, "failed");
+    assert.equal(requests.length, 3);
+    assert.ok(!readdirSync(dir).some(name => name.startsWith("paired-eval-")));
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

@@ -94,6 +94,11 @@ export function campaign(input: Experiment, execute: Execute) {
   let incompleteCost = false;
   let stopped = false;
   let busy = false;
+  let active: AbortController | undefined;
+  function cancel() {
+    stopped = true;
+    active?.abort();
+  }
   const history: { split: Split; parentVersion: string; change: Change; cost: number; reason: string; rows: Row[] }[] = [];
 
   async function attempt(version: string, change: Change, { expected, applicable: _applicable, ...root }: Root, rows: Row[]) {
@@ -111,7 +116,9 @@ export function campaign(input: Experiment, execute: Execute) {
     check();
     if (cost >= limits.cost) throw Error("cost budget exhausted");
     try {
+      active = controller;
       const timeout = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(Error("stopped")), { once: true });
         timer = setTimeout(() => { reject(Error("timeout")); controller.abort(); }, Math.ceil(deadline - start));
       });
       const effects = await Promise.race([timeout, execute({
@@ -149,6 +156,7 @@ export function campaign(input: Experiment, execute: Execute) {
       rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status: "failed" });
       throw error;
     } finally {
+      active = undefined;
       clearTimeout(timer);
       controller.abort();
     }
@@ -239,5 +247,5 @@ export function campaign(input: Experiment, execute: Execute) {
     const roots = plan.roots.filter(r => visible.has(r.split));
     return structuredClone({ plan: { ...plan, roots }, cost, history });
   }
-  return { dev, verify, report };
+  return { dev, verify, report, cancel };
 }

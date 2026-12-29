@@ -579,11 +579,25 @@ async function paired(args, out) {
     const key = process.env[provider.keyEnv];
     if (!key || provider.keyEnv.startsWith("custom-slot:")) throw Error("paired requires a configured preset API key");
     provider.keyEnv = "PAIRED_EVAL_API_KEY";
-    execFileSync(process.execPath, ["--experimental-transform-types", join(root, "scripts/lib/paired-run.mjs")], {
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["--experimental-transform-types", join(root, "scripts/lib/paired-run.mjs")], {
       cwd: scratch, env: { HOME: scratch, TMPDIR: scratch, AGENTBOX_HOME: scratch, [provider.keyEnv]: key },
-      input: JSON.stringify({ provider, input, amount, verify: args.has("--verify"), target: resolve(args.flag("--out")), commit: git(["rev-parse", "HEAD"]) }),
       stdio: ["pipe", "inherit", "inherit"],
     });
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const stop = () => child.kill("SIGTERM");
+    for (const signal of signals) process.on(signal, stop);
+    try {
+      const exited = new Promise((resolveExit, reject) => {
+        child.once("error", reject);
+        child.once("close", code => resolveExit(code));
+      });
+      child.stdin.on("error", stop);
+      child.stdin.end(JSON.stringify({ provider, input, amount, verify: args.has("--verify"), target: resolve(args.flag("--out")), commit: git(["rev-parse", "HEAD"]) }));
+      if (await exited !== 0) throw Error("paired evaluation interrupted or failed");
+    } finally {
+      for (const signal of signals) process.off(signal, stop);
+    }
     out("Paired evaluation saved.");
     return 0;
   } finally { rmSync(scratch, { recursive: true, force: true }); }
