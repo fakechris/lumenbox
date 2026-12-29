@@ -335,6 +335,7 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
+.ask .ask-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .question-answer { display: flex; gap: 8px; margin-top: 8px; }
 .ask .question-answer textarea { flex: 1; min-width: 180px; min-height: 50px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; }
 .plan { align-self: stretch; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 9px 14px; font-size: 13px; }

@@ -6960,7 +6960,14 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   let memberConfirmed = false;
   const agree = "agree hello-tool", decline = "decline hello-tool";
   const authorized = "I’ve authorized";
-  const consent = 'Run these commands in my sandbox? sh scripts/install.sh; test -x "$LUMENBOX_TOOLS/bin/hello"; sh scripts/hello login; test -s "$LUMENBOX_TOOLS/state/hello-tool/session"';
+  const consent = [
+    "Run these commands in my sandbox from the Skill directory?",
+    "sh scripts/install.sh",
+    'test -x "$LUMENBOX_TOOLS/bin/hello"',
+    "sh scripts/hello login",
+    "sh scripts/hello login --status",
+    "sh scripts/hello whoami",
+  ].join("\n");
   const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
   const result = await runEpisode({
     team: [{ name: "Ada" }], says: [], principalId: "jo",
@@ -6974,7 +6981,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
       if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
         assert.match(last, /publish page checked the selected version/);
         assert.match(last, /Sending this setup draft is not consent/);
-        assert.match(last, /show the exact install, sign-in and check commands/);
+        assert.match(last, /show the exact install, sign-in and check commands.*in the question field/);
+        assert.match(last, /Do not put them in a separate message/);
         assert.ok(last.includes(authorized));
         assert.ok(last.includes(agree) && last.includes(decline));
         return { call: "AskUser", input: { question: consent, options: [agree, decline], default: "Run nothing." } };
@@ -7001,6 +7009,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   try {
     const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
     assert.deepEqual(calls.map(entry => entry.input?.question), [consent, question]);
+    const first = result.observations.findIndex(entry => entry.name === "AskUser:delivered");
+    assert.ok(first < result.observations.findIndex(entry => entry.name === "bash"), "the commands are shown in Needs you before any execution");
     assert.deepEqual(result.observations.find(entry => entry.name === "AskUser" && entry.input?.question === question)?.input?.options, [authorized]);
     assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
   } finally {

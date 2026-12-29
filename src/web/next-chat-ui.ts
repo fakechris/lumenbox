@@ -405,7 +405,7 @@ function askCard(tool, agent, agentId, conversation, readOnly) {
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
   card.appendChild(el("div", "why", tool.question.closed ? t("ui.next.chat.questionClosed") :
     readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
-  card.appendChild(el("div", "", tool.question.question));
+  card.appendChild(el("div", "ask-question", tool.question.question));
   if (readOnly || tool.question.closed) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);

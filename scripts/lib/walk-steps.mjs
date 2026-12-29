@@ -1145,9 +1145,11 @@ export const STEPS = [
       const landing = await c.page.evaluate(readQuestionLanding, target);
       await c.shown(c.said.at(-1));
       c.questionCardLandingBox = landing;
+      c.questionCardText = await c.page.locator(".thread .ask[data-question-id='" + c.questionId + "'] .ask-question").innerText();
       c.questionCardOnLanding = Boolean(landing.card && landing.view && landing.card.bottom > landing.view.top && landing.card.top < landing.view.bottom);
     },
     expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+      ...want(c.questionCardText?.includes("sh scripts/install.sh\nsh scripts/verify.sh"), "the card does not show exact commands on separate lines"),
       ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id"),
       ...want(c.questionCardOnLanding, `Inbox opened the topic but left its pending question outside the viewport: ${JSON.stringify(c.questionCardLandingBox)}`)],
     needs: 1,

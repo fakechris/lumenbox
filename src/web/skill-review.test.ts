@@ -194,6 +194,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   await Promise.all([prepare(gone), prepare(retry)]);
   assert.match(draft, /weekly-notes version 1/);
   assert.match(draft, /Never reuse the author’s credentials or session/);
+  assert.match(draft, /check commands, one per line, with arguments and the working directory in the question field/);
+  assert.match(draft, /same Needs you card as the buttons/);
   assert.match(draft, /use AskUser.*Needs you.*sign in privately and confirm/);
   assert.match(draft, /I’ve authorized/);
   assert.match(draft, /\/home\/box\/work\/skills\/<new-routine-slug>\/SKILL\.md/);
