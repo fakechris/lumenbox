@@ -23,7 +23,10 @@ async function measure(item: typeof cases[number], enabled: boolean) {
   let firstCorrect = false;
   const episode = await runEpisode({
     team: [{ name: "Reporter" }], principalId: "local", says: [],
-    historyPrecheck: enabled ? scope => scope.person === "local" && item.id !== "denied" : undefined,
+    personalHistory: {
+      historyPin: person => enabled && person === "local" ? "enabled" : undefined,
+      mayRecall: (_, person) => person === "local" && item.id !== "denied",
+    },
     drive: async ({ say, registry, frontId }) => {
       setup = thread => {
         const at = "2026-01-01T00:00:00.000Z";

@@ -131,6 +131,7 @@ import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
 import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
+import { historyFor, type PersonalHistory } from "./history-request.ts";
 import { runTurn, type TurnDeps } from "./turn.ts"; import type { HostSink } from "./turn-events.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
 import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
@@ -189,8 +190,7 @@ import {
   type ProviderProfile,
 } from "./provider.ts";
 
-export interface OrchestratorOptions {
-  historyPin?: (person: string | undefined) => string | undefined;
+export interface OrchestratorOptions extends PersonalHistory {
   registry?: AgentRegistry;
   mandateWorld?: () => MandateWorld; // What a task's mandate is checked against before a goal continuation (INV-1457).
   client?: Anthropic;
@@ -1847,6 +1847,7 @@ export class Orchestrator {
 
     return runTurn(agent, inbound, signal, {
       ...ends,
+      historyPrecheck: historyFor(this.options, inbound[0], () => this.options.vault?.heldValues() ?? new Map()),
       reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
       displayIndex, desktopLent: lent,
       boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
