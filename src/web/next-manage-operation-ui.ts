@@ -12,18 +12,17 @@
  */
 export const NEXT_MANAGE_OPERATION_JS = `
 // Past operations: folded until opened; { open, offset, data, error, read }. data null until read.
-var managePast = { open: false, offset: 0, data: null, error: "", read: 0 };
+var managePast = { open: false, offset: 0, data: null, error: "" };
 
 /** After an apply, or a page turn: the next draw reads the list afresh. */
 function managePastForget() { managePast.data = null; managePast.error = ""; }
 
 function loadManagePast() {
-  var read = ++managePast.read;
   managePast.data = { operations: [], total: 0, offset: 0, limit: 50, reading: true };
-  getJson("/api/work-management/operations?offset=" + managePast.offset).then(function (got) {
-    if (read === managePast.read) managePast.data = got;
+  readLatest(slotIn(managePast, "slot"), "/api/work-management/operations?offset=" + managePast.offset, function (got) {
+    managePast.data = got;
   }, function (error) {
-    if (read === managePast.read) managePast.error = error.message || String(error);
+    managePast.error = error.message || String(error);
   }).then(function () { if (next.view === "system") render(); });
 }
 

@@ -28,6 +28,12 @@ import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SHELF_JS } from "./next-shelf-ui.ts";
 import { NEXT_COMMENTS_JS } from "./next-comments-ui.ts";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
+import { NEXT_MANAGE_OPERATION_JS } from "./next-manage-operation-ui.ts";
+import { NEXT_HISTORY_SEARCH_JS } from "./next-history-search-ui.ts";
+import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
+import { NEXT_HEALTH_JS } from "./next-health-ui.ts";
+import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
+import { ROUTINE_CHAT_JS } from "./next-routine-chat-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -924,6 +930,16 @@ test("a list read again while its first read is on its way shows the later answe
     { name: "permissions", script: NEXT_SET_PERMISSIONS_JS, read: "loadPermUi()", path: "/api/permissions", shown: "permUi.failed ? permUi.error : permUi.data.mark", answer: mark => ({ mark }) },
     { name: "sandbox settings", script: NEXT_SET_BOXES_JS, read: "loadBoxSet()", path: "/api/config", shown: "boxSet.error || boxSet.config.mark", answer: mark => ({ mark }), globals: { boxMore: {}, loadBoxMore() {} } },
     { name: "phones", script: NEXT_SET_PHONES_JS, read: "loadPhones()", path: "/api/devices", shown: "phones.failed || phones.lan", answer: mark => ({ lan: mark, devices: [] }) },
+    // These held to the read asked last by a count of their own; they now do it through the same slot as the rest.
+    { name: "past operations", script: NEXT_MANAGE_OPERATION_JS, read: "loadManagePast()", path: "/api/work-management/operations?", shown: "managePast.error || managePast.data.mark", answer: mark => ({ mark }) },
+    { name: "history search", script: NEXT_HISTORY_SEARCH_JS, read: "historySearch.q = 'words'; runHistorySearch()", path: "/api/history/search?", shown: "historySearch.error || historySearch.hits[0]", answer: mark => ({ hits: [mark] }) },
+    { name: "spend", script: NEXT_SPEND_JS + "\nfunction usagePaint() {}", read: "loadUsage()", path: "/api/usage-report?", shown: "spend.error || spend.data.mark", answer: mark => ({ mark, goneFilters: [] }) },
+    { name: "spend detail", script: NEXT_SPEND_JS + "\nfunction usagePaint() {}", read: "spend.path = [level]; usageRead(level)", path: "/api/usage-report?", shown: "level.error || level.got.mark", answer: mark => ({ mark }),
+      globals: { level: { query: { group: "agent" } } } },
+    { name: "health", script: NEXT_HEALTH_JS + "\nfunction healthPaint() {}", read: "loadHealth()", path: "/api/health-report?", shown: "healthState().error || healthState().data.mark", answer: mark => ({ mark }) },
+    { name: "webhook addresses", script: NEXT_AUTO_HOOKS_JS + "\nfunction autoKey(row) { return row.slug; }", read: "loadAutoHooks()", path: "/api/hooks", shown: "autoHooks.failed || autoHooks.rows.daily.mark", answer: mark => ({ hooks: [{ slug: "daily", mark }] }) },
+    { name: "routine cards", script: ROUTINE_CHAT_JS, read: "refreshRoutineCards(true)", path: "/api/schedules", shown: "auto.chatCards.snapshot.mark", answer: mark => ({ mark }),
+      globals: { auto: {}, document: { querySelectorAll: () => [], querySelector: () => null } } },
     // Already held to the read asked last by its own count; now by the same slot as the rest.
     { name: "audit timeline", script: NEXT_SET_AUDIT_JS, read: "loadAudit(false)", path: "/api/audit?", shown: "auditView.error || auditView.rows[0]", answer: mark => ({ rows: [mark] }) },
     { name: "comments", script: NEXT_COMMENTS_JS + "\nfunction drawComments() {}", read: "loadComments(held)", path: "/api/comments?", shown: "held.threads.length ? held.threads[0].mark : 'none'", answer: mark => ({ threads: [{ mark }] }),

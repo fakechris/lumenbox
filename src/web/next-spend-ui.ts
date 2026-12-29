@@ -65,7 +65,7 @@ button.usage-name { cursor: pointer; } button.usage-name:hover { text-decoration
 
 export const NEXT_SPEND_JS = `
 ${CACHE_INSIGHTS_JS}
-var spend = { range: "week", by: "when", group: "agent", filters: {}, more: false, table: false, data: null, error: "", asked: 0, path: [], folded: {}, node: null, top: 0 };
+var spend = { range: "week", by: "when", group: "agent", filters: {}, more: false, table: false, data: null, error: "", path: [], folded: {}, node: null, top: 0 };
 
 /** The system view says what was used today; this opens the page from there. */
 function spendBlock() {
@@ -85,15 +85,12 @@ function usageQuery(more) {
 }
 /** Reads the page, and again whatever is open beside it: both under the same filters. An answer that was overtaken is dropped. */
 function loadUsage() {
-  var asked = ++spend.asked;
   spend.error = "";
-  getJson(usageQuery({ group: spend.group })).then(function (got) {
-    if (asked !== spend.asked) return;
+  readLatest(slotIn(spend, "slot"), usageQuery({ group: spend.group }), function (got) {
     // A filter on something that is no longer this reader's to see would keep its name on the page, over figures of nothing.
     if (got.goneFilters.length) { got.goneFilters.forEach(function (one) { delete spend.filters[one]; }); loadUsage(); return; }
     spend.data = got; usagePaint();
   }, function (error) {
-    if (asked !== spend.asked) return;
     spend.data = null; spend.error = error.message;
     if (error.status === 401 || error.status === 403) { spend.filters = {}; spend.path = []; }
     usagePaint();
@@ -102,13 +99,12 @@ function loadUsage() {
   usagePaint();
 }
 function usageRead(level) {
-  var asked = level.asked = (level.asked || 0) + 1;
-  getJson(usageQuery(level.query)).then(function (got) {
-    if (asked !== level.asked || spend.path.indexOf(level) < 0) return;
+  readLatest(slotIn(level, "slot"), usageQuery(level.query), function (got) {
+    if (spend.path.indexOf(level) < 0) return;
     if (got.gone) usageGone(); else { level.got = got; level.error = ""; }
     usagePaint();
   }, function (error) {
-    if (asked !== level.asked || spend.path.indexOf(level) < 0) return;
+    if (spend.path.indexOf(level) < 0) return;
     if (error.status === 401 || error.status === 403) usageGone(); else level.error = error.message;
     usagePaint();
   });
@@ -463,7 +459,7 @@ function readSpendBookmark() {
 }
 function renderUsagePage(view) {
   if (!spend.node) usagePaint();
-  if (!spend.asked) loadUsage();
+  if (!slotIn(spend, "slot").asked) loadUsage();
   if (spend.linked) {
     if (!spend.summary) {
       var summary = spend.summary = el("section", "needbox", t("ui.next.archive.bill"));

@@ -39,12 +39,10 @@ function routineCardStatus(row, armed) {
     due && t(row.mode === "observe" ? "ui.rc.recordNext" : "ui.next.auto.next", { when: runWhen(due) })].filter(Boolean).join(" · ");
 }
 function refreshRoutineCards(force) {
-  var state = auto.chatCards || (auto.chatCards = { read: 0, timer: null, snapshot: null, at: 0, pending: false });
+  var state = auto.chatCards || (auto.chatCards = { timer: null, snapshot: null, at: 0, pending: false });
   if (!force && (state.pending || Date.now() - state.at < 10000)) return;
-  var ticket = ++state.read;
   state.pending = true;
   function done(snapshot) {
-    if (state.read !== ticket) return;
     state.pending = false; state.snapshot = snapshot; state.at = Date.now();
     document.querySelectorAll(".routine-card").forEach(function (card) { card.showRoutine(snapshot); });
     clearTimeout(state.timer);
@@ -52,7 +50,7 @@ function refreshRoutineCards(force) {
       if (document.querySelector(".routine-card")) refreshRoutineCards(true);
     }, 20000);
   }
-  getJson("/api/schedules").then(done, function () { done(null); });
+  readLatest(slotIn(state, "slot"), "/api/schedules", done, function () { done(null); });
 }
 function eachEntryWithLatestRoutineCards(entries, visit) {
   // A single request can edit several fields separately. Each card opens the same current task.

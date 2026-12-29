@@ -4,22 +4,21 @@
  * on the same index and query grammar as the agents' `SearchHistory` tool.
  */
 export const NEXT_HISTORY_SEARCH_JS = `
-var historySearch = { q: "", agent: "", since: "", hosted: false, hits: null, more: false, incomplete: null, error: "", busy: false, asked: 0 };
+var historySearch = { q: "", agent: "", since: "", hosted: false, hits: null, more: false, incomplete: null, error: "", busy: false };
 
 /** Words, or /a regular expression/ between slashes. */
 function runHistorySearch() {
-  var state = historySearch, q = state.q.trim(), request = ++state.asked;
-  if (!q) return;
+  var state = historySearch, q = state.q.trim(), slot = slotIn(state, "slot");
+  if (!q) { readDrop(slot); return; }
   var regex = q.length > 2 && q.charAt(0) === "/" && q.charAt(q.length - 1) === "/";
   var query = (regex ? "regex=" + encodeURIComponent(q.slice(1, -1)) : "q=" + encodeURIComponent(q)) +
     (state.agent ? "&agent=" + encodeURIComponent(state.agent) : "") + (state.since ? "&since=" + state.since : "") +
     (state.hosted ? "&kinds=message,call,result,notice,summary,reminder" : "");
   state.busy = true; state.error = ""; render();
-  getJson("/api/history/search?" + query).then(function (got) {
-    if (request !== state.asked) return;
+  readLatest(slot, "/api/history/search?" + query, function (got) {
     state.hits = got.hits || []; state.more = !!got.more; state.incomplete = got.incomplete || null;
-  }, function (error) { if (request === state.asked) { state.hits = null; state.error = error.message; } })
-    .then(function () { if (request === state.asked) { state.busy = false; render(); } });
+  }, function (error) { state.hits = null; state.error = error.message; })
+    .then(function (outcome) { if (outcome !== "old") { state.busy = false; render(); } });
 }
 
 /** One hit: where and whose on one line, with the way to the conversation; what was said under it. */
