@@ -44,8 +44,8 @@ async function api(t: TestContext, tasks: Task[], stageWorld?: (task: Task) => S
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1`;
-  return async (id: string) => {
-    const answer = await fetch(`${base}/work/${id}`, { headers: { authorization: "Bearer lbxp_dee" } });
+  return async (id?: string) => {
+    const answer = await fetch(id ? `${base}/work/${id}` : `${base}/work?agentId=a2`, { headers: { authorization: "Bearer lbxp_dee" } });
     assert.equal(answer.status, 200);
     return await answer.json() as Record<string, unknown>;
   };
@@ -105,5 +105,22 @@ test("when what the stage reads cannot be read, the stage and the wait are left 
       assert.deepEqual([work.stage, work.needsPerson, work.waitReason, work.waitEndsWhen], [undefined, undefined, undefined, undefined], id);
       assert.equal(work.state, id === "ended" ? "done" : "doing");
     }
+  }
+});
+
+test("the agent list and detail agree on an answered handoff with no recorded turn", async t => {
+  const stopped = task("returned-work", "blocked", [], {
+    kept: 1,
+    wait: { id: "block", by: "a2", at: AT, for: "blocked", on: "dee",
+      answer: { id: "reply", what: "answered", by: "dee", at: AT } },
+    workRoot: { automatic: true, state: { ...waitingRoot.state, taskId: "returned-work", wait: "handoff" } },
+  });
+  const read = await api(t, [stopped], () => calm);
+  const page = await read();
+  const items = page.items as Record<string, unknown>[];
+  assert.equal(items.length, 1);
+  for (const work of [items[0]!, await read(stopped.id)]) {
+    assert.deepEqual([work.state, work.stage, work.waitReason, work.waitsOnMe, work.settled],
+      ["blocked", "person/blocked", "handoff", false, "answered"]);
   }
 });
