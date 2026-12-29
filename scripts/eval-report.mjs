@@ -6,6 +6,11 @@
  *   npm run eval -- campaign --ref HEAD --calls 100 --timeout-ms 30000 --out /tmp/control.json
  *     Add --against <other-ref> to fix the script and vary only the product.
  *     Offline dev controls on one frozen product. Counts scripted calls, never a quality score.
+ *   npm run eval -- paired --plan FILE --provider NAME --approve-microusd N --out NEW_FILE [--verify]
+ *     Real dispatch advice versus observation. Costs money. See PairPlan in src/evals/paired-episode.ts.
+ *     Limits are microdollars. Rates are USD per million input, output, read and write tokens.
+ *     Provider must expose a known context window and complete token counts. Unknown spend retains
+ *     a full reservation. Only --verify opens validation and test after dev qualifies.
  *   npm run eval -- run                      the test split, 3 attempts a task, on the configured
  *                                            provider. Costs money. Writes the result beside the
  *                                            release scorecards and docs/evals/REPORT-<date>-<model>.md
@@ -548,7 +553,57 @@ async function campaign(args, out) {
   }
 }
 
-const COMMANDS = { campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
+async function paired(args, out) {
+  const flags = new Set(["--plan", "--provider", "--approve-microusd", "--out", "--verify"]);
+  for (let i = 0; i < args.rest.length; i++) {
+    const key = args.rest[i];
+    if (!flags.delete(key) || (key !== "--verify" && (!args.rest[++i] || args.rest[i].startsWith("--")))) throw Error("invalid paired arguments");
+  }
+  const amount = Number(args.flag("--approve-microusd"));
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw Error("paired needs explicit --approve-microusd");
+  flags.delete("--verify");
+  if (flags.size) throw Error("missing " + [...flags].join(", "));
+  const input = JSON.parse(readFileSync(args.flag("--plan"), "utf8"));
+  if (input.fake !== undefined || input.limits?.cost > amount) throw Error("invalid live plan or approval");
+  const { loadConfig, applyConfigEnv } = await import("../src/config.ts");
+  const { resolveProviderPreset, resolveProvider, hasCredential } = await import("../src/host/provider.ts");
+  applyConfigEnv(loadConfig());
+  const name = args.flag("--provider");
+  const custom = name === "custom" || name === "compatible";
+  const provider = custom ? resolveProvider(name) : resolveProviderPreset(name);
+  if (custom && (!provider.baseUrl || provider.model === "unknown")) throw Error("set the custom endpoint and model explicitly");
+  if (!provider || provider.model !== input.model || !hasCredential(provider)) throw Error("check preset, credentials and plan model");
+  // Do not inherit installation instructions, alternate providers, or prompt overrides.
+  const scratch = mkdtempSync(join(tmpdir(), "paired-eval-"));
+  try {
+    const key = process.env[provider.keyEnv];
+    if (!key || provider.keyEnv.startsWith("custom-slot:")) throw Error("paired requires a configured preset API key");
+    provider.keyEnv = "PAIRED_EVAL_API_KEY";
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["--experimental-transform-types", join(root, "scripts/lib/paired-run.mjs")], {
+      cwd: scratch, env: { HOME: scratch, TMPDIR: scratch, AGENTBOX_HOME: scratch, [provider.keyEnv]: key },
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const stop = () => child.kill("SIGTERM");
+    for (const signal of signals) process.on(signal, stop);
+    try {
+      const exited = new Promise((resolveExit, reject) => {
+        child.once("error", reject);
+        child.once("close", code => resolveExit(code));
+      });
+      child.stdin.on("error", stop);
+      child.stdin.end(JSON.stringify({ provider, input, amount, verify: args.has("--verify"), target: resolve(args.flag("--out")), commit: git(["rev-parse", "HEAD"]) }));
+      if (await exited !== 0) throw Error("paired evaluation interrupted or failed");
+    } finally {
+      for (const signal of signals) process.off(signal, stop);
+    }
+    out("Paired evaluation saved.");
+    return 0;
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
+
+const COMMANDS = { paired, campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
 
 export async function main(argv, out = line => console.log(line)) {
   const args = parseArgs(argv);

@@ -333,6 +333,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  signal?: AbortSignal;
   historyPrecheck?: import("./history-precheck.ts").HistoryPolicy;
   skillProvenance?: import("./skill-provenance.ts").SkillProvenance;
   reviewWork?: import("./work-brief.ts").ReviewWork;
@@ -590,7 +591,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       }
     }
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
-    await runTurn(record, inbound, signal, {
+    await runTurn(record, inbound, options.signal ? AbortSignal.any([signal, options.signal]) : signal, {
       ...(options.reviewWork ? { reviewWork: options.reviewWork } : {}),
       ...(options.scheduler?.turnReads(record.id, registry.boxOf(record.id).id, registry, options.turns)),
       routineRunOf: (c: string) => scenarioRunOf(bus, c),

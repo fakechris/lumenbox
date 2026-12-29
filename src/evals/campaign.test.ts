@@ -131,3 +131,12 @@ test("two product refs use the identical script and reject changes to the tool f
   assert.deepEqual(pair.parent.rescued, []);
   assert.equal(pair.controlsPassed, true);
 });
+
+test("an unsettled retry estimate cannot make a cheaper candidate eligible", async () => {
+  const run = campaign(plan, args => {
+    if (args.version === "v1") args.unpriced();
+    return execute(args);
+  });
+  assert.equal((await run.dev(change)).reason, "unpriced");
+  await assert.rejects(run.verify(), /no shortlist/);
+});
