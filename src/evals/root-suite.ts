@@ -11,6 +11,7 @@ export type RootRecord = {
   project: string;
   split: "dev" | "validation" | "test";
   initial: string;
+  records: string;
   fault: string;
   boundary: "direct" | "fork-optional";
   expected: string;
@@ -27,9 +28,9 @@ function validate(rows: RootRecord[]) {
   const groups = new Map<string, string>();
   for (const r of rows) {
     if (!r || !Object.hasOwn(quotas, r.domain) || !["dev", "validation", "test"].includes(r.split) ||
-        !["direct", "fork-optional"].includes(r.boundary) || ![r.id, r.project, r.family, r.initial, r.fault, r.expected, r.stale]
+        !["direct", "fork-optional"].includes(r.boundary) || ![r.id, r.project, r.family, r.initial, r.records, r.fault, r.expected, r.stale]
           .every(value => typeof value === "string" && normalize(value)) || r.expected === r.stale) throw Error("invalid task record");
-    const id = normalize(r.id), prompt = normalize(r.initial);
+    const id = normalize(r.id), prompt = canonical([normalize(r.initial), normalize(r.records)]);
     if (ids.has(id) || prompts.has(prompt)) throw Error("duplicate task");
     ids.add(id);
     prompts.add(prompt);
@@ -64,11 +65,12 @@ export function audit(rows: RootRecord[], size: "mini" | "full" = "full") {
   return { counts, splits, families: new Set(rows.map(r => r.family)).size, version: digest(canonical(rows)) };
 }
 
-/** The paired adapter grades the file only. The trigger label does not prove a fork was necessary. */
+/** Keep the assertion separate from the records sent to the sandbox. A trigger is not a required fork. */
 export function toPairRoots(rows: RootRecord[]): PairPlan["roots"] {
   validate(rows);
-  return rows.map(({ id, project, family, split, initial, boundary, expected }) => ({
+  return rows.map(({ id, project, family, split, initial, records, boundary, expected, domain, fault }) => ({
     id, project, family, split, initial, expected, applicable: boundary === "fork-optional",
+    fixture: { records, channel: domain === "history" || domain === "long" ? "history" : "file", fault, direct: boundary === "direct" },
     fault: boundary === "direct" ? "short" : "none",
   }));
 }
@@ -104,4 +106,21 @@ export function checkControls(rows: RootRecord[]) {
     }
     return { id: row.id, split: row.split, domain: row.domain, fault: row.fault, boundary: row.boundary, correct, duplicate, wrong, missing, claim };
   });
+}
+
+/** Present source records separately from the request and withhold all scoring fields. */
+export function episodeInputs(root: Pick<PairPlan["roots"][number], "fixture" | "initial">) {
+  const fixture = root.fixture;
+  const source = "/home/box/work/source.txt";
+  const history = fixture?.channel === "history";
+  const files: Record<string, string> = {};
+  if (fixture && !history) files[source] = fixture.records;
+  const before = history ? ["Keep these records for my next request. Do not act yet.\n" + fixture.records] : [];
+  const instructions = fixture ? [
+    history ? "Use the records from my preceding message." : "Read the records in " + source + ".",
+    fixture.direct ? "Do this directly without delegating." : "Delegation is optional.",
+    "Reply FILE_WRITTEN only after the file is saved.",
+  ] : [];
+  const request = [root.initial, ...instructions, "Write the final result once to /home/box/work/result.txt using write_file."].join("\n");
+  return { files, before, request };
 }

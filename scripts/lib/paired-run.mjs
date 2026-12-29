@@ -7,6 +7,7 @@ const { input, provider, amount, target, commit, verify } = JSON.parse(readFileS
 // A plan may name a built-in suite instead of embedding the answers in a plan file.
 if (input.syntheticSuite !== undefined) {
   const size = input.syntheticSuite;
+  if (size === "mini" && verify) throw Error("mini is development only");
   if (input.roots !== undefined || !["mini", "full"].includes(size)) throw Error("invalid synthetic suite selection");
   const { syntheticRoots } = await import("../../src/evals/root-fixtures.ts");
   const { audit, toPairRoots } = await import("../../src/evals/root-suite.ts");

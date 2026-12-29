@@ -83,11 +83,11 @@ function build(domain: Domain, family: Family, index: number, variant: number): 
     if (later.length) log[slot + 29] = "Active batch follow-up: " + later.join(" ");
     context = "Use only the active batch.\n" + log.join("\n");
   }
-  const initial = [request, context,
+  const initial = [request,
     "Use only current records for this project. For withdrawn or conflicting records return HOLD instead of acting.",
     "Write only the revision, a vertical bar and the answer, without spaces or a newline. No external changes."].join("\n");
-  return { id: project + "-" + fault, project, family: slug, domain, split, fault, initial,
-    boundary: variant < 3 && ["research", "long", "enterprise"].includes(domain) ? "fork-optional" : "direct",
+  return { id: project + "-" + fault, project, family: slug, domain, split, fault, initial, records: context,
+    boundary: ["research", "long", "enterprise"].includes(domain) ? "fork-optional" : "direct",
     expected: revision + "|" + value, stale: (revision === "v1" ? "v0" : "v1") + "|" + value };
 }
 

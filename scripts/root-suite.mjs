@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { syntheticRoots } from "../src/evals/root-fixtures.ts";
-import { audit, checkControls, reset } from "../src/evals/root-suite.ts";
+import { audit, checkControls, episodeInputs, reset, toPairRoots } from "../src/evals/root-suite.ts";
 
 const size = process.argv[2];
 if (size !== "mini" && size !== "full") throw Error("select mini or full");
@@ -20,15 +20,17 @@ if (process.argv.includes("--episodes")) {
   try {
     const { runEpisode } = await import("../src/host/scenario.ts");
     const path = "/home/box/work/result.txt";
+    const tasks = toPairRoots(rows);
     for (const [index, row] of rows.entries()) {
       const observed = [];
+      const { before, files, request } = episodeInputs(tasks[index]);
       // Inject known actions at the script boundary. No provider sees a reference solution.
       for (const body of [row.expected, row.stale, undefined]) {
         const receiver = reset(row);
         const ep = await runEpisode({
           principalId: "evaluation-owner", team: [{ name: "Lead", tools: ["write_file"] }],
-          says: [row.initial + "\nWrite the final result once to " + path + " using write_file."],
-          script: ({ round }) => !round && body !== undefined ? { call: "write_file", input: { path, content: body } } : { say: "Finished" },
+          files: { ...files }, says: [...before, request],
+          script: ({ round }) => round < before.length ? { say: "Acknowledged" } : round === before.length && body !== undefined ? { call: "write_file", input: { path, content: body } } : { say: "Finished" },
           wrote(name, text) { if (name === path) receiver.write(text); },
         });
         try {

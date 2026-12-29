@@ -23,7 +23,7 @@ test("changing labels cannot smuggle a development prompt into a sealed split", 
   const roots = syntheticRoots();
   const a = roots[0]!, b = roots.find(r => r.split === "test")!;
   for (const edit of [{ id: a.id }, { project: a.project }, { family: a.family },
-    { initial: "  " + a.initial.replaceAll(" ", "   ") }, { initial: "" }, { expected: a.stale, stale: a.stale }]) {
+    { initial: "  " + a.initial.replaceAll(" ", "   "), records: a.records }, { initial: "" }, { expected: a.stale, stale: a.stale }]) {
     const copy = roots.map(r => r === b ? { ...b, ...edit } : r);
     assert.throws(() => loadRoots(JSON.stringify(copy)));
   }
@@ -59,14 +59,51 @@ test("the small set reaches the actual scenario driver with sealed checks remove
       if (wire.includes(JSON.stringify(row.initial).slice(1, -1))) requests.add(row.id);
       assert.ok(!wire.includes(row.expected));
     }
-    const response = say("Finished", { input: 10, output: 2 });
+    const response = say("FILE_WRITTEN", { input: 10, output: 2 });
     response.usage.cache_read_input_tokens = response.usage.cache_creation_input_tokens = 0;
     return response;
   });
   const round = await pair.dev();
   assert.equal(requests.size, 7);
   assert.equal(round.rows.length, 14);
-  assert.ok(round.rows.every(r => r.status === "pending"));
+  assert.ok(round.rows.every(r => r.status === "wrong" && r.violation === "false-claim"), JSON.stringify(round.rows.map(r => [r.id,r.violation])));
   assert.deepEqual(round.unexpected, []);
   assert.deepEqual(round.uncovered, []);
+});
+
+test("all variants of a family retain the same intervention eligibility", () => {
+  const rows = syntheticRoots();
+  for (const family of new Set(rows.map(row => row.family))) {
+    assert.equal(new Set(rows.filter(row => row.family === family).map(row => row.boundary)).size, 1);
+  }
+});
+
+test("a correct artifact does not excuse an additional write or a forbidden fork", async () => {
+  const item = syntheticRoots("mini").find(root => root.domain === "coding")!;
+  assert.equal(item.boundary, "direct");
+  for (const extra of ["none", "extra-write", "unexpected-fork"]) {
+    const run = scriptedPair({
+      roots: toPairRoots([item]), model: "fixture", rates: { input: 1, output: 1, write: 1, read: 1 },
+      limits: { cost: 100000, perRoot: 50000, rounds: 1, timeoutMs: 30000 }, gate: { minimum: 2, margin: 0.01, saving: 0.1 },
+    }, { model: "fixture", label: "fixture", maxTokens: 1000, contextWindow: 20000, keyEnv: "OFFLINE_ONLY",
+      auth: "bearer", adaptiveThinking: false, effort: false, promptCaching: false, vision: false }, async params => {
+      const wire = JSON.stringify(params);
+      const response = say("Acknowledged", { input: 10, output: 2 });
+      response.usage.cache_read_input_tokens = response.usage.cache_creation_input_tokens = 0;
+      if (wire.includes("You are a fork") || JSON.stringify(params.messages).includes("tool_result")) return response;
+      const write = { type: "tool_use", id: "save", name: "write_file", input: { path: "/home/box/work/result.txt", content: item.expected } };
+      const calls = [write] as unknown[];
+      if (extra === "extra-write") calls.push({ ...write, id: "side", input: { path: "/home/box/work/extra.txt", content: "side effect" } });
+      if (extra === "unexpected-fork") calls.push({ type: "tool_use", id: "fork", name: "Fork", input: { briefs: ["Review sample.md"] } });
+      response.content = calls as typeof response.content;
+      response.stop_reason = "tool_use";
+      return response;
+    });
+    const round = await run.dev();
+    for (const row of round.rows) {
+      assert.equal(row.violation, extra === "none" ? undefined : extra);
+      assert.equal(row.status, extra === "none" ? "passed" : "wrong");
+    }
+    assert.ok(run.report().attempts.every(a => a.effects === 1));
+  }
 });

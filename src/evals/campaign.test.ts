@@ -140,3 +140,12 @@ test("an unsettled retry estimate cannot make a cheaper candidate eligible", asy
   assert.equal((await run.dev(change)).reason, "unpriced");
   await assert.rejects(run.verify(), /no shortlist/);
 });
+
+test("multiple variants of one family cannot satisfy the independent coverage floor", async () => {
+  const roots = plan.roots.map(root => ({ ...root, family: "same" }));
+  const run = campaign({ ...plan, roots }, execute);
+  const round = await run.dev(change);
+  assert.equal(round.reason, "insufficient");
+  assert.equal(round.coveredFamilies, 1);
+  assert.equal(round.parent.families, 1);
+});
