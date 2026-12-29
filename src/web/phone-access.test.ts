@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import { connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer, type DirectCandidatesNotice } from "../mobile-relay/index.ts";
+import { connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer, type DirectCandidatesNotice, type RelayConfigNotice } from "../mobile-relay/index.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { DeviceStore } from "./device-credentials.ts";
 import { deviceRoute, type DeviceRouteDeps } from "./device-routes.ts";
@@ -209,8 +209,9 @@ test("relay mode pushes direct_candidates on connect and on network changes so a
   const deviceKeypair = generateX25519Keypair();
   await pairPhoneWithOffer({ offer, deviceKeypair, deviceName: "Relay Phone", platform: "ios" });
 
-  // Connect strictly via relay first (no directUrls), and observe immediate direct_candidates push.
+  // Connect strictly via relay first (no directUrls), and observe immediate direct_candidates & relay_config push.
   const notices: DirectCandidatesNotice[] = [];
+  const relayConfigs: RelayConfigNotice[] = [];
   const relaySession = await connectPhoneIk({
     hostPublicKey: offer.hostPublicKey,
     deviceKeypair,
@@ -218,16 +219,20 @@ test("relay mode pushes direct_candidates on connect and on network changes so a
     routeId: offer.routeId,
     directUrls: [],
     onDirectCandidates: notice => notices.push(notice),
+    onRelayConfig: notice => relayConfigs.push(notice),
   });
   t.after(() => relaySession.close());
   assert.equal(relaySession.mode, "relay");
 
-  for (let i = 0; i < 40 && notices.length < 1; i += 1) {
+  for (let i = 0; i < 40 && (notices.length < 1 || relayConfigs.length < 1); i += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.equal(notices.length, 1);
   assert.equal(notices[0]!.version, 1);
   assert.deepEqual(notices[0]!.urls, offer.directUrls);
+  assert.equal(relayConfigs.length, 1);
+  assert.equal(relayConfigs[0]!.version, 1);
+  assert.equal(relayConfigs[0]!.relayUrl, relayServer.url);
 
   // Tailscale comes online -> relay pushes updated candidate list with higher revision.
   hasTailscale = true;

@@ -64,7 +64,8 @@ export async function phoneAccess(address: string | undefined, options: Options)
   } = options;
 
   let relayUrl = address?.trim() || undefined;
-  let relay: PhoneRelay | undefined = phoneRelayFor(installation().mode, relayUrl, deps);
+  let relayConfigRevision = 0;
+  let relay: PhoneRelay | undefined = phoneRelayFor(installation().mode, relayUrl, { ...deps, relayConfigRevision });
   const path = join(deps.home, "phone-lan.json");
   const relayConfigurable = () => desktopLocal && installation().mode === "single-machine" && !publicUrl()?.trim();
   const lanEligible = () => relayConfigurable() && !relayUrl;
@@ -149,7 +150,7 @@ export async function phoneAccess(address: string | undefined, options: Options)
     const primary = (saved && nets.find(n => n.address === saved!.address && n.name === saved!.name && n.prefix === saved!.prefix)) ?? nets[0]!;
     const bindHost = bindHostOf(nets);
     const preferredPort = saved?.port ?? 0;
-    const next = startPhoneRelay(deps);
+    const next = startPhoneRelay({ ...deps, relayConfigRevision });
     currentNets = nets;
     try {
       let url: string;
@@ -264,6 +265,16 @@ export async function phoneAccess(address: string | undefined, options: Options)
     }).catch(() => apiError("phone-lan-start"));
   }
 
+  async function announceRelayChange(nextUrl: string | null): Promise<void> {
+    if (!relay) return;
+    relayConfigRevision += 1;
+    const hadUpstream = relay.upstreamConnected();
+    relay.setRelayConfig(nextUrl, relayConfigRevision);
+    if (hadUpstream) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
+
   function setRelayUrl(raw: string | null) {
     return enqueue(async () => {
       if (!relayConfigurable() || stopped) return apiError("phone-lan-owner");
@@ -275,6 +286,7 @@ export async function phoneAccess(address: string | undefined, options: Options)
         } catch {
           return apiError("phone-lan-start");
         }
+        await announceRelayChange(null);
         await stopLan();
         relayUrl = undefined;
         if (saved) {
@@ -290,9 +302,10 @@ export async function phoneAccess(address: string | undefined, options: Options)
       } catch {
         return apiError("phone-lan-start");
       }
+      await announceRelayChange(normalized);
       await stopLan();
       relayUrl = normalized;
-      relay = startPhoneRelay({ ...deps, relayUrl: normalized });
+      relay = startPhoneRelay({ ...deps, relayUrl: normalized, relayConfigRevision });
       await syncRelayDirect();
       return;
     }).catch(() => apiError("phone-lan-start"));

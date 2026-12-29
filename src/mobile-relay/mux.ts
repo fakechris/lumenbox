@@ -93,12 +93,19 @@ type ControlFrame =
   | { type: "stream_opened"; streamId: number }
   | { type: "window_update"; streamId: number; deltaBytes: number }
   | { type: "host_sleeping"; at: string; reason: string }
-  | { type: "direct_candidates"; version: number; revision: number; urls: string[] };
+  | { type: "direct_candidates"; version: number; revision: number; urls: string[] }
+  | { type: "relay_config"; version: number; revision: number; relayUrl: string | null };
 
 export interface DirectCandidatesNotice {
   readonly version: 1;
   readonly revision: number;
   readonly urls: readonly string[];
+}
+
+export interface RelayConfigNotice {
+  readonly version: 1;
+  readonly revision: number;
+  readonly relayUrl: string | null;
 }
 
 interface OutboundCredit {
@@ -135,6 +142,7 @@ export interface RelayMuxOptions {
   readonly maxRecordBytes?: number;
   readonly onHostSleeping?: (info: { at: string; reason: string }) => void;
   readonly onDirectCandidates?: (notice: DirectCandidatesNotice) => void;
+  readonly onRelayConfig?: (notice: RelayConfigNotice) => void;
   readonly onProtocolError?: (err: Error) => void;
 }
 
@@ -148,6 +156,7 @@ export class RelayMux {
   private readonly maxRecordBytes: number;
   private readonly onHostSleeping: ((info: { at: string; reason: string }) => void) | undefined;
   private readonly onDirectCandidates: ((notice: DirectCandidatesNotice) => void) | undefined;
+  private readonly onRelayConfig: ((notice: RelayConfigNotice) => void) | undefined;
   private readonly onProtocolError: ((err: Error) => void) | undefined;
 
   private nextStreamId: number;
@@ -170,6 +179,7 @@ export class RelayMux {
     this.maxRecordBytes = options.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES;
     this.onHostSleeping = options.onHostSleeping;
     this.onDirectCandidates = options.onDirectCandidates;
+    this.onRelayConfig = options.onRelayConfig;
     this.onProtocolError = options.onProtocolError;
     this.nextStreamId = options.role === "client" ? 1 : 2;
   }
@@ -231,6 +241,11 @@ export class RelayMux {
   /** Shares the host's current direct LAN/Tailscale candidate URLs over an authenticated session. */
   notifyDirectCandidates(urls: readonly string[], revision: number): void {
     this.sendControl({ type: "direct_candidates", version: 1, revision, urls: [...urls] });
+  }
+
+  /** Shares the host's current custom relay URL (or `null` when cleared) over an authenticated session. */
+  notifyRelayConfig(relayUrl: string | null, revision: number): void {
+    this.sendControl({ type: "relay_config", version: 1, revision, relayUrl });
   }
 
   /** Executes a virtual `/api/v1/*` HTTP request over the encrypted multiplex channel. */
@@ -412,6 +427,18 @@ export class RelayMux {
         }
         const urls = frame.urls.filter((entry): entry is string => typeof entry === "string");
         this.onDirectCandidates?.({ version: 1, revision: frame.revision, urls });
+        break;
+      }
+      case "relay_config": {
+        if (
+          frame.version !== 1 ||
+          !Number.isInteger(frame.revision) ||
+          frame.revision < 0 ||
+          (frame.relayUrl !== null && typeof frame.relayUrl !== "string")
+        ) {
+          return;
+        }
+        this.onRelayConfig?.({ version: 1, revision: frame.revision, relayUrl: frame.relayUrl });
         break;
       }
       case "http_request": {
