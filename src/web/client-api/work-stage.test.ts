@@ -44,8 +44,8 @@ async function api(t: TestContext, tasks: Task[], stageWorld?: (task: Task) => S
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1`;
-  return async (id?: string) => {
-    const answer = await fetch(id ? `${base}/work/${id}` : `${base}/work?agentId=a2`, { headers: { authorization: "Bearer lbxp_dee" } });
+  return async (id?: string, query = "") => {
+    const answer = await fetch(id ? `${base}/work/${id}` : `${base}/work?agentId=a2${query}`, { headers: { authorization: "Bearer lbxp_dee" } });
     assert.equal(answer.status, 200);
     return await answer.json() as Record<string, unknown>;
   };
@@ -120,7 +120,21 @@ test("the agent list and detail agree on an answered handoff with no recorded tu
   const items = page.items as Record<string, unknown>[];
   assert.equal(items.length, 1);
   for (const work of [items[0]!, await read(stopped.id)]) {
+    assert.deepEqual([work.displayState, work.activity], ["handoff", "blocked"]);
     assert.deepEqual([work.state, work.stage, work.waitReason, work.waitsOnMe, work.settled],
       ["blocked", "person/blocked", "handoff", false, "answered"]);
   }
+});
+
+test("counts cover the filtered work before pagination and never promote unknown or blocked work to running", async t => {
+  const read = await api(t, [
+    task("a", "blocked"), task("b", "blocked"), task("c", "doing"), task("d", "doing"),
+    task("e", "doing", [], { assigneeId: "other" }),
+  ], row => row.id === "d" ? undefined : { ...calm, active: row.status === "doing" });
+  const page = await read(undefined, "&limit=1&includeCounts=true");
+  assert.equal((page.items as unknown[]).length, 1);
+  assert.deepEqual(page.counts, { running: 1, queued: 0, waiting: 0, blocked: 2, ended: 0, unknown: 1, waitsOnMe: 0 });
+  assert.equal((await read()).counts, undefined);
+  assert.deepEqual((await read(undefined, "&state=blocked&includeCounts=true")).counts,
+    { running: 0, queued: 0, waiting: 0, blocked: 2, ended: 0, unknown: 0, waitsOnMe: 0 });
 });

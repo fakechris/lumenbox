@@ -1,2 +1,2 @@
-section: Fixed
-An older request that stopped after a reply now shows that it was handed back, instead of appearing queued indefinitely. The reply stays on record and the change does not restart the request.
+section: Work management
+All work now separates queued and waiting tasks from work in progress. Older requests handed back after a reply no longer appear queued indefinitely. The work API returns the same status labels and can count visible matches across pages with `GET /api/v1/work?includeCounts=true`.
