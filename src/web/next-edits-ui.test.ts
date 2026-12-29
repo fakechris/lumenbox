@@ -205,7 +205,7 @@ test("the work's \"…\" menu and the stop confirmation stay open when the panel
   const task = { id: "t1", title: "Quarterly report" };
   const foot = () => { const acts = el("div", "acts"); acts.appendChild(page.stopWorkMenu!(task, acts)); page.stopWorkHeld!(task, acts); return acts; };
   let acts = foot();
-  const menu = (root: Node) => all(root).find(node => node.cls === "split-menu")!;
+  const menu = (root: Node) => all(root).find(node => node.cls.split(" ")[0] === "split-menu")!;
   assert.equal(menu(acts).hidden, true);
   all(acts).find(node => node.text === "…")!.press!({ stopPropagation() {} });
   assert.equal(menu(foot()).hidden, false, "the menu pressed open is open in the panel drawn again");
@@ -556,4 +556,26 @@ test("somebody typing in a form that keeps its own draft stays in it through a r
   assert.equal(fields(view)[3]!.value, "Ada", "a field that keeps no draft is carried over whole, as ever");
   type(agent(), "Bot/2"); model.defaultsDraft = null; redraw();
   assert.deepEqual([agent().value, document.activeElement === agent()], ["", true], "a draft that was dropped stays dropped");
+});
+
+test("a split menu taller than the room on its side keeps to it, and one drawn open by a redraw waits above, where it lengthens nothing (INV-3922)", async () => {
+  const box = (top: number, bottom: number) => ({ top, bottom });
+  const classes = new Set<string>();
+  const clip = { nodeType: 1, parentNode: null, overflowY: "auto", getBoundingClientRect: () => box(56, 379) };
+  let anchor = box(292, 326), height = 258;
+  const split = { nodeType: 1, parentNode: clip, overflowY: "visible", getBoundingClientRect: () => anchor };
+  const menu = {
+    hidden: false, style: {} as Record<string, string>, parentNode: split, setAttribute() {},
+    classList: { add: (name: string) => { classes.add(name); }, remove: (name: string) => { classes.delete(name); }, contains: (name: string) => classes.has(name) },
+    getBoundingClientRect: () => box(anchor.bottom + 4, anchor.bottom + 4 + height),
+  };
+  const page = pageFunctions(["wireSplitMenu", "placeSplitMenu"], { window: { innerHeight: 600 }, document: { body: null }, getComputedStyle: (node: { overflowY: string }) => node, closeSplitMenus() {} });
+  page.wireSplitMenu!({ setAttribute() {}, addEventListener() {} }, menu, true);
+  assert.equal(classes.has("up"), true, "above while the page is being drawn");
+  await Promise.resolve();
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [true, "228px"], "292 − 56, less the gap");
+  height = 200; page.placeSplitMenu!(menu);
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [true, ""], "it fits: as tall as it is");
+  anchor = box(80, 114); page.placeSplitMenu!(menu);
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [false, ""], "room below: below");
 });

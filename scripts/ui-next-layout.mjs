@@ -766,12 +766,26 @@ try {
     // A card just above the composer opens its menu where every choice can be pressed (INV-2560): not cut off by the composer or the conversation's edge.
     await ap2.evaluate(card => card.scrollIntoView({ block: "end" }));
     await ap2.locator(".split-caret").click();
-    const cut = await page.evaluate(() => {
+    const cutNow = () => page.evaluate(() => {
       const view = document.getElementById("view").getBoundingClientRect(), composer = document.getElementById("composer-form").getBoundingClientRect();
       const items = [...document.querySelectorAll('.card-inline-approval[data-held="ap2"] .split-menu button')].map(node => node.getBoundingClientRect());
       return items.filter(r => r.top < view.top - 1 || r.bottom > Math.min(view.bottom, composer.top) + 1).length;
     });
-    assert.equal(cut, 0, `waiting ${lang} ${width}×${height}: a scope menu by the composer is cut off`);
+    assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu by the composer is cut off`);
+    // At the very end of the conversation, where a redraw puts whoever is within reach of it, there is the least room above (INV-3922).
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => scrollToEnd(document.getElementById("view")));
+    await ap2.locator(".split-caret").click();
+    assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu at the end of the conversation is cut off`);
+    // Drawn again with the menu open, for somebody at the end and for somebody further up: the card stays, and the menu is whole at once.
+    for (const up of [0, 90]) {
+      const moved = await page.evaluate(up => {
+        const view = document.getElementById("view"), top = () => document.querySelector('.card-inline-approval[data-held="ap2"] .split-caret').getBoundingClientRect().top;
+        scrollToEnd(view); view.scrollTop -= up; const before = top(); render(); return Math.round(top() - before);
+      }, up);
+      assert.ok(Math.abs(moved) <= 4, `waiting ${lang} ${width}×${height}: a redraw moved the card with the open menu by ${moved} px, ${up} px from the end`);
+      assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a redraw cut the open menu off, ${up} px from the end`);
+    }
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, [], `waiting ${lang} ${width}×${height}: the page reported errors`);
     await context.close(); cases++;
