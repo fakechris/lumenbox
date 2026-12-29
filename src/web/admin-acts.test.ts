@@ -7,6 +7,7 @@
  * The same for a credential's mint: with `tokens.jsonl` unwritable no side-door token, client token, pairing code
  * or node credential is made. People's acts are people-routes.test.ts's; personal computers' personal-box-routes.test.ts's.
  */
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -44,6 +45,7 @@ function snapshot(home: string, skip: (path: string) => boolean): Map<string, st
 
 test("Admin acts precede valid effects; a missing AskSecret is refused before an act (INV-2313)", async t => {
   const home = tempDir("agentbox-admin-acts-");
+  enableTestInvites(home);
   const previous = { home: process.env.AGENTBOX_HOME, url: process.env.AGENTBOX_PUBLIC_URL };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_PUBLIC_URL; // set by the public-url case below, which the pairing code then needs

@@ -12,6 +12,7 @@
  * gateway header that is not there.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,6 +39,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 test("installation and organisation are an admin's; a person's own access is theirs", async () => {
   const home = tempDir("agentbox-roles-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

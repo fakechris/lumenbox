@@ -64,3 +64,23 @@ test("a person's codes go with them; an unreadable file is kept, not overwritten
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("organisation upgrade, disable and restart discard outstanding codes", () => {
+  const home = tempDir("org-policy-"), path = join(home, "invites.json");
+  const expiresAt = Date.now() + 60_000;
+  const old = new InviteStore(path);
+  old.set("OLD123", { role: "driver", expiresAt });
+  const load = () => new InviteStore(path, () => {}, Date.now(), true);
+  const current = load();
+  assert.equal(current.enabled, false);
+  assert.equal(current.get("OLD123"), undefined);
+  current.configure(true);
+  assert.equal(load().get("OLD123"), undefined);
+  current.set("NEW123", { role: "viewer", principalId: "example", expiresAt });
+  assert.equal(load().get("NEW123")?.role, "viewer");
+  current.configure(false);
+  const after = load();
+  assert.equal(after.enabled, false);
+  after.configure(true);
+  assert.equal(load().get("NEW123"), undefined);
+});

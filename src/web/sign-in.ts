@@ -82,16 +82,20 @@ function escapeHtml(value: string): string {
 }
 
 /** The sign-in page with one "Sign in with <door>" button per door, above the invite-code form. */
-export function loginPageWithDoors(page: string, doors: readonly SignInDoor[], locale: Locale, next?: string): string {
+export function loginPageWithDoors(page: string, doors: readonly SignInDoor[], locale: Locale, next?: string, invitations = true): string {
+  if (!invitations) {
+    page = page.replace(/<!--invite-->[\s\S]*?<!--\/invite-->/g, "").replace(/\/\*invite\*\/[\s\S]*?\/\*\/invite\*\//g, "");
+  }
   const query = next === undefined ? "" : "?next=" + encodeURIComponent(next);
   if (next !== undefined) page = page.replace('data-next=""', () => `data-next="${escapeHtml(next)}"`);
-  if (doors.length === 0) return page.replace(SIGN_IN_DOORS_MARKER, "");
+  if (doors.length === 0) return page.replace(SIGN_IN_DOORS_MARKER, invitations ? "" : `<p class="note">${escapeHtml(tr("page.login.no-channel", locale))}</p>`);
   const channelLabel = (door: SignInDoor) =>
     door.name.toLowerCase() === door.type ? tr(`page.bootstrap.vendor-${door.type}`, locale) : door.name;
   const buttons = doors
     .map(door => `<a class="door" data-sign-in-door="${escapeHtml(door.id)}" href="/auth/${encodeURIComponent(door.id)}${query}">${escapeHtml(tr("page.login.with-channel", locale, { channel: channelLabel(door) }))}</a>`)
     .join("");
-  return page.replace(SIGN_IN_DOORS_MARKER, `<div class="doors">${buttons}</div><p class="note">${escapeHtml(tr("page.login.or-code", locale))}</p>`);
+  const alternative = invitations ? `<p class="note">${escapeHtml(tr("page.login.or-code", locale))}</p>` : "";
+  return page.replace(SIGN_IN_DOORS_MARKER, `<div class="doors">${buttons}</div>${alternative}`);
 }
 
 /**

@@ -12,7 +12,7 @@ export const UI_PAGE: Record<string, readonly [zh: string, en: string]> = {
   "ui.account.switch-failed": ["切换身份失败", "Account switch failed"],
   "ui.account.switch-person": ["切换为其他人登录", "Sign in as another person"],
   "ui.login.add-another-account-hint": ["使用其他人的邀请码或企业账号登录，当前已登录的账户会保留以便随时切换。", "Sign in with another person's invite code or corporate account; your current accounts stay signed in for quick switching."],
-  "ui.login.an-admin-gives-you-a": ["管理员会给你一个邀请码 — 与在聊天中使用的是同一个。", "An admin gives you a code — the same one that works in chat."],
+  "ui.login.an-admin-gives-you-a": ["请输入管理员发给你的一次性邀请码。", "Enter the one-time code your administrator gave you."],
   "ui.login.back-to-app": ["← 返回工作台", "← Back to workspace"],
   "ui.login.codes-last-15-minutes-and": ["邀请码只能用一次，在管理员设定的有效期内有效（默认 15 分钟）。你在这里能做什么，取决于管理员给你的角色，而不是邀请码。", "A code works once, until the time the admin set (15 minutes unless they chose longer). What you may do here comes from the role the admin gave you, not from the code."],
   "ui.login.enter-the-code-you-were": ["请输入你拿到的邀请码。", "Enter the code you were given."],

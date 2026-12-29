@@ -3,6 +3,7 @@
  * of who watched (docs/106 §5 R6, R8; INV-2204). The arithmetic first, then a real server with a
  * stand-in for the box's daemon behind it, which says what it was asked for.
  */
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -251,6 +252,7 @@ async function installation(t: TestContext, env: Partial<Record<(typeof KEYS)[nu
   const { BOXD_PROTOCOL } = await import("../protocol/index.ts");
   const { startWebServer } = await import("./server.ts");
   const home = tempDir("desktop-streams-");
+  enableTestInvites(home);
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, env, { AGENTBOX_HOME: home });

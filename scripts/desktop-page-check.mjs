@@ -168,6 +168,7 @@ const sessions = () => {
 };
 /** A person invited with the installation's credential, signed in through `through` — the address people use — and their cookie put in `context`. */
 async function signedIn(context, direct, through, role, name) {
+  await fetch(`${direct}/api/people/invite-policy`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
   const invite = await (await fetch(`${direct}/api/channels/invite`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ role }) })).json();
   const target = new URL(through), body = JSON.stringify({ code: invite.code, name });
   // By hand rather than by fetch: the private run's name resolves only inside the browser, and its certificate is this run's own.

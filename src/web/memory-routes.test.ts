@@ -6,6 +6,7 @@
  * change is recalled by the next read.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -22,6 +23,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 test("memory is browsed by what the caller may drive, changed with a version, refused when stale", async () => {
   const home = tempDir("agentbox-memory-routes-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

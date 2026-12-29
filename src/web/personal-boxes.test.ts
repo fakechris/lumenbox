@@ -1,3 +1,4 @@
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -328,6 +329,7 @@ test("member provisioning uses canonical owner, rejects injected host options, e
 
 test("Computers inventories personal Kubernetes boxes and member removal keeps, transfers or deletes their resources explicitly", async () => {
   const home = tempDir("personal-lifecycle-http-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

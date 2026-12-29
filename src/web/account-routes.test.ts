@@ -1,3 +1,4 @@
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,6 +65,7 @@ test("multi-account cookie helpers round-trip signed sessions and drop tampered 
 
 test("enterprise logout, switch to another person, and multi-account identity switching", async t => {
   const home = tempDir("agentbox-multi-acct-");
+  enableTestInvites(home);
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

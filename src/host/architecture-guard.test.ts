@@ -444,6 +444,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/admin/role": { acts: ["people.role"], via: "web/people-routes.ts" },
   "POST /api/principals": { acts: ["people.add", "people.role", "people.sign-in-link", "people.sign-in-revoke"], via: "web/people-routes.ts" },
   "POST /api/principals/remove": { acts: ["people.remove"] },
+  "POST /api/people/invite-policy": { acts: ["people.invite-policy"] },
   "POST /api/principals/logout": { acts: ["people.sign-out"] },
   "POST /api/principals/revoke-sign-in": { acts: ["people.sign-in-revoke"] },
   "POST /api/channels/approve": { acts: ["people.add"] },

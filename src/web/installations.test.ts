@@ -147,6 +147,7 @@ async function startInstallation(t: { after(fn: () => void): void }, label: stri
 test("a throwaway organisation's counts are read from it with the person's session, and every request goes to it alone (INV-1691)", { timeout: 150_000 }, async t => {
   const orgToken = "org-fixture-ui-token";
   const [personal, org] = await Promise.all([startInstallation(t, "personal", ["--desktop"]), startInstallation(t, "server", ["--token", orgToken])]);
+  assert.equal((await fetch(`${org.base}/api/people/invite-policy`, { method: "POST", headers: { authorization: `Bearer ${orgToken}`, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) })).status, 200);
   const invite = await (await fetch(`${org.base}/api/channels/invite`, { method: "POST", headers: { authorization: `Bearer ${orgToken}`, "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as { code: string };
   const signedIn = await fetch(`${org.base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: invite.code, name: "Ana" }) });
   const cookie = signedIn.headers.getSetCookie().map(line => line.split(";")[0]!).find(pair => pair.startsWith("agentbox_who="))!;

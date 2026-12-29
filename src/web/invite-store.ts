@@ -28,38 +28,63 @@ function valid(entry: Partial<StoredInvite> | null): entry is StoredInvite {
 
 export class InviteStore {
   /** By hash. `code` is known only for the codes this process made. */
-  private readonly invites = new Map<string, { invite: PendingInvite; code?: string }>();
+  private invites = new Map<string, { invite: PendingInvite; code?: string }>();
+  private enabledForOrg = false;
   private readOnly = false;
 
   /** `path` undefined: memory only, as a test wants. */
-  constructor(private readonly path?: string, warn: (line: string) => void = () => {}, now: number = Date.now()) {
+  constructor(private readonly path?: string, warn: (line: string) => void = () => {}, now: number = Date.now(), private readonly organisation = false) {
     if (path === undefined || !existsSync(path)) return;
     try {
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as { invites?: Partial<StoredInvite>[] };
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as { invites?: Partial<StoredInvite>[]; allowOrganisationInvites?: boolean };
+      this.enabledForOrg = parsed.allowOrganisationInvites === true;
+      if (!this.enabled) {
+        if (parsed.invites?.length) this.save();
+        return;
+      }
       for (const { hash, ...invite } of (parsed.invites ?? []).filter(valid)) if (invite.expiresAt >= now) this.invites.set(hash, { invite });
       if (this.invites.size !== (parsed.invites ?? []).length) this.save();
     } catch (error) {
-      // Not "no codes, start over": overwriting would destroy the evidence. Codes made now still work until a restart.
+      // Keep the unreadable file intact. An organisation with unknown policy stays closed.
+      if (this.organisation) this.invites.clear();
+      this.enabledForOrg = false;
       warn(`invites: ${path} is unreadable (${error instanceof Error ? error.message : String(error)}); codes made before the restart do not work until it is fixed`);
       this.readOnly = true;
     }
+  }
+
+  get enabled(): boolean { return !this.organisation || this.enabledForOrg; }
+
+  /** Policy and outstanding credentials change in the same atomic file replacement. */
+  configure(enabled: boolean): void {
+    if (!this.organisation || this.readOnly) throw new Error("Invitation policy unavailable");
+    if (enabled === this.enabled) return;
+    const old = this.invites;
+    this.invites = new Map();
+    this.enabledForOrg = enabled;
+    try { this.save(); }
+    catch (error) { this.invites = old; this.enabledForOrg = !enabled; throw error; }
   }
 
   private save(): void {
     if (this.path === undefined || this.readOnly) return;
     const invites = [...this.invites].map(([hash, { invite }]) => ({ hash, ...invite }));
     const partial = `${this.path}.partial`;
-    writeFileSync(partial, `${JSON.stringify({ invites }, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(partial, `${JSON.stringify({ invites, allowOrganisationInvites: this.enabledForOrg }, null, 2)}\n`, { mode: 0o600 });
     chmodSync(partial, 0o600);
     renameSync(partial, this.path);
   }
 
   get(code: string): PendingInvite | undefined {
-    return this.invites.get(hashOf(code))?.invite;
+    if (!this.enabled) return undefined;
+    const invite = this.invites.get(hashOf(code))?.invite;
+    if (this.organisation && invite?.role === "admin" && (!invite.inviteId || code.length !== 16)) return undefined;
+    return invite;
   }
 
   set(code: string, invite: PendingInvite): this {
-    this.invites.set(hashOf(code), { invite, code });
+    if (!this.enabled) throw new Error("Invitations disabled");
+    this.invites.set(hashOf(code), invite.inviteId ? { invite } : { invite, code });
     this.save();
     return this;
   }

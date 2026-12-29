@@ -16,9 +16,14 @@ var ROLES = ["admin", "driver", "viewer"];
 var INVITE_MINUTES = ["15", "60", "1440", "10080"];
 var invitePick = { role: "driver", minutes: "15" }, removing = { id: "" };
 
+function sameInvitation(a, b) {
+  return b.inviteId ? a.inviteId === b.inviteId : !!b.code && a.code === b.code;
+}
+
 function keepPeople(got) {
+  team.invitesEnabled = got.invitesEnabled === true;
   team.people = got.people || []; team.installation = got.installation || {}; team.invites = got.invites || []; team.ledger = got.ledger || null; team.disk = got.disk || null; team.error = "";
-  if (team.invite && !team.invites.some(function (invite) { return invite.code === team.invite.code; })) team.invite = null; // used or expired
+  if (team.invite && !team.invites.some(function (invite) { return sameInvitation(invite, team.invite); })) team.invite = null; // used or expired
 }
 
 /** The People list, re-read while the pane is open so a person who just redeemed a code appears (INV-2054). */
@@ -77,7 +82,7 @@ function watchTeamInvite() {
     // The newest read of the people, so it is kept; the pane is drawn again only when the code was used.
     readLatest(slotIn(team, "read:people"), "/api/people", function (got) {
       if (team.invite !== invite || !Array.isArray(got.invites)) return;
-      var waiting = got.invites.some(function (active) { return active.code === invite.code; });
+      var waiting = got.invites.some(function (active) { return sameInvitation(active, invite); });
       keepPeople(got);
       if (!waiting && teamPaneOpen()) render();
     }, function () {}).finally(function () {
@@ -111,8 +116,9 @@ function personFacts(person) {
   ].join(" · ");
 }
 
-function minutesPick() {
+function minutesPick(privileged) {
   var lasts = selectOf(INVITE_MINUTES.map(function (n) { return [n, t("ui.next.team.lasts." + n)]; }), invitePick.minutes);
+  if (privileged) { lasts.value = "15"; lasts.disabled = true; }
   lasts.addEventListener("change", function () { invitePick.minutes = lasts.value; });
   return labelled(t("ui.next.team.lasts"), lasts);
 }
@@ -129,7 +135,7 @@ function personActs(person) {
   out.addEventListener("click", function () {
     postJson("/api/principals/logout", { principalId: person.id }).then(function () { toast(t("ui.next.team.signedOut", { name: person.name })); }, failed);
   });
-  acts.appendChild(code);
+  if (team.invitesEnabled) acts.appendChild(code);
   // Signing the only admin out everywhere can leave nobody able to sign back in to the settings.
   if (person.lastAdmin) { acts.appendChild(el("span", "why", t("ui.next.team.lastAdmin"))); return acts; }
   acts.appendChild(out);
@@ -215,11 +221,16 @@ function inviteForm(personal) {
   var as = selectOf([["driver", t("ui.next.team.role.driver")], ["viewer", t("ui.next.team.role.viewer")], ["admin", t("ui.next.team.role.admin")]], invitePick.role);
   var note = el("input");
   note.maxLength = 80; note.placeholder = t("ui.next.team.inviteWhoPlaceholder");
-  as.addEventListener("change", function () { invitePick.role = as.value; });
+  var duration = minutesPick(as.value === "admin");
+  as.addEventListener("change", function () {
+    invitePick.role = as.value;
+    var updated = minutesPick(as.value === "admin");
+    duration.replaceWith(updated); duration = updated;
+  });
   invite.addEventListener("click", function () {
     newCode({ role: as.value, note: note.value.trim() }, function () { note.value = ""; delete note.dataset.edited; });
   });
-  [labelled(t("ui.next.team.inviteRole"), as), labelled(t("ui.next.team.inviteWho"), note), minutesPick(), invite].forEach(function (node) { row.appendChild(node); });
+  [labelled(t("ui.next.team.inviteRole"), as), labelled(t("ui.next.team.inviteWho"), note), duration, invite].forEach(function (node) { row.appendChild(node); });
   return row;
 }
 
@@ -236,6 +247,17 @@ function peopleBlock() {
   box.appendChild(list);
   var panel = el("div", "invite-panel");
   panel.appendChild(el("h3", "group", t("ui.next.team.inviteTitle")));
+  if (!personal) {
+    var enabled = team.invitesEnabled;
+    panel.appendChild(el("p", "guidance", t(enabled ? "ui.next.team.policyOn" : "ui.next.team.policyOff")));
+    var toggle = el("button", "act", t(enabled ? "ui.next.team.disableCodes" : "ui.next.team.enableCodes"));
+    toggle.addEventListener("click", function () {
+      var request = sendOnce(team, "policySaving", function () { return postJson("/api/people/invite-policy", { enabled: !enabled }); });
+      if (request) request.then(loadPeople, failed);
+    });
+    panel.appendChild(toggle);
+    if (!enabled) { box.appendChild(panel); return box; }
+  }
   panel.appendChild(inviteForm(personal));
   if (team.invite) panel.appendChild(inviteCard(team.invite));
   var waiting = team.invites || [];

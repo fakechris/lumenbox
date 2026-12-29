@@ -892,6 +892,10 @@ try {
   await deepLink.locator(".settings-shell .settings-nav").waitFor();
   await deepLink.goto(teamUrl);
   await deepLink.getByRole("heading", { name: "People", exact: true }).waitFor();
+  const enableCodes = deepLink.getByRole("button", { name: "Allow invite code sign-in" });
+  await enableCodes.waitFor();
+  assert.equal(await deepLink.getByRole("button", { name: "Make an invitation" }).count(), 0);
+  await enableCodes.click();
   await deepLink.getByRole("button", { name: "Make an invitation" }).click();
   const invite = deepLink.locator("#view .card-code");
   await invite.waitFor();
@@ -903,6 +907,13 @@ try {
   await invite.waitFor({ state: "hidden", timeout: 8000 });
   await deepLink.locator(".person-row strong", { hasText: "Invited colleague" }).waitFor();
   assert.equal(deepLink.url(), teamUrl, "the invite updates without navigating away");
+  await deepLink.getByRole("button", { name: "Make an invitation" }).click();
+  await invite.waitFor();
+  const cancelled = await invite.textContent();
+  await deepLink.getByRole("button", { name: "Turn off and cancel pending codes" }).click();
+  await enableCodes.waitFor();
+  assert.equal((await guest.request.post(`${meta.base}/api/login`, { data: { code: cancelled, name: "Other" } })).status(), 403);
+  assert.equal((await guest.request.get(`${meta.base}/api/me`)).status(), 200, "existing signed-in accounts are preserved");
   await guest.close();
   await admin.close();
   console.log("settings: deep links, browser history and invite redemption passed");

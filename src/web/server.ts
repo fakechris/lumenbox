@@ -8,6 +8,7 @@ import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
+import { LoginLimitsStore } from "./login-limits-store.ts";
 import { CodeAttempts } from "./code-attempts.ts";
 import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
@@ -289,8 +290,8 @@ import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
 import { configChangeNames, quotaActs, scopeActs, unrecorded, unrecordedMint } from "./admin-act.ts";
 import { boxRules, upgradeChecks } from "./personal-box-routes.ts";
-import { openRoster, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
-import { redeemInvite } from "../host/invite-redeem.ts";
+import { openRoster, roleLabel } from "../host/installation.ts";
+import { bindInvite } from "./chat-invite.ts";
 import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts";
 import { installationIdentity } from "./installation-identity.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
@@ -919,9 +920,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
    * nonce; in memory like the knocks, and for the same reason — a dance that
    * does not survive a restart costs the person one more click.
    */
-  const invites = new InviteStore(join(agentboxHome(), "invites.json"), line => log(line));
+  const organisation = () => principals.installation().mode === "organisation";
+  const invites = new InviteStore(join(agentboxHome(), "invites.json"), log, Date.now(), organisation());
   // Wrong codes, bounded per source and overall, so a code that lives a week cannot be guessed (INV-2078).
-  const codeAttempts = new CodeAttempts();
+  const limitStore = organisation() ? new LoginLimitsStore(agentboxHome(), log) : undefined;
+  let signIns: SignInGuard = signInGuard({ enabled: false, record: () => {}, log });
+  const codeAttempts = new CodeAttempts(undefined, undefined, limitStore, seconds => signIns.overallCodeLimit(seconds));
   const newInviteCode = (): string => {
     // Unambiguous alphabet — no 0/O, 1/I/L — because this travels by voice and by
     // hand. Six characters of 31 ≈ 10^9, plenty for 15 minutes and one use.
@@ -1150,7 +1154,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
   const agentGone = (id: string, by = "host") => agentRemoved({ policy: orchestrator.policy, questions, secrets: pendingSecrets, handovers: pendingHandovers }, id, by); // what waits on a person ends with its agent (INV-2849)
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
-  const organisation = () => principals.installation().mode === "organisation";
   const waitWorld = { organisation, person: (id: string) => recordPerson(principals, id),
     workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); } };
   const waitStanding = memberWaitsOf(waitWorld);
@@ -1498,36 +1501,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       });
       log(`channel ${request.channel}: ${request.senderLabel} (${request.identity}) knocked`);
     },
-    bind: (code, identity, senderLabel) => {
-      const wait = codeAttempts.waitFor(`chat:${identity}`);
-      if (wait !== undefined) return `Too many wrong codes; try again in ${wait} seconds.`;
-      const invite = invites.get(code);
-      if (invite === undefined || invite.expiresAt < Date.now()) {
-        invites.delete(code);
-        if (codeAttempts.failed(`chat:${identity}`)) log(`channel bind: too many wrong codes (${identity}); refusing codes for a while`);
-        return "That code is not live — a code works once, until it expires (15 minutes unless the admin chose longer). Ask for a fresh one.";
-      }
-      // An identity that already belongs to somebody is not re-linkable by code —
-      // the save layer would drop the duplicate claim silently, and this reply
-      // would then lie about what happened. Said here instead, before the code is
-      // spent. (The identity arrived on the live wire, so its incarnation is
-      // current by construction; the knock path is where observation and commit
-      // can drift apart.)
-      if (principals.isKnown(identity)) {
-        const owner = principals.resolve(identity);
-        return `This id is already linked to ${owner.name}. Nothing to do — just say what you need done.`;
-      }
-      // Deleted before the roster write: a code that races two senders admits one.
-      invites.delete(code);
-      let redeemed: ReturnType<typeof redeemInvite>;
-      try { redeemed = redeemInvite(principals, invite, identity, senderLabel); } catch (error) { if (error instanceof PersonalInstallationOnly) return error.message; throw error; }
-      knocks.delete(identity);
-      if (redeemed.kind === "gone") return "That code was made for someone no longer on this installation. Ask for a fresh one.";
-      log(`channel bind: ${identity} ${redeemed.kind === "linked" ? `linked to ${redeemed.person.name}` : `joined as ${invite.role}`}`);
-      return redeemed.kind === "linked"
-        ? `Linked — you are ${redeemed.person.name} (${redeemed.person.role}) here now. Just say what you need done.`
-        : `You're in as ${invite.role}. Just say what you need done; @AgentName first picks who does it.`;
-    },
+    bind: (code, identity, senderLabel) => bindInvite(code, identity, senderLabel, {
+      principals, invites, codeAttempts, signIns, clearKnock: id => knocks.delete(id), log,
+    }),
     // A card's button or a one-word reply answers the approval pushed there, on the page's path: the person on the record, the agent told (INV-2342).
     answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
     replyOutcome: replyClaims.outcome,
@@ -2794,8 +2770,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   let secureCookies = false;
   /** Where this installation is reachable and what that requires (exposure.ts); set before the server listens. */
   let exposure: Exposure | undefined;
-  /** Sign-in limits and their record (sign-in-limits.ts, R4): nothing at local; set with the level, before the server listens. */
-  let signIns: SignInGuard = signInGuard({ enabled: false, record: () => {}, log });
+
   /** Desktop streams (desktop-streams.ts, R6/R8): tickets off local, the record of who watched at every level, the idle limit off local. */
   const desktopTickets = new DesktopTickets();
   let desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log) });
@@ -3066,7 +3041,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       }
       if (route === "GET /login") {
         const locale = localeOf(req, url); // a code, or a Feishu door to the same session (INV-1701)
-        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next"))), "text/html");
+        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next")), invites.enabled), "text/html");
         return;
       }
       const accountReply = await accountRoute(route, req, {
@@ -3134,6 +3109,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       }
       if (route === "POST /api/operator-session") {
         if ((exposure?.level ?? "local") !== "local") { send(res, 403, apiError("token-not-here")); return; }
+        if (mustWait(req, res, "operator")) return;
         const source = `op:${req.socket.remoteAddress ?? "unknown"}`, wait = codeAttempts.waitFor(source);
         if (wait !== undefined) { send(res, 429, apiError("code-attempts", { seconds: wait })); return; }
         let body: Record<string, unknown>;
@@ -3146,11 +3122,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           typeof body.credential === "string" ? body.credential : "",
         );
         if (!check.allow) {
+          signIns.failed(attemptFrom(req, "operator"), "wrong-credential");
           if (codeAttempts.failed(source)) log(`web operator unlock: too many wrong attempts from ${source}; pausing for a while`);
           send(res, 401, apiError("operator-cred-invalid"));
           return;
         }
         if ("setCookie" in check && check.setCookie) res.setHeader("set-cookie", check.setCookie);
+        signIns.succeeded(attemptFrom(req, "operator"));
         const redirect = safeNext(typeof body.next === "string" ? body.next : undefined) ?? "/";
         send(res, 200, { ok: true, redirect });
         return;
@@ -4372,7 +4350,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               ...person, usableSignIns: usableSignIns(person), retiredSignIns: person.identities.filter(identity => retiredSignIn(person, identity)),
             })), installation: principals.installation(),
             contacts: principals.channelContacts(), knocks: [...knocks.values()],
-            invites: invites.list().map(({ code, role, principalId, expiresAt }) => ({ code, role, principalId, expiresAt })),
+            invites: invites.list().map(({ role, principalId, expiresAt }) => ({ role, principalId, expiresAt })),
           });
           return;
         }
@@ -6440,7 +6418,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   secureCookies = exposure.secureCookies;
   proxies = trustedProxies(process.env.AGENTBOX_TRUSTED_PROXIES);
   if (exposure.level !== "local") desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log), idleMs: DESKTOP_IDLE_MS });
-  signIns = signInGuard({ enabled: exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log });
+  signIns = signInGuard({
+    enabled: organisation() || exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log,
+    ...(limitStore && { store: limitStore, alert: (door, seconds) => { adminAlerts.loginLimit(door, seconds); } }),
+  });
   try {
     await once(server.listen(options.port, host), "listening");
     box = await orchestrator.connectBox();

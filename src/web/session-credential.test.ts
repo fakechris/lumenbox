@@ -9,6 +9,7 @@
  * before the fix: `POST /api/prompt` reached body validation as a viewer.
  */
 
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -28,6 +29,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 test("a login hands out a session, never the installation token; the session authenticates and carries the roster's role", async () => {
   const home = tempDir("agentbox-session-credential-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -83,6 +85,7 @@ test("a login hands out a session, never the installation token; the session aut
 
 test("one vocabulary, three entrances, and signing one person out of everywhere (INV-537)", async () => {
   const home = tempDir("agentbox-roles-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -132,6 +135,7 @@ test("one vocabulary, three entrances, and signing one person out of everywhere 
 
 test("a box is for its members: the list, the web, and the chat door all say the same thing (INV-538)", async () => {
   const home = tempDir("agentbox-members-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -193,6 +197,7 @@ test("a box is for its members: the list, the web, and the chat door all say the
 
 test("what needs me is mine, through the route the page uses (INV-543)", async () => {
   const home = tempDir("agentbox-attention-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

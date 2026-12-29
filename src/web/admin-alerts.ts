@@ -125,7 +125,15 @@ export class AdminAlerts {
     }
   }
 
+  loginLimit(door: string, seconds: number) {
+    return this.deliver("", undefined, undefined, { door, seconds });
+  }
+
   publish(text: string, agentId?: string, detail?: SpendNotice) {
+    return this.deliver(text, agentId, detail);
+  }
+
+  private deliver(text: string, agentId?: string, detail?: SpendNotice, security?: { door: string; seconds: number }) {
     if (this.failed) return;
     const id = randomUUID(), at = new Date().toISOString();
     const turnId = detail?.turnId;
@@ -136,6 +144,16 @@ export class AdminAlerts {
     const runId = turn?.routineRunId;
     const link = alertLink(this.deps.publicUrl(), id);
     const describeFor = (zh: boolean) => {
+      if (security) return [
+        zh ? "登录失败次数过多" : "Repeated sign-in failures",
+        at.slice(0, 19).replace("T", " ") + " UTC · " + security.door,
+        security.door === "all-codes" ?
+          (zh ? "全站验证码尝试已达上限，预计 " + security.seconds + " 秒后可重试。请检查登录审计。" :
+            "The installation-wide code limit was reached. Retry in " + security.seconds + "s. Check the sign-in audit.") :
+        zh ? "已限制该来源或账号 " + security.seconds + " 秒。请核对登录审计中的来源和后续成功登录记录。" :
+          "Sign-in from this source or account is limited for " + security.seconds + "s. Check the sign-in audit for the source and subsequent successful sign-ins.",
+        "sign-ins.jsonl · " + id.slice(0, 8),
+      ].join("\n");
       const source = conversation?.startsWith("routine/") ? (zh ? "自动任务 " : "Automation ") + clean(conversation.slice(8))
         : conversation === "main" ? (zh ? "主对话" : "Main conversation") : conversation ? (zh ? "其他会话" : "Other conversation") : "";
       const age = turn && Math.max(0, Math.floor((Date.parse(at) - Date.parse(turn.at)) / 1000));

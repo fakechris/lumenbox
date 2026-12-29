@@ -142,7 +142,7 @@ try {
   await context.clearCookies();
   await page.goto(base + "/?lang=en");
   assert.equal(new URL(page.url()).pathname, "/login");
-  assert.equal(await page.locator("#code").count(), 1);
+  assert.equal(await page.locator("#code").count(), 0);
   assert.equal(await page.locator('#op-unlock, a[href="/bootstrap"]').count(), 0);
   assert.doesNotMatch(await page.textContent("body"), /kubectl|ui-token|operator credential/i);
   // The member link starts with a server redirect. Intercept its first hop, since

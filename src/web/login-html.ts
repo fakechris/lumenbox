@@ -8,15 +8,9 @@
 import { DRAFTS_FORGET_JS } from "./next-draft-ui.ts";
 
 /**
- * The door, for somebody who has an invite code and no session yet.
- *
- * Its own page rather than a mode of the app, because it is reached *before*
- * authentication and must therefore be the one place the token gate lets through.
- * Redeeming a code hands out the installation's UI token as well as the identity
- * cookie: the code is the credential that admits a person, and their role — what
- * they may actually do once inside — comes from the roster, checked per request.
- * Removing somebody from the roster drops them to viewer; rotating the token ends
- * every session at once. Both are said plainly here rather than discovered later.
+ * The public sign-in page. The server removes the invite form and submission code
+ * when the organisation only accepts its configured channels. Saved accounts and
+ * channel callbacks work independently of invitations.
  */
 export const LOGIN_HTML = `<!doctype html>
 <html lang="{{@lang}}">
@@ -72,8 +66,10 @@ export const LOGIN_HTML = `<!doctype html>
 <div class="card">
   <div class="top">{{@brand.home}}</div>
   <h1>{{@brand.signIn}}</h1>
+  <!--invite-->
   <p class="sub">{{ui.login.an-admin-gives-you-a}}</p>
   <p class="add-hint" id="add-hint" hidden>{{ui.login.add-another-account-hint}}</p>
+  <!--/invite-->
   <section class="saved" id="saved" hidden>
     <div class="saved-head"><span>{{ui.login.saved-accounts}}</span></div>
     <div class="saved-list" id="saved-list"></div>
@@ -83,24 +79,28 @@ export const LOGIN_HTML = `<!doctype html>
     </div>
   </section>
   <!--bootstrap-setup--><p class="setup-banner"><a href="/bootstrap">{{ui.login.set-up-the-first-administrator}}</a> {{ui.login.on-a-new-installation}}</p><!--/bootstrap-setup--><!--sign-in-doors-->
+  <!--invite-->
   <label for="code">{{ui.login.invite-code}}</label>
   <input id="code" autocomplete="off" spellcheck="false" placeholder="4F7KQZ" autofocus>
   <label for="name">{{ui.login.your-name}}</label>
   <input id="name" autocomplete="name" placeholder="{{ui.login.how-your-work-should-be}}">
-  <button id="go" data-next="">{{ui.login.sign-in}}</button>
-  <div class="err" id="err"></div>
+  <button id="go">{{ui.login.sign-in}}</button>
   <div class="note">{{ui.login.codes-last-15-minutes-and}}</div>
+  <!--/invite-->
+  <div class="err" id="err" data-next=""></div>
 </div>
 <script>
-var go = document.getElementById("go");
+
 var qs = new URLSearchParams(location.search);
 var lang = qs.get("lang");
-var homeUrl = go.getAttribute("data-next") || (lang === "zh" || lang === "en" ? "/?lang=" + lang : "/");
+var homeUrl = document.getElementById("err").getAttribute("data-next") || (lang === "zh" || lang === "en" ? "/?lang=" + lang : "/");
 var ROLE = { owner: "{{ui.installation.owner}}", admin: "{{ui.role.admin}}", driver: "{{ui.role.driver}}", viewer: "{{ui.role.viewer}}" };
+/*invite*/
 // an invite link, /login?code=… (INV-1690)
 var invited = /^[A-Za-z0-9]{4,16}$/.test(qs.get("code") || "") ? qs.get("code") : "";
 if (invited) document.getElementById("code").value = invited;
 if (qs.get("add") === "1") document.getElementById("add-hint").hidden = false;
+/*/invite*/
 ${DRAFTS_FORGET_JS}
 function loadSaved() {
   fetch("/api/accounts").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
@@ -162,6 +162,8 @@ document.getElementById("clear-all").onclick = function () {
   }).then(function (r) { if (r.ok) draftsForget(""); loadSaved(); });
 };
 loadSaved();
+/*invite*/
+var go = document.getElementById("go");
 function submit() {
   var code = document.getElementById("code").value.trim();
   var name = document.getElementById("name").value.trim();
@@ -184,6 +186,7 @@ go.onclick = submit;
 document.addEventListener("keydown", function (e) {
   if (e.key === "Enter" && e.target && (e.target.id === "code" || e.target.id === "name")) submit();
 });
+/*/invite*/
 </script>
 </body>
 </html>`;

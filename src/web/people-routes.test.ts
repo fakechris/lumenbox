@@ -3,6 +3,7 @@
  * keeps an admin, the People list says how each person signs in and when they were last active, a code
  * says who it is for and lasts as long as it says, and a person's own code brings back the same person.
  */
+import { enableTestInvites } from "../testing/invite-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -36,6 +37,7 @@ const login = async (code: string, name: string) => {
 
 test("the roster keeps an admin; a code says who it is for; a person's own code brings back the same person", async t => {
   const home = tempDir("agentbox-people-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   const previousPublicUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home;
@@ -55,8 +57,11 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     const forAda = (await (await post("/api/channels/invite", { role: "admin", note: "Ada, finance", minutes: 60 })).json()) as Code;
     assert.equal(forAda.role, "admin");
     assert.equal(forAda.note, "Ada, finance");
-    assert.ok(forAda.expiresAt >= before + 60 * 60_000 && forAda.expiresAt <= Date.now() + 60 * 60_000);
-    const listed = (await people()).invites.find(invite => invite.code === forAda.code);
+    assert.equal(forAda.code.length, 16);
+    assert.ok(!("link" in forAda), "no administrator credential in a URL");
+    assert.ok(forAda.expiresAt >= before + 15 * 60_000 && forAda.expiresAt <= Date.now() + 15 * 60_000);
+    const listed = (await people()).invites.find(invite => invite.note === forAda.note);
+    assert.equal(listed?.code, undefined, "an admin code is shown only at creation");
     assert.equal(listed?.note, "Ada, finance");
     assert.equal(listed?.role, "admin");
     const forBob = (await (await post("/api/channels/invite", { role: "viewer" })).json()) as Code;
@@ -335,6 +340,7 @@ test("a lifetime is one of the offered ones, and only a roster that loses its ev
 
 test("a week-long code outlives a restart, works once after it, and is never written or logged (INV-2082)", async () => {
   const home = tempDir("agentbox-people-restart-");
+  enableTestInvites(home);
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const logs: string[] = [];
