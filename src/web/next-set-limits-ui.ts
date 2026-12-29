@@ -5,7 +5,7 @@
  * as team memory waits for a person first.
  */
 export const NEXT_SET_LIMITS_JS = `
-var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: null, error: "" };
+var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: null, hookSecret: "", error: "" };
 
 function loadLimits() {
   limits.error = "";

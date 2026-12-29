@@ -42,6 +42,7 @@ import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_HEALTH_JS } from "./next-health-ui.ts";
 import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
 import { ROUTINE_CHAT_JS } from "./next-routine-chat-ui.ts";
+import { NEXT_SET_HELP_HOOK_JS } from "./next-set-help-hook-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
 import { NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts";
@@ -1297,4 +1298,50 @@ test("a change worked out from what is held is worked out when its turn comes, o
   fields[1]!.value = "3";
   block.all().find(n => n.tag === "button" && n.textContent === t("ui.next.settings.save"))!.click(); await settle();
   assert.deepEqual(quota.bodies(), [{ personBoxQuotas: { ada: 3 }, departmentBoxQuotas: {} }]);
+});
+
+test("the help webhook's new signing secret stays on the page after the reads that follow it, and two presses make one", async () => {
+  const { sent, hold } = heldRequests();
+  let view = new FakeNode("div");
+  const hook = { targets: [{ scope: "org", url: "https://hooks.example.test/a" }], deliveries: [] };
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "team", me: { role: "admin" } }, toast() {}, failed() {}, labelled: (_words: string, node: FakeNode) => node,
+    getJson: (path: string) => Promise.resolve(path === "/api/help-webhook" ? hook : {}), postJson: hold,
+    render: () => { view = new FakeNode("div"); view.appendChild(vm.runInContext("helpHookBlock()", ctx)); },
+  }));
+  vm.runInContext(PAGE_READ_JS + NEXT_SET_LIMITS_JS + NEXT_SET_HELP_HOOK_JS + ";loadLimits()", ctx);
+  await settle();
+  const rotate = view.all().find(node => node.tag === "button" && node.textContent === t("ui.next.hook.rotate"))!;
+  rotate.click(); rotate.click();
+  assert.equal(sent.length, 1, "a second secret would make the one shown first wrong");
+  sent[0]!.answer({ scope: "org", secret: "fixture-secret-one" });
+  await settle();
+  assert.match(view.text(), /fixture-secret-one/, "still there after the lists were read again and drawn");
+  view.all().find(node => node.tag === "button" && node.textContent === t("ui.next.apitok.copied"))!.click();
+  assert.doesNotMatch(view.text(), /fixture-secret-one/, "gone once the person has it");
+  const again = () => view.all().find(node => node.tag === "button" && node.textContent === t("ui.next.hook.rotate"))!;
+  again().click();
+  sent[1]!.refuse(new Error("offline"));
+  await settle();
+  again().click();
+  assert.equal(sent.length, 3, "after a refusal it can be pressed again");
+});
+
+test("a supervision model test names the model that was tested, not the one typed while it ran (INV-3895)", async () => {
+  const { sent, hold } = heldRequests();
+  const view = new FakeNode("div");
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "supervision", me: { role: "admin" } }, toast() {}, failed() {}, render() {}, NATIVE_PANES: {}, labelled: (_words: string, node: FakeNode) => node,
+    selectOf: (_rows: unknown, value: string) => Object.assign(new FakeNode("select"), { value }), getJson: () => new Promise(() => {}), postJson: hold,
+  }));
+  vm.runInContext(PAGE_READ_JS + NEXT_SET_SUPERVISION_JS, ctx);
+  vm.runInContext(`supervision.data = { settings: { watchdog: {}, supervisor: { provider: "p", model: "model-a" } }, watchdog: {}, supervisor: { provider: "p", model: "model-a" }, providers: [{ name: "p", label: "P" }], agents: [] }`, ctx);
+  for (const node of vm.runInContext("supervisionFormCards()", ctx) as FakeNode[]) view.appendChild(node);
+  const name = view.all().find(node => node.value === "model-a")!;
+  view.all().find(node => node.tag === "button" && node.textContent === t("ui.next.model.test"))!.click();
+  name.value = "model-b";
+  sent[0]!.answer({ ok: true, ms: 5 });
+  await settle();
+  assert.match(view.text(), /model-a/);
+  assert.doesNotMatch(view.text(), /model-b/);
 });

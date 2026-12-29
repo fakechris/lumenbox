@@ -106,9 +106,10 @@ function supervisionFormCards() {
     postJson("/api/supervision/settings", body).then(function (got) { toast(got.note || t("ui.next.settings.saved2")); loadSupervision(); }, failed);
   });
   test.addEventListener("click", function () {
+    var asked = name.value.trim() || name.placeholder; // what is tested, not what is typed by the time it answers (INV-3895)
     test.disabled = true; note.textContent = t("ui.next.model.testing");
-    postJson("/api/supervision/test", { provider: provider.value, model: name.value.trim() || name.placeholder }, undefined, { keepEdits: true }).then(function (got) {
-      supervision.test = got.ok ? t("ui.next.model.testOk", { model: name.value.trim() || name.placeholder, ms: got.ms || 0 }) : t("ui.next.model.testBad", { error: got.error || "" });
+    postJson("/api/supervision/test", { provider: provider.value, model: asked }, undefined, { keepEdits: true }).then(function (got) {
+      supervision.test = got.ok ? t("ui.next.model.testOk", { model: asked, ms: got.ms || 0 }) : t("ui.next.model.testBad", { error: got.error || "" });
     }, function (error) { supervision.test = t("ui.next.model.testBad", { error: error.message }); }).then(function () { test.disabled = false; note.textContent = supervision.test; });
   });
   keep.addEventListener("click", function () {
