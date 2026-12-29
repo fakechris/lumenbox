@@ -3166,13 +3166,24 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const reason = decision.reason === "access-removed" || decision.reason === "session-expired" ? decision.reason : "sign-in-required";
           const orgView = /\bLumenBoxOrgView\/1\b/.test(req.headers["user-agent"] ?? "");
           const isLocal = (exposure?.level ?? "local") === "local";
-          const operatorUnlock = !orgView && isLocal && Boolean(token)
-            ? { credPath: join(agentboxHome(), "ui-token"), next: safeNext(url.pathname + url.search) ?? "/" }
+          const setup = !orgView && bootstrapPending();
+          const member = !orgView && !setup && organisation();
+          const next = url.searchParams.has("token") ? undefined : safeNext(url.pathname + url.search);
+          const locale = localeOf(req, url);
+          // INV-3892: local exposure permits recovery but does not make a visitor an operator.
+          if (member && url.pathname === "/" && reason !== "access-removed") {
+            const params = new URLSearchParams({ lang: locale });
+            if (next && next !== "/") params.set("next", next);
+            res.writeHead(302, { location: "/login?" + params, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+            res.end();
+            return;
+          }
+          const operatorUnlock = !orgView && isLocal && token && (!member || url.pathname === "/operator")
+            ? { credPath: join(agentboxHome(), "ui-token"), next: url.pathname === "/operator" ? "/" : next ?? "/" }
             : undefined;
-          send(res, 401, signInRecoveryPage(reason, localeOf(req, url), {
-            orgView, setup: !orgView && bootstrapPending(), ...(operatorUnlock ? { operatorUnlock } : {}),
-            ...(url.pathname === "/" && url.searchParams.has("skillDraft") && !url.searchParams.has("token")
-              ? { next: safeNext(url.pathname + url.search) } : {}),
+          send(res, 401, signInRecoveryPage(reason, locale, {
+            orgView, setup, ...(operatorUnlock ? { operatorUnlock } : {}),
+            next: url.pathname === "/" && url.searchParams.has("skillDraft") ? next : undefined,
           }), "text/html");
           return;
         }

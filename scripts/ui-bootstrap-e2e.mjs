@@ -138,6 +138,29 @@ try {
   assert.equal(closedRes.status(), 404);
   assert.match(await page.textContent("body"), /already has an administrator/);
 
+  // A fresh visit after setup offers member sign-in, even on the operator's local port.
+  await context.clearCookies();
+  await page.goto(base + "/?lang=en");
+  assert.equal(new URL(page.url()).pathname, "/login");
+  assert.equal(await page.locator("#code").count(), 1);
+  assert.equal(await page.locator('#op-unlock, a[href="/bootstrap"]').count(), 0);
+  assert.doesNotMatch(await page.textContent("body"), /kubectl|ui-token|operator credential/i);
+  // The member link starts with a server redirect. Intercept its first hop, since
+  // Playwright does not route a second time inside the same redirect chain.
+  await page.route(url => url.origin === base && url.pathname === "/auth/dingtalk", async route => {
+    const start = await route.fetch({ maxRedirects: 0 });
+    assert.equal(start.status(), 302);
+    const target = new URL(start.headers().location);
+    assert.equal(target.origin, "https://login.dingtalk.com");
+    const callback = new URL(target.searchParams.get("redirect_uri"));
+    assert.equal(callback.href, base + "/auth/dingtalk/callback");
+    callback.search = new URLSearchParams({ state: target.searchParams.get("state"), code: "union-ana" });
+    await route.fulfill({ response: start, headers: { ...start.headers(), location: callback.href } });
+  });
+  await page.getByRole("link", { name: "Sign in with DingTalk" }).click();
+  await page.waitForURL(url => url.origin === base && url.pathname === "/");
+  assert.equal(await page.evaluate(async () => (await (await fetch("/api/me")).json()).identity), "dingtalk:ana-staff");
+
   assert.deepEqual(pageErrors, [], `unexpected browser errors: ${pageErrors.join("; ")}`);
   console.log("[ui-bootstrap-e2e] ok: /bootstrap wizard -> review -> DingTalk OAuth -> Admin session");
 } finally {

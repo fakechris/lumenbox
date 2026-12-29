@@ -94,24 +94,25 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.deepEqual(await orgs.readOrganisation(base, token), { identity: "fixture:ou_ana", name: "Ana", role: "admin" }, "and /api/me says who, and as what");
 
   const html = { accept: "text/html", "accept-language": "en" };
-  const checkRecovery = async (path: string, cookie: string, title: RegExp) => {
+  const memberLogin = async (path: string, cookie = "") => {
     const response = await fetch(base + path, { headers: { ...html, cookie } });
-    assert.equal(response.status, 401);
-    assert.match(response.headers.get("content-type")!, /^text\/html/);
+    assert.equal(response.status, 200);
+    assert.equal(new URL(response.url).pathname, "/login");
     const page = await response.text();
-    assert.match(page, title);
-    assert.match(page, /href="\/login"/);
-    assert.doesNotMatch(page, /\?token=/);
+    assert.match(page, /data-sign-in-door="fixture"/);
+    assert.match(page, /id="code"/);
+    assert.doesNotMatch(page, /op-unlock|ui-token|kubectl|operator-session|href="\/bootstrap"/);
+    return page;
   };
-  await checkRecovery("/", "", /Sign in to LumenBox/);
-  await checkRecovery("/?view=settings", `${SESSION_COOKIE}=stale`, /Your session expired/);
+  await memberLogin("/");
+  assert.match(await memberLogin("/?lang=zh"), /登录 LumenBox/);
+  assert.match(await memberLogin("/?view=settings", `${SESSION_COOKIE}=stale`), /data-next="\/\?view=settings"/);
+  assert.doesNotMatch(await memberLogin("/?token=discard-me"), /discard-me/);
+  const operator = await fetch(base + "/operator", { headers: html });
+  assert.equal(operator.status, 401);
+  assert.match(await operator.text(), /id="op-unlock" data-next="\/"/);
   const preview = "/?view=settings&pane=mine&skillDraft=weekly-notes&source=personal&digest=abc&lang=en";
-  const recovery = await fetch(base + preview, { headers: html });
-  assert.equal(recovery.status, 401);
-  const loginHref = /href="(\/login[^"]*)"/.exec(await recovery.text())?.[1]?.replaceAll("&amp;", "&");
-  assert.ok(loginHref);
-  assert.equal(new URL(loginHref, base).searchParams.get("next"), preview);
-  const previewLogin = await (await fetch(base + loginHref)).text();
+  const previewLogin = await memberLogin(preview);
   assert.equal(/id="go" data-next="([^"]+)"/.exec(previewLogin)?.[1]?.replaceAll("&amp;", "&"), preview);
   const previewDoor = /<a class="door"[^>]*href="([^"]+)"/.exec(previewLogin)?.[1];
   assert.ok(previewDoor);
@@ -138,7 +139,11 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   });
   assert.equal(removed.status, 200);
   const cookie = known.headers.getSetCookie()[0]!.split(";")[0]!;
-  await checkRecovery("/", cookie, /Your access was removed/);
+  const removedPage = await fetch(base + "/", { headers: { ...html, cookie } });
+  assert.equal(removedPage.status, 401);
+  const recovery = await removedPage.text();
+  assert.match(recovery, /Your access was removed[\s\S]*href="\/login"/);
+  assert.doesNotMatch(recovery, /id="op-unlock"|ui-token|operator-session|\?token=/);
   const deniedApi = await fetch(base + "/api/me", { headers: { ...html, cookie } });
   assert.equal(deniedApi.status, 401);
   assert.match(deniedApi.headers.get("content-type")!, /^application\/json/);
