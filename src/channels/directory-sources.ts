@@ -39,12 +39,16 @@ export function directoryHelpers(input: {
     });
   const departments = () =>
     sources().flatMap(source => {
-      if (input.directories.status(source) !== "ready") return [];
-      return input.directories.of(source.channelId)!.snapshot!.departments.map(department => ({
+      // A sync that failed, or one grown old, keeps the last complete snapshot: its departments are still the ones limits are
+      // set for and counted against (INV-3885). Only who may be given something new waits for a fresh sync (Directories.membership).
+      const status = input.directories.status(source), snapshot = input.directories.of(source.channelId)?.snapshot;
+      if (status === "not-synced" || status === "changed" || !snapshot) return [];
+      return snapshot.departments.map(department => ({
         key: departmentQuotaKey(source, department.vendorId),
         vendorId: department.vendorId,
         name: department.name,
         channelId: source.channelId,
+        ...(status === "ready" ? {} : { retained: true }),
       }));
     });
   return { credentials, sources, departments };
