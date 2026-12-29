@@ -4298,8 +4298,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "ReadHistory": {
-      if (typeof input.around === "string" && input.around.startsWith("prior:")) {
-        const text = context.priorRead?.(input.around);
+      if (context.priorRead && typeof input.around === "string" && input.around.startsWith("prior:")) {
+        const text = context.priorRead(input.around);
         return text ? { text, recordAs: "[Read earlier message]" } : { text: "Earlier message unavailable.", isError: true };
       }
       if (input.runs !== undefined) return ownHistory(context, input);

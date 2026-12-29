@@ -1863,7 +1863,7 @@ ${outcome.text}`;
   const prior = deps.historyPrecheck && !continuing && !isolated && !sideWork && !audit && !routineContext &&
     personOpened && inbound.length === 1 && rosterTools.some(t => t.name === "ReadHistory")
     ? turnPrecheck(deps.registry, agent.id, historyConversation, inbound[0]!.id, speakersOf(inbound).by?.[0], turnText,
-      JSON.stringify(messages) + beside, deps.historyPrecheck.allow, deps.historyPrecheck.held)
+      () => JSON.stringify(messages) + beside, deps.historyPrecheck.allow, deps.historyPrecheck.held)
     : undefined;
   if (!continuing) messages.push({ role: "user", content: turnText + beside + (prior?.text ?? "") });
   showEvidence(messages, readKept);

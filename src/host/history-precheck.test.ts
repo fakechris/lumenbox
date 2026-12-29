@@ -46,8 +46,10 @@ test("visible, ambiguous, overly frequent and unavailable history stays out of t
   assert.equal(precheck(ask, { ...source([]), load() { throw Error("unavailable"); } }, ""), undefined);
   assert.equal(precheck(ask, source([...Array.from({ length: 6 }, (_, i) => note("青松", String(i))), summary(6)]), ""), undefined);
   assert.equal(precheck("之前 INV-701 的方案", source([note("INV-7012", "a"), summary(1)]), ""), undefined);
+  assert.equal(precheck("之前 INV-701extra", source([note("INV-701", "a"), summary(1)]), ""), undefined);
+  assert.equal(precheck("之前 INV-701", source([note("INV-701extra", "a"), summary(1)]), ""), undefined);
   const terms = ["AAA", "BBB", "CCC", "DDD", "EEE"];
-  const hints = precheck("上次 " + terms.join(" "), source([...terms.map(t => note(t, t)), summary(terms.length)]), "")!;
+  const hints = precheck(`上次 ${terms.join(" ")}`, source([...terms.map(t => note(t, t)), summary(terms.length)]), "")!;
   assert.equal(hints.text.match(/prior:/g)?.length, 3);
   assert.ok(Buffer.byteLength(hints.text) <= 400);
 });
@@ -69,7 +71,7 @@ test("the real turn exposes an ephemeral pointer only when enabled and resolves 
       },
       drive: async ({ registry, frontId, say }) => {
         seed = conversation => {
-          registry.appendTranscript(frontId, note("INV-701 周三" + " ".repeat(140) + "说明附后", "record"), conversation);
+          registry.appendTranscript(frontId, note(`INV-701 周三${" ".repeat(140)}说明附后`, "record"), conversation);
           registry.appendTranscript(frontId, summary(1), conversation);
         };
         await say("上次 INV-701 定的哪天？");
@@ -93,5 +95,53 @@ test("the real turn exposes an ephemeral pointer only when enabled and resolves 
     } finally {
       ep.cleanup();
     }
+  }
+});
+
+test("another principal cannot steer a turn that has a live pointer", async () => {
+  const { runEpisode } = await import("./scenario.ts");
+  const { personRoot } = await import("../agents/principal-root.ts");
+  const opened: (string | undefined)[][] = [];
+  let prepare: (thread: string) => void;
+  let interrupt: () => void;
+  let sent = false;
+  let duringRead = "";
+  let following = "";
+  const episode = await runEpisode({
+    team: [{ name: "Reader" }], says: [], principalId: "reader",
+    historyPrecheck: scope => scope.person === "reader",
+    turnOpening: async (id, batch) => {
+      opened.push(batch.map(m => m.principalId));
+      if (opened.length === 1) prepare(workHistoryConversation(batch[0]?.work, id, "main"));
+    },
+    drive: async ({ registry, frontId, bus, say }) => {
+      prepare = thread => {
+        registry.appendTranscript(frontId, note("INV-701 周三", "first"), thread);
+        registry.appendTranscript(frontId, summary(1), thread);
+      };
+      interrupt = () => bus.sendFromUser(frontId, "Another request", {
+        principalId: "visitor", execution: personRoot("visitor"), workRelation: "continue",
+      });
+      await say("上次 INV-701 定的哪天？");
+    },
+    script: ({ messages }) => {
+      if (!sent && JSON.stringify(messages).includes("prior:first")) {
+        sent = true;
+        interrupt();
+        return { call: "ReadHistory", input: { around: "prior:first" } };
+      }
+      if (opened.length === 1) duringRead = JSON.stringify(messages);
+      else following = JSON.stringify(messages);
+      return { say: "Acknowledged." };
+    },
+  });
+  try {
+    assert.ok(sent);
+    assert.match(duringRead, /周三/);
+    assert.doesNotMatch(duringRead, /Another request/);
+    assert.deepEqual(opened, [["reader"], ["visitor"]]);
+    assert.doesNotMatch(following, /周三/);
+  } finally {
+    episode.cleanup();
   }
 });
