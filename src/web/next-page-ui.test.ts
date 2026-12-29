@@ -1431,7 +1431,7 @@ test("Mine Tokens guides an unsigned fresh install to bootstrap and handles an o
   settings.me.identity = null; mine.setup = null;
   assert.equal(notice(), null, "unknown setup state does not invent a bootstrap path");
   let failure: unknown, loaded = 0;
-  const tokensBlock = pageFunction("tokensBlock", {
+  const tokensBlock = pageFunction("tokensBlock", { ...pageRead,
     ...globals, tokenSetupNotice: notice, loadMine: () => { loaded++; }, failed: (error: unknown) => { failure = error; },
     postJson: () => Promise.reject({ data: { code: "token-needs-person" } }),
   }) as () => Fake;
