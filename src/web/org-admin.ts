@@ -85,7 +85,7 @@ label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px
 .handover-preview label{margin-right:auto;min-width:0;flex-wrap:wrap}
 .handover-preview select{min-width:0}
 input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-border-strong);border-radius:var(--set-radius-control);padding:6px 8px;background:var(--surface);color:var(--text)}
-#notice:empty{display:none}#notice{background:var(--ok-soft);color:var(--ok);padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);font-size:var(--set-fs-body)}
+.setting[inert]{opacity:.6}#notice:empty{display:none}#notice{background:var(--ok-soft);color:var(--ok);padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);font-size:var(--set-fs-body)}
 #notice[role=alert]{background:var(--bad-soft);color:var(--bad)}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--set-stage-gap)}
 .grid a:hover{border-color:var(--accent);background:var(--accent-soft)}
@@ -128,12 +128,18 @@ function action(r,label,run,style){
   };
   return b;
 }
+// A change on its way holds the pane (INV-3846): nothing else on it can be started until it is answered, so two
+// answers never race for the notice and a field cannot offer a second save of what the first already changed.
+let writing=0;
 async function api(path,body){
-  const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
-  const data=await res.json().catch(()=>null);
-  if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
-  if(!res.ok||!data){if([401,403].includes(res.status))panel.replaceChildren();throw Error(data?.error||String(res.status))}
-  return data
+  if(body){writing++;panel.inert=true}
+  try{
+    const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
+    const data=await res.json().catch(()=>null);
+    if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
+    if(!res.ok||!data){if([401,403].includes(res.status))panel.replaceChildren();throw Error(data?.error||String(res.status))}
+    return data
+  }finally{if(body&&--writing===0)panel.inert=false}
 }
 const roles=[["driver","{{ui.org.console.member}}"],["viewer","{{ui.org.console.viewer}}"],["admin","{{ui.org.console.admin}}"]];
 let door="", dept="", generation=0;
@@ -158,11 +164,12 @@ function confirmAction(button,question){
 }
 async function change(button,path,body,question){
   if(!await confirmAction(button,question)){button.disabled=false;button.focus();return}
-  const result=await api(path,body);
-  if(result.held)return draw("{{ui.org.console.sync-needs-review}}");
-  if(result.locked?.length)return draw("{{ui.org.console.locked}} "+result.locked.join(", "));
-  if(result.restartNeeded)return draw("{{ui.org.console.restart}}");
-  await draw(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
+  // What came of it is said on the pane it was done on: opened another meanwhile, that one is drawn without it.
+  const at=location.hash,result=await api(path,body),told=message=>draw(location.hash===at?message:"");
+  if(result.held)return told("{{ui.org.console.sync-needs-review}}");
+  if(result.locked?.length)return told("{{ui.org.console.locked}} "+result.locked.join(", "));
+  if(result.restartNeeded)return told("{{ui.org.console.restart}}");
+  await told(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
 }
 function peopleView(people,inventory){
   if(!people.length)return add(panel,"p","{{ui.org.console.emptyPeople}}");

@@ -9,16 +9,15 @@ var boxMore = { waitingForSetup: false, quotas: null, directories: null, nodes: 
 /** Each thing here is read whole, through its own slot (page-read.ts): a late answer never replaces a later one, or what a save left. */
 function boxMoreSlot(path) { return boxMore.reads[path] || (boxMore.reads[path] = readSlot()); }
 function readQuotas() { readLatest(boxMoreSlot("/api/quotas"), "/api/quotas", function (got) { boxMore.quotas = got; if (next.view === "settings") render(); }, function () {}); }
-function readBrowserSites(afterSaves) {
-  readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; boxMore.sitesUnread = ""; if (next.view === "settings") render(); }, function (error) {
-    // Read again after saves whose answers were not taken in: what is held may be older than what was saved, so it is
-    // not offered for editing (a list saved whole from it would undo a save); the block says so and offers the read again.
-    if (afterSaves === true) { boxMore.sitesUnread = (error && error.message) || String(error); render(); }
-  });
-}
-/** A change to the browser's sites, which answers with the whole list: taken in, or read again if another change was on its way. */
-function writeBrowserSites(body, refused) {
-  writeLatest(boxMoreSlot("/api/browser-sites"), postJson("/api/browser-sites", body), { whole: function (got) { boxMore.sites = got; render(); }, again: function () { readBrowserSites(true); }, failed: refused || failed });
+function readBrowserSites() { readLatest(boxMoreSlot("/api/browser-sites"), "/api/browser-sites", function (got) { boxMore.sites = got; if (next.view === "settings") render(); }, function () {}); }
+/**
+ * A change to the browser's sites, which are saved whole and answered whole. What is sent is worked out by "change"
+ * from the list held when its turn comes, one change at a time, so a second site added while the first is on its way
+ * is added to a list that has the first (INV-3847). "change" returns nothing when the list already says it.
+ */
+function changeBrowserSites(change, refused) {
+  writeNext(boxMoreSlot("/api/browser-sites"), function () { var body = change(boxMore.sites || {}); return body ? postJson("/api/browser-sites", body) : null; },
+    { whole: function (got) { boxMore.sites = got; render(); }, failed: refused || failed });
 }
 function loadBoxMore(organisationOnly) {
   var also = function (path, keep) { readLatest(boxMoreSlot(path), path, function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
@@ -38,14 +37,7 @@ function browserSitesBlock() {
   var sites = boxMore.sites;
   if (!sites || !(settings.me && settings.me.role === "admin")) return null;
   var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
-  var save = function (next2) { writeBrowserSites({ sites: next2 }); };
   box.appendChild(el("h2", "group", t("ui.bsites.title")));
-  if (boxMore.sitesUnread) {
-    var unread = el("p", "why", t("ui.next.read.failed", { error: boxMore.sitesUnread })), again = el("button", "act", t("ui.next.read.again"));
-    again.addEventListener("click", function () { again.disabled = true; readBrowserSites(true); });
-    box.appendChild(unread); box.appendChild(again);
-    return box;
-  }
   if (sites.embeddedHost) box.appendChild(el("p", "tc-say", t("ui.bsites.embedded")));
   // The rule in force, in one sentence for this edition (owner's decision 2026-11-30): open on a personal computer unless its switch is on.
   var personal = sites.edition === "personal";
@@ -58,7 +50,7 @@ function browserSitesBlock() {
     flip.setAttribute("role", "switch"); flip.setAttribute("aria-checked", String(sites.onlyListed === true)); flip.setAttribute("aria-label", t("ui.bsites.switch"));
     flip.addEventListener("click", function () {
       flip.disabled = true;
-      writeBrowserSites({ onlyListed: !sites.onlyListed }, function (error) { flip.disabled = false; failed(error); });
+      changeBrowserSites(function (held) { return { onlyListed: !held.onlyListed }; }, function (error) { flip.disabled = false; failed(error); });
     });
     head.appendChild(text); head.appendChild(flip); box.appendChild(head);
   }
@@ -69,13 +61,17 @@ function browserSitesBlock() {
   entries.forEach(function (site) {
     var chip = el("span", "chip tc-site", site), drop = el("button", "tc-x", "×");
     drop.setAttribute("aria-label", t("ui.bsites.remove", { site: site }));
-    drop.addEventListener("click", function () { save(entries.filter(function (other) { return other !== site; })); });
+    drop.addEventListener("click", function () {
+      changeBrowserSites(function (held) { var have = held.sites || []; return have.indexOf(site) < 0 ? null : { sites: have.filter(function (other) { return other !== site; }) }; });
+    });
     chip.appendChild(drop); list.appendChild(chip);
   });
   box.appendChild(list);
   var line = el("div", "tc-connect"), input = el("input"), add = el("button", "act", t("ui.bsites.add"));
   input.placeholder = t("ui.bsites.placeholder"); input.setAttribute("aria-label", t("ui.bsites.title"));
-  add.addEventListener("click", function () { var site = input.value.trim(); if (!site) { input.focus(); return; } save(entries.concat([site])); });
+  add.addEventListener("click", function () { var site = input.value.trim(); if (!site) { input.focus(); return; }
+    changeBrowserSites(function (held) { var have = held.sites || []; return have.indexOf(site) >= 0 ? null : { sites: have.concat([site]) }; });
+  });
   line.appendChild(input); line.appendChild(add); box.appendChild(line);
   return box;
 }
@@ -111,17 +107,21 @@ function quotaBlock() {
     fold.appendChild(el("summary", "", t("ui.next.boxset.quota." + group[0]) + " · " + group[1].length));
     group[1].forEach(function (row) {
       var input = numberInput(row.override);
-      inputs.push({ kind: group[0], id: row[group[2]], input: input });
+      inputs.push({ kind: group[0], id: row[group[2]], input: input, shown: row.override });
       body.appendChild(labelled(row.name + (group[0] === "person" ? " · " + t("ui.next.boxset.held", { n: row.held || 0 }) : ""), input));
     });
     fold.appendChild(body); box.appendChild(fold);
   });
   save.addEventListener("click", function () {
-    var all = quotaValue(everyone.value), bad = all.ok ? null : everyone, body = { personalBoxQuota: all.value, personBoxQuotas: {}, departmentBoxQuotas: {} };
+    // Only what the person changed here is sent (the server takes each field on its own): a number shown but not
+    // touched may have been changed elsewhere since it was read, and sending it back would undo that (INV-3850).
+    var same = function (typed, shown) { return typed === (shown === undefined ? null : shown); };
+    var all = quotaValue(everyone.value), bad = all.ok ? null : everyone, body = { personBoxQuotas: {}, departmentBoxQuotas: {} };
+    if (all.ok && !same(all.value, quotas.personalBoxQuota)) body.personalBoxQuota = all.value;
     inputs.forEach(function (row) {
       var read = quotaValue(row.input.value);
       if (!read.ok) { bad = bad || row.input; return; }
-      body[row.kind === "person" ? "personBoxQuotas" : "departmentBoxQuotas"][row.id] = read.value;
+      if (!same(read.value, row.shown)) body[row.kind === "person" ? "personBoxQuotas" : "departmentBoxQuotas"][row.id] = read.value;
     });
     if (bad) { bad.focus(); toast(t("ui.next.boxset.quotaRange")); return; }
     writeLatest(boxMoreSlot("/api/quotas"), postJson("/api/quotas", body), {

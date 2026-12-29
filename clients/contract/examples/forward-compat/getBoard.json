@@ -3,16 +3,16 @@
     {
       "id": "added-later",
       "title": "待开始",
-      "total": 2,
+      "total": 3,
       "cards": [
         {
           "id": "t1",
           "title": "Plan the issue",
           "state": "added-later",
           "topLevelId": "t1",
-          "agentId": "00000000-0000-4000-8000-000000000033",
+          "agentId": "00000000-0000-4000-8000-000000000035",
           "agentName": "Writer",
-          "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+          "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
           "waitsOnMe": true,
           "waitKind": "added-later",
           "summary": "delivered plan.md — the plan",
@@ -33,9 +33,31 @@
               }
             }
           ],
+          "displayState": "added-later",
+          "activity": "added-later",
           "stage": "added-later",
           "needsPerson": true,
           "createdAt": "2026-11-25T10:00:00Z",
+          "updatedAt": "2026-11-28T10:00:00Z",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "id": "t6",
+          "title": "Prepare an answer",
+          "state": "added-later",
+          "topLevelId": "t6",
+          "agentId": "00000000-0000-4000-8000-00000000003c",
+          "agentName": "Reply fixture",
+          "conversationId": "c_1e3sF6ZjtA62vMySYLY04WNB0bxLcibBQP1ZxEOxWlfSbody9DjS40K",
+          "waitsOnMe": false,
+          "deliverableIds": [],
+          "displayState": "added-later",
+          "activity": "added-later",
+          "stage": "added-later",
+          "needsPerson": false,
+          "createdAt": "2026-11-28T10:00:00Z",
           "updatedAt": "2026-11-28T10:00:00Z",
           "fieldAddedLater": {
             "note": "A field this version of the document does not have."
@@ -48,6 +70,8 @@
           "topLevelId": "t4",
           "waitsOnMe": false,
           "deliverableIds": [],
+          "displayState": "added-later",
+          "activity": "added-later",
           "stage": "added-later",
           "needsPerson": false,
           "createdAt": "2026-11-28T10:00:00Z",
@@ -81,11 +105,13 @@
           "state": "added-later",
           "topLevelId": "t1",
           "parentId": "t1",
-          "agentId": "00000000-0000-4000-8000-000000000033",
+          "agentId": "00000000-0000-4000-8000-000000000035",
           "agentName": "Writer",
           "waitsOnMe": false,
           "summary": "Halfway through the draft.",
           "deliverableIds": [],
+          "displayState": "added-later",
+          "activity": "added-later",
           "stage": "added-later",
           "needsPerson": true,
           "createdAt": "2026-11-28T10:00:00Z",

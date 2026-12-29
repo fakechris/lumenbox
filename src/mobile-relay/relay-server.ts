@@ -73,6 +73,7 @@ export interface RelayAdminOptions {
   readonly port: number;
   readonly token?: string;
   readonly statsFile?: string;
+  readonly showIp?: boolean;
   readonly version?: string;
   readonly sampleIntervalMs?: number;
   readonly persistIntervalMs?: number;
@@ -87,6 +88,7 @@ export interface RelayServerOptions {
   readonly maxOutboundQueueBytes?: number;
   readonly memoryWatermarkBytes?: number;
   readonly memoryUsageBytes?: () => number;
+  readonly pingIntervalMs?: number;
   readonly now?: () => number;
   readonly stats?: RelayStats;
   readonly admin?: RelayAdminOptions;
@@ -188,9 +190,26 @@ export async function startRelayServer(
   const maxOutboundQueueBytes = options?.maxOutboundQueueBytes ?? 8 * 1024 * 1024;
   const watermarkBytes = options?.memoryWatermarkBytes ?? 0;
   const readMemory = options?.memoryUsageBytes ?? (() => process.memoryUsage().rss);
+  const pingIntervalMs = options?.pingIntervalMs ?? 25_000;
 
   const hosts = new Map<string, HostSlot>();
   const allSockets = new Set<MinimalWebSocket>();
+  const socketAlive = new Map<MinimalWebSocket, boolean>();
+  const pingTimer =
+    pingIntervalMs > 0
+      ? setInterval(() => {
+          for (const ws of [...allSockets]) {
+            if (!ws.isOpen) continue;
+            if (socketAlive.get(ws) === false) {
+              ws.close(1001, "Ping timeout");
+              continue;
+            }
+            socketAlive.set(ws, false);
+            ws.ping();
+          }
+        }, pingIntervalMs)
+      : undefined;
+  pingTimer?.unref?.();
   const underMemoryPressure = (): boolean => watermarkBytes > 0 && readMemory() >= watermarkBytes;
   const ownsStats = !options?.stats && Boolean(options?.admin);
   const stats =
@@ -202,6 +221,7 @@ export async function startRelayServer(
           readMemory,
           readSocketCount: () => allSockets.size,
           statsFile: options.admin.statsFile,
+          showIp: options.admin.showIp,
           sampleIntervalMs: options.admin.sampleIntervalMs,
           persistIntervalMs: options.admin.persistIntervalMs,
           onWarn: options.admin.onWarn,
@@ -241,7 +261,12 @@ export async function startRelayServer(
     const ws = upgradeServerSocket(req, socket, head, { maxFrameBytes, maxOutboundQueueBytes });
     if (!ws) return;
     allSockets.add(ws);
-    ws.onClose(() => allSockets.delete(ws));
+    socketAlive.set(ws, true);
+    ws.onPong(() => socketAlive.set(ws, true));
+    ws.onClose(() => {
+      allSockets.delete(ws);
+      socketAlive.delete(ws);
+    });
 
     let role: "unassigned" | "host" | "client" = "unassigned";
     let boundSlot: HostSlot | null = null;
@@ -249,6 +274,7 @@ export async function startRelayServer(
     let clientHandshakeDone = false;
 
     ws.onText((text) => {
+      socketAlive.set(ws, true);
       if (underMemoryPressure()) {
         stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
@@ -276,7 +302,7 @@ export async function startRelayServer(
           const slot: HostSlot = { routeId, ws, sessions: new Map() };
           boundSlot = slot;
           hosts.set(routeId, slot);
-          stats?.registerHost(ws, routeId, () => slot.sessions.size);
+          stats?.registerHost(ws, routeId, () => slot.sessions.size, clientIp);
           ws.sendText(JSON.stringify({ type: "host_registered", routeId }));
           ws.onClose(() => {
             stats?.unregister(ws);
@@ -302,7 +328,7 @@ export async function startRelayServer(
           boundSlot = slot;
           clientSessionId = `s_${randomBytes(8).toString("base64url")}`;
           slot.sessions.set(clientSessionId, ws);
-          stats?.registerSession(ws, clientSessionId);
+          stats?.registerSession(ws, clientSessionId, clientIp);
           slot.ws.sendText(JSON.stringify({ type: "session_open", sessionId: clientSessionId }));
           ws.sendText(JSON.stringify({ type: "client_connected", sessionId: clientSessionId }));
           ws.onClose(() => {
@@ -362,6 +388,7 @@ export async function startRelayServer(
     });
 
     ws.onBinary((bytes) => {
+      socketAlive.set(ws, true);
       if (underMemoryPressure()) {
         stats?.recordError("errors503");
         ws.close(1013, "Relay memory pressure");
@@ -466,6 +493,7 @@ export async function startRelayServer(
     ...(stats ? { stats } : {}),
     close: () =>
       new Promise<void>((resolve) => {
+        if (pingTimer) clearInterval(pingTimer);
         if (ownsStats) stats?.stop();
         for (const ws of allSockets) ws.close(1001, "Server shutting down");
         const finishMain = () => server.close(() => resolve());

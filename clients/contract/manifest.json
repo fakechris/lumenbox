@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.33.30",
-  "api": "1.33",
+  "version": "1.34.30",
+  "api": "1.34",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "8848bd6fc39ebbe9de810cfcd101001c43f1e1073b6a7b20fb72bf6f2bcf41a5",
-      "bytes": 645185
+      "sha256": "a1e1ba77215f1faa0d74dd50bb70dd40cc62c8c584ac766517cd69531aacaa06",
+      "bytes": 648036
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -232,8 +232,8 @@
       "operationId": "getBoard",
       "schema": "Board",
       "source": "contract test",
-      "sha256": "fa88a5d2f5c32c7c85ca0c1d71e51cb426de0712903fc30c3c190c885103fc7c",
-      "bytes": 2532
+      "sha256": "434baa5ca9ef7dad0fad570dc74aeafd3538a8ce6cdcdc9f5124fe9f60939c1d",
+      "bytes": 3360
     },
     {
       "path": "examples/forward-compat/getBoard.json",
@@ -241,8 +241,8 @@
       "operationId": "getBoard",
       "schema": "Board",
       "source": "examples/responses/getBoard.json, as a newer server",
-      "sha256": "aaf448a605d0187d6f35fd4a9e2c7e2ca664fd3829198605b5df98a4fb90e3b5",
-      "bytes": 3806
+      "sha256": "674c6600006c50905c622a5cd6311dccaf2382835417298506feb2b558577549",
+      "bytes": 4794
     },
     {
       "path": "examples/responses/getChanges.json",
@@ -430,8 +430,8 @@
       "operationId": "getWork",
       "schema": "Work",
       "source": "contract test",
-      "sha256": "470f536b66a13356dc338a9ad5dfc807a4b78862c0e3b5759297f90c6d53fad9",
-      "bytes": 761
+      "sha256": "0c630035e5e5008f7ee271ec036e121fec75ec9f6151ae17ad6e023d28e413c2",
+      "bytes": 814
     },
     {
       "path": "examples/forward-compat/getWork.json",
@@ -439,8 +439,8 @@
       "operationId": "getWork",
       "schema": "Work",
       "source": "examples/responses/getWork.json, as a newer server",
-      "sha256": "59502c28f901728adfb0838182ecb962b0c2f1d419ca62f465b0e1d1d1b04610",
-      "bytes": 983
+      "sha256": "238d07c0158b4a5a0da40082e081498de8235981ce947a3a8616d741c9e002a9",
+      "bytes": 1045
     },
     {
       "path": "examples/responses/issueDesktopTicket.json",
@@ -718,8 +718,8 @@
       "operationId": "listWork",
       "schema": "WorkPage",
       "source": "contract test",
-      "sha256": "8c88be9ad5171c6b092ae51d8a5c7376c0335d06850473329aaaab9a11d4b822",
-      "bytes": 1698
+      "sha256": "b8c42b411e6929c56b4d83b1f178b80a19bbcf7d6487d8ea9ada78d89386d893",
+      "bytes": 2434
     },
     {
       "path": "examples/forward-compat/listWork.json",
@@ -727,8 +727,8 @@
       "operationId": "listWork",
       "schema": "WorkPage",
       "source": "examples/responses/listWork.json, as a newer server",
-      "sha256": "6d29c77bc6e4844466632ef13a9c521ab2bc757b9460fc96e647ece6fc6b6634",
-      "bytes": 2255
+      "sha256": "c5b572a2c9adb6e44343a947a2dccd273657e2f9740b3a2a9195470ff3cef4b7",
+      "bytes": 3139
     },
     {
       "path": "examples/responses/listWorkForks.json",

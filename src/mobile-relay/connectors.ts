@@ -6,7 +6,7 @@
 import http from "node:http";
 import type net from "node:net";
 import { normalizeRemoteIp } from "./direct-discovery.ts";
-import { type DirectCandidatesNotice, type HostMuxHandlers, RelayMux } from "./mux.ts";
+import { type DirectCandidatesNotice, type HostMuxHandlers, type RelayConfigNotice, RelayMux } from "./mux.ts";
 import {
   LUMENBOX_RELAY_PROLOGUE,
   NoiseError,
@@ -35,6 +35,7 @@ export interface HostConnectorOptions {
   readonly directListenHost?: string;
   readonly allowDirectPeer?: (remoteAddress: string, localAddress?: string) => boolean;
   readonly getDirectCandidates?: () => { readonly revision: number; readonly urls: readonly string[] } | undefined;
+  readonly getRelayConfig?: () => { readonly revision: number; readonly relayUrl: string | null } | undefined;
   readonly offerManager: PairingOfferManager;
   readonly deviceStore: PairedDeviceStore;
   readonly handlers: HostMuxHandlers;
@@ -48,6 +49,7 @@ export interface RunningHostConnector {
   readonly relayClosed?: Promise<void>;
   broadcastHostSleeping(reason?: string): void;
   broadcastDirectCandidates(urls: readonly string[], revision: number): void;
+  broadcastRelayConfig(relayUrl: string | null, revision: number): void;
   close(): Promise<void>;
 }
 
@@ -201,6 +203,10 @@ function attachHostSessionAdmission(
             if (initial && initial.urls.length > 0) {
               mux.notifyDirectCandidates(initial.urls, initial.revision);
             }
+          }
+          const initialRelay = options.getRelayConfig?.();
+          if (initialRelay) {
+            mux.notifyRelayConfig(initialRelay.relayUrl, initialRelay.revision);
           }
           return;
         }
@@ -362,6 +368,9 @@ export async function startHostRelayConnector(
     broadcastDirectCandidates(urls: readonly string[], revision: number) {
       for (const mux of relayMuxes) mux.notifyDirectCandidates(urls, revision);
     },
+    broadcastRelayConfig(relayUrl: string | null, revision: number) {
+      for (const mux of activeMuxes) mux.notifyRelayConfig(relayUrl, revision);
+    },
     async close() {
       for (const mux of [...activeMuxes]) mux.close();
       activeMuxes.clear();
@@ -510,6 +519,7 @@ export async function connectPhoneIk(options: {
   initialWindowBytes?: number;
   onHostSleeping?: (info: { at: string; reason: string }) => void;
   onDirectCandidates?: (notice: DirectCandidatesNotice) => void;
+  onRelayConfig?: (notice: RelayConfigNotice) => void;
 }): Promise<ConnectedPhoneSession> {
   const { ws, mode } = await openClientTransportChannel({
     directUrls: options.directUrls ?? [],
@@ -561,6 +571,7 @@ export async function connectPhoneIk(options: {
             : {}),
           ...(options.onHostSleeping ? { onHostSleeping: options.onHostSleeping } : {}),
           ...(options.onDirectCandidates ? { onDirectCandidates: options.onDirectCandidates } : {}),
+          ...(options.onRelayConfig ? { onRelayConfig: options.onRelayConfig } : {}),
           onProtocolError: () => ws.close(4003, "Client record decryption failed"),
         });
         ws.onBinary((b) => mux.receiveWire(b));

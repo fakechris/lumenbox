@@ -13,7 +13,11 @@ const row = (over: Partial<UsageRecord> = {}): UsageRecord => ({
 });
 
 test("a conversation's total is its own, and its hit rate is weighted by token, not averaged over calls", () => {
+  const background = [row({ kind: "recap", inputTokens: 800, outputTokens: 60 })];
+  const empty = conversationUsage(background, "a", "main");
+  assert.deepEqual([empty.calls, empty.tokens, empty.cache.share], [0, 0, undefined]);
   const rows = [
+    ...background,
     row({ inputTokens: 100, outputTokens: 5 }),
     row({ turnId: "t2", inputTokens: 100, cacheReadTokens: 9_700, cacheWriteTokens: 100, outputTokens: 20 }),
     row({ conversation: "other", inputTokens: 5_000 }), row({ agentId: "b", inputTokens: 5_000 }),

@@ -6,56 +6,34 @@
  * (work-reading.ts); these functions only choose the word, the group and the order. They are plain
  * functions shipped to the page as their own source, so the test and the page run the same code.
  */
+import { workActivity, displayStateOf, goalPauseOf, nextGroupOf, type DisplayState } from "../host/work-display.ts";
 import { owedWork } from "./decisions.ts";
 import type { WorkReadingForPage } from "./page-protocol.ts";
 import type { RoutineRun } from "../host/routine-runs.ts";
 
 /** The word a row carries, and the colour family it belongs to. */
-function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "pausedReason"> }): string | undefined {
-  const reason = row.reading?.pausedReason;
-  return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
-}
-
-function nextStateOf(row: { status: string; assigneeId?: string; workRoot?: unknown; origin?: { kind: string };
-  receipt?: unknown; work?: { phase?: string }; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
-  const phase = row.reading?.phase ?? "";
-  const blocker = row.reading?.blocker?.kind ?? "";
-  if (phase === "proposal") return { key: "proposal", tone: "idle" };
-  if (phase === "dropped") return { key: "stopped", tone: "idle" };
-  // Done, and what still ran for it stopped by a person (INV-3294): both said, from the records as they are.
-  if (phase === "ended") return { key: row.work?.phase === "cancelled" ? "doneStopped" : "done", tone: "done" };
-  if (goalPauseOf(row)) return { key: "paused", tone: "idle" };
-  if (phase === "review") return { key: "review", tone: "need" };
-  if (phase === "checking") return { key: "checking", tone: "run" };
-  if (phase === "working") return { key: "running", tone: "run" };
-  if (phase === "queued" && row.status === "open" && row.origin?.kind === "user" && !row.workRoot && !row.work) {
-    return { key: row.assigneeId ? "assigned" : "unassigned", tone: "idle" };
-  }
-  // Blocked and yet queued is one thing: the person answered and the member has not run on it (task-stage.ts, INV-3423; INV-2379).
-  if (phase === "queued") return { key: row.status === "blocked" ? "answered" : "queued", tone: "run" };
-  if (blocker === "handoff") return { key: "handoff", tone: "need" };
-  if (blocker === "empty_output") return { key: "noReply", tone: "need" };
-  // Waiting on a tool or after a failure is stuck; waiting on the person is theirs to answer.
-  if (["capability", "failed", "interrupted", "model_auth_rejected"].includes(blocker)) return { key: "stuck", tone: "stuck" };
-  // Answered, and the turn given the answer did not run to its end: not theirs to answer again, and nothing is moving.
-  if (phase === "needs" && row.receipt && row.status === "blocked") return { key: "stuck", tone: "stuck" };
-  if (phase === "needs" || blocker === "confirmation") return { key: "answer", tone: "need" };
-  // A request between two slices of its own is still being worked on.
-  if (blocker === "plan") return { key: "running", tone: "run" };
-  return { key: "waiting", tone: "idle" };
-}
-
-/**
- * Which section of the work view a row sits in. "Waiting on you" is what waits on the person looking (`owed`: decisions.ts `owedWork`,
- * the judgement `/api/v1`'s `waitsOnMe` reads, INV-2773), a result to confirm too (docs/121 §5), whatever its word; work that needs a
- * person who is not them, or nobody in particular, is "Not waiting on you": a row's word says it needs somebody, never that it is theirs.
- */
-function nextGroupOf(stateKey: string, owed = false): string {
-  if (stateKey === "unassigned" || stateKey === "assigned" || stateKey === "paused") return "others";
-  if (owed) return "you";
-  if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
-  if (stateKey === "handoff" || stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
-  return "done";
+function nextStateOf(row: Parameters<typeof displayStateOf>[0] & { reading?: { displayState?: DisplayState } }): { key: DisplayState; tone: string } {
+  const key = row.reading?.displayState ?? displayStateOf(row);
+  const tones: Record<DisplayState, string> = {
+    proposal: "idle",
+    stopped: "idle",
+    doneStopped: "done",
+    done: "done",
+    paused: "idle",
+    review: "need",
+    checking: "run",
+    running: "run",
+    assigned: "idle",
+    unassigned: "idle",
+    answered: "run",
+    queued: "run",
+    handoff: "need",
+    noReply: "need",
+    stuck: "stuck",
+    answer: "need",
+    waiting: "idle",
+  };
+  return { key, tone: tones[key] ?? "idle" };
 }
 
 /** The work view's sections for the person looking: each row by its word and whether it waits on them (`mine`: `/api/attention`'s). */
@@ -71,8 +49,12 @@ function nextWorkGroups<R extends { id: string; status: string; reading?: { phas
  * rows were not: work that needs somebody else is apart from work set aside (paused at a limit, or left with no continuation),
  * and what was set aside over a week ago is folded. A row with no date is never folded away.
  */
-function nextWorkSections<R extends { status: string; updatedAt?: string; reading?: { phase: string } }>(groups: Record<string, R[]>, now: number): Record<string, R[]> {
-  const out: Record<string, R[]> = { running: groups.running ?? [], you: groups.you ?? [], waitingElse: [], unassigned: [], shelved: [], older: [], done: groups.done ?? [] };
+function nextWorkSections<R extends { status: string; updatedAt?: string; reading?: { phase: string; activity?: WorkReadingForPage["activity"] } }>(groups: Record<string, R[]>, now: number): Record<string, R[]> {
+  const out: Record<string, R[]> = { running: [], queued: [], waiting: [], you: groups.you ?? [], waitingElse: [], unassigned: [], shelved: [], older: [], done: groups.done ?? [] };
+  for (const row of groups.running ?? []) {
+    const activity = row.reading?.activity ?? workActivity(nextStateOf(row).key);
+    out[activity === "queued" || activity === "waiting" ? activity : "running"]!.push(row);
+  }
   for (const row of groups.others ?? []) {
     const key = nextStateOf(row).key;
     if (key === "unassigned") { out.unassigned!.push(row); continue; }
@@ -160,6 +142,6 @@ export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSec
 
 /** The same functions, as page source. */
 export const NEXT_LOGIC_JS = [
-  owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes,
+  owedWork, goalPauseOf, displayStateOf, workActivity, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes,
   nextQuotedParts, nextRunKind,
 ].map(fn => fn.toString()).join("\n");

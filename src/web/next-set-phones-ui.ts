@@ -68,10 +68,15 @@ function customRelaySection(box) {
   var info = phones.relay;
   if (!info) return;
   var line = el("div", "fact");
-  var status = info.url ? (info.connected ? t("ui.next.mine.relayConnected") : t("ui.next.mine.relayConnecting")) : t("ui.next.mine.relayUnset");
+  var stateKey = info.connected ? "ui.next.mine.relayConnected" : info.state === "error" ? "ui.next.mine.relayError" : "ui.next.mine.relayConnecting";
+  var status = info.url ? t(stateKey) : t("ui.next.mine.relayUnset");
   line.appendChild(el("span", "", t("ui.next.mine.relayTitle") + " · " + (info.url || status) + (info.url ? " · " + status : "")));
   if (info.locked) {
     box.appendChild(line);
+    if (info.url && !info.connected && info.error) {
+      var lockedErr = el("p", "why", info.error);
+      lockedErr.setAttribute("role", "alert"); box.appendChild(lockedErr);
+    }
     box.appendChild(el("p", "why", t("ui.next.mine.relayLocked")));
     return;
   }
@@ -111,6 +116,10 @@ function customRelaySection(box) {
       line.appendChild(clear);
     }
     box.appendChild(line);
+    if (info.url && !info.connected && info.error && !phones.relayProblem) {
+      var connErr = el("p", "why", info.error);
+      connErr.setAttribute("role", "alert"); box.appendChild(connErr);
+    }
     if (phones.relayProblem) {
       var err = el("p", "why", phones.relayProblem);
       err.setAttribute("role", "alert"); box.appendChild(err);

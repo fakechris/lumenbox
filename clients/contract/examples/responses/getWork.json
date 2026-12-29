@@ -3,9 +3,9 @@
   "title": "Plan the issue",
   "state": "open",
   "topLevelId": "t1",
-  "agentId": "00000000-0000-4000-8000-000000000033",
+  "agentId": "00000000-0000-4000-8000-000000000035",
   "agentName": "Writer",
-  "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+  "conversationId": "c_bax1H0tFx0ONfktIE-TN2bWTBA8aVhFfw5L0GpvPvO9bRkxS4OyazvX",
   "waitsOnMe": true,
   "waitKind": "question",
   "summary": "delivered plan.md — the plan",
@@ -23,6 +23,8 @@
       "at": "2026-11-28T10:00:00Z"
     }
   ],
+  "displayState": "answer",
+  "activity": "blocked",
   "stage": "person/answer",
   "needsPerson": true,
   "createdAt": "2026-11-25T10:00:00Z",

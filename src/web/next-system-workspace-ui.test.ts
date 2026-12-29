@@ -231,7 +231,7 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
       vm.runInContext(ctx.settings.pane === "audit" ? "renderAuditPane(view)" : "renderSkillsPane(view)", Object.assign(ctx, { view }));
     },
   });
-  for (const script of [NEXT_ACTIVITY_JS, NEXT_SET_AUDIT_JS, NEXT_TEACH_JS, NEXT_SET_SKILLS_JS, NEXT_HISTORY_SEARCH_JS]) {
+  for (const script of [PAGE_READ_JS, NEXT_ACTIVITY_JS, NEXT_SET_AUDIT_JS, NEXT_TEACH_JS, NEXT_SET_SKILLS_JS, NEXT_HISTORY_SEARCH_JS]) {
     vm.runInContext(script, ctx);
   }
 
