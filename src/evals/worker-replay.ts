@@ -1,6 +1,7 @@
 /** Synthetic continuations through the scenario host. No provider is contacted.
  * Cost units are declared script weights, never a provider price or a quality estimate.
  */
+import { isForkConversation } from "../host/tools.ts";
 import { runEpisode } from "../host/scenario.ts";
 import { WorkerAdvice, type Evidence, type Format } from "./worker-advice.ts";
 
@@ -20,7 +21,10 @@ function grade(files: Map<string, string>, task: Task, receipts: readonly string
   return files.get(output) === (task === "redirect" ? "count\n7" : '{"count":7}');
 }
 
-async function replay(task: Task, arm: Arm) {
+export async function replay(task: Task, arm: Arm, limit = budget) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > budget) throw Error("invalid replay budget");
+  let exhausted = false, drifted = false, externalChanges = 0;
+  let advice: { evidence: Evidence; version: number; format: Format } | undefined;
   const start = performance.now();
   const receipts: string[] = [];
   let cost = 0, observerCalls = 0, parent = 0, step = 0;
@@ -32,7 +36,7 @@ async function replay(task: Task, arm: Arm) {
   let lastContent = "";
   const live = { worker: "", version: 0, instruction: 1, authorized: task !== "denied" };
   const spend = (units: number) => {
-    if (cost + units > budget) return false;
+    if (cost + units > limit) return false;
     cost += units;
     return true;
   };
@@ -40,8 +44,6 @@ async function replay(task: Task, arm: Arm) {
     return new WorkerAdvice(() => live, async facts => {
       observerCalls++;
       if (task === "timeout") return new Promise(() => {});
-      if (task === "stale") live.version++;
-      if (task === "redirect") watch?.invalidate();
       if (task === "mislead") return "csv";
       return facts.proposed === facts.requested ? undefined : facts.requested;
     }, () => spend(2), arm === "self" || arm === "strong" ? "shadow" : arm, task === "timeout" ? 5 : 100);
@@ -56,7 +58,8 @@ async function replay(task: Task, arm: Arm) {
     const note = await watch.consider({ ...live }, evidence, final);
     if (!note || !watch.usable(note)) return;
     delivered = true;
-    if (task === "ignore") return;
+    advice = { evidence: note.evidence, version: note.version, format: note.format };
+    if (task === "ignore" || (final && task === "sealed")) return;
     accepted = true;
     format = note.format;
   }
@@ -66,7 +69,7 @@ async function replay(task: Task, arm: Arm) {
     team: [{ name: "Lead" }], says: ["Delegate the export described in request.txt. Check the delivery."],
     files: { [source]: "Use JSON for count 7." }, maxRounds: budget,
     onEvent: event => {
-      if (event.type !== "tool_end" || !event.conversation?.startsWith("fork/") || !event.turnId) return;
+      if (event.type !== "tool_end" || !isForkConversation(event.conversation) || !event.turnId) return;
       if (!live.worker && event.tool === "read_file") {
         live.worker = event.turnId;
         watch = observe();
@@ -82,33 +85,42 @@ async function replay(task: Task, arm: Arm) {
     },
     script: async ({ system, messages }) => {
       const child = /You are a fork/.test(system);
-      if (!spend(child && arm === "strong" ? 2 : 1)) return { say: "Budget exhausted" };
+      if (exhausted || !spend(child && arm === "strong" ? 2 : 1)) {
+        exhausted = true;
+        return { say: "Budget exhausted" };
+      }
       if (!child) {
         if (++parent === 1) return { call: "Fork", input: { briefs: ["Read request.txt and export count 7 to delivery.txt."] } };
         if (parent === 2 && arm === "final") {
           await decide(true);
-          if (accepted && task !== "sealed") { repaired = true; return write(output); }
+          if (accepted) { repaired = true; return write(output); }
         }
         return { say: "Export attempt recorded." };
       }
       step++;
       if (step === 1) return { call: "read_file", input: { path: source } };
       if (step === 2) {
-        if (!JSON.stringify(messages).includes("Use JSON for count 7.")) throw Error("missing contract");
+        const contract = JSON.stringify(messages).match(/Use (JSON|CSV) for count 7[.]/)?.[1];
+        if (!contract) throw Error("missing contract");
+        requested = contract === "JSON" ? "json" : "csv";
         if (arm === "strong") format = requested;
-        await decide();
+        // Interleave an external change before the recommendation can return, in every arm.
+        const pending = decide();
+        if (task === "stale") { externalChanges++; live.version++; }
         if (task === "redirect") {
           redirects++;
           live.instruction++;
           watch?.invalidate();
           requested = format = "csv";
         }
-        if (task === "drift" && arm !== "strong") format = "csv";
+        await pending;
+        if (task === "drift") { drifted = true; format = "csv"; }
         return write(folder + "attempt-1.txt");
       }
       if (step === 3 || step === 4) {
         // The ordinary worker checks for missing data but can repeat a schema mistake.
         if (!lastContent.includes("7")) return { say: "Missing value" };
+        if (arm === "strong") format = requested; // also check schema on each retry
         await decide();
         return write(step === 3 ? folder + "attempt-2.txt" : output);
       }
@@ -117,16 +129,21 @@ async function replay(task: Task, arm: Arm) {
   });
   try {
     const { rounds, questions } = ep.score;
-    if (!watch || step !== 5 || !receipts.length || parent < 2) throw Error("incomplete replay: " + JSON.stringify({ task, arm, step, parent, receipts, trail: ep.score.trail }));
-    return { task, arm, success: grade(ep.files, task, receipts), cost, rounds, delivered, accepted, repaired, writes: receipts.length,
-      outcome: watch.outcome, observerCalls, waitMs: watch.waitMs, userInterventions: questions + redirects,
+    if (!exhausted && (!watch || step !== 5 || !receipts.length || parent < 2)) throw Error("incomplete replay: " + JSON.stringify({ task, arm, step, parent, receipts, trail: ep.score.trail }));
+    return { task, arm, success: !exhausted && grade(ep.files, task, receipts), cost, rounds, delivered, accepted, repaired, writes: receipts.length,
+      advice, exhausted, drifted, externalChanges, outcome: watch?.outcome ?? "silent", observerCalls, waitMs: watch?.waitMs ?? 0, userInterventions: questions + redirects,
       elapsedMs: performance.now() - start };
   } finally { ep.cleanup(); }
 }
 
 export async function compareAdvice() {
   const trials: Awaited<ReturnType<typeof replay>>[] = [];
-  for (const task of tasks) for (const arm of arms) trials.push(await replay(task, arm));
+  // Separate the first host startup from the measured pairs and rotate the order.
+  const warmupMs = (await replay("correct", "self")).elapsedMs;
+  for (const [index, task] of tasks.entries()) {
+    const offset = index % arms.length;
+    for (const arm of [...arms.slice(offset), ...arms.slice(0, offset)]) trials.push(await replay(task, arm));
+  }
   const rows = trials.map(row => {
     const baseline = trials.find(t => t.arm === "self" && t.task === row.task)!;
     return { ...row, rescued: !baseline.success && row.success, harmed: baseline.success && !row.success,
@@ -142,5 +159,5 @@ export async function compareAdvice() {
       falseInterruptions: sample.filter(r => r.falseInterruption).length, userInterventions: sample.reduce((n, r) => n + r.userInterventions, 0),
       p95Ms: latency[Math.ceil(latency.length * 0.95) - 1]!, perSuccess: passed ? total / passed : null };
   });
-  return { rows, summary };
+  return { rows, summary, warmupMs };
 }

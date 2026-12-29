@@ -14,6 +14,7 @@ type Trigger = "shadow" | "first" | "failures" | "final";
 type Suggestion = Target & { format: Format; evidence: Evidence; expires: number };
 
 export class WorkerAdvice {
+  private issued?: Suggestion;
   private used = false;
   private failures = 0;
   private lastVersion = -1;
@@ -47,7 +48,7 @@ export class WorkerAdvice {
   }
 
   usable(note: Suggestion) {
-    return this.matches(note) && performance.now() < note.expires;
+    return note === this.issued && this.matches(note) && performance.now() < note.expires;
   }
 
   async consider(target: Target, event: Evidence, final = false): Promise<Suggestion | undefined> {
@@ -78,7 +79,8 @@ export class WorkerAdvice {
       else if (format !== "csv" && format !== "json") this.outcome = "abstained";
       else {
         this.outcome = "suggested";
-        return Object.freeze({ ...snapshot, format, evidence, expires });
+        this.issued = Object.freeze({ ...snapshot, format, evidence, expires });
+        return this.issued;
       }
     } catch {
       this.outcome = "unavailable";

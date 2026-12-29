@@ -34,6 +34,9 @@ test("failure trigger requires distinct consecutive tested revisions and cannot 
   live.version++;
   const note = await watch.consider(live, failed);
   assert.ok(note && watch.usable(note));
+  assert.equal(watch.usable({ ...note }), false);
+  const other = new WorkerAdvice(() => live, async () => "json", () => true, "first");
+  assert.equal(other.usable(note), false);
   live.instruction++;
   assert.equal(watch.usable(note), false);
 });
@@ -56,12 +59,15 @@ test("a redirect cancels work in flight and revoked access prevents even a late 
 
 test("equal-budget continuations score the resulting export, including both rescues and damage", async () => {
   const { compareAdvice } = await import("./worker-replay.ts");
-  const { rows, summary } = await compareAdvice();
+  const { rows, summary, warmupMs } = await compareAdvice();
+  console.log("worker-warmup", warmupMs);
   assert.equal(rows.length, 60);
   for (const row of rows) {
     assert.ok(row.cost <= 16 && row.observerCalls <= 1);
     assert.equal(row.writes, 1 + Number(row.repaired));
     assert.ok(row.rounds >= 5);
+    if (row.task === "stale") assert.equal(row.externalChanges, 1);
+    if (row.task === "drift") assert.equal(row.drifted, true);
     if (row.arm === "shadow") assert.equal(row.observerCalls, 0);
     if (row.task === "denied") assert.equal(row.observerCalls, 0);
   }
@@ -81,4 +87,13 @@ test("equal-budget continuations score the resulting export, including both resc
   assert.ok(summary.every(s => s.tasks === 10 && s.p95Ms >= 0 && s.perSuccess !== null));
   for (const row of rows) console.log("worker-trial", JSON.stringify(row));
   console.log("worker-summary", JSON.stringify(summary));
+});
+
+test("an exhausted continuation retains costs and actual effects", async () => {
+  const { replay } = await import("./worker-replay.ts");
+  const row = await replay("wrong", "self", 5);
+  assert.equal(row.success, false);
+  assert.equal(row.exhausted, true);
+  assert.equal(row.cost, 5);
+  assert.equal(row.writes, 1);
 });
