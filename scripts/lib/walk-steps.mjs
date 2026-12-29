@@ -4185,7 +4185,10 @@ export const STEPS = [
       await c.page.locator('[data-nav="settings"]').click();
       await c.page.locator(".settings-shell .settings-nav").waitFor({ state: "visible", timeout: 10000 });
       const search = c.page.locator("[data-settings-filter]");
-      await search.fill("zzz-no-settings-match");
+      // The page is drawn again, as when a read of it lands, once they are in the field and once they have begun to type (INV-3905).
+      const redraw = () => c.page.evaluate(() => render());
+      await search.click(); await redraw(); await c.page.keyboard.type("zzz-no-"); await redraw(); await c.page.keyboard.type("settings-match");
+      c.filterTyped = await search.inputValue();
       await c.page.getByRole("button", { name: c.t("ui.next.settings.filterClear") }).click({ timeout: 5000 });
       c.filterCleared = await search.inputValue() === "";
       c.settingsGroups = await c.page.locator("[data-settings-group]").evaluateAll(nodes => nodes.map(n => n.dataset.settingsGroup));
@@ -4208,6 +4211,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
+      ...want(c.filterTyped === "zzz-no-settings-match", `settings search lost what was typed when the page was drawn again: "${c.filterTyped}"`),
       ...want(c.filterCleared, "settings search still shows the cleared filter"),
       ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),

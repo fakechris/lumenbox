@@ -508,3 +508,28 @@ test("a grouped limit keeps focus before typing and only acknowledges the submit
   assert.equal(count!.dataset.edited, undefined);
   assert.equal(duration!.dataset.edited, "1");
 });
+
+test("somebody in the settings search stays in it, caret and all, when a read redraws the page before or while they type (INV-3905)", () => {
+  const document = { activeElement: null as Node | null }, settings = { filter: "", pane: "" }, view = el("div");
+  const page = pageFunctions([...EDITS, "renderSettings"], {
+    document, settings, t: String, URLSearchParams, location: { search: "" }, settingsPanes: () => ["machine"], settingsShown: () => "machine", canOperateInstallation: () => false,
+    renderSettingsPaneContent() {}, returnFromSettings: undefined, $: () => ({ content: { cloneNode: () => el("div") } }), render: () => render(),
+    el(tag: string, cls: string, text: string) {
+      const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });
+      const events: Record<string, () => void> = {};
+      node.addEventListener = (name, run) => { events[name] = run; node.press = () => events.input!(); };
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+  });
+  // The browser's own rule: a field taken out of the page takes the focus with it.
+  const render = () => { const kept = page.keepEdits!(view); view.replaceChildren(); document.activeElement = null; page.renderSettings!(view); page.restoreEdits!(view, kept); };
+  const search = () => fields(view)[0]! as Node & { selectionEnd: number };
+  render(); search().focus(); render();
+  assert.equal(document.activeElement, search(), "in the field, and nothing typed yet");
+  Object.assign(search(), { value: "mchine", selectionStart: 1, selectionEnd: 1 }); search().press!(); render();
+  assert.deepEqual([document.activeElement === search(), search().value, search().selectionStart, search().selectionEnd], [true, "mchine", 1, 1], "typing in the middle of a word goes on there");
+  // Its words are the settings' own: emptied elsewhere, a redraw does not put them back.
+  settings.filter = ""; render();
+  assert.deepEqual([search().value, document.activeElement === search()], ["", true]);
+});

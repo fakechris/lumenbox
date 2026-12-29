@@ -613,7 +613,7 @@ function keepEdits(view) {
   eachField(view, function (node, key) {
     // Keep the actual picker only for an explicitly keyed form in the same drawing, even while the chooser is open.
     if (node.type === "file" && node.dataset.editKey) { kept.fields[key] = { picker: node }; return; }
-    if (node.dataset.focusOnly) { if (document.activeElement === node) kept.fields[key] = { focus: true }; return; }
+    if (node.dataset.focusOnly) { if (document.activeElement === node) kept.fields[key] = { focus: true, at: node.selectionStart, end: node.selectionEnd }; return; }
     var focus = document.activeElement === node;
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked };
     if (focus && (node.dataset.edited || node.dataset.editKey)) kept.fields[key] = Object.assign(kept.fields[key] || {}, { focus: true, at: node.selectionStart, end: node.selectionEnd });
