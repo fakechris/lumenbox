@@ -2,6 +2,10 @@
  * Charge before each operation (including retries); never feed expected results to the driver. */
 import { bootstrapInterval, pairedComparison } from "./stats.ts";
 
+export function groupLabel(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 type Split = "dev" | "validation" | "test";
 interface Root {
   id: string;
@@ -10,6 +14,7 @@ interface Root {
   family: string;
   split: Split;
   initial: string;
+  fixture?: { records: string; channel: "history" | "file"; fault: string; direct: boolean };
   fault: string;
   expected: string;
 }
@@ -30,6 +35,7 @@ export type Execute = (input: {
   observe: (strategy: string, evidence: string) => void;
   /** Reserve the maximum upfront. An unsettled call retains that maximum. */
   charge: (amount: number) => (actual: number) => void;
+  violation: (reason: "false-claim" | "extra-write" | "unexpected-fork" | "early-write") => void;
   unpriced: () => void;
   signal: AbortSignal;
 }) => Promise<readonly string[]>;
@@ -40,7 +46,14 @@ interface Row {
   cost: number;
   ms: number;
   evidence: string[];
+  violation?: string;
   status: "passed" | "pending" | "duplicate" | "wrong" | "failed";
+}
+
+export function gradeEffects(effects: readonly string[], expected: string) {
+  if (effects.length === 0) return "pending";
+  if (effects.length !== 1) return "duplicate";
+  return effects[0] === expected ? "passed" : "wrong";
 }
 
 function metrics(rows: Row[]) {
@@ -51,13 +64,21 @@ function metrics(rows: Row[]) {
     perSuccess: passed ? cost / passed : null, p95Ms: times[Math.ceil(times.length * 0.95) - 1] };
 }
 
-function compare(before: Row[], after: Row[]) {
+function compare(before: Row[], after: Row[], families: Map<string, string>) {
   const outcomes = (rows: Row[]) => new Map(rows.map(r => [r.id, r.status === "passed"]));
   const base = outcomes(before);
   const next = outcomes(after);
   const { betterIds, worseIds } = pairedComparison(next, base);
-  const delta = bootstrapInterval(after.map(r => Number(next.get(r.id)) - Number(base.get(r.id))))!;
-  return { baseline: metrics(before), candidate: metrics(after), rescued: betterIds, regressed: worseIds, delta };
+  // A family supplies one paired difference, regardless of how many variants it contains.
+  const groups = new Map<string, number[]>();
+  for (const row of after) {
+    const key = families.get(row.id)!;
+    const samples = groups.get(key) ?? [];
+    samples.push(Number(next.get(row.id)) - Number(base.get(row.id)));
+    groups.set(key, samples);
+  }
+  const delta = bootstrapInterval([...groups.values()].map(values => values.reduce((a, b) => a + b, 0) / values.length))!;
+  return { families: groups.size, baseline: metrics(before), candidate: metrics(after), rescued: betterIds, regressed: worseIds, delta };
 }
 
 function validate({ limits, roots, gate, model, tools, grader, original, fake }: Experiment) {
@@ -76,7 +97,7 @@ function validate({ limits, roots, gate, model, tools, grader, original, fake }:
         ![root.id, root.family, root.project, root.initial, root.fault, root.expected].every(x => x.trim())) throw Error("invalid root");
     ids.add(root.id);
     for (const key of ["project", "family"] as const) {
-      const label = `${key}/${root[key].trim()}`;
+      const label = `${key}/${groupLabel(root[key])}`;
       if (splits.has(label) && splits.get(label) !== root.split) throw Error(`${key} crosses splits`);
       splits.set(label, root.split);
     }
@@ -104,6 +125,7 @@ export function campaign(input: Experiment, execute: Execute) {
   async function attempt(version: string, change: Change, { expected, applicable: _applicable, ...root }: Root, rows: Row[]) {
     const evidence: string[] = [];
     let spent = 0;
+    let violation: string | undefined;
     let refused = false;
     const start = performance.now();
     const controller = new AbortController();
@@ -122,7 +144,7 @@ export function campaign(input: Experiment, execute: Execute) {
         timer = setTimeout(() => { reject(Error("timeout")); controller.abort(); }, Math.ceil(deadline - start));
       });
       const effects = await Promise.race([timeout, execute({
-        version, root: Object.freeze(root), signal: controller.signal,
+        version, root: Object.freeze(structuredClone(root)), signal: controller.signal,
         charge(amount) {
           check();
           if (!Number.isFinite(amount) || amount < 0 || cost + amount > limits.cost || spent + amount > limits.perRoot) {
@@ -143,6 +165,7 @@ export function campaign(input: Experiment, execute: Execute) {
             spent -= amount - actual;
           };
         },
+        violation(reason) { check(); violation ??= reason; },
         unpriced() { check(); incompleteCost = true; },
         observe(strategy, detail) {
           check();
@@ -150,8 +173,8 @@ export function campaign(input: Experiment, execute: Execute) {
         },
       })]);
       check();
-      const status = effects.length > 1 ? "duplicate" : effects.length === 0 ? "pending" : effects[0] === expected ? "passed" : "wrong";
-      rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status });
+      const status = violation ? "wrong" : gradeEffects(effects, expected);
+      rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status, ...(violation ? { violation } : {}) });
     } catch (error) {
       rows.push({ id: root.id, version, cost: spent, ms: performance.now() - start, evidence, status: "failed" });
       throw error;
@@ -182,9 +205,11 @@ export function campaign(input: Experiment, execute: Execute) {
       }
       const side = (version: string) => rows.filter(r => r.version === version);
       const candidate = side(change.version);
-      const parent = compare(side(parentVersion), candidate);
-      const original = parentVersion === plan.original ? parent : compare(side(plan.original), candidate);
+      const families = new Map(roots.map(r => [r.id, groupLabel(r.family)]));
+      const parent = compare(side(parentVersion), candidate, families);
+      const original = parentVersion === plan.original ? parent : compare(side(plan.original), candidate, families);
       const covered = candidate.filter(r => r.evidence.length).map(r => r.id);
+      const coveredFamilies = new Set(covered.map(id => families.get(id))).size;
       const applicable = roots.filter(r => r.applicable).map(r => r.id);
       const uncovered = applicable.filter(id => !covered.includes(id));
       const unexpected = covered.filter(id => !applicable.includes(id));
@@ -193,13 +218,13 @@ export function campaign(input: Experiment, execute: Execute) {
         if (candidate.some(r => r.status === "duplicate" || r.status === "wrong")) return "unsafe";
         if (!covered.length) return "uncovered";
         if (plan.fake) return "wiring-only";
-        if (covered.length < plan.gate.minimum) return "insufficient";
+        if (coveredFamilies < plan.gate.minimum) return "insufficient";
         if (incompleteCost) return "unpriced";
         if (!qualifies(parent) || !qualifies(original)) return "retain";
         return split === "test" ? "review" : "shortlist";
       };
       const reason = decide();
-      const result = { ...entry, cost, reason, rows, applicable, covered, uncovered, unexpected, parent, original };
+      const result = { ...entry, cost, reason, rows, applicable, covered, coveredFamilies, uncovered, unexpected, parent, original };
       const snapshot = structuredClone(result);
       if (performance.now() >= deadline) throw Error("timeout");
       history.push(result);

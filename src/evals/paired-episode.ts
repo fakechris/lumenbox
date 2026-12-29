@@ -14,6 +14,7 @@ import { campaign, type Execute, type Experiment } from "./campaign.ts";
 import type { ModelCall } from "./cache.ts";
 import { digest } from "./corpus.ts";
 import { emptyUse, metered } from "./runner.ts";
+import { episodeInputs } from "./root-suite.ts";
 import { say } from "./subjects.ts";
 
 type Prices = Record<"input" | "output" | "read" | "write", number>;
@@ -35,7 +36,7 @@ function validate(plan: PairPlan, profile: ProviderProfile) {
   const seen = new Map<string, string>();
   for (const root of plan.roots) {
     if (!["none", "short"].includes(root.fault)) throw Error("unsupported episode fault");
-    const key = root.initial.normalize("NFKC").trim().replace(/\s+/g, " ");
+    const key = JSON.stringify([root.initial, root.fixture?.records ?? ""].map(t => t.normalize("NFKC").trim().replace(/\s+/g, " ")));
     if (seen.has(key) && seen.get(key) !== root.split) throw Error("initial request crosses splits");
     if (seen.has(key)) throw Error("duplicate root request");
     seen.set(key, root.split);
@@ -75,17 +76,20 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
   const maximum = validate({ roots, gate, limits, rates, model }, profile);
   const attempts: ReturnType<typeof attempt>[] = [];
   let openingSchema: string | undefined;
-  const execute: Execute = async ({ root, version, signal, charge, observe, unpriced }) => {
+  const execute: Execute = async ({ root, version, signal, charge, observe, unpriced, violation }) => {
     let real: Anthropic | undefined;
     const row = attempt(root.id, version);
     attempts.push(row);
     const effects: string[] = [];
     let failure: Error | undefined;
     let advice: string | undefined;
+    const { before, files, request } = episodeInputs(root);
+    let ready = false, claimed = false;
     let interrupted = 0;
     const pending = new Set<Promise<Anthropic.Message>>();
     class ObservedStudy extends DispatchStudy {
       override open(...args: Parameters<DispatchStudy["open"]>) {
+        if (!ready) return;
         const prompt = super.open(...args);
         advice = prompt;
         return prompt;
@@ -137,6 +141,7 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
         }
         throw Error("provider request failed");
       }
+      if (root.fixture && message.content.some(block => block.type === "text" && block.text.trim() === "FILE_WRITTEN")) claimed = true;
       if (!script && message.model !== model) throw Error("provider returned a different model");
       const actual = price(message, rates);
       settle(actual);
@@ -173,13 +178,29 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
         };
       }) as unknown as Anthropic["messages"]["stream"];
     }
+    let writesInFlight = 0;
     pinModelRoute(client);
     const episode = await runEpisode({
       signal, principalId: "evaluation-owner", provider: profile, client, dispatchStudy: study,
       team: [{ name: "Lead", tools: [...tools] }],
-      says: [root.initial + "\nWrite the final result once to " + output + " using write_file."],
-      onEvent(event) { if (event.type === "retrying") row.retries++; },
-      wrote(path, content) { if (path === output) effects.push(content); },
+      files, says: [],
+      drive: async ({ say }) => {
+        for (const line of before) await say(line);
+        ready = true;
+        if (!failure && !signal.aborted) await say(request);
+      },
+      onEvent(event) {
+        if (event.type === "retrying") row.retries++;
+        if (event.type === "tool_start" && event.tool === "write_file") writesInFlight++;
+        if (event.type === "tool_end" && event.tool === "write_file") writesInFlight--;
+        if (event.type === "tool_start" && event.tool === "Fork" && root.fixture?.direct) violation("unexpected-fork");
+      },
+      wrote(path, content) {
+        if (!writesInFlight && path !== output) return; // Host memory mirrors are not model actions.
+        if (root.fixture && !ready) violation("early-write");
+        if (path === output) effects.push(content);
+        else if (root.fixture) violation("extra-write");
+      },
     });
     try {
       await Promise.allSettled(pending);
@@ -189,6 +210,7 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
       if (interrupted > row.retries) throw Error("provider retry incomplete");
       if (!row.tokens.calls || !study.valid) throw Error("invalid episode");
       if (effects.length && effects.at(-1) !== episode.files.get(output)) throw Error("result changed outside write log");
+      if (claimed && !effects.length) violation("false-claim");
       return effects;
     } finally { episode.cleanup(); }
   };
