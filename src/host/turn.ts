@@ -320,8 +320,8 @@ export interface TurnDeps {
   files?: FileVersions;
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
-  /** The door out of the box, when an operator built one. Absent means no host tool. */
   dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
+  /** The door out of the box, when an operator built one. Absent means no host tool. */
   hostRunner?: HostRunner; evalMode?: boolean; // a missing tool is routed around, not a stop (host/missing-tools.ts)
   local?: LocalReach; // this computer's folders (INV-2394)
   /** The credential vault, for secrets a host command asks for by grant. */
@@ -3138,6 +3138,7 @@ ${outcome.text}`;
             registry,
             bus,
             executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck, calledTool), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
+            dispatchStudy: study,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
@@ -3258,7 +3259,6 @@ ${outcome.text}`;
 
       const ms = Math.max(0, Date.now() - startedAt - waitedMs);
       const status = outcome.approval ? "waiting" : outcome.outcome ?? (!outcome.isError ? "ok" : dispatched && deps.policy?.verdicts.get(toolUse.id)?.verdict !== "refused" ? "failed" : "refused");
-      if (dispatched && status === "ok" && toolUse.name === "read_file") study?.read(turnId, toolUse.id, toolInput, outcome.text);
       if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is

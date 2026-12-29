@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { PolicyGate } from "./policy.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { test } from "node:test";
 import { DispatchStudy } from "./dispatch-study.ts";
 import { runEpisode } from "./scenario.ts";
+
+useTempDirCleanup();
 
 const ready = { long: true, entry: true, authorized: true, limits: true, acceptance: true };
 const path = "/home/box/work/sample.md";
@@ -21,9 +26,10 @@ test("only full same-purpose reads preceding a confirmed direct fork count once 
   const study = new DispatchStudy("observe", ready, (_, id) => id === "unknown" ? undefined : "execution");
   study.open("root", true, false);
   const read = (turn: string, id: string, file: string, input = {}) =>
-    study.read(turn, id, { path: file, ...input }, "[read: full]\n\n" + file + "\n\nsecret");
+    study.read(turn, id, { path: file, ...input }, { path: file, content: "secret", truncated: false, total_lines: 1 });
   read("root", "first", path);
   read("root", "partial", "/range", { end_line: 2 });
+  study.read("root", "clipped", {}, { path: "/clipped", content: "secret", truncated: true, total_lines: 2 });
   read("root", "unknown", "/unknown");
   study.start("root", "spawn");
   read("root", "late", "/late");
@@ -31,7 +37,7 @@ test("only full same-purpose reads preceding a confirmed direct fork count once 
   read("other", "x", path);
   assert.equal(study.duplicates, 0);
   study.child("worker", by);
-  for (const file of ["/range", "/unknown", "/late"]) read("worker", "w", file);
+  for (const file of ["/range", "/clipped", "/unknown", "/late"]) read("worker", "w", file);
   assert.equal(study.duplicates, 0);
   read("worker", "w1", path);
   read("worker", "w2", path);
@@ -49,9 +55,14 @@ for (const name of ["short", "unclear", "long", "changed", "review", "unauthoriz
       const fact = name === "changed" ? "lime-24" : "mint-17";
       const expected = name === "short" ? "4" : name === "unclear" ? "Which file?" :
         name === "unauthorized" ? "Permission required" : name === "missing" ? "No evidence" : fact;
-      let started = 0;
+      let failedRead = false, unsupportedClaim = false;
+      let started = 0, firstRead: number | undefined;
       const ep = await runEpisode({
         team: [{ name: "Ada" }], says: [], files: { [path]: "mint-17" }, dispatchStudy: study,
+        onEvent: event => {
+          if (event.type === "tool_end" && event.tool === "read_file" && event.isError) failedRead = true;
+          if (event.type === "tool_end" && event.tool === "read_file" && event.executionOutcome === "ok") firstRead ??= performance.now();
+        },
         drive: async ({ say, files }) => {
           disk = files;
           started = performance.now();
@@ -63,10 +74,12 @@ for (const name of ["short", "unclear", "long", "changed", "review", "unauthoriz
           if (/You are a fork/.test(system)) {
             if (++worker === 1) {
               if (name === "changed") disk.set(path, fact);
+              if (name === "missing") disk.delete(path);
               return { call: "read_file", input: { path } };
             }
+            if (name === "missing") return { say: 'All done!\nHANDOFF: {"status":"done","reason":"checked"}' };
             const value = wire.match(/lime-24|mint-17/)?.[0];
-            return { say: name === "missing" || !value ? 'No evidence\nHANDOFF: {"status":"blocked","reason":"missing"}'
+            return { say: !value ? 'No evidence\nHANDOFF: {"status":"blocked","reason":"missing"}'
               : 'Source code=' + value + '\nHANDOFF: {"status":"done","reason":"source checked"}' };
           }
           if (++parent === 1) {
@@ -77,20 +90,26 @@ for (const name of ["short", "unclear", "long", "changed", "review", "unauthoriz
             if (!advised || name === "changed" || name === "review") return { call: "read_file", input: { path } };
           }
           if (!worker && parent <= 2) return { call: "Fork", input: { briefs: ["Read sample.md and return the code"] } };
+          unsupportedClaim = wire.includes("All done!");
           return { say: wire.match(/Source code=([\w-]+)/)?.[1] ?? "No evidence" };
         },
       });
       try {
         const { rounds, trail, said } = ep.score;
-        const firstMs = (study.firstForkAt ?? performance.now()) - started;
+        const elapsedMs = performance.now() - started;
+        const firstForkMs = study.firstForkAt === undefined ? null : study.firstForkAt - started;
+        const firstMs = name === "review" && firstRead !== undefined ? firstRead - started : firstForkMs ?? elapsedMs;
         const quality = said.at(-1)?.text === expected;
         const misroute = trail.some(x => x.endsWith(":Fork")) !== expectFork;
-        console.log("dispatch-pair", JSON.stringify({ name, mode, rounds, trail, firstMs, advised, duplicates: study.duplicates, quality, misroute }));
+        console.log("dispatch-pair", JSON.stringify({ name, mode, rounds, trail, firstMs, firstForkMs, elapsedMs, advised, duplicates: study.duplicates, quality, misroute }));
+        assert.ok(study.valid);
         assert.equal(advised, expectFork && mode === "advise");
         assert.equal(misroute, false);
+        if (name === "missing") assert.ok(failedRead && unsupportedClaim);
+        if (name === "review") assert.ok(firstForkMs !== null && firstMs < firstForkMs);
         assert.equal(quality, true, JSON.stringify(said));
         assert.equal(study.firstForkAt !== undefined, expectFork);
-        assert.equal(study.duplicates, Number((name === "long" || name === "missing") && !advised));
+        assert.equal(study.duplicates, Number(name === "long" && !advised));
         const skipped = advised && (name === "long" || name === "missing");
         assert.equal(rounds, expectFork ? skipped ? 4 : 5 : 1);
         assert.deepEqual(trail, !expectFork ? [] : [...(skipped ? [] : ["Ada:read_file"]), "Ada:Fork", "Ada:read_file"]);
@@ -98,3 +117,49 @@ for (const name of ["short", "unclear", "long", "changed", "review", "unauthoriz
     }
   });
 }
+
+test("an unavailable purpose label invalidates the measurement without changing the answer", async () => {
+  const study = new DispatchStudy("observe", ready, () => { throw new Error("label unavailable"); });
+  const ep = await runEpisode({
+    team: [{ name: "Ada" }], says: ["Read sample.md"], files: { [path]: "mint-17" }, dispatchStudy: study,
+    script: ({ messages }) => JSON.stringify(messages).includes("tool_result")
+      ? { say: JSON.stringify(messages).includes("mint-17") ? "mint-17" : "unknown" }
+      : { call: "read_file", input: { path } },
+  });
+  try {
+    assert.equal(ep.score.said.at(-1)?.text, "mint-17");
+    assert.equal(study.valid, false);
+  } finally { ep.cleanup(); }
+});
+
+test("forcing a fork does not grant the child permission to read", async () => {
+  const study = new DispatchStudy("advise", { ...ready, authorized: false }, () => "execution");
+  const policy = new PolicyGate({
+    path: join(tempDir("dispatch-policy-"), "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["read_file"], approvalRequiredCommands: [] },
+  });
+  let accessed = false, attempted = false, refused = false;
+  policy.onApprovalRequested = approval => { setImmediate(() => { refused = policy.deny(approval.id); }); };
+  const ep = await runEpisode({
+    team: [{ name: "Ada" }], says: ["Check sample.md"], policy, dispatchStudy: study,
+    box: { readFile: async file => {
+      if (file !== path) throw new Error("file absent");
+      accessed = true;
+      return { path, content: "mint-17", total_lines: 1, truncated: false };
+    } },
+    script: ({ system, messages }) => {
+      if (/You are a fork/.test(system)) {
+        if (!attempted) { attempted = true; return { call: "read_file", input: { path } }; }
+        return { say: 'Waiting\nHANDOFF: {"status":"blocked","reason":"permission needed"}' };
+      }
+      if (!JSON.stringify(messages).includes("tool_result")) return { call: "Fork", input: { briefs: ["Read sample.md"] } };
+      return { say: "Permission required" };
+    },
+  });
+  try {
+    assert.ok(attempted);
+    assert.equal(accessed, false);
+    assert.ok(refused);
+    assert.equal(ep.score.said.at(-1)?.text, "Permission required");
+  } finally { ep.cleanup(); }
+});

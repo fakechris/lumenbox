@@ -1,6 +1,6 @@
 import type { SpawnPoint } from "../agents/admitted-message.ts";
 import { versionOf } from "./files.ts";
-import { parseReadOutcome } from "./read-outcome.ts";
+import type { ReadFileResult } from "../protocol/index.ts";
 
 type Readiness = { long: boolean; entry: boolean; authorized: boolean; limits: boolean; acceptance: boolean };
 type Purpose = "execution" | "clarification" | "verification" | undefined;
@@ -15,6 +15,7 @@ export class DispatchStudy {
   private readonly workers = new Map<string, Set<string>>();
   private readonly matched = new Set<string>();
   firstForkAt?: number;
+  valid = true;
 
   constructor(
     private readonly mode: "observe" | "advise",
@@ -46,16 +47,18 @@ export class DispatchStudy {
     this.workers.set(turn, call.prior);
   }
 
-  read(turn: string, call: string, input: Record<string, unknown>, text: string): void {
+  read(turn: string, call: string, input: Record<string, unknown>, result: ReadFileResult): void {
     const parent = turn === this.root;
     const prior = this.workers.get(turn);
-    if ((!parent && !prior) || input.start_line !== undefined || input.end_line !== undefined) return;
-    if (this.purpose(parent ? "parent" : "worker", call) !== "execution") return;
-    if (parseReadOutcome(text)?.completeness !== "full") return;
-    const header = /^[^\n]+\n\n(\/[^\r\n]+)\n\n/.exec(text);
-    if (!header) return;
-    const key = versionOf(header[1]!) + ":" + versionOf(text.slice(header[0].length));
-    if (parent) this.reads.add(key);
-    else if (prior?.has(key)) this.matched.add(key);
+    if ((!parent && !prior) || input.start_line !== undefined || input.end_line !== undefined || result.truncated) return;
+    try {
+      if (this.purpose(parent ? "parent" : "worker", call) !== "execution") return;
+      const key = versionOf(result.path) + ":" + versionOf(result.content);
+      if (parent) this.reads.add(key);
+      else if (prior?.has(key)) this.matched.add(key);
+    } catch {
+      // A faulty label must never turn a successful read into a tool failure.
+      this.valid = false;
+    }
   }
 }

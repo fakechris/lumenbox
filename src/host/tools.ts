@@ -156,6 +156,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext, CommentsContext {
+  dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   duty?: import("./jobs-tool.ts").DutyScope;
   executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
@@ -3071,6 +3072,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         startLine: input.start_line ? Number(input.start_line) : undefined,
         endLine: input.end_line ? Number(input.end_line) : undefined,
       });
+      if (context.turnId && context.toolUseId) context.dispatchStudy?.read(context.turnId, context.toolUseId, input, result);
       if (!input.start_line && !input.end_line) remember?.(result);
       if (!result.truncated) {
         context.files?.observed(context.agent.id, result.path, versionOf(result.content));
