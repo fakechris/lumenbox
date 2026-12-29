@@ -10,12 +10,14 @@ useTempDirCleanup();
 
 const item = "report-1";
 const original = "草稿 — check totals";
-const content = (text: string) => ({ body: Buffer.from(text), remaining: ["verify"], references: ["source-1"] });
+const secret = "fixture-only-private-value";
+let serial = 0;
+const content = (text: string) => ({ operation: "save-" + ++serial, body: Buffer.from(text), remaining: ["verify"], references: ["source-1"] });
 function setup() {
   const path = join(tempDir("draft-store-"), "versions.db");
   const rights = new Set(["read", "write", "select"]);
   const connect = (actor: string) => drafts(path, actor, (who, key, op) =>
-    key === item && who !== "outsider" && rights.has(op) && (op !== "select" || who === "owner"));
+    key === item && who !== "outsider" && rights.has(op) && (op !== "select" || who === "owner"), [secret]);
   const owner = connect("owner");
   const old = connect("worker-a");
   return { connect, rights, owner, old, path };
@@ -25,7 +27,6 @@ test("offline recovery materializes only the selected revision in a fresh worksp
   const { old, connect, path } = setup();
   const box = tempDir("old-box-");
   const file = join(box, "report");
-  const secret = "fixture-only-private-value";
   writeFileSync(join(box, "credentials"), secret);
   writeFileSync(file, original);
   const packet = { ...content(readFileSync(file, "utf8")), environment: { secret } };
@@ -38,9 +39,12 @@ test("offline recovery materializes only the selected revision in a fresh worksp
   assert.equal(draft.state, "draft");
   if (draft.state !== "draft") assert.fail();
   const restored = join(tempDir("new-box-"), "report");
-  writeFileSync(restored, draft.body, { flag: "wx" });
+  const packetBytes = Buffer.from(JSON.stringify({ ...draft, body: draft.body.toString("base64") }));
+  const received = JSON.parse(packetBytes.toString());
+  writeFileSync(restored, Buffer.from(received.body, "base64"), { flag: "wx" });
   const ms = performance.now() - start;
   assert.equal(readFileSync(restored, "utf8"), original);
+  assert.equal(received.version, saved.version);
   assert.equal(draft.author, "worker-a");
   assert.deepEqual(draft.remaining, ["verify"]);
   assert.deepEqual(draft.references, ["source-1"]);
@@ -48,7 +52,7 @@ test("offline recovery materializes only the selected revision in a fresh worksp
   assert.equal(readFileSync(path).includes(secret), false);
   assert.deepEqual(worker.read(item, "missing"), { state: "missing" });
   assert.throws(() => worker.read("another-report", saved.version), /denied/);
-  console.log("resume-trial", JSON.stringify({ name: "offline", ms, payloadBytes: draft.body.length, packetBytes: Buffer.byteLength(JSON.stringify(draft)) }));
+  console.log("resume-trial", JSON.stringify({ name: "offline", ms, payloadBytes: draft.body.length, packetBytes: packetBytes.length }));
 });
 
 test("old and new workers preserve both branches after a person edits, selection checks the current head", () => {
@@ -103,4 +107,77 @@ test("damaged content cannot be restored or silently used as the next base", () 
   try { db.exec("UPDATE revisions SET body = x'00'"); } finally { db.close(); }
   assert.throws(() => owner.read(item, first.version), /damaged/);
   assert.throws(() => old.save(item, first.version, content("next")), /damaged/);
+});
+
+test("revocation before commit rolls back the revision and does not consume a conflict", () => {
+  const { owner, old, path } = setup();
+  const base = owner.save(item, null, content("base"));
+  const late = old.save(item, null, content("concurrent creation"));
+  assert.equal(late.state, "conflict");
+  let checks = 0;
+  const expiring = drafts(path, "owner", (_who, _item, action) => action !== "select" || ++checks < 3, [secret]);
+  assert.throws(() => expiring.choose(item, base.version, late.version), /denied/);
+  assert.deepEqual(owner.list(item), { head: base.version, conflicts: [late.version] });
+  const resolved = owner.choose(item, base.version, late.version);
+  assert.throws(() => owner.choose(item, resolved.version, late.version), /missing conflict/);
+});
+
+test("owner may retain current work while preserving a conflicting draft for inspection", () => {
+  const { owner, old } = setup();
+  const current = owner.save(item, null, content("keep this"));
+  const late = old.save(item, null, content("alternative"));
+  const retained = owner.choose(item, current.version, late.version, "current");
+  assert.deepEqual(owner.list(item), { head: retained.version, conflicts: [] });
+  const copy = owner.read(item, retained.version);
+  assert.ok(copy.state === "draft");
+  assert.equal(copy.body.toString(), "keep this");
+  assert.equal(copy.source, current.version);
+  assert.equal(owner.read(item, late.version).state, "draft");
+});
+
+test("retry after a lost save acknowledgement returns the original version without a conflict", () => {
+  const { old, connect, owner } = setup();
+  const request = content("save once");
+  const saved = old.save(item, null, request);
+  const edited = owner.save(item, saved.version, content("newer"));
+  const retry = connect("worker-a").save(item, null, request);
+  assert.deepEqual(retry, saved);
+  assert.throws(() => old.save(item, null, { ...request, body: Buffer.from("different") }), /operation/);
+  assert.deepEqual(owner.list(item), { head: edited.version, conflicts: [] });
+});
+
+test("a damaged head marker cannot move the current version back", () => {
+  const { old, owner, path } = setup();
+  const first = old.save(item, null, content(original));
+  const edit = owner.save(item, first.version, content("latest"));
+  const db = new DatabaseSync(path);
+  try { db.prepare("UPDATE revisions SET conflict=1 WHERE version=?").run(edit.version); } finally { db.close(); }
+  assert.throws(() => old.save(item, first.version, content("late")), /damaged/);
+  assert.equal(old.read(item, first.version).state, "draft");
+});
+
+test("explicitly known credentials in selected bytes or identifiers never leave the workspace", () => {
+  const { old, path } = setup();
+  for (const part of [{ body: Buffer.from("prefix " + secret) }, { references: [secret] }, { remaining: [secret] }]) {
+    assert.throws(() => old.save(item, null, { ...content(original), ...part }), /credential/);
+  }
+  assert.deepEqual(old.list(item), { head: null, conflicts: [] });
+  assert.equal(readFileSync(path).includes(secret), false);
+});
+
+test("an explicitly selected older version can seed a fresh worker without replacing the newer head", () => {
+  const { old, connect, owner } = setup();
+  const first = old.save(item, null, content(original));
+  const edit = owner.save(item, first.version, content("newer"));
+  const fresh = connect("worker-c");
+  const draft = fresh.read(item, first.version);
+  assert.ok(draft.state === "draft");
+  const result = fresh.save(item, draft.version, content(draft.body.toString() + " checked"));
+  assert.equal(result.state, "conflict");
+  assert.deepEqual(owner.list(item), { head: edit.version, conflicts: [result.version] });
+  const alternate = owner.read(item, result.version);
+  assert.ok(alternate.state === "draft");
+  assert.equal(alternate.base, first.version);
+  assert.equal(alternate.author, "worker-c");
+  assert.equal(alternate.body.toString(), original + " checked");
 });
