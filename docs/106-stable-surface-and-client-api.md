@@ -118,6 +118,8 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` (`control` is refused in v1: §8.1, `src/web/client-api/desktops.ts`) | `desktop:view` |
 | Desktop clipboard | `POST /desktops/{agentId}/clipboard` → with no text, read; with text, write and optionally paste into the active window. Requires box membership and a driver or Admin; does not enable desktop control. | `desktop:clipboard` |
 
+For work badges use `activity` and for a row localize `displayState`. The stored `state` alone cannot tell whether an answered request is queued, running or handed back. `GET /work?agentId=…&includeCounts=true` counts all visible matches before pagination. Only `counts.running` is in progress. The activity buckets including `unknown` sum to the number of matches. Never add `waitsOnMe` to that sum, since it counts the same work from the caller's perspective. On older hosts or without a stage, leave activity unknown. These fields confer no authority to act.
+
 Not in v1, on purpose: administration (people, quotas, settings, provider keys), skills and
 routines authoring, anything about the box itself, and standing (`"always"`) approval grants from a
 device credential (docs/110 §4). They stay with the page until somebody needs them from elsewhere.

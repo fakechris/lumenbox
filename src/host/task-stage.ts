@@ -61,7 +61,8 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
  * | person/answer   | a question is pending on it, the board asks with options, or its mandate is stale |
  * | review          | status review, an agent named as reviewer: the team's record settles it  |
  * | person/review   | status review, otherwise                                               |
- * | working/queued  | status blocked, the person has answered and no turn given the answer has ended: the member's move (INV-3423) |
+ * | person/blocked  | answered, inactive and explicitly handed back without a continuation |
+ * | working/queued  | answered and awaiting a turn (INV-3423) |
  * | idle            | status blocked, answered, and a turn given the answer ran to its end leaving the card: nothing asked, nothing running |
  * | person/blocked  | status blocked, no options to choose from                             |
  * | working/queued  | status open: nobody has started it                                    |
@@ -76,6 +77,9 @@ export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "p
   // Answered, and no turn has ended on the answer yet: the member's move, said here once so that no reader of the stage corrects it.
   const given = task.status === "blocked" && answerStands(task) === "given";
   if (world.questionPending || (asksWithOptions && !given) || staleMandate) return "person/answer";
+  // Older replies have no turn receipt, even after an interrupted turn. An explicit
+  // handoff says nothing will run. Do not infer a queue or fabricate a turn outcome.
+  if (given && !world.active && task.workRoot?.state.status === "waiting" && task.workRoot.state.wait === "handoff") return "person/blocked";
   if (given) return world.active ? "working" : "working/queued";
   if (answeredAndRun(task)) return world.active ? "working" : "idle";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";

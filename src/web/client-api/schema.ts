@@ -15,6 +15,8 @@
  * - no object says `additionalProperties: false`, so a decoder ignores the fields it does not know.
  */
 
+import { WORK_COUNTS } from "./schema-work.ts";
+import { ACTIVITIES, DISPLAY_STATES } from "../../host/work-display.ts";
 import { CONTINUATION_ERRORS, ERRORS, type ApiErrorCode } from "./errors.ts";
 import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, type ClientTokenKind, type CredentialKind, type Schema, type Scope, flag, known, list, object, ref, request, text, time } from "./schema-types.ts";
 import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_OPERATION, NOTIFICATION_SCHEMAS } from "./schema-push.ts";
@@ -40,7 +42,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 33;
+export const API_REVISION = 34;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -176,6 +178,8 @@ export const SCHEMAS = {
       "The conversation it was asked in: what `/conversations/{id}` takes.",
       "Present when the caller may read that conversation: `chat:read`, the agent within reach, and for a service token a view with conversation text.",
     ].join(" ")),
+    displayState: known("The host's label for this work. Localize this code. An answer may be owed by someone else. Absent without a stage.", DISPLAY_STATES),
+    activity: known("Exclusive activity bucket. Only running counts as in progress. Absent without a stage. Independent of waitsOnMe.", ACTIVITIES),
     waitsOnMe: flag("Whether the person owes something on it now: an answer, a review, a decision. The same mark the page puts on its row."),
     waitKind: known("What the person owes, when `waitsOnMe`.", WAIT_KINDS),
     summary: text("The newest thing said about what was done (the result so far), cut to 700 characters."),
@@ -213,6 +217,7 @@ export const SCHEMAS = {
   }, ["id", "title", "state", "topLevelId", "waitsOnMe", "deliverableIds", "createdAt", "updatedAt"]),
   WorkPage: object("A page of work, most recently changed first. Work that changes while a client pages moves to the front; `/changes` says so.", {
     items: list(ref("Work"), "The work on this page."),
+    counts: WORK_COUNTS,
     nextCursor: text("The next page's cursor; absent on the last page."),
   }, ["items"]),
   WorkChange: object("One change in a piece of work's history.", {
@@ -694,6 +699,7 @@ export const OPERATIONS = [
       { name: "state", description: "Only work in this state.", schema: { type: "string", "x-extensible-enum": [...WORK_STATES] } },
       { name: "agentId", description: "Only work this agent is doing.", schema: { type: "string", maxLength: 200 } },
       { name: "topLevelId", description: "Only this top-level work and the work made for it.", schema: { type: "string", maxLength: 200 } },
+      { name: "includeCounts", description: "Also count all visible matches across pages by activity and caller attention.", schema: { type: "boolean" } },
       { name: "waitsOnMe", description: "`true`: only work the person owes something on; `false`: only work they do not.", schema: { type: "boolean" } },
       limit("How much work.", 50), cursor,
     ],

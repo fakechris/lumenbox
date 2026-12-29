@@ -403,8 +403,11 @@ export const RELAY_DASHBOARD_HTML = `<!doctype html>
     if (!data.active.length) {
       $("active-wrap").innerHTML = '<div class="empty">No active hosts or sessions.</div>';
     } else {
+      const hasIp = Boolean(data.showIp);
       let rows = '<table class="conn"><thead><tr>'
-        + '<th>ID</th><th>Role</th><th class="num">Sessions</th><th class="num">Uptime</th>'
+        + '<th>ID</th><th>Role</th>'
+        + (hasIp ? '<th>IP</th>' : '')
+        + '<th class="num">Sessions</th><th class="num">Uptime</th>'
         + '<th class="num">Up Rate</th><th class="num">Up Total</th>'
         + '<th class="num">Down Rate</th><th class="num">Down Total</th>'
         + "</tr></thead><tbody>";
@@ -412,6 +415,7 @@ export const RELAY_DASHBOARD_HTML = `<!doctype html>
         rows += "<tr>"
           + "<td>" + esc(a.id) + "</td>"
           + '<td><span class="badge ' + esc(a.role) + '">' + esc(a.role) + "</span></td>"
+          + (hasIp ? "<td>" + esc(a.ip || "—") + "</td>" : "")
           + '<td class="num">' + (a.role === "host" ? esc(a.sessionCount ?? 0) : "—") + "</td>"
           + '<td class="num">' + esc(fmtDur(a.uptimeSec)) + "</td>"
           + '<td class="num">' + esc(fmtBps(a.upBps)) + "</td>"
@@ -423,9 +427,12 @@ export const RELAY_DASHBOARD_HTML = `<!doctype html>
       rows += "</tbody></table>";
       $("active-wrap").innerHTML = rows;
     }
-    $("active-note").textContent = data.activeTruncated
-      ? "Showing top " + data.active.length + " connections (anonymized)."
+    const privacyNote = data.showIp
+      ? "IPs shown in memory only; no route IDs, keys, or payloads are stored or displayed."
       : "No route IDs, IPs, keys, or payloads are displayed.";
+    $("active-note").textContent = data.activeTruncated
+      ? "Showing top " + data.active.length + " connections. " + privacyNote
+      : privacyNote;
   }
 
   async function load() {

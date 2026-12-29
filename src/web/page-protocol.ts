@@ -174,4 +174,4 @@ export function missingIds(event: PageEvent | ({ type: string } & Record<string,
  * up again, decided by the rule the press itself is held to (goal-loop.ts `resumeProblem`, goal-resume.ts). The page
  * chooses words from these and holds no copy of that rule (next-logic-ui.ts, next-panel-ui.ts).
  */
-export type WorkReadingForPage = Pick<WorkReading, "phase" | "blocker" | "pausedReason" | "resumable">;
+export type WorkReadingForPage = Pick<WorkReading, "displayState" | "activity" | "phase" | "blocker" | "pausedReason" | "resumable">;

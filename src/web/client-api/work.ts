@@ -8,7 +8,7 @@
 import type { Task } from "../../host/tasks.ts";
 import { answeredInChat } from "../../host/task-audience.ts";
 import { needsPerson, type StageWorld, taskStage } from "../../host/task-stage.ts";
-import { workWait } from "../../host/work-reading.ts";
+import { workStatus } from "../../host/work-reading.ts";
 import { receiptOf } from "../../host/person-word.ts";
 import { tr } from "../../i18n/messages.ts";
 import { type BoardItem, boardOrder, isTaskRef } from "../board-order.ts";
@@ -78,15 +78,17 @@ function visibleTop(task: Task, sight: Sight): Task {
  */
 function standingOf(task: Task, reading: Reading) {
   const world = reading.stageWorld(task), receipt = receiptOf(task, reading.isAgent);
-  const stage = world !== undefined ? taskStage(task, world) : undefined, wait = world !== undefined ? workWait(task, world) : undefined;
+  const stage = world !== undefined ? taskStage(task, world) : undefined, status = world && stage ? workStatus(task, stage, world, receipt) : undefined;
+  const wait = status?.blocker;
   return {
+    ...(status ? { displayState: status.displayState, activity: status.activity } : {}),
     ...(stage !== undefined ? { stage, needsPerson: needsPerson(stage) } : {}),
     ...(wait !== undefined ? { waitReason: wait.kind, waitEndsWhen: wait.endsWhen } : {}),
     ...(receipt !== undefined ? { settled: receipt.what, settledAt: apiTime(receipt.at) } : {}),
   };
 }
 
-export function workOf(task: Task, reading: Reading) {
+export function workOf(task: Task, reading: Reading, standing = standingOf(task, reading)) {
   const { sight } = reading;
   const owed = reading.owed.get(task.id);
   const agentId = task.assigneeId !== undefined && sight.agent(task.assigneeId) ? task.assigneeId : undefined;
@@ -108,7 +110,7 @@ export function workOf(task: Task, reading: Reading) {
     deliverableIds: (task.deliverables ?? []).map(file => file.id),
     ...((task.deliverables ?? []).length > 0 ? { deliverables: deliverableRefs(task) } : {}),
     ...(task.due !== undefined ? { due: task.due } : {}),
-    ...standingOf(task, reading),
+    ...standing,
     createdAt: apiTime(task.createdAt),
     updatedAt: apiTime(task.updatedAt),
   };
@@ -135,8 +137,22 @@ export function listWork(call: Call) {
   const after = decodeCursor(call.params.cursor, filters, position);
   const rest = after === undefined ? rows : rows.filter(row => newer(after, row.key));
   const page = rest.slice(0, limitOf(call));
+  // Count only authorized, filtered rows. Keep ordinary page reads bounded and reuse
+  // the same snapshot for the items shown, even when a stage cannot be read.
+  const counts = { running: 0, queued: 0, waiting: 0, blocked: 0, ended: 0, unknown: 0, waitsOnMe: 0 };
+  const standings = new Map<Task, ReturnType<typeof standingOf>>();
+  if (call.params.includeCounts === true) {
+    const shown = new Set(page.map(row => row.task));
+    for (const { task } of rows) {
+      const standing = standingOf(task, reading);
+      counts[standing.activity ?? "unknown"]++;
+      if (reading.owed.has(task.id)) counts.waitsOnMe++;
+      if (shown.has(task)) standings.set(task, standing);
+    }
+  }
   return {
-    items: page.map(row => workOf(row.task, reading)),
+    ...(call.params.includeCounts === true ? { counts } : {}),
+    items: page.map(row => workOf(row.task, reading, standings.get(row.task))),
     ...(rest.length > page.length ? { nextCursor: encodeCursor(page.at(-1)!.key, filters) } : {}),
   };
 }

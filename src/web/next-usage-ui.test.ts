@@ -34,7 +34,7 @@ test("the line says total, hit rate and output, and opens to the parts with what
   const { nodes, reads, run } = page();
   run.readUsage(); reads[0]!.answer(figures); await settle();
   const line = nodes["composer-usage-line"]!, parts = nodes["composer-usage-parts"]!;
-  assert.equal(line.textContent, "24.59M tokens · cache hit 99.31% · output 94.71K");
+  assert.equal(line.textContent, "24.59M tokens · input cache hit 99.31% · output 94.71K");
   assert.equal(parts.hidden, true);
   line.onclick!();
   assert.equal(line.attributes["aria-expanded"], "true");

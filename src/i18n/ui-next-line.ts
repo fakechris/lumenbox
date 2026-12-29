@@ -28,6 +28,8 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.waiting-on-other": ["在等其他人", "Waiting on someone else"],
   "ui.next.line.waiting-for-response": ["等待处理", "Waiting for a response"],
   // The work view's section for work that needs a person who is not the one looking (INV-2773): never under "Waiting on you".
+  "ui.next.group.queued": ["排队中", "Queued"],
+  "ui.next.group.waiting": ["等待中", "Waiting"],
   "ui.next.group.waitingElse": ["在等别人", "Waiting on someone else"],
   "ui.next.group.shelved": ["已搁置", "Set aside"],
   "ui.next.work.older": ["更早搁置的 · {n}", "Set aside earlier · {n}"],
