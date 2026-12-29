@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { redactEntry } from "./admitted-text.ts";
 import { activeWindow, CHARS_PER_TOKEN, type HistoryEntry } from "./compaction.ts";
@@ -87,6 +87,8 @@ const CHANGES_SHARE = 0.3;
 const CHAIN_SHARE = 0.5;
 /** Repeated beside every request even when unchanged: what the agent is doing, and the recap that is always last (prompt.ts). */
 const ALWAYS: ReadonlySet<string> = new Set(["plan", "goal", "critical"]);
+// Memory, authority, instructions and any new categories are indivisible even in experiments.
+const DEFERRABLE = new Set(["tasks", "team", "heard", "person", "chat-files"]);
 /** Said again after the agent itself wrote there: its own call is newer in the conversation than the section, also when somebody has since put it back. */
 const WRITTEN_BY: Readonly<Record<string, readonly string[]>> = {
   Tasks: ["tasks"], TaskProgress: ["tasks"], RememberFact: ["memory", "shared-memory"], Forget: ["memory", "shared-memory"],
@@ -129,6 +131,14 @@ function changedContext(changed: readonly ContextSection[], gone: readonly strin
 }
 
 /** Never a reason to lose a turn: what cannot be read, or is not in this shape, is not there. */
+// A fast path for an unchanged append-only ledger. Unknown metadata always means reread.
+function fileVersion(path: string): string | undefined {
+  try {
+    const file = statSync(path, { bigint: true });
+    return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join("/");
+  } catch { return undefined; }
+}
+
 function read(path: string): Sent[] {
   let text: string;
   try { text = readFileSync(path, "utf8"); } catch { return []; }
@@ -151,7 +161,9 @@ export class HostContext {
   private readonly input: HostContextInput;
   private state: Sent["state"] | undefined;
   private pending: { record: Pick<Sent, "base" | "state">; rendered: string } | undefined;
-  private revision?: string;
+  /** The turn may place history again after awaiting compaction. Its right to
+   * publish is still based on the file it first saw, never on a newer writer. */
+  private initial?: { revision?: string; file?: string };
   /** Sections the agent wrote to after the last of them was sent. */
   private written: ReadonlySet<string> = new Set();
 
@@ -190,8 +202,9 @@ export class HostContext {
 
   /** The newest whole tier this audience was sent and the changes after it, while all of it may still be shown. */
   private chain(): Sent[] {
+    const file = this.initial ? undefined : fileVersion(this.path);
     const mine = read(this.path).filter(one => one.audience === this.audience);
-    this.revision = mine.length ? digest(mine.at(-1)) : undefined;
+    this.initial ??= { file, revision: mine.length ? digest(mine.at(-1)) : undefined };
     const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
     if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
     if (chain.some((r, i) => i > 0 && r.previous !== undefined && r.previous !== digest(chain[i - 1]))) return [];
@@ -222,7 +235,7 @@ export class HostContext {
         }
       }
       state = state.filter(([name, hash, titles], index) => {
-        if (!budget.deferrable.includes(name) || ALWAYS.has(name) || this.written.has(name) ||
+        if (!DEFERRABLE.has(name) || !budget.deferrable.includes(name) || this.written.has(name) ||
             before.get(name) === hash || titles.some(title => headings.get(title)!.size > 1)) return true;
         const bytes = Buffer.byteLength(sections[index]!.text);
         if (bytes > remaining) return false;
@@ -246,13 +259,16 @@ export class HostContext {
     this.pending = undefined;
     if (!pending || !after.includes(pending.rendered) || forgotten.times !== (this.input.forgets ?? forgotten.times)) return;
     // A stale compaction or retry must not publish against another turn's snapshot.
-    const records = read(this.path);
-    const latest = records.findLast(r => r.audience === this.audience);
-    if ((latest && digest(latest)) !== this.revision) return;
+    const unchanged = this.initial?.file !== undefined && this.initial.file === fileVersion(this.path);
+    const records = !pending.record.base && unchanged ? undefined : read(this.path);
+    if (records) {
+      const latest = records.findLast(r => r.audience === this.audience);
+      if ((latest && digest(latest)) !== this.initial?.revision) return;
+    }
     const quoting = oneLine(this.input.quoting ?? "");
     const quoted = { records: this.input.kept.filter(record => quoting.includes(oneLine(record.text))), omitted: 0 };
     const memory = [...this.input.shown, quoted].map(memoryProjectionManifest).flatMap(one => [...one.body, ...one.index]);
-    const one: Sent = { audience: this.audience, ...opened, ...pending.record, previous: pending.record.base ? undefined : this.revision, memory: [...new Set(memory)], after };
+    const one: Sent = { audience: this.audience, ...opened, ...pending.record, previous: pending.record.base ? undefined : this.initial?.revision, memory: [...new Set(memory)], after };
     const line = JSON.stringify(redactEntry(one));
     try {
       mkdirSync(dirname(this.path), { recursive: true });
@@ -261,7 +277,7 @@ export class HostContext {
         return;
       }
       // A new base ends the chain before it, so the file stays as small as what is still sent.
-      const others = records.filter(other => other.audience !== this.audience);
+      const others = records!.filter(other => other.audience !== this.audience);
       const recent = new Set([...new Set(others.map(other => other.audience).reverse())].slice(0, KEPT_AUDIENCES - 1));
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, others.filter(other => recent.has(other.audience)).map(other => `${JSON.stringify(other)}\n`).join("") + `${line}\n`, "utf8");
