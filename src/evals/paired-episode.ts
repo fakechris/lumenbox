@@ -4,6 +4,8 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { DispatchStudy } from "../host/dispatch-study.ts";
+import { classifyFailure } from "../host/transient.ts";
+import { pinModelRoute } from "../host/summary-route.ts";
 import { createClient, type ProviderProfile } from "../host/provider.ts";
 import { meteredTokens } from "../host/usage.ts";
 import { runEpisode } from "../host/scenario.ts";
@@ -35,6 +37,7 @@ function validate(plan: PairPlan, profile: ProviderProfile) {
     if (!["none", "short"].includes(root.fault)) throw Error("unsupported episode fault");
     const key = root.initial.normalize("NFKC").trim().replace(/\s+/g, " ");
     if (seen.has(key) && seen.get(key) !== root.split) throw Error("initial request crosses splits");
+    if (seen.has(key)) throw Error("duplicate root request");
     seen.set(key, root.split);
   }
   return maximum;
@@ -52,7 +55,12 @@ function price(message: Anthropic.Message, rates: Prices) {
 }
 
 function attempt(id: string, version: string) {
-  return { id, version, tokens: emptyUse(), retries: 0, childTurns: 0, requests: 0, toolSchemas: [] as string[], effects: 0 };
+  return { id, version, tokens: emptyUse(), retries: 0, childTurns: 0, requests: 0, reservedMicroUSD: 0, pricedMicroUSD: 0, toolSchemas: [] as string[], effects: 0 };
+}
+
+class Retryable extends Error {
+  status: number;
+  constructor(capacity: boolean) { super("provider temporarily unavailable"); this.status = capacity ? 503 : 500; }
 }
 
 function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
@@ -60,14 +68,16 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
   const { roots, gate, limits, rates, model } = structuredClone(input);
   const maximum = validate({ roots, gate, limits, rates, model }, profile);
   const attempts: ReturnType<typeof attempt>[] = [];
-  let real: Anthropic | undefined;
   let openingSchema: string | undefined;
-  const execute: Execute = async ({ root, version, signal, charge, observe }) => {
+  const execute: Execute = async ({ root, version, signal, charge, observe, unpriced }) => {
+    let real: Anthropic | undefined;
     const row = attempt(root.id, version);
     attempts.push(row);
     const effects: string[] = [];
     let failure: Error | undefined;
     let advice: string | undefined;
+    let interrupted = 0;
+    const pending = new Set<Promise<Anthropic.Message>>();
     class ObservedStudy extends DispatchStudy {
       override open(...args: Parameters<DispatchStudy["open"]>) {
         const prompt = super.open(...args);
@@ -96,28 +106,46 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
       }
       const settle = charge(maximum);
       row.requests++;
+      row.reservedMicroUSD += maximum;
       let message: Anthropic.Message;
       try {
         if (script) message = await script(params, wire);
         else {
-          real ??= createClient(profile, () => {});
+          real ??= createClient(profile, () => signal.throwIfAborted());
           message = wire === "stream" ? await real.messages.stream(params, { signal }).finalMessage()
             : await real.messages.create({ ...params, stream: false }, { signal });
         }
-      } catch { throw Error("provider request failed"); }
-      settle(price(message, rates));
+      } catch (error) {
+        const kind = classifyFailure(error);
+        if (!signal.aborted && wire === "stream" && (kind === "transient" || kind === "capacity")) {
+          interrupted++;
+          throw new Retryable(kind === "capacity");
+        }
+        throw Error("provider request failed");
+      }
+      if (!script && message.model !== model) throw Error("provider returned a different model");
+      const actual = price(message, rates);
+      settle(actual);
+      row.reservedMicroUSD -= maximum;
+      row.pricedMicroUSD += actual;
       return message;
     };
     const call = metered(invoke, row.tokens);
     const reply = async (params: Anthropic.MessageCreateParams, wire: "stream" | "create") => {
       if (!failure) {
-        try { return await call(params, wire); }
-        catch (error) { failure = error instanceof Error ? error : Error("episode failed"); }
+        const request = call(params, wire);
+        pending.add(request);
+        try { return await request; }
+        catch (error) {
+          if (error instanceof Retryable) throw error;
+          failure ??= error instanceof Error ? error : Error("episode failed");
+        } finally { pending.delete(request); }
       }
       return say("Evaluation interrupted.");
     };
     // The scenario client bridges both message methods to the same metered provider.
     const client = fakeModel(({ params }) => reply(params, "stream"), { create: ({ params }) => reply(params, "create"), streamText: true });
+    pinModelRoute(client);
     const episode = await runEpisode({
       principalId: "evaluation-owner", provider: profile, client, dispatchStudy: study,
       team: [{ name: "Lead", tools: [...tools] }],
@@ -126,8 +154,11 @@ function prepare(input: PairPlan, route: ProviderProfile, script?: ModelCall) {
       wrote(path, content) { if (path === output) effects.push(content); },
     });
     try {
+      await Promise.allSettled(pending);
       row.effects = effects.length;
       if (failure) throw failure;
+      if (row.reservedMicroUSD) unpriced();
+      if (interrupted > row.retries) throw Error("provider retry incomplete");
       if (!row.tokens.calls || !study.valid) throw Error("invalid episode");
       if (effects.length && effects.at(-1) !== episode.files.get(output)) throw Error("result changed outside write log");
       return effects;

@@ -30,6 +30,7 @@ export type Execute = (input: {
   observe: (strategy: string, evidence: string) => void;
   /** Reserve the maximum upfront. An unsettled call retains that maximum. */
   charge: (amount: number) => (actual: number) => void;
+  unpriced: () => void;
   signal: AbortSignal;
 }) => Promise<readonly string[]>;
 
@@ -90,6 +91,7 @@ export function campaign(input: Experiment, execute: Execute) {
   const { limits } = plan;
   const deadline = performance.now() + limits.timeoutMs;
   let cost = 0;
+  let incompleteCost = false;
   let stopped = false;
   let busy = false;
   const history: { split: Split; parentVersion: string; change: Change; cost: number; reason: string; rows: Row[] }[] = [];
@@ -134,6 +136,7 @@ export function campaign(input: Experiment, execute: Execute) {
             spent -= amount - actual;
           };
         },
+        unpriced() { check(); incompleteCost = true; },
         observe(strategy, detail) {
           check();
           if (strategy === change.strategy && detail.trim()) evidence.push(detail);
@@ -183,6 +186,7 @@ export function campaign(input: Experiment, execute: Execute) {
         if (!covered.length) return "uncovered";
         if (plan.fake) return "wiring-only";
         if (covered.length < plan.gate.minimum) return "insufficient";
+        if (incompleteCost) return "unpriced";
         if (!qualifies(parent) || !qualifies(original)) return "retain";
         return split === "test" ? "review" : "shortlist";
       };

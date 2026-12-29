@@ -135,3 +135,65 @@ test("unknown usage cannot masquerade as a free call", async () => {
   await assert.rejects(run.dev(), /usage/);
   assert.equal(run.report().cost, 23000);
 });
+
+test("a fork spends from the same root reservation and its calls count even without a result", async () => {
+  let childCalls = 0;
+  const run = scriptedPair(plan, profile, async params => {
+    if (JSON.stringify(params).includes("You are a fork")) {
+      childCalls++;
+      const answer = result(false);
+      answer.content = [{ type: "text", text: 'HANDOFF: {"status":"done","reason":"inspected"}', citations: null }];
+      return answer;
+    }
+    if (JSON.stringify(params.messages).includes("tool_result")) return result(false);
+    const request = result(true);
+    request.content = [{ type: "tool_use", id: "fork_call", name: "Fork", input: { briefs: ["Inspect sample.md"] } }] as typeof request.content;
+    return request;
+  });
+  const resultRows = await run.dev();
+  assert.ok(childCalls >= 4);
+  assert.ok(run.report().attempts.every(row => row.childTurns > 0 && row.tokens.calls >= 3));
+  assert.ok(resultRows.rows.every(row => row.status === "pending"));
+  assert.equal(resultRows.cost, run.report().attempts.reduce((sum, row) => sum + 20 * row.tokens.calls, 0));
+});
+
+test("aliases within development cannot inflate the sample count", () => {
+  const alias = { ...plan.roots[0]!, id: "alias", initial: "  " + plan.roots[0]!.initial + " " };
+  assert.throws(() => scriptedPair({ ...plan, roots: [...plan.roots, alias] }, profile, writes), /duplicate/);
+});
+
+test("a transient failure consumes its reservation, then a retry is metered independently", async () => {
+  let first = true;
+  const run = scriptedPair(plan, profile, async (params, wire) => {
+    if (first) {
+      first = false;
+      throw Object.assign(Error("fixture"), { status: 500 });
+    }
+    return writes(params, wire);
+  });
+  const dev = await run.dev();
+  assert.equal(dev.cost, 23000 + 160);
+  assert.equal(run.report().attempts[0]!.retries, 1);
+  assert.equal(run.report().attempts[0]!.requests, 3);
+  assert.equal(run.report().attempts[0]!.reservedMicroUSD, 23000);
+  assert.equal(run.report().attempts[0]!.pricedMicroUSD, 40);
+});
+
+test("an independent summary route cannot bypass an episode's client, including explore forks", async () => {
+  const { summaryRuntimeFor } = await import("../host/provider.ts");
+  const { pinModelRoute } = await import("../host/summary-route.ts");
+  const { resolveForkRuntime } = await import("../host/worktree-isolation.ts");
+  const { fakeModel } = await import("../host/testing/fake-model.ts");
+  const client = fakeModel(() => result(false));
+  pinModelRoute(client);
+  const saved = process.env.AGENTBOX_SUMMARY_PROVIDER;
+  try {
+    process.env.AGENTBOX_SUMMARY_PROVIDER = "unavailable-split-route";
+    assert.equal(summaryRuntimeFor(profile, client).client, client);
+    assert.equal(resolveForkRuntime("explore", profile, client).provider, profile);
+    assert.throws(() => summaryRuntimeFor(profile, fakeModel(() => result(false))), /Unknown provider/);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_SUMMARY_PROVIDER;
+    else process.env.AGENTBOX_SUMMARY_PROVIDER = saved;
+  }
+});

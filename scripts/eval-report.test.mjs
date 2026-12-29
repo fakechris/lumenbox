@@ -158,3 +158,64 @@ test("the scenario tasks ask what the live scenarios ask", async () => {
     assert.equal(task.input.says, SCENARIOS.find(scenario => scenario.name === name)?.say, `${task.id} has drifted from scripts/scenario-live.mjs#${name}`);
   }
 });
+
+test("paired requires distinct explicit approval before reading a plan or provider credentials", async () => {
+  const args = ["paired", "--out", "unused", "--provider", "fixture", "--plan", "absent.json"];
+  await assert.rejects(main(args), /approve-microusd/);
+  await assert.rejects(main([...args, "--approve-microusd", "0"]), /approve-microusd/);
+  await assert.rejects(main([...args, "--approve-microusd", "1", "--approve-microusd", "9"]), /invalid paired/);
+  await assert.rejects(main([...args, "--fake", "--approve-microusd", "1"]), /invalid paired/);
+});
+
+test("paired command keeps installation instructions out of requests and independent results out of prompts", async () => {
+  const { createServer } = await import("node:http");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const dir = mkdtempSync(join(tmpdir(), "paired-command-"));
+  const requests = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      requests.push(body);
+      const message = { id: "fixture", model: "sample-model", type: "message", role: "assistant", content: [], stop_reason: null,
+        usage: { input_tokens: 8, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+      const events = [
+        { type: "message_start", message },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "done" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: "message_stop" },
+      ];
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(events.map(e => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join(""));
+    });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const input = join(dir, "input.json"), target = join(dir, "result.json"), instructions = join(dir, "instructions.md");
+    writeFileSync(instructions, "private-instruction-fixture");
+    writeFileSync(input, JSON.stringify({
+      model: "sample-model", rates: { input: 1, output: 3, read: 1, write: 1 },
+      limits: { cost: 100000, perRoot: 50000, rounds: 1, timeoutMs: 30000 },
+      gate: { minimum: 2, margin: 0.01, saving: 0.1 },
+      roots: [{ id: "case", split: "dev", family: "sample", project: "one", applicable: true, initial: "Write the reference", fault: "none", expected: "independent-check-fixture" }],
+    }));
+    const env = { HOME: dir, TMPDIR: dir, AGENTBOX_HOME: dir, AGENTBOX_INSTRUCTIONS: instructions, AGENTBOX_SUMMARY_PROVIDER: "invalid",
+      AGENTBOX_MODEL: "sample-model", AGENTBOX_API_KEY: "fixture-only", AGENTBOX_CONTEXT_WINDOW: "10000", AGENTBOX_MAX_TOKENS: "1000",
+      AGENTBOX_BASE_URL: "http://127.0.0.1:" + server.address().port };
+    await promisify(execFile)(process.execPath, ["--experimental-transform-types", join(root, "scripts/eval-report.mjs"), "paired",
+      "--plan", input, "--provider", "custom", "--approve-microusd", "100000", "--out", target], { env });
+    assert.equal(requests.length, 2);
+    assert.doesNotMatch(requests.join(""), /private-instruction-fixture|independent-check-fixture/);
+    const report = JSON.parse(readFileSync(target, "utf8"));
+    assert.equal(report.cost, 22);
+    assert.ok(report.history[0].rows.every(row => row.status === "pending"));
+    assert.equal(report.rounds[0].reason, "insufficient");
+    assert.doesNotMatch(JSON.stringify(report), /fixture-only|independent-check-fixture/);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

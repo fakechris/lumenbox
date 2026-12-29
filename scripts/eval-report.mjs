@@ -566,36 +566,27 @@ async function paired(args, out) {
   const input = JSON.parse(readFileSync(args.flag("--plan"), "utf8"));
   if (input.fake !== undefined || input.limits?.cost > amount) throw Error("invalid live plan or approval");
   const { loadConfig, applyConfigEnv } = await import("../src/config.ts");
-  const { resolveProviderPreset, hasCredential } = await import("../src/host/provider.ts");
+  const { resolveProviderPreset, resolveProvider, hasCredential } = await import("../src/host/provider.ts");
   applyConfigEnv(loadConfig());
-  const provider = resolveProviderPreset(args.flag("--provider"));
+  const name = args.flag("--provider");
+  const custom = name === "custom" || name === "compatible";
+  const provider = custom ? resolveProvider(name) : resolveProviderPreset(name);
+  if (custom && (!provider.baseUrl || provider.model === "unknown")) throw Error("set the custom endpoint and model explicitly");
   if (!provider || provider.model !== input.model || !hasCredential(provider)) throw Error("check preset, credentials and plan model");
-  const { livePair } = await import("../src/evals/paired-episode.ts");
-  const run = livePair(input, provider, amount);
-  const target = args.flag("--out");
-  const original = process.env.AGENTBOX_HOME;
+  // Do not inherit installation instructions, alternate providers, or prompt overrides.
   const scratch = mkdtempSync(join(tmpdir(), "paired-eval-"));
   try {
-    process.env.AGENTBOX_HOME = scratch;
-    const { openSync, closeSync } = await import("node:fs");
-    const fd = openSync(target, "wx", 0o600);
-    const rounds = [];
-    try {
-      const dev = await run.dev();
-      rounds.push(dev);
-      if (args.has("--verify") && dev.reason === "shortlist") rounds.push(...await run.verify());
-      for (const r of rounds) out(r.split + " " + r.reason + " " + JSON.stringify(r.parent));
-      return 0;
-    } finally {
-      try {
-        writeFileSync(fd, JSON.stringify({ commit: git(["rev-parse", "HEAD"]), approvedMicroUSD: amount, ...run.report(), rounds }, null, 2));
-      } finally { closeSync(fd); }
-    }
-  } finally {
-    if (original === undefined) delete process.env.AGENTBOX_HOME;
-    else process.env.AGENTBOX_HOME = original;
-    rmSync(scratch, { recursive: true, force: true });
-  }
+    const key = process.env[provider.keyEnv];
+    if (!key || provider.keyEnv.startsWith("custom-slot:")) throw Error("paired requires a configured preset API key");
+    provider.keyEnv = "PAIRED_EVAL_API_KEY";
+    execFileSync(process.execPath, ["--experimental-transform-types", join(root, "scripts/lib/paired-run.mjs")], {
+      cwd: scratch, env: { HOME: scratch, TMPDIR: scratch, AGENTBOX_HOME: scratch, [provider.keyEnv]: key },
+      input: JSON.stringify({ provider, input, amount, verify: args.has("--verify"), target: resolve(args.flag("--out")), commit: git(["rev-parse", "HEAD"]) }),
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+    out("Paired evaluation saved.");
+    return 0;
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
 const COMMANDS = { paired, campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
