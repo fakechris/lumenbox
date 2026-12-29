@@ -1315,7 +1315,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     pageEvent: pageFunction("pageEvent", told), // the stream's one way in (INV-2853): the page's own
     streamOpen: pageFunction("streamOpen", { EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; }, pageEvent: pageFunction("pageEvent", told), stream: {}, streamState() {}, store: (told as Record<string, unknown>).store, storeCheckpoint: () => "same" }),
     getJson: () => new Promise(() => {}),
-    document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
+    document: { addEventListener() {}, querySelectorAll: () => [], body: { classList: { add() {} } } },
     window: { addEventListener() {} },
     $: () => root,
     location: { search: "" },
@@ -1325,7 +1325,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     panel: { taskId: "", task: null },
     settings: { pane: "" },
     EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
-    readViewAddress() {}, panelStart() {}, editsStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, draftsStart() {}, typingStart() {}, threadStart() {},
+    readViewAddress() {}, panelStart() {}, editsStart() {}, holdPress() {}, dockStart() {}, composerStart() {}, chatStart() {}, draftsStart() {}, typingStart() {}, threadStart() {},
     screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
     refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
     invalidateAgentTemplate,
@@ -5236,7 +5236,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
   const body = { tagName: "BODY", dataset: { view: "chat" } };
   const globals: Record<string, unknown> = {
-    next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
+    next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, press: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
     document: { activeElement: null, body, createTextNode: (text: string) => box("#text", "", text) },
     $: (id: string) => id === "view" ? view : null, el: box, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text,
     chatTarget: () => "ada/main", entryKey: (entry: { messageId: string }) => "m:" + entry.messageId, bubble: (entry: { text: string }) => box("div", "msg", entry.text),

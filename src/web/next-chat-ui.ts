@@ -98,6 +98,7 @@ function agentRow(agent) {
  * chips narrow; a new agent goes in the person's own sandbox unless they choose another (memberTarget, INV-2420).
  */
 function renderSide() {
+  if (typeof pressHolds === "function" && pressHolds(renderSide, $("agents"))) return;
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");
   var chosen = function (id) { return sandboxes.some(function (box) { return box.id === id; }) || known.some(function (box) { return box.id === id; }); };
   var preferred = next.agents[chat.agentId] || next.agents[settings.me?.homeAgentId] || next.agents[chat.defaultId];

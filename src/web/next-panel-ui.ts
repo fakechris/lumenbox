@@ -347,8 +347,11 @@ function technicalBlock(task) {
   return fold;
 }
 
+/** The panel drawn after a press in it is over, unless that press closed it. */
+function redrawPanel() { if (panel.task) renderPanel(); }
 function renderPanel() {
   var task = panel.task, inner = $("panel-inner"), state = nextStateOf(task);
+  if (inner.dataset.task === task.id && typeof pressHolds === "function" && pressHolds(redrawPanel, inner)) return;
   $("panel-chip").className = "chip " + state.tone; $("panel-chip").textContent = t("ui.next.state." + state.key);
   // The agent's name with the time of its own last move: the newest change may be the person's, and was read as the agent's (INV-2379).
   var moved = (task.history || []).filter(function (change) { return change.by === task.assigneeId; }).pop();

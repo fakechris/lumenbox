@@ -54,7 +54,7 @@ function questionCard(page: Record<string, (...args: any[]) => any>, questionId:
 
 test("what was typed for one question stays with that question when the list above it changes, and is dropped when its question is gone (04-F4)", () => {
   const forms: Record<string, boolean> = {};
-  const globals: Record<string, unknown> = { store: { ui: { forms } }, document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, holdAnswerPress: () => {} };
+  const globals: Record<string, unknown> = { store: { ui: { forms } }, document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {} };
   const page = pageFunctions([...EDITS, "questionAnswerForm"], globals);
   const draw = (...ids: string[]) => { const view = el("div"); for (const id of ids) view.appendChild(questionCard(page, id)); return view; };
   // Two questions with the same box; the person typed into the second.
@@ -83,7 +83,7 @@ test("what was typed for one question stays with that question when the list abo
 test("an answer being written outlasts what the page or the person sends about anything else, and is sent once; an empty one is said (INV-3536)", async () => {
   const view = el("div"), said: string[] = [], sent: string[] = [];
   const globals: Record<string, unknown> = {
-    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, toast: (words: string) => said.push(words), JSON,
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, toast: (words: string) => said.push(words), JSON,
     document: { activeElement: null, querySelectorAll: () => view.querySelectorAll("[data-edited]") },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
     sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
@@ -107,7 +107,7 @@ test("in every part of the page that is drawn again, a field somebody typed in i
   const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
   const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
   const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "postJson"], {
-    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
     document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
   });
@@ -578,4 +578,35 @@ test("a split menu taller than the room on its side keeps to it, and one drawn o
   assert.deepEqual([classes.has("up"), menu.style.maxHeight], [true, ""], "it fits: as tall as it is");
   anchor = box(80, 114); page.placeSplitMenu!(menu);
   assert.deepEqual([classes.has("up"), menu.style.maxHeight], [false, ""], "room below: below");
+});
+
+test("a redraw waits for a control held down, and comes however the press ends; what the click draws itself is drawn at once (INV-3947)", () => {
+  const heard = new Map<string, Set<(event: any) => void>>(), timers: (() => void)[] = [], drawn: string[] = [], top = {};
+  const store = { ui: { press: null as unknown } }, next = { drawn: "chat" };
+  const page = pageFunctions(["holdPress", "pressHolds"], {
+    store, next, setTimeout: (run: () => void) => { timers.push(run); },
+    window: Object.assign(top, { addEventListener: (kind: string, run: () => void) => { if (!heard.has(kind)) heard.set(kind, new Set()); heard.get(kind)!.add(run); }, removeEventListener: (kind: string, run: () => void) => { heard.get(kind)?.delete(run); } }),
+  });
+  const say = (type: string, pointerId = 1, target: unknown = top) => { for (const run of [...heard.get(type) ?? []]) run({ type, pointerId, target }); };
+  const settle = () => { while (timers.length) timers.shift()!(); };
+  const button = {}, draw = () => { drawn.push("page"); }, side = () => { drawn.push("side"); };
+  const down = (more = {}, field = false) => page.holdPress!({ isPrimary: true, button: 0, pointerId: 1, target: { closest: (what: string) => what.startsWith("select") === field ? button : null }, ...more });
+  for (const end of ["pointerup", "pointercancel", "contextmenu", "blur"]) {
+    drawn.length = 0; down();
+    assert.deepEqual([page.pressHolds!(draw), page.pressHolds!(side, { contains: () => true }), page.pressHolds!(draw), page.pressHolds!(side, { contains: () => false })], [true, true, true, false]);
+    say("pointerup", 2); settle(); assert.deepEqual(drawn, [], "another finger's release is not this one's");
+    say("blur", 1, { tagName: "TEXTAREA" }); settle(); assert.deepEqual(drawn, [], "nor is leaving the field that was typed in for this button");
+    say(end); settle();
+    assert.deepEqual([drawn, store.ui.press], [["page", "side"], null], `${end}: each once`);
+    assert.equal([...heard.values()].every(runs => runs.size === 0), true, "and nothing is left listening");
+  }
+  drawn.length = 0; down(); page.pressHolds!(draw); say("pointerup"); say("click");
+  assert.equal(page.pressHolds!(draw), false, "the click is here: its own drawing is not put off");
+  settle(); assert.deepEqual(drawn, ["page"], "and what was owed is drawn after it");
+  // Pressed again before the first press is settled: what the first one owed is drawn when the second is over.
+  drawn.length = 0; down(); page.pressHolds!(draw); say("pointerup"); down();
+  timers.shift()!(); assert.notEqual(store.ui.press, null, "the second is still held");
+  say("pointerup"); settle(); assert.equal(store.ui.press, null); assert.ok(drawn.includes("page"));
+  // The other button, a menu asked for with Control, and a list the browser opens hold nothing.
+  for (const [more, field] of [[{ button: 2 }, false], [{ ctrlKey: true }, false], [{ isPrimary: false }, false], [{}, true]] as const) { down(more, field); assert.equal(store.ui.press, null); }
 });

@@ -777,6 +777,27 @@ try {
     await page.evaluate(() => scrollToEnd(document.getElementById("view")));
     await ap2.locator(".split-caret").click();
     assert.equal(await cutNow(), 0, `waiting ${lang} ${width}×${height}: a scope menu at the end of the conversation is cut off`);
+    // Held down while the page is drawn again, a control is still the one let go (INV-3947): what it does is done, once, and the drawing comes after.
+    await page.keyboard.press("Escape");
+    let approved = 0; await page.route("**/api/approve", route => { approved++; return route.fulfill({ json: { ok: true } }); });
+    const pressThrough = async control => {
+      await page.locator("#composer-text").focus(); // as somebody who was typing: the field they leave blurs under the press
+      await control.hover(); const held = await control.elementHandle();
+      await page.mouse.down(); await page.evaluate(() => { render(); renderSide(); });
+      assert.equal(await held.evaluate(node => node.isConnected), true, `waiting ${lang} ${width}×${height}: a redraw took away the control held down`);
+      await page.mouse.up(); await page.waitForFunction(node => !node.isConnected, held, { timeout: 3000 }); // drawn again once it is over
+    };
+    await pressThrough(ap2.locator(".split-caret"));
+    assert.equal(await ap2.locator(".split-menu").isVisible(), true, `waiting ${lang} ${width}×${height}: the menu whose button was held down through a redraw did not open`);
+    await page.keyboard.press("Escape");
+    await pressThrough(ap2.locator(".split-main"));
+    assert.equal(approved, 1, `waiting ${lang} ${width}×${height}: Allow once held down through a redraw sent ${approved} answers`);
+    // Let go somewhere else it is no press, and the page is drawn all the same.
+    await ap2.locator(".split-main").hover(); const left = await ap2.locator(".split-main").elementHandle();
+    await page.mouse.down(); await page.evaluate(() => render()); await page.mouse.move(5, 5); await page.mouse.up();
+    await page.waitForFunction(node => !node.isConnected, left, { timeout: 3000 });
+    assert.equal(approved, 1, `waiting ${lang} ${width}×${height}: a press let go elsewhere was taken for one`);
+    await page.unroute("**/api/approve");
     // A little way up from the end, inside the room made under it, a redraw leaves them where they are, and so does the next (INV-3946).
     await page.keyboard.press("Escape");
     for (const up of [85, 90, 120, 200]) {
