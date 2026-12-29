@@ -5800,6 +5800,40 @@ test("proposing a finished work's finding asks for the sentence, says what it re
   assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/org-knowledge/promote", body: { scope: "org", task: "t9", text: "Supplier A's statement is out after the 5th." } }]);
 });
 
+test("a second save of a work's detail sends what differs from what the first left, after it; a refusal is then the last thing said (INV-3883)", async () => {
+  const sent: { body: Record<string, unknown>; answer: (got: unknown) => void; refuse: (error: Error) => void }[] = [], said: string[] = [];
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const panel: Record<string, unknown> = {};
+  const tagged = (tag: string, cls = "", text = "") => Object.assign(fakeEl(tag, cls, text), { tag }), tagOf = (node: Fake) => (node as Fake & { tag?: string }).tag;
+  const adjustBlock = pageFunction("adjustBlock", { ...pageRead, panel,
+    el: tagged, t: (key: string) => key, section: (title: string) => fakeEl("section", "sec", title), isOrganisation: () => false, canOperateInstallation: () => true,
+    toast: (text: string) => { said.push(text); }, failed: (error: Error) => { said.push("failed: " + error.message); }, loadPanel() {}, readAgain() {},
+    postJson: (_path: string, body: Record<string, unknown>) => new Promise((answer, refuse) => { sent.push({ body: JSON.parse(JSON.stringify(body)), answer, refuse }); }),
+  }) as (task: unknown) => Fake;
+  const all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  // The form as drawn for work at L4 with nothing to wait for; it is not drawn again between the two saves.
+  const box = adjustBlock({ id: "t5", status: "doing", level: 4, blockedBy: [] });
+  const level = all(box).find(node => tagOf(node) === "select")!, waits = all(box).find(node => tagOf(node) === "input")!, save = all(box).find(node => node.text === "ui.next.settings.save")!;
+  level.value = "5"; waits.value = "t6"; save.press!();
+  level.value = "1"; waits.value = ""; save.press!(); await settle();
+  assert.deepEqual(sent.map(one => one.body), [{ id: "t5", level: 5, blockedBy: "t6" }], "the second waits for the first");
+  sent[0]!.answer({}); await settle();
+  assert.deepEqual(sent[1]!.body, { id: "t5", level: 1, blockedBy: "" }, "both of its changes, though the form was drawn before the first save");
+  sent[1]!.answer({}); await settle();
+  // Back to what the form was drawn with: that is a change now.
+  level.value = "4"; save.press!(); await settle();
+  assert.deepEqual(sent[2]!.body, { id: "t5", level: 4 });
+  // A save, then one the server refuses: the refusal is said last, and the next save is built from what the accepted one left.
+  level.value = "2"; save.press!();
+  waits.value = "t9999"; save.press!(); await settle();
+  sent[2]!.answer({}); await settle(); sent[3]!.answer({}); await settle();
+  assert.deepEqual(sent[4]!.body, { id: "t5", blockedBy: "t9999" });
+  sent[4]!.refuse(new Error("No task t9999 to wait on.")); await settle();
+  assert.equal(said.at(-1), "failed: No task t9999 to wait on.");
+  waits.value = ""; level.value = "3"; save.press!(); await settle();
+  assert.deepEqual(sent[5]!.body, { id: "t5", level: 3 }, "the refused prerequisite was never held");
+});
+
 test("the work panel says who handed the work to whom, and keeps its technical detail one unfold away (INV-3256)", () => {
   const t = (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key;
   const names: Record<string, string> = { ada: "Ada", mia: "Mia" };
