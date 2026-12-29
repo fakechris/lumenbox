@@ -70,3 +70,23 @@ export function renderPlace(place: PlaceInstructions | undefined): string {
   if (parts.length === 0) return "";
   return `# House rules\n\nWhat the people who run this place have asked of every agent here. The later a rule is\nlisted, the closer it is to where you work, and the more specifically it applies.\n\n${parts.join("\n\n")}`;
 }
+
+/**
+ * The instructions of the place an agent works in (INV-428): the installation's file and
+ * the bundles its box carries. Undefined when neither says anything, so the section is
+ * simply absent.
+ */
+export function placeOf(registry: import("../agents/registry.ts").AgentRegistry, agentId: string, bundles: import("./bundles.ts").BundleStore | undefined): PlaceInstructions | undefined {
+  const installation = readInstallationInstructions();
+  let boxName: string | undefined;
+  let fromBundles: string[] = [];
+  try {
+    const box = registry.boxOf(agentId);
+    boxName = box.name;
+    fromBundles = bundles?.forBox(box)?.instructions ?? [];
+  } catch {
+    // No box to speak of: the installation's word still stands.
+  }
+  if (installation === undefined && fromBundles.length === 0) return undefined;
+  return { ...(installation !== undefined ? { installation } : {}), ...(boxName !== undefined ? { boxName } : {}), box: fromBundles };
+}

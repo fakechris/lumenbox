@@ -178,7 +178,7 @@ import type { TaskStore } from "./tasks.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { withCheckpoints } from "./durable.ts"; export { withCheckpoints };
 import { narrowSkills, type BundleStore } from "./bundles.ts";
-import { readInstallationInstructions } from "./place.ts";
+import { placeOf } from "./place.ts";
 import { agentVersionOf } from "./agent-version.ts";
 import { changeNotice, readStanding, takeChanges } from "./standing.ts";
 import type { McpManager } from "./mcp.ts";
@@ -230,26 +230,6 @@ const MAX_MALFORMED_RETRIES = 1;
  * by the write-down it announces would be delivered as the answer.
  */
 const FILED_ANSWER_FLOOR = 80;
-
-/**
- * The instructions of the place an agent works in (INV-428): the installation's file and
- * the bundles its box carries. Undefined when neither says anything, so the section is
- * simply absent.
- */
-function placeOf(registry: AgentRegistry, agentId: string, bundles: BundleStore | undefined) {
-  const installation = readInstallationInstructions();
-  let boxName: string | undefined;
-  let fromBundles: string[] = [];
-  try {
-    const box = registry.boxOf(agentId);
-    boxName = box.name;
-    fromBundles = bundles?.forBox(box)?.instructions ?? [];
-  } catch {
-    // No box to speak of: the installation's word still stands.
-  }
-  if (installation === undefined && fromBundles.length === 0) return undefined;
-  return { ...(installation !== undefined ? { installation } : {}), ...(boxName !== undefined ? { boxName } : {}), box: fromBundles };
-}
 
 /** The name of the box an agent lives in, for the spend ledger; undefined when the roster cannot say. */
 function boxNameOf(registry: AgentRegistry, agentId: string): string | undefined {
@@ -355,6 +335,7 @@ export interface TurnDeps {
   scopes?: ScopeStore;
   /** The bundles a box carries (INV-420). Narrows the skills an agent is offered. */
   bundles?: BundleStore;
+  contextDeltaBudget?: import("./host-context.ts").HostContextInput["deltaBudget"];
   /** MCP servers whose tools this turn may offer and call. Absent means none. */
   mcp?: McpManager;
   /** Poppy, when this host has it on (docs/poppy.md): the WebFetch carrying its headers, and the manager its tools use. */
@@ -1544,6 +1525,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
   // What earlier turns of this audience were sent stays where it was sent (host-context.ts).
   const sentBefore = volatileInTail ? new HostContext({
+    deltaBudget: deps.contextDeltaBudget,
     transcript: registry.transcriptPathFor(agent.id, historyConversation),
     audience: [personOf(deps.caller), inbound[0] && laneOf(inbound[0]), contextMode, !!audit],
     kept: [...ownMemory, ...sharedMemory, ...(org?.surfacedFor(...orgReader) ?? []).map(({ item }) => item)],

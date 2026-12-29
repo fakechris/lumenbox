@@ -11,7 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 import { useTempDirCleanup } from "../testing/temp-dir.ts";
-import { estimateTokens, type HistoryEntry } from "./compaction.ts";
+import { estimateMessageTokens, estimateTokens, type HistoryEntry } from "./compaction.ts";
 import { dropHostContexts, HostContext } from "./host-context.ts";
 import { toOpenAIRequest } from "./openai-wire.ts";
 import type { ProviderProfile } from "./provider.ts";
@@ -320,4 +320,129 @@ test("a whole tier too large for the trigger is not kept in the history, where n
     for (const request of chat.requests) assert.equal(everything(request).split("## About the person").length, 2, "once, beside the newest message");
     assert.ok(!(registry.readTranscript(ada.id) as HistoryEntry[]).some(entry => "kind" in entry && entry.kind === "summary"));
   } finally { cleanup(); }
+});
+
+test("a partial update retires the old value and only the latest missing section crosses the next turn", () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({ name: "Ada" }).id);
+    const history: TranscriptEntry[] = [];
+    // Independent reader of the rendered protocol, unaware of the stored digests.
+    const latest = new Map<string, string>();
+    const send = (a: string, b: string, bytes: number, who = "reader") => {
+      const context = new HostContext({
+        transcript, audience: [who], kept: [], shown: [], limit: 400, triggerTokens: 60_000,
+        deltaBudget: { bytes, deferrable: ["tasks", "team"] },
+      });
+      context.place(history);
+      const all = [{ name: "tasks", text: `# First\n${a}` }, { name: "team", text: `# Second\n${b}` }];
+      const tail = context.tail(all, all.map(s => s.text).join("\n"));
+      const entry = { role: "user" as const, turnId: `t${history.length}`, at: "now", text: "continue" };
+      context.keep(entry, tail);
+      history.push(entry);
+      if (who === "reader") {
+        if (!tail.includes("still holds")) latest.clear();
+        for (const match of tail.matchAll(/No longer in force: "([^"]+)"/g)) latest.delete(match[1]!);
+        for (const match of tail.matchAll(/^# (First|Second)\n([^\n]+)/gm)) latest.set(match[1]!, match[2]!);
+      }
+      return tail;
+    };
+    const snapshot = send("value-a1", "value-b1", 100);
+    assert.match(snapshot, /value-a1[\s\S]*value-b1/);
+    const partial = send("value-a2", "value-b2", 17);
+    assert.deepEqual(Object.fromEntries(latest), { First: "value-a2" });
+    assert.match(partial, /value-a2/);
+    assert.doesNotMatch(partial, /value-b2/);
+    assert.match(partial, /No longer in force: "Second"/);
+    assert.match(send("guest-a", "guest-b", 0, "guest"), /guest-a[\s\S]*guest-b/);
+    const repaired = send("value-a2", "value-b3", 100);
+    assert.deepEqual(Object.fromEntries(latest), { First: "value-a2", Second: "value-b3" });
+    assert.match(repaired, /value-b3/);
+    assert.doesNotMatch(repaired, /value-a|value-b2|guest/);
+    assert.doesNotMatch(send("value-a2", "value-b3", 100), /value-/);
+    send("value-a2", "value-b4", 0);
+    assert.deepEqual(Object.fromEntries(latest), { First: "value-a2" });
+    const scope = { audience: ["reader"], kept: [], shown: [], limit: 400, triggerTokens: 60_000 };
+    const current = [{ name: "tasks", text: "# First\nvalue-a2" }];
+    const revoked = new HostContext({ ...scope, transcript });
+    revoked.place(history);
+    assert.doesNotMatch(revoked.tail(current, current[0]!.text), /value-/, "never send the withdrawn pending revision");
+    for (const child of ["worker", "epoch-2"]) {
+      const other = new HostContext({ ...scope, transcript: registry.transcriptPathFor(registry.list()[0]!.id, child) });
+      assert.doesNotMatch(JSON.stringify(historyToMessages(other.place(history))), /value-/);
+      assert.match(other.tail(current, current[0]!.text), /value-a2/, "independent full snapshot");
+    }
+  } finally { cleanup(); }
+});
+
+test("a cut tail and a late writer cannot acknowledge a change or supersede a newer saved snapshot", () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({ name: "Ada" }).id);
+    const open = () => new HostContext({ transcript, audience: ["reader"], kept: [], shown: [], limit: 400, triggerTokens: 60_000 });
+    const row = (turnId: string) => ({ role: "user" as const, text: "read", turnId, at: "now" });
+    const project = (c: HostContext, version: string) => {
+      const text = `# Status\n${version}`;
+      return c.tail([{ name: "status", text }], text);
+    };
+    const stale = open(), base = open();
+    stale.place([]);
+    project(stale, "version-zero");
+    base.place([]);
+    base.keep(row("base"), project(base, "version-one"));
+    const failed = open();
+    failed.place([row("base")]);
+    const cut = project(failed, "version-two");
+    failed.keep(row("cut"), cut.slice(0, cut.indexOf("version-two")));
+    const retry = open();
+    retry.place([row("base"), row("cut")]);
+    const retried = project(retry, "version-two");
+    assert.match(retried, /version-two/);
+    retry.keep(row("retry"), retried);
+    stale.place([]); // the same turn returns from an awaited compaction with old history
+    stale.keep(row("stale"), project(stale, "version-zero"));
+    const next = open();
+    const placed = next.place([row("base"), row("cut"), row("retry"), row("stale")]);
+    assert.doesNotMatch(JSON.stringify(historyToMessages(placed)), /version-zero/);
+    assert.doesNotMatch(project(next, "version-two"), /version-two/);
+    const reversed = open();
+    reversed.place([row("retry"), row("base")]);
+    assert.match(project(reversed, "version-two"), /version-two/);
+  } finally { cleanup(); }
+});
+
+test("when the change budget recovers both wires have the same latest facts as an unrestricted conversation", async () => {
+  const measure = async (limited: boolean) => {
+    const { registry, cleanup } = fixture();
+    try {
+      const ada = registry.create({ name: "Ada" });
+      let person = "revision-one";
+      const chat = conversation(registry, ada, { person: () => `## About the person\n\n${person}` });
+      const first = (await chat.say("show the current schedule"))[0]!;
+      assert.match(newest(first), /revision-one/);
+      remember(registry, ada.id, "The current schedule includes meeting-17.");
+      person = "revision-two";
+      const second = (await chat.say("show the current schedule", undefined, limited ?
+        { contextDeltaBudget: { bytes: 0, deferrable: ["person", "memory"] } } : {}))[0]!;
+      assert.match(newest(second), /meeting-17/);
+      assert.equal(newest(second).includes("revision-two"), !limited);
+      if (limited) assert.match(newest(second), /No longer in force: [^\n]*About the person/);
+      person = "revision-three";
+      const third = (await chat.say("show the current schedule"))[0]!;
+      assert.match(newest(third), /revision-three/);
+      assert.doesNotMatch(newest(third), /meeting-17|revision-two/);
+      for (const wire of Object.values(WIRES)) {
+        const previous = wire(second), now = wire(third);
+        assert.deepEqual(now.slice(0, previous.length), previous);
+        assert.match(now.join(" "), /meeting-17[\s\S]*revision-three/);
+      }
+      return {
+        estimatedInput: chat.requests.map(r => estimateMessageTokens(r.messages)),
+        estimatedNewTail: chat.requests.map(r => estimateMessageTokens([r.messages.at(-1)!])),
+        prefixPreserved: true, providerCacheReads: null,
+      };
+    } finally { cleanup(); }
+  };
+  const baseline = await measure(false), candidate = await measure(true);
+  console.log("context-delta", JSON.stringify({ baseline, candidate, recoveryTurns: 1 }));
 });
