@@ -325,7 +325,7 @@ test("an open dependency or a separate blocker stops even authorized recovery", 
   await assert.rejects(recoverExport(g.input, {
     ...p.service,
     async lookup(binding) {
-      new TaskStore(g.input.tasks).update(g.input.goal, { status: "blocked", note: "Credentials required" }, "user:owner");
+      new TaskStore(g.input.tasks).update(g.input.goal, { status: "blocked", blockedFor: "credentials", note: "Credentials required" }, "user:owner");
       return { verdict: "not_done", binding };
     },
   }, "retry"), /No active export/);

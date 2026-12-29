@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { RoutineGrantLedger, routineContentHash } from "../host/routine-grants.ts";
 import { TaskStore, type Task } from "../host/tasks.ts";
+import { evidenceDigest } from "../host/review-dispatch.ts";
+import { blockedFor } from "../host/task-meaning.ts";
 import { notReady } from "../host/task-deps.ts";
 import { deliverTask } from "../host/task-delivery.ts";
 import type { Verdict } from "../host/write-path.ts";
@@ -40,10 +42,12 @@ function open(input: Input, original?: Task) {
       root?.generation !== original.workRoot?.state.generation || root?.epoch !== original.workRoot?.state.epoch)) {
     throw Error("Export ownership changed");
   }
-  const last = task.history.findLast(change => change.status !== undefined || change.note !== undefined || change.delivery !== undefined);
-  const recovering = task.status === "blocked" && last?.delivery?.action === "handoff" &&
-    last.delivery.stopReason === "partial" && last.by === task.assigneeId &&
-    last.evidence?.includes("export-pending:" + operationFor(task));
+  const delivery = task.delivery;
+  const recovering = task.status === "blocked" && !blockedFor(task) && delivery?.action === "handoff" &&
+    delivery.stopReason === "partial" && delivery.by === task.assigneeId &&
+    evidenceDigest(task) === evidenceDigest({ ...task, history: [{
+      by: delivery.by, at: delivery.at, evidence: ["export-pending:" + operationFor(task)],
+    }] });
   if (task.proposedBy !== undefined || task.waitingOn || task.offline || notReady(task, board) ||
       root?.status === "cancelled" || root?.unresolved || (!recovering && !["open", "doing"].includes(task.status))) {
     throw Error("No active export");
