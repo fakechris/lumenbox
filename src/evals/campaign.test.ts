@@ -65,6 +65,12 @@ test("only a covered, safe improvement can advance, with a separate final replay
   const roots = (["dev", "validation", "test"] as const).flatMap(split => plan.roots.map(r => ({
     ...r, split, id: split + r.id, project: split + r.project, family: split + r.family, expected: split + r.id,
   })));
+  for (const rounds of [1, 2]) {
+    const limited = campaign({ ...plan, roots, limits: { ...plan.limits, rounds } }, execute);
+    await limited.dev(change);
+    await assert.rejects(limited.verify(), /round budget/);
+    assert.equal(limited.report().history.length, 1);
+  }
   const run = campaign({ ...plan, roots }, execute);
   assert.equal((await run.dev(change)).reason, "shortlist");
   assert.equal(JSON.stringify(run.report()).includes("testa"), false);
@@ -114,6 +120,10 @@ test("two product refs use the identical script and reject changes to the tool f
   const { runEpisode } = await import("../host/scenario.ts");
   const { TaskStore } = await import("../host/tasks.ts");
   const base = { runEpisode, TaskStore, sha: "original", tools: "fixed" };
+  const { toolFixture } = await import("./campaign-probe.ts");
+  const fixtures = await toolFixture(base);
+  assert.equal(fixtures.length, 2);
+  for (const tools of fixtures) assert.ok(tools.some(tool => "name" in tool && tool.name === "TaskProgress"));
   const next = { ...base, sha: "next", tools: "other" };
   await assert.rejects(probe({ base, next }, 100, 15000), /tools/);
   const pair = await probe({ base, next: { ...next, tools: "fixed" } }, 100, 15000);

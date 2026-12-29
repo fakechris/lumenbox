@@ -175,8 +175,10 @@ export function campaign(input: Experiment, execute: Execute) {
       };
       const reason = decide();
       const result = { ...entry, cost, reason, rows, applicable, covered, uncovered, unexpected, parent, original };
+      const snapshot = structuredClone(result);
+      if (performance.now() >= deadline) throw Error("timeout");
       history.push(result);
-      return structuredClone(result);
+      return snapshot;
     } catch (error) {
       stopped = true;
       history.push({ ...entry, cost, reason: String(error), rows });
@@ -203,6 +205,8 @@ export function campaign(input: Experiment, execute: Execute) {
   async function verify() {
     if (busy || stopped) throw Error("busy or stopped");
     if (!best) throw Error("no shortlist");
+    // Reserve both sealed rounds before opening either split.
+    if (history.length + 2 > limits.rounds) throw Error("round budget exhausted");
     busy = true;
     try {
       const results = [await round("validation", best.parentVersion, best.change)];

@@ -515,13 +515,13 @@ async function campaign(args, out) {
   const flags = new Set(["--ref", "--against", "--calls", "--timeout-ms", "--out"]);
   for (let i = 0; i < args.rest.length; i += 2) {
     const value = args.rest[i + 1];
-    if (!flags.delete(args.rest[i]) || !value || value.startsWith("-")) throw Error("campaign only accepts --ref, --against, --calls, --timeout-ms and --out (dev only)");
+    if (!flags.delete(args.rest[i]) || !value || value.startsWith("--") || (args.rest[i] !== "--out" && value.startsWith("-"))) throw Error("campaign only accepts --ref, --against, --calls, --timeout-ms and --out (dev only)");
   }
   const calls = Number(args.flag("--calls"));
   const timeout = Number(args.flag("--timeout-ms"));
   if (![calls, timeout].every(n => Number.isSafeInteger(n) && n > 0)) throw Error("campaign needs positive --calls and --timeout-ms budgets");
   const { freezeRef } = await import("../src/evals/frozen.ts");
-  const { probe } = await import("../src/evals/campaign-probe.ts");
+  const { probe, toolFixture } = await import("../src/evals/campaign-probe.ts");
   const { canonical, digest } = await import("../src/evals/corpus.ts");
   const builds = [];
   async function productAt(ref) {
@@ -530,8 +530,8 @@ async function campaign(args, out) {
     const load = file => import(pathToFileURL(join(build.dir, "src/host", file)).href);
     const { runEpisode } = await load("scenario.ts");
     const { TaskStore } = await load("tasks.ts");
-    const surface = await build.promptSurface({ team: [{ name: "Lead" }, { name: "Worker" }] });
-    return { sha: build.sha, runEpisode, TaskStore, tools: digest(canonical(surface.tools)) };
+    const tools = await toolFixture({ runEpisode, TaskStore });
+    return { sha: build.sha, runEpisode, TaskStore, tools: digest(canonical(tools)) };
   }
   try {
     const base = await productAt(args.flag("--ref") ?? "HEAD");

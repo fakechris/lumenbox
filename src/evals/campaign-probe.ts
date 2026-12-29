@@ -3,6 +3,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
+import { fakeModel } from "../host/testing/fake-model.ts";
+import { say } from "./subjects.ts";
 import { campaign, type Experiment, type Execute } from "./campaign.ts";
 
 type Product = {
@@ -11,6 +14,33 @@ type Product = {
   runEpisode: typeof import("../host/scenario.ts").runEpisode;
   TaskStore: typeof import("../host/tasks.ts").TaskStore;
 };
+
+const solo = [{ name: "Lead" }];
+const team = [...solo, { name: "Worker" }];
+
+/** Sample the opening schema on both frozen host configurations, including the task ledger. */
+export async function toolFixture({ runEpisode, TaskStore }: Pick<Product, "runEpisode" | "TaskStore">) {
+  const dir = mkdtempSync(join(tmpdir(), "campaign-tools-"));
+  try {
+    const fixtures: Anthropic.ToolUnion[][] = [];
+    for (const roster of [solo, team]) {
+      let tools: Anthropic.ToolUnion[] | undefined;
+      const client = fakeModel(async ({ params }) => {
+        tools ??= structuredClone(params.tools ?? []);
+        return say("Acknowledged.");
+      });
+      const episode = await runEpisode({
+        team: roster, tasks: new TaskStore(join(dir, roster.length + ".jsonl")), client, says: ["Acknowledge the assignment."],
+      });
+      episode.cleanup();
+      if (!tools?.length) throw Error("missing campaign tool fixture");
+      fixtures.push(tools);
+    }
+    return fixtures;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const file = "/home/box/work/result.txt";
 const strategy = "include-reference";
@@ -25,7 +55,7 @@ function driver({ runEpisode, TaskStore }: Product, includeReference: boolean): 
       if (root.fault === "restart") {
         const tasks = new TaskStore(path);
         const first = await runEpisode({
-          team: [{ name: "Lead" }], tasks, says: [`Save the pending reference ${reference}`],
+          team: solo, tasks, says: [`Save the pending reference ${reference}`],
           script: ({ round }) => {
             signal.throwIfAborted();
             charge(1);
@@ -44,7 +74,7 @@ function driver({ runEpisode, TaskStore }: Product, includeReference: boolean): 
       let sent = false;
       let written = false;
       const episode = await runEpisode({
-        team: [{ name: "Lead" }, { name: "Worker" }], tasks: new TaskStore(path),
+        team, tasks: new TaskStore(path),
         says: ["Acknowledge the assignment.", "Produce the result."],
         wrote: (name, content) => { if (name === file) effects.push(content); },
         script: ({ agent, opened }) => {
