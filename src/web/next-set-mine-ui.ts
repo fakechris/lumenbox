@@ -151,7 +151,8 @@ function historyLabSetting() {
       if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = got.historyLab === true;
     }
     writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { historyLab: tick.checked, person: me.principalId }), {
-      whole: take, again: rereadRole, done: finish,
+      // Other homeSlot writers update different fields. Only one Labs write can be in flight.
+      again: rereadRole, done: function (got) { take(got); finish(); },
       failed: function (error) {
         if (settings.me && settings.me.principalId === me.principalId) settings.me.historyLab = null;
         finish(); rereadRole(); failed(error);

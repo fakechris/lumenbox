@@ -12,7 +12,7 @@ useTempDirCleanup();
 test("only new roots receive the person's opt-in and an old grant never revives", () => {
   const dir = tempDir("labs-"), labs = new PersonalLabs(dir);
   const path = join(dir, "tasks.json");
-  const { workRoots } = new TaskStore(path);
+  const store = new TaskStore(path), { workRoots } = store;
   const focus = new WorkAttention(undefined, undefined, workRoots, undefined, id => labs.pin(id));
   function admit(id: string, personId: string) {
     const got = workRoots.prepare("lead", { id, personId, fromId: "user", fromName: "User", text: "Plan " + id,
@@ -25,6 +25,9 @@ test("only new roots receive the person's opt-in and an old grant never revives"
   assert.equal(labs.active("one", old.historyLab), false);
   assert.equal(admit("other", "two").historyLab, undefined);
   assert.equal(new PersonalLabs(join(dir, "other")).pin("one"), undefined);
+  const task = store.create({ title: "Channel", assigneeId: "lead", requester: "one", level: 1, offline: true })!;
+  workRoots.prepareChannelTask(task.id, "channel", "Plan", "chat:one", "one", undefined, focus);
+  assert.ok(labs.active("one", store.get(task.id)?.workRoot?.state.historyLab));
   const root = admit("after", "one");
   const child = focus.link(root, "lead", "peer");
   assert.ok(child?.historyLab);

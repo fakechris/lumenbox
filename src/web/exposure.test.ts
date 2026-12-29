@@ -372,6 +372,9 @@ test("Labs changes only the signed-in person's choice and rejects stale account 
     method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ person, historyLab }),
   });
   assert.equal((await change(a, "true")).status, 400);
+  const mixed = await fetch(base + "/api/me/preferences", { method: "POST", headers: { cookie: a, "content-type": "application/json" },
+    body: JSON.stringify({ person, historyLab: true, groupBy: "az" }) });
+  assert.equal(mixed.status, 400);
   assert.equal((await me(a)).historyLab, false);
   assert.equal((await change(a, true)).status, 200);
   assert.equal((await change(b, false)).status, 403);

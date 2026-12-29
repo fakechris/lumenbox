@@ -207,7 +207,7 @@ export class TaskWorkRoots implements RootPersistence {
     const task = this.get(taskId);
     if (!task?.assigneeId) throw new Error("No agent admitted to this request");
     const prepared = this.prepare(task.assigneeId, {
-      id, requestOf, text, fromId: "user", fromName: identity, principalId, conversation: task.conversation, steerable: false,
+      id, requestOf, text, fromId: "user", fromName: identity, principalId, personId: principalId, conversation: task.conversation, steerable: false,
       taskBinding: { taskId, role: "executor" }, priority: false, receivedAt: new Date().toISOString(),
     }, focus);
     if ("how" in prepared) return prepared;

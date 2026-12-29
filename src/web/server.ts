@@ -3685,7 +3685,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             principals.reload();
             const id = personOf();
             if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
-            if (typeof body.historyLab !== "boolean") { send(res, 400, apiError("value-required")); return; }
+            if (typeof body.historyLab !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
             if (body.historyLab && refusedRole("driver", currentCallerRole())) return;
             labs.set(id, body.historyLab);
             send(res, 200, { historyLab: !!labs.pin(id) }); return;

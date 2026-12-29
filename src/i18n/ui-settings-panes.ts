@@ -76,7 +76,7 @@ export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]
   // Mine sub-tabs & cards
   "ui.next.mine.tab.labs": ["实验室", "Labs"],
   "ui.next.mine.history": ["智能历史回忆", "Smart history recall"],
-  "ui.next.mine.historyNote": ["新任务中，追问时可将当前对话中你自己的旧消息片段发给模型。无需额外模型调用，可能增加输入用量。关闭后停止新的查找。", "For new tasks, follow-up questions can include excerpts from your earlier messages in this conversation. This may use more input tokens without an extra model call. Turning it off stops new lookups."],
+  "ui.next.mine.historyNote": ["此版本仅保存选择。接入后，新任务追问时可将当前对话中你自己的旧消息片段发给模型，可能增加输入用量。", "This version only saves your choice. Once available, recall can include excerpts from your earlier messages in this conversation for new tasks. This may use more input tokens."],
   "ui.next.mine.historySignIn": ["请使用可发起任务的个人账号登录后启用。", "Sign in with an account that can start tasks to enable this."],
   "ui.next.mine.tab.profile": ["关于我", "About me"],
   "ui.next.mine.tab.devices": ["手机与设备", "Phones & devices"],
