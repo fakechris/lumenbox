@@ -293,6 +293,18 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   const chosen = doors.find(entry => entry.door.id === wanted) ?? (reading && (wanted === null || wanted === "") ? doors[0] : undefined);
 
   if (route === "GET /api/activations") {
+    const requestsFor = (source: DirectorySource) => activations.requests(source).filter(request => stateOf(source, request.subject) === "asked");
+    const view = query.get("view");
+    if (view === "count") return { status: 200, body: { count: doors.reduce((n, { source }) => n + requestsFor(source).length, 0) } };
+    if (view === "requests") {
+      const requests = doors.flatMap(({ source, door }) => {
+        const pending = requestsFor(source);
+        if (!pending.length) return [];
+        const listed = new Set(snapshotOf(source)?.people.map(person => person.vendorSubject));
+        return pending.map(p => ({ ...p, channelId: source.channelId, channel: door.name || door.id, listed: listed.has(p.subject) }));
+      });
+      return { status: 200, body: { requests } };
+    }
     const base = {
       doors: doors.map(({ door, source }) => {
         const stored = directories.of(door.id);
@@ -317,7 +329,7 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
           return { ...node, active: counted(inScope, "active"), asked: counted(inScope, "asked"), left: counted(inScope, "left") };
         }),
         // Asked to join: the people who signed in and wait, whether or not the directory lists them.
-        requests: activations.requests(source).filter(request => stateOf(source, request.subject) === "asked").map(request => ({ ...request, listed: listed.has(request.subject) })),
+        requests: requestsFor(source).map(request => ({ ...request, listed: listed.has(request.subject) })),
         left: standing.filter(activation => stateOf(source, activation.subject) === "left").map(activation => ({
           subject: activation.subject, name: activation.name, at: activation.leftAt ?? null, listed: listed.has(activation.subject),
           ...(activation.principalId !== undefined && principals.byId(activation.principalId) !== undefined ? { principalId: activation.principalId, boxes: deps.boxesHeld(activation.principalId) } : {}),
@@ -368,6 +380,12 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
     const done = await deps.onboarding.ready.tellAgain(source, subjects, by);
     deps.log(`assistant ready, told again by ${by}: ${done.told} told, ${done.notTold} still not`);
     return { status: 200, body: done };
+  }
+
+  if (body.requestedAt !== undefined && (route === "POST /api/activations/person" || route === "POST /api/activations/dismiss")) {
+    const current = activations.requests(source).find(p => p.subject === body.subject);
+    if (!current || current.at !== body.requestedAt || stateOf(source, current.subject) !== "asked")
+      return { status: 409, body: apiError("org-role-conflict") };
   }
 
   if (route === "POST /api/activations/dismiss") {

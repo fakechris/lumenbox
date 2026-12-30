@@ -57,13 +57,13 @@ async function boot(server=startWebServer) {
     },
   });
 }
-async function login(name, bootstrapCode) {
+async function login(name, bootstrapCode, expected=302) {
   const ctx = await browser.newContext({ locale:"en-US" });
   const start = !bootstrapCode ? await ctx.request.get(base+"/auth/fixture",{maxRedirects:0}) : await ctx.request.post(base+"/auth/fixture",{data:{bootstrapCode}});
   assert.equal(start.status(),bootstrapCode ? 200 : 302);
   const state = new URL(bootstrapCode ? (await start.json()).url : start.headers().location).searchParams.get("state");
   const res = await ctx.request.get(base+"/auth/fixture/callback?state="+state+"&code="+name,{maxRedirects:0});
-  assert.equal(res.status(),302);
+  assert.equal(res.status(),expected);
   return ctx;
 }
 try {
@@ -111,7 +111,18 @@ try {
     assert.equal((await res).status(),200);
     await page.getByText(name==="Offboard"?"Access revoked.":"Submitted.",{exact:false}).waitFor();
   }
+  const applicant = await login("Ada",undefined,403);
+  assert.equal((await applicant.request.get(base+"/api/state")).status(),401);
+  await applicant.close();
   await open("home");
+  const pending=page.locator("[data-join-request]");
+  await pending.getByText("Ada",{exact:true}).waitFor();
+  const workspace=await admin.newPage();
+  await workspace.goto(base+"/");
+  await workspace.locator("#join-requests").waitFor({state:"visible",timeout:12000});
+  assert.equal(await workspace.locator("#join-requests").getAttribute("href"),"/admin#join");
+  assert.match(await workspace.locator("#join-requests").innerText(),/Join requests.*1/);
+  await workspace.close();
   assert.equal(await page.locator(".grid a").count(),3);
   const checkLayout = async (lang,theme,width,key) => {
     await page.setViewportSize({width,height:800});
@@ -134,13 +145,19 @@ try {
   assert.equal(await compact.inputValue(),"home");
   await checkLayout("en","light",1280,"home");
   assert.ok(await page.locator("nav a").first().isVisible());
+  await open("people");
+  await pending.getByText("Ada",{exact:true}).waitFor();
   await open("join");
+  await pending.getByRole("button",{name:"Dismiss",exact:true}).click();
+  await pending.getByRole("button",{name:"Cancel",exact:true}).click();
+  await click(pending,"Approve","activations/person");
+  await pending.waitFor({state:"detached"});
+  assert.deepEqual(await (await admin.request.get(base+"/api/activations?view=count")).json(),{count:0});
   await page.getByLabel("Department").selectOption("10");
-  for(const name of ["Ada","Sam"]) {
-    await click(row(name),"Activate","activations/person");
-    await row(name).getByText("active",{exact:true}).waitFor();
-  }
+  await click(row("Sam"),"Activate","activations/person");
+  await row("Sam").getByText("active",{exact:true}).waitFor();
   const member = await login("Ada");
+  for (const view of ["requests","count"]) assert.equal((await member.request.get(base+"/api/activations?view="+view)).status(),403);
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);

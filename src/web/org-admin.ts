@@ -208,6 +208,35 @@ function boxesView({boxes,people}){
     transfer.disabled=true;select.onchange=()=>{transfer.disabled=!select.value};
   }
 }
+function joinCount(count){
+  const text=pages.join+(count?" ("+count+")":"");
+  document.querySelector('nav a[href="#join"]').textContent=text;
+  compact.querySelector('option[value="join"]').textContent=text;
+}
+async function refreshJoinCount(){
+  if(document.hidden||writing)return;
+  const id=generation;
+  try{
+    const data=await api("activations?view=count");
+    if(id===generation&&!writing)joinCount(data.count);
+  }catch{if(id===generation)joinCount(0)}
+}
+function joinRequests(requests){
+  const label="{{ui.org.console.joinRequests}}";
+  joinCount(requests.length);
+  if(!requests.length)return;
+  add(panel,"h2",label+" · "+requests.length);
+  for(const p of requests){
+    const name=p.name||p.subject;
+    const detail=[p.channel,p.subject,new Date(p.at).toLocaleString(),p.listed?"":"{{ui.next.directory.notListed}}"].filter(Boolean).join(" · ");
+    const item=row(name,detail),level=pick(item,roles.slice(0,2),name);
+    item.dataset.joinRequest="1";
+    const target={channelId:p.channelId,subject:p.subject,requestedAt:p.at};
+    action(item,"{{ui.org.console.approve}}",b=>change(b,"activations/person",{...target,role:level.value},
+      p.channel+" · "+name+" → "+level.selectedOptions[0].text+"?"),"act-primary");
+    action(item,"{{ui.next.card.dismiss}}",b=>change(b,"activations/dismiss",target,"{{ui.next.card.dismiss}} · "+p.channel+" · "+name+"?"));
+  }
+}
 function onboard(d,list){
   const r=row("{{ui.org.console.invite-a-member}}","{{ui.org.console.one-time-code-valid-for-minutes}}");
   const role=pick(r,roles.slice(0,2),"{{ui.org.console.role}}");
@@ -231,7 +260,8 @@ function onboard(d,list){
   }
   const branch=pick(dir,[["","{{ui.org.console.department}}"],...d.departments.map(x=>[x.vendorId,x.name])],"{{ui.org.console.department-label}}");branch.value=dept;
   branch.onchange=()=>{dept=branch.value;draw()};
-  for(const p of list||d.requests){
+  for(const p of list||[]){
+    if(p.state==="asked")continue;
     const item=row(p.name||p.subject,p.state||"{{ui.org.console.requested}}");
     if(p.state==="active")continue;
     const level=pick(item,roles.slice(0,2),p.name);
@@ -334,6 +364,17 @@ async function draw(message=""){
     if(key==="assets")return await assetView(id);
     if(key==="work")return await workView(id);
     if(key==="audit")return await auditView();
+    if(pages.join && ["home","join","people"].includes(key)){
+      try{
+        const data=await api("activations?view=requests");
+        if(id!==generation)return;
+        joinRequests(data.requests);
+      }catch(e){
+        if(id!==generation)return;
+        say(e.message,true);
+        if(key==="join")return;
+      }
+    }
     if(key==="join"){
       const d=await api("activations?channelId="+encodeURIComponent(door));
       const list=[];
@@ -369,6 +410,11 @@ async function draw(message=""){
     link(row("{{ui.org.console.enrol-your-team}}"),pages.join,"#join");
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
   }catch(e){if(id===generation)say(e.message,true)}
+}
+if(pages.join){
+  window.addEventListener("focus",refreshJoinCount);
+  setInterval(refreshJoinCount,30000);
+  document.querySelector('nav a[href="#join"]').onclick=()=>{if(location.hash==="#join"&&!writing)draw()};
 }
 document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";auditFilters={};draw()};draw();
 </script></html>`, locale);
