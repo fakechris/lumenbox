@@ -17,7 +17,7 @@ export function deliveryTool(board: TaskStore, input: Record<string, unknown>, c
   if (!result) return { text: `No task ${id} on the board.`, isError: true };
   // Delivered and not in review: said as what it is, so "doing" is not read as "the submission did not take" (INV-3282).
   const live = result.task.status === "open" || result.task.status === "doing";
-  const state = input.action === "submit" && result.outcome === "applied" && live ? "delivered; it ends when this turn does" : result.task.status;
+  const state = input.action === "submit" && result.outcome === "applied" && live ? "delivered; the request can finish once related work is settled" : result.task.status;
   // A note is kept to its limit: past it, the one who asked would read a result cut short without anyone saying so (INV-3289).
   const long = typeof input.note === "string" && input.note.trim().length > NOTE_LIMIT && result.outcome === "applied"
     ? ` Your note was ${input.note.trim().length} characters and only the first ${NOTE_LIMIT} are kept: put the whole result in a file and mark it with DeliverFile.` : "";
