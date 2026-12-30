@@ -125,7 +125,7 @@ test("two forks on the real stack — one waiting on a bubbled approval, one don
 });
 
 test("over HTTP: the page's chips and /api/v1 read one record; a fork's conversation is readable and read-only; others' forks are 404; steps reach /changes", async t => {
-  const box = await server(t);
+  const box = await server(t, { forkReport: true });
   const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES })).token;
   const pat = (await box.mint({ principalId: "pat", label: "phone", scopes: SCOPE_NAMES })).token;
   // An integration that reads every agent's titles and states, never conversation text.
@@ -133,7 +133,7 @@ test("over HTTP: the page's chips and /api/v1 read one record; a fork's conversa
   const read = async <T>(answer: Promise<Response>, status = 200): Promise<T> => { const response = await answer; const body = await response.json() as T; assert.equal(response.status, status, JSON.stringify(body)); return body; };
 
   // The page's snapshot of the Writer's conversation and v1's list: the same runs, the same states, the same waits.
-  const page = await read<{ forks: PageFork[] }>(fetch(`${box.base}/api/transcript?sync=1&agent=${box.ids.writer}&conversation=main`, { headers: box.operator }));
+  const page = await read<{ forks: PageFork[]; entries: unknown[] }>(fetch(`${box.base}/api/transcript?sync=1&agent=${box.ids.writer}&conversation=main`, { headers: box.operator }));
   const listed = await read<{ items: V1Fork[]; total: number; done: number; active: number }>(box.call(box.op("listConversationForks"), { token: dee }));
   assert.deepEqual(listed.items.map(fork => [fork.id, fork.title, fork.status, fork.waitingFor, fork.waitingApprovalId]),
     page.forks.map(fork => [fork.id, fork.title, fork.status, fork.waitingFor, fork.waitingApprovalId]));
@@ -148,7 +148,12 @@ test("over HTTP: the page's chips and /api/v1 read one record; a fork's conversa
   assert.deepEqual([one.workId, one.mode, one.steps!.map(step => step.event)], [box.ids.t1, "explore", ["spawned", "started", "reported"]]);
 
   // Its own conversation reads as any other, and takes nothing: not a message, not a stop. The page refuses the same.
-  await read(box.call(box.op("listMessages"), { token: dee, id: one.conversationId }));
+  const parent = await read<{ items: { kind: string; text?: string }[] }>(box.call(box.op("listMessages"), { token: dee, id: box.main }));
+  assert.ok(!parent.items.some(row => row.kind === "notice"));
+  assert.ok(!JSON.stringify(page.entries).includes("Internal reminder"));
+  const childId = listed.items.find(fork => fork.id === box.forks.done)!.conversationId;
+  const child = await read<{ items: { kind: string; text?: string }[] }>(box.call(box.op("listMessages"), { token: dee, id: childId }));
+  assert.ok(child.items.some(row => row.kind === "agent" && row.text === "Last month's total was 120."));
   const said = await read<{ code: string }>(box.call(box.op("sendMessage"), { token: dee, id: one.conversationId, body: { clientMessageId: "fork-write-0001", text: "hello" } }), 409);
   assert.equal(said.code, "fork-read-only");
   assert.equal((await read<{ code: string }>(box.call(box.op("stopTurn"), { token: dee, id: one.conversationId }), 409)).code, "fork-read-only");

@@ -6,7 +6,7 @@
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
 import { CARD, DRAWN, FILE, SETUP } from "./walk-script.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
@@ -2504,6 +2504,39 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the file",
+  },
+  {
+    name: "a child result remains readable without the internal fork notice",
+    reportFixture: true,
+    needs: 0,
+    act: async c => {
+      const chip = c.page.locator(".thread .fork-chip").filter({ hasText: "Verify report figures" });
+      await chip.waitFor();
+      c.noticeHidden = !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      await chip.click();
+      await c.page.locator("#screen-body .thread").getByText("All 120 items were counted.", { exact: true }).waitFor();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => want(c.noticeHidden, "the raw report notice is visible in the parent"),
+  },
+  {
+    name: "a historical report link previews and downloads its own delivered version",
+    reportFixture: true,
+    needs: 0,
+    act: async c => {
+      const link = c.page.locator(".thread").getByRole("link", { name: "下载报告", exact: true });
+      await link.click();
+      const preview = c.page.locator("#panel-inner .preview").filter({ hasText: "Original report snapshot" });
+      await preview.waitFor();
+      // Browser downloads, unlike the walk's fetches, do not carry its extra headers.
+      await c.page.context().addCookies([{ name: "agentbox_ui", value: "walk", url: c.meta.base, httpOnly: true }]);
+      const [download] = await Promise.all([c.page.waitForEvent("download"), preview.locator("a[download]").click()]);
+      const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+      c.historySaved = download.suggestedFilename() === "对比研究.md" &&
+        digest(readFileSync(await download.path())) === digest("Original report snapshot");
+    },
+    expect: async c => want(c.historySaved,
+      "the historical preview's download did not match the original snapshot"),
   },
   {
     // INV-2769: a file the agent sent, its copy kept as sent; once the store's limit lets the copy go, the thread says so under the file.

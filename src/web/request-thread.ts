@@ -12,6 +12,7 @@
  */
 
 import type { NotReadYet } from "../agents/not-read-yet.ts";
+import type { messageFiles } from "./message-files.ts";
 import { handedFilesIn } from "../channels/drop-files.ts";
 import { withSurfaceCalls } from "./surface-calls.ts";
 import { DISPLAY_TAIL, latestForDisplay, type DisplayEntry } from "./transcript.ts";
@@ -58,9 +59,16 @@ export function spanOf(display: readonly DisplayEntry[], first: number, last: nu
  * agents/not-read-yet.ts): their words, marked `unread`, the message's id in `causedBy` so the page knows its own copy.
  */
 export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string; causedBy: string[]; unread: true; canSendNow?: true };
-export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => []) {
+export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => [],
+  references?: ReturnType<typeof messageFiles>) {
+  function project(entry: DisplayEntry) {
+    if (entry.kind === "trigger" && entry.internal) return { ...entry, text: "" };
+    if (entry.kind === "text" && entry.role === "user") return withHandedFiles(entry);
+    const fileReferences = references?.(entry);
+    return fileReferences?.length ? { ...entry, fileReferences } : entry;
+  }
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
-  if (span) { const { entries, more } = spanOf(shown, Number(span[1]), Number(span[2])); return { entries: withSurfaceCalls(entries, shown), more }; }
+  if (span) { const { entries, more } = spanOf(shown, Number(span[1]), Number(span[2])); return { entries: withSurfaceCalls(entries, shown).map(project), more }; }
   // Old permalinks counted the ungrouped transcript before sent items and background folds.
   const original = params.get("originalIndex");
   if (original !== null && /^(0|[1-9][0-9]*)$/.test(original)) {
@@ -70,7 +78,7 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
       const start = Math.max(0, Math.min(index - Math.floor(limit / 3), shown.length - limit));
       const slice = shown.slice(start, start + limit).map((entry, offset) =>
         offset + start === index && entry.kind === "text" ? { ...entry, anchored: true as const } : entry);
-      return withSurfaceCalls(slice, shown).map(entry => entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry);
+      return withSurfaceCalls(slice, shown).map(project);
     }
   }
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
@@ -86,7 +94,7 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
   const newest: (DisplayEntry | UnreadEntry)[] = marked === undefined ? selected : selected.map(entry => (entry === marked ? { ...entry, anchored: true as const } : entry));
   const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(({ messageId, ...row }) =>
     ({ ...row, kind: "text", role: "user", causedBy: [messageId], unread: true })));
-  return withSurfaceCalls(all, shown).map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
+  return withSurfaceCalls(all, shown).map(project);
 }
 
 /**

@@ -116,7 +116,8 @@ import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, n
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, requestLocaleOf } from "./page-locale.ts";
-import { apiError, localizedBody } from "./api-error.ts";
+import { apiError, responseSender } from "./api-error.ts";
+import { messageFiles } from "./message-files.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { installProductBrand, readProductBrand } from "./brand.ts";
 import { desktopRouteOf } from "./desktop-path.ts";
@@ -536,7 +537,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** Asked once: the answer cannot change while this process runs. */
   const build = buildInfo();
   const backend = boxBackendFromEnvironment(), kubernetes = backend.backend === "kubernetes";
-  const events = new SseReplay<PageEvent>(undefined, log);
+  const events = new SseReplay<PageEvent>(undefined, log), send = responseSender(events);
 
   /**
    * Recent activity, so the feed is not blank on arrival.
@@ -2738,17 +2739,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       ...(done ? { said: fired.said ?? "" } : fired.pending === true ? { waited: waitSeconds } : {}) });
   }
 
-  function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
-    const payload = type === "application/json" ? JSON.stringify(localizedBody(body, res.req)) : String(body); // a refusal in the asker's words (INV-1686)
-    res.writeHead(status, {
-      "content-type": type === "application/json" ? type : `${type}; charset=utf-8`,
-      "content-length": Buffer.byteLength(payload),
-      "x-lumen-event-cursor": events.cursor,
-      // The page is regenerated on every start; a cached copy would hide changes.
-      "cache-control": "no-store",
-    });
-    res.end(payload);
-  }
   function startingResponse(res: ServerResponse): void {
     res.setHeader("retry-after", "2");
     send(res, 503, apiError("host-starting"));
@@ -5500,7 +5490,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ? forksOnPage(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId, organisation() ? seesWait : undefined)),
-            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));
+            () => unreadIn(orchestrator.bus, id, conversation, owner), messageFiles(orchestrator.tasks?.list() ?? [], id, conversation, mayReadTask)),
+            events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));
           return;
         }
 

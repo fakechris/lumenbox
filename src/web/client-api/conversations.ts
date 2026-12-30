@@ -12,6 +12,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { receivedFiles, receivedId, type ReceivedFile } from "./received-files.ts";
+import { messageFiles } from "../message-files.ts";
 import { sidePointOf } from "../sidechat.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { FileSource } from "../box-write.ts";
@@ -62,6 +64,7 @@ export interface ChatAccess {
   sendNow(agentId: string, conversation: string, messageId: string, personId: string): boolean;
   /** Into the conversation's inbox in the agent's sandbox, as a chat's file goes: where it landed, or why not. */
   store(agentId: string, conversation: string, file: { name: string } & FileSource, personId: string | undefined): Promise<{ name: string; path: string } | "no-box" | "refused">;
+  readInboxImage?(agentId: string, conversation: string, file: ReceivedFile): Promise<Buffer | undefined>;
   uploads: { put(record: UploadRecord): void; get(id: string): UploadRecord | undefined };
   /** Live events of one conversation; answers how to stop listening. */
   watch(agentId: string, conversation: string, listener: (event: LiveEvent) => void): () => void;
@@ -142,12 +145,21 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
         sidePoint: entry.sidePoint,
         ...(entry.sidechats ? { sidechats: entry.sidechats.map(link => ({ conversationId: conversationIdOf(target.agentId, link.id), title: link.title })) } : {}),
       } : {};
-      if (entry.role === "user") add(index, 0, { kind: "person", ...side, ...at, text: entry.text, ...from, ...sent, ...ofRoutine(true, entry.source) });
+      if (entry.role === "user") {
+        const handed = entry.source === "routine" ? { text: entry.text, files: [] } : receivedFiles(entry.text);
+        const uploads = handed.files.map((file, part) => ({
+          id: receivedId(conversationId, epoch, index, part, file), name: file.name, mimeType: file.mimeType,
+          ...(file.sizeBytes !== undefined ? { sizeBytes: file.sizeBytes } : {}),
+          ...(!file.image ? { unavailable: true, unavailableReason: "not-kept" } : {}),
+        }));
+        const carried = uploads.length ? { files: uploads.map(file => file.name), attachments: uploads } : {};
+        add(index, 0, { kind: "person", ...side, ...at, text: handed.text, ...from, ...sent, ...carried, ...ofRoutine(true, entry.source) });
+      }
       else add(index, 0, { kind: "agent", ...side, ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files, ...ofRoutine(false) });
     } else if (entry.kind === "peer") {
       entry.messages.forEach((said, sub) => { add(index, sub, { kind: "teammate", ...at, from: said.from, text: said.text }); });
     } else if (entry.kind === "trigger") {
-      add(index, 0, { kind: "notice", ...at, label: entry.label });
+      if (entry.internal !== true) add(index, 0, { kind: "notice", ...at, label: entry.label, text: entry.label });
     } else if (entry.kind === "status") {
       add(index, 0, { kind: "status", ...at, text: entry.text });
     } else if (entry.kind === "tools") {
@@ -276,6 +288,14 @@ export async function listMessages(call: Call, checkRun: Parameters<typeof reada
   const found = await readableMessages(call, checkRun);
   const { epoch, entries } = found;
   const all = messagesOf(found.id, epoch, entries, call.locale);
+  const target = conversationOfId(found.id)!;
+  const sight = call.caller!.credential.scopes.includes("files:read") ? sightOf(call) : undefined;
+  const references = sight && messageFiles(sight.byId.values(), target.agentId, target.conversation, sight.task);
+  const project = ({ message, at }: Built) => {
+    if (message.kind !== "agent" || !references) return message;
+    const fileReferences = references(entries[at[0]]!).map(({ href, name, task, id }) => ({ href, name, deliverableId: deliverableIdOf(task, id) }));
+    return fileReferences.length ? { ...message, fileReferences } : message;
+  };
   const limit = limitOf(call), filters = `messages:${found.id}:${typeof call.params.after === "string" ? call.params.after : ""}`;
   const cursor = decodeCursor(call.params.cursor, filters, isPlace);
   // A cursor from an earlier context: the list it was paging is no longer the one shown.
@@ -291,10 +311,10 @@ export async function listMessages(call: Call, checkRun: Parameters<typeof reada
     const start = cursor?.p ?? from;
     const rest = start === undefined ? all : all.filter(row => after(row.at, start));
     const page = rest.slice(0, limit);
-    return { items: page.map(row => row.message), ...(rest.length > page.length ? { nextCursor: encodeCursor({ d: "on", e: epoch, p: page.at(-1)!.at }, filters) } : {}) };
+    return { items: page.map(project), ...(rest.length > page.length ? { nextCursor: encodeCursor({ d: "on", e: epoch, p: page.at(-1)!.at }, filters) } : {}) };
   }
   // Without `after`: the newest, and the cursor goes back.
   const older = cursor === undefined ? all : all.filter(row => after(cursor.p, row.at));
   const page = older.slice(Math.max(0, older.length - limit));
-  return { items: page.map(row => row.message), ...(older.length > page.length ? { nextCursor: encodeCursor({ d: "back", e: epoch, p: page[0]!.at }, filters) } : {}) };
+  return { items: page.map(project), ...(older.length > page.length ? { nextCursor: encodeCursor({ d: "back", e: epoch, p: page[0]!.at }, filters) } : {}) };
 }

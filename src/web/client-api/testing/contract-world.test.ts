@@ -75,7 +75,7 @@ export const REPLY_ID = "undeliverable:reply:fixture-reply";
 export const UNOWNED_REPLY_ID = "undeliverable:reply:fixture-unowned";
 export const REPLY_TEXT = "The reply that never reached the reader.";
 
-export async function server(t: TestContext, options: { door?: boolean; urgent?: boolean; replies?: boolean | "deferred" } = {}) {
+export async function server(t: TestContext, options: { door?: boolean; urgent?: boolean; replies?: boolean | "deferred"; forkReport?: boolean } = {}) {
   const { Principals } = await import("../../../host/principals.ts");
   const { McpTokenStore } = await import("../../mcp-tokens.ts");
   const { startWebServer } = await import("../../server.ts");
@@ -176,6 +176,13 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   registry.appendTranscript(writer.id, { role: "assistant", text: "12 new subscribers this week.", at: asked }, routineConversation("digest"));
   registry.appendTranscript(writer.id, { role: "assistant", text: "Monthly summary", at: asked }, routineConversation("monthly digest"));
   const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
+  if (options.forkReport) {
+    registry.appendTranscript(writer.id, { role: "assistant", text: "Last month's total was 120.", at: asked }, "fork/main-figures");
+    registry.appendTranscript(writer.id, {
+      role: "user", text: "[agent] Notices:\nInternal reminder: Last month's total was 120.",
+      forkReceipts: [{ id: forks.done, message: "receipt" }], at: asked,
+    });
+  }
   // Routines' files in the installation's box (INV-2264): the Writer's `digest` on Monday mornings and `unfilled`, paused with a
   // placeholder left; and `pat-digest`, which wakes PatBot, whom only Pat may read.
   const { skillsDir } = await import("../../../host/box-paths.ts");

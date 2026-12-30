@@ -195,9 +195,13 @@ function openDeliveredPath(path, agentId, boxId) {
     });
   });
   if (!best) return false;
-  var key = best.row.id + "/" + best.item.id;
-  if (!store.ui.deliveredPreviews.panel[key]) store.ui.deliveredPreviews.panel[key] = deliverablePreview(best.row.id, best.item);
-  openPanel(best.row.id, store.ui.deliveredPreviews.panel[key]);
+  openDeliveredFile(best.row.id, best.item);
   return true;
+}
+
+function openDeliveredFile(taskId, file) {
+  var key = taskId + "/" + file.id;
+  if (!store.ui.deliveredPreviews.panel[key]) store.ui.deliveredPreviews.panel[key] = deliverablePreview(taskId, file);
+  openPanel(taskId, store.ui.deliveredPreviews.panel[key]);
 }
 `;

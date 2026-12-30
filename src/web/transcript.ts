@@ -170,7 +170,7 @@ export type DisplayEntry = (
    * Harmless while both sides looked alike; glaring the moment the person's messages became a
    * filled bubble (docs/46), which is the usual way a display bug is finally seen.
    */
-  | { kind: "trigger"; provenance?: "host" | "unknown"; label: string; text: string; at?: string; /** On the line that leads a shortened thread: how many entries came before it (INV-1624). */ skipped?: number }
+  | { kind: "trigger"; internal?: true; provenance?: "host" | "unknown"; label: string; text: string; at?: string; /** On the line that leads a shortened thread: how many entries came before it (INV-1624). */ skipped?: number }
   | { kind: "tools"; tools: DisplayTool[]; at?: string }
   /** Something the host wrote in the agent's place when a turn ended early: a state of the turn, not something the agent said. */
   | { kind: "status"; what: "stopped" | "budget" | "budget-check" | "connection" | "failed"; text: string; at?: string }
@@ -419,12 +419,13 @@ export function toDisplayEntries(
     // Folded like any other harness cue, so the page shows a quiet row that opens to the note.
     if (entry.kind === "summary" && typeof entry.handoff === "object" && entry.handoff !== null) {
       const lost = (entry.handoff as { lost?: unknown }).lost === true, stretch = (entry.handoff as { rollover?: unknown }).rollover === true;
-      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...(stretch ? { provenance: "host" as const } : {}), text, ...stamp(raw) });
+      const source = stretch ? { provenance: "host" as const, ...(!lost ? { internal: true as const } : {}) } : {};
+      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...source, text, ...stamp(raw) });
       continue;
     }
     // The same handoff, as the conversation's own record holds it when the turn's window is kept elsewhere (INV-2642).
     if (entry.rollover === true && entry.host === true) {
-      push({ kind: "trigger", label: ROLLOVER_LABEL, provenance: "host", text, ...stamp(raw) });
+      push({ kind: "trigger", label: ROLLOVER_LABEL, internal: true, provenance: "host", text, ...stamp(raw) });
       continue;
     }
 
@@ -435,6 +436,10 @@ export function toDisplayEntries(
       continue;
     }
 
+    if (entry.role === "user" && entry.fromPerson !== true && Array.isArray(entry.forkReceipts) && text.startsWith("[agent] Notices")) {
+      push({ kind: "trigger", label: "System context", internal: true, provenance: "host", text, ...stamp(raw) });
+      continue;
+    }
     const heard = entry.role === "user" && Array.isArray(entry.causedBy) ? (entry.causedBy as string[]).map(heardOf).filter((row): row is HeardRow => row !== undefined) : [];
     // What a person said on a card reached the agent in the host's words (person-word.ts); it is theirs, shown where it was heard (INV-2379).
     const typed = heard.some(row => row.speaker.by === "person") || entry.fromPerson === true;
