@@ -199,7 +199,14 @@ function renderMinePane(view) {
   else if (active === "labs") blocks = ["history", "context", "dispatch", "recall", "advice"].map(labSetting);
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
-  else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];
+  else {
+    blocks = [consentBlock(), standingBlock()];
+    if (typeof isOrganisation === "function" && isOrganisation()) {
+      var submit = el("button","act",t("ui.next.orgSkills.shareTab"));
+      submit.addEventListener("click", function () { skillsUi.tab = "offer"; openSettingsPane("skills"); });
+      blocks.unshift(submit);
+    }
+  }
   blocks.forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

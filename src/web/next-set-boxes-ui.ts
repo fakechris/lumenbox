@@ -261,6 +261,9 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) {
+    adminShortcut(view,"resources"); renderDevicesLayeredWorkspace(view); return;
+  }
   if (!canOperateInstallation()) {
     if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
     return;
@@ -304,7 +307,9 @@ function renderBoxesPane(view) {
   var anchor = el("div");
   anchor.id = "org-admin-boxes"; anchor.setAttribute("tabindex", "-1");
   if (active === "overview") {
-    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
+    if (typeof orgEditor !== "undefined" && orgEditor) {
+      renderBoxes(anchor);
+    } else if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
     if (backend === "kubernetes") {
       [strandedBlock(), clusterBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
     }
@@ -312,7 +317,7 @@ function renderBoxesPane(view) {
     (backend === "kubernetes" ? [browserSitesBlock()] : [regionBlock(), browserSitesBlock(), hostBlock()])
       .forEach(function (block) { if (block) anchor.appendChild(block); });
   } else {
-    [isOrganisation() ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
+    [isOrganisation() && !(typeof orgEditor !== "undefined" && orgEditor) ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
   }
   view.appendChild(anchor);
 }

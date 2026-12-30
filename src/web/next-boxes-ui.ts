@@ -84,6 +84,7 @@ function boxNotice() {
 }
 
 function boxShortcuts(item, acts) {
+  if (typeof orgEditor !== "undefined" && orgEditor) return;
   var agents = Object.keys((typeof next !== "undefined" && next.agents) || {})
     .map(function (id) { return next.agents[id]; })
     .filter(function (a) { return a && a.boxId === item.id; });
@@ -129,12 +130,14 @@ function boxMembers(box) {
 }
 
 function renderBoxes(view) {
-  if (canOperateInstallation() && boxes.own && !ownCannotStart() && !boxSet.request) loadBoxManagement();
+  var workspace = typeof inOrganisationApp === "function" && inOrganisationApp();
+  if (workspace) adminShortcut(view,"resources");
+  if (!workspace && canOperateInstallation() && boxes.own && !ownCannotStart() && !boxSet.request) loadBoxManagement();
   renderPersonalComputers(view);
   var managed = (boxes.personal.mine || {}).boxes || [];
   var inventory = boxes.personal.inventory;
   if (inventory) managed = inventory.boxes;
-  var list = el("div", "list"), admin = canOperateInstallation();
+  var list = el("div", "list"), admin = !workspace && canOperateInstallation();
   boxes.list.forEach(function (box) {
     if (managed.some(function (item) { return item.id === box.id; })) return;
     var row = el("div", "row"), body = el("div", "body");
@@ -181,6 +184,7 @@ function renderBoxes(view) {
   view.appendChild(list);
   if (!admin) return;
   view.appendChild(attachBlock());
+  if (typeof orgEditor !== "undefined" && orgEditor) return;
   var link = el("button", "act", t("ui.next.box.addOpen"));
   link.addEventListener("click", function () { openSettingsPane("boxes"); });
   view.appendChild(link);
@@ -310,6 +314,8 @@ function computerRow(box, mine, people, locked) {
 
 function renderPersonalComputers(view) {
   var mine = boxes.personal.mine, inventory = boxes.personal.inventory;
+  if (typeof orgEditor !== "undefined" && orgEditor) mine = null;
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) inventory = null;
   if (mine && (mine.canCreate || mine.boxes.length)) {
     var own = el("section", "setting"), create = el("button", "act-primary", t("ui.personal.create")), list = el("div", "list");
     var full = mine.quota !== null && mine.held >= mine.quota;

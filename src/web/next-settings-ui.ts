@@ -11,6 +11,9 @@ function settingsPanes() {
   var org = typeof isOrganisation === "function" && isOrganisation();
   if (canOperateInstallation()) {
     // Settings → Organisation leads an Admin's list on an organisation (INV-2311).
+    if (org && typeof inOrganisationApp === "function" && inOrganisationApp()) {
+      return ["mine","appearance","memory","doors","boxes","skills","vault","supervision"].concat(extra);
+    }
     var base = SETTING_PANES.filter(function (key) { return key !== "topology" || org; });
     return (org ? ["organisation"] : []).concat(base, extra);
   }
@@ -38,6 +41,15 @@ function leaveSettingsPane() {
 }
 
 function openSettingsPane(key, tab) {
+  if (typeof orgEditor !== "undefined" && orgEditor) {
+    var target = {team:"access",organisation:"enrol",boxes:"boxes",doors:orgEditor==="extensions"?"apps":"channels",vault:"credentials",skills:"skills",topology:"topology",audit:"audit"}[key];
+    if (target) window.parent.location.hash=target;
+    return;
+  }
+  if (typeof adminDestination === "function") {
+    var href = adminDestination(key,tab);
+    if (href) { location.assign(href); return; }
+  }
   if (key && settingsPanes().indexOf(key) < 0) return;
   if (key === "model" && typeof model !== "undefined") {
     model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false;
@@ -71,6 +83,11 @@ function settingsShown() { var panes = settingsPanes(); return panes.indexOf(set
 
 function renderSettings(view, sysStage) {
   var panes = settingsPanes(), admin = canOperateInstallation(), isSys = typeof sysStage === "function";
+  if (!isSys && typeof adminDestination === "function" && admin) {
+    if (!settings.setup) { view.appendChild(el("p","empty",t("ui.next.auto.reading"))); return; }
+    var destination = adminDestination(settings.pane);
+    if (destination) { location.replace(destination); return; }
+  }
   if (!panes.length && !isSys) return;
   var active = isSys ? "system" : settingsShown();
   var shell = el("div", "settings-shell"), nav = el("nav", "settings-nav"), stage = el("div", "settings-stage");
@@ -96,6 +113,7 @@ function renderSettings(view, sysStage) {
     }
   });
   nav.appendChild(filterInput);
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) adminShortcut(nav,"home");
   var q = String(settings.filter || "").trim().toLowerCase();
   var matchesPane = function (key) {
     if (!q) return true;

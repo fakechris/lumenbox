@@ -266,6 +266,7 @@ function renderDoorsPane(view) {
   var activeTab = typeof doorsTab === "string" ? doorsTab : "apps";
   if (activeTab === "apps") {
     if (typeof renderAppsConnectorsBlock === "function") renderAppsConnectorsBlock(view);
+    if (typeof inOrganisationApp === "function" && inOrganisationApp()) { adminShortcut(view,"apps"); return; }
     if (!canOperateInstallation()) return;
     if (doors.data === null) { if (!doors.loading) loadDoors(); return; }
     if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
@@ -274,6 +275,7 @@ function renderDoorsPane(view) {
     return;
   }
   if (typeof renderChatChannelsWorkspace === "function") renderChatChannelsWorkspace(view);
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) { adminShortcut(view,"channels"); return; }
   if (!canOperateInstallation()) return;
   if (doors.data === null) { if (!doors.loading) loadDoors(); return; }
   if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }

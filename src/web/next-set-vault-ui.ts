@@ -107,6 +107,7 @@ function vaultAddForm(admin) {
       ["personal", t("ui.next.vault.scopePersonal")],
       ["organisation", t("ui.next.vault.scopeOrg")],
     ], vaultUi.data && vaultUi.data.personalScope === false ? "organisation" : "personal");
+    if (typeof orgEditor !== "undefined" && orgEditor === "credentials") { scopeSel.value="organisation"; scopeSel.disabled=true; }
     form.appendChild(labelled(t("ui.next.vault.scopeLabel"), scopeSel));
   }
 
@@ -153,9 +154,15 @@ function renderVaultPane(view) {
     loadVaultUi();
     return;
   }
-  var admin = canOperateInstallation();
+  var admin = canOperateInstallation() && !(typeof inOrganisationApp === "function" && inOrganisationApp());
   var data = vaultUi.data || { websites: [], apiKeys: [] };
 
+  if (typeof inOrganisationApp === "function" && (inOrganisationApp() || orgEditor === "credentials")) {
+    var organisation = orgEditor === "credentials";
+    var visible = function(item) { return (item.scope === "organisation") === organisation; };
+    data = Object.assign({},data,{ websites:(data.websites||[]).filter(visible), apiKeys:(data.apiKeys||[]).filter(visible) });
+    if (!organisation) adminShortcut(view,"credentials");
+  }
   var banner = el("div", "vault-banner");
   banner.appendChild(el("span", "", t("ui.next.vault.banner")));
   view.appendChild(banner);

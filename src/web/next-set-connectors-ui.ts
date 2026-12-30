@@ -89,7 +89,7 @@ function renderCustomMcpWizard(box, policy) {
   });
   wiz.appendChild(modeTabs);
   var boxId = appsUi.targetBox || policy.personalBoxId;
-  if (canOperateInstallation()) {
+  if (canOperateInstallation() && !(typeof inOrganisationApp === "function" && inOrganisationApp())) {
     var scopeLabel = el("label", "mcp-check"), scope = el("input");
     scope.type = "checkbox"; scope.checked = !!appsUi.installation;
     scope.addEventListener("change", function () { invalidateProbe(); appsUi.installation = scope.checked; render(); });
@@ -98,7 +98,7 @@ function renderCustomMcpWizard(box, policy) {
     wiz.appendChild(scopeLabel);
   }
   function scopeOf(body) {
-    if (canOperateInstallation() && appsUi.installation) { body.scope = "installation"; return true; }
+    if (canOperateInstallation() && !(typeof inOrganisationApp === "function" && inOrganisationApp()) && appsUi.installation) { body.scope = "installation"; return true; }
     if (!boxId) { toast(t("ui.next.apps.needBox")); return false; }
     body.scope = "sandbox"; body.boxId = boxId; return true;
   }
@@ -350,7 +350,7 @@ function renderAppsConnectorsBlock(view) {
   if (policy.canAddCustomMcp === false && !canOperateInstallation()) {
     box.appendChild(el("p", "note", t("ui.next.apps.policyDisabledNote")));
   }
-  if (canOperateInstallation() && policy.isOrganisation) {
+  if (canOperateInstallation() && policy.isOrganisation && !(typeof inOrganisationApp === "function" && inOrganisationApp())) {
     var polLabel = el("label", "mcp-check"), polCb = el("input");
     polCb.type = "checkbox"; polCb.checked = policy.allowMemberCustomMcp !== false;
     polCb.addEventListener("change", function () {
@@ -369,7 +369,9 @@ function renderAppsConnectorsBlock(view) {
 
   var grid = el("div", "apps-grid");
   if (appsUi.tab === "connected") {
-    var items = (data.connected || []).filter(function (item) { return appsFilterMatch(item.name + " " + (item.description || "")); });
+    var items = (data.connected || []).filter(function (item) {
+      if (typeof inOrganisationApp === "function" && inOrganisationApp() && item.scope === "installation") return false;
+      return appsFilterMatch(item.name + " " + (item.description || "")); });
     items.forEach(function (item) { grid.appendChild(renderConnectedCard(item)); });
     (data.runtimeMcp || []).filter(function (srv) { return appsFilterMatch(srv.name + " " + (srv.detail || "")); }).forEach(function (srv) {
       var card = el("div", "app-card"), head = el("div", "app-card-head");

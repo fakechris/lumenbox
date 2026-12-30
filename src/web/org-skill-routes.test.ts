@@ -30,7 +30,7 @@ const ROUTES = [
 ];
 /** A member's own: a driver may, a viewer may not. */
 const MEMBER_ROUTES = [
-  "POST /api/org-skills/offer", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box",
+  "POST /api/org-skills/offer", "POST /api/org-skills/preview", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box",
   "GET /api/org-skills/consents/mine", "POST /api/org-skills/consent",
   "GET /api/org-skills/catalog", "GET /api/org-skills/upstream-diff",
   "POST /api/org-skills/install", "POST /api/org-skills/update", "POST /api/org-skills/revert",
@@ -117,6 +117,14 @@ test("admin only on every route, an organisation only; publish from an upload, a
     // From a box the Admin may enter: its files, under its own slug; a box they may not enter is not read.
     body = { box: "b1", skill: "weekly" };
     assert.deepEqual(((await call("GET /api/org-skills/box", "box=b1"))!.body as { skills: string[] }).skills, ["weekly"]);
+    const localPreview = (await call("POST /api/org-skills/preview"))!.body as { files: Record<string, string>; digest: string };
+    assert.equal(localPreview.files["scripts/run.sh"], "echo week\n");
+    assert.ok(localPreview.digest);
+    assert.equal(library.offers().length,0);
+    assert.equal((await call("GET /api/org-skills/offers"))!.status,200);
+    body = { box: "b1", skill: "weekly", digest: "old" };
+    assert.equal((await call("POST /api/org-skills/offer"))!.status, 409);
+    body = { box: "b1", skill: "weekly" };
     assert.equal((await call("POST /api/org-skills/publish"))!.status, 200);
     assert.deepEqual(library.filesOf(library.get("weekly")!), { "SKILL.md": boxFiles["/w/skills/weekly/SKILL.md"], "scripts/run.sh": "echo week\n" });
     assert.equal(library.get("weekly")!.source, "box:b1/weekly");

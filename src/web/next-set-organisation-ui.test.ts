@@ -110,34 +110,16 @@ test("a device list needing a person directs the operator to setup and recovers 
   assert.ok(ready.text().includes(t("ui.next.mine.connectPhone")));
 });
 
-test("the organisation hub is admin-only and its links open the existing panes and team sections", async () => {
+test("the enrolment editor is admin-only and no longer nests a second admin navigation", async () => {
   const admin = page("admin", emptyTokens, emptyAudit);
   let view = admin.draw();
   await admin.settle();
   view = admin.draw();
 
-  assert.ok(view.all().some(node => node.tag === "a" && node.href === "/admin"));
-  for (const title of ["ui.org.admin.people", "ui.org.admin.skills", "ui.org.admin.tokens", "ui.org.admin.boxes", "ui.org.admin.audit"]) {
-    assert.ok(view.text().includes(tr(title, "en")));
-  }
+  assert.ok(!view.all().some(node => node.tag === "a" && node.href === "/admin"));
   view.button(tr("ui.org.openChannels", "en")).handlers.get("click")!();
   assert.equal(admin.opened.pop(), "doors/chat");
-  view.button(tr("ui.org.admin.people", "en")).handlers.get("click")!();
-  assert.deepEqual(admin.opened, ["team"]);
-  assert.equal(vm.runInContext("organisationPendingTarget", admin.context), "org-admin-people");
-  const target = new Node("section"); target.id = "org-admin-people"; view.appendChild(target);
-  vm.runInContext("focusOrganisationTarget(view)", admin.context);
-  assert.equal(target.scrolled, true);
-  assert.equal(target.focused, true);
-
-  for (const [title, pane, targetId] of [
-    ["ui.org.admin.boxes", "topology", "org-access"],
-    ["ui.org.admin.audit", "audit", "org-admin-audit"],
-  ] as const) {
-    view.button(tr(title, "en")).handlers.get("click")!();
-    assert.equal(admin.opened[admin.opened.length - 1], pane);
-    assert.equal(vm.runInContext("organisationPendingTarget", admin.context), targetId);
-  }
+  assert.ok(!view.text().includes(tr("ui.org.admin.skills", "en")));
 
   for (const role of ["driver", "viewer"] as const) {
     const member = page(role, emptyTokens, emptyAudit);

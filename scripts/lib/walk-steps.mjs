@@ -4218,25 +4218,28 @@ export const STEPS = [
   {
     // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
     // check with no known storage is visible for review. Publish under distinct names so neither case replaces the other.
-    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; an opaque check warns without preventing publication",
+    name: "Admin → Skills: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; an opaque check warns without preventing publication",
     act: async c => {
+      await c.page.goto(new URL("/?view=settings&pane=skills&lang="+c.lang,c.page.url()).href);
+      await c.page.locator('[data-skills-tab="installed"]').waitFor();
+      if(await c.page.locator('[data-skills-tab="offer"],[data-skills-tab="org"]').count())throw Error("Personal skill workspace showed organisation controls");
+      await c.page.evaluate(()=>openSettingsPane("model"));
+      await c.page.locator('[data-model-tab]').first().waitFor();
       await c.addOtherPerson();
       try {
         const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
         await c.api("/api/org-skills/publish", { files });
         const unkept = { "SKILL.md": files["SKILL.md"].replace(/^name: .*$/m, "name: Opaque tool").replace(/^installed: .*$/m, "installed: command -v hello") };
         c.opaqueSkill = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept });
-        await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
-        const intTab = c.page.locator('[data-team-tab="integrations"]');
-        await intTab.waitFor({ state: "visible", timeout: 15000 });
-        await intTab.click();
-        const row = c.page.locator('[data-org-skill="hello-tool"]');
+        await c.page.goto(new URL("/admin?lang="+c.lang+"#skills",c.page.url()).href);
+        const editor=c.page.frameLocator("iframe");
+        const row = editor.locator('[data-org-skill="hello-tool"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.locator("summary").first().click();
         const block = row.locator("[data-org-skill-setup]");
         await block.waitFor({ state: "visible", timeout: 5000 });
         c.setupBlock = await block.innerText();
-        const opaque = c.page.locator('[data-org-skill="opaque-tool"]');
+        const opaque = editor.locator('[data-org-skill="opaque-tool"]');
         await opaque.locator("summary").first().click();
         c.opaqueBlock = await opaque.locator("[data-org-skill-setup]").innerText();
         c.opaqueWarnings = await opaque.locator("[data-org-skill-warning]").allInnerTexts();
