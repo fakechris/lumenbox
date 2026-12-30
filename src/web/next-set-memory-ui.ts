@@ -24,7 +24,7 @@ function loadMemory() {
     (got.boxes || []).forEach(function (box) { memory.boxes[box.id] = box; });
   }, function (error) { if (memory.request !== request) return; memory.agents = []; memory.error = (error && error.message) || String(error); })
     .then(function () { if (memory.request !== request) return; memory.loading = false; if (next.view === "settings") render(); });
-  if (canOperateInstallation()) getJson("/api/org-knowledge/review").then(function (got) {
+  if (canOperateInstallation() && !(typeof orgEditor !== "undefined" && (orgEditor || inOrganisationApp()))) getJson("/api/org-knowledge/review").then(function (got) {
     if (memory.request !== request) return;
     memory.review = got.pending || []; memory.reviewError = ""; if (next.view === "settings") render();
   }, function (error) { if (memory.request !== request) return; memory.review = null; memory.reviewError = (error && error.message) || String(error); if (next.view === "settings") render(); });
@@ -189,6 +189,7 @@ function orgItemsBlock() {
       });
       acts.appendChild(open);
     };
+    if (typeof inOrganisationApp === "function" && inOrganisationApp()) may = {};
     if (may.unverify) correct("unverify", t("ui.next.memory.unverify"), false);
     if (may.supersede) correct("supersede", t("ui.next.memory.supersede"), true);
     if (may.retract) correct("retract", t("ui.next.mine.retract"), false);
@@ -200,7 +201,7 @@ function orgItemsBlock() {
 
 function renderMemoryPane(view) {
   if (memory.agents === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!memory.loading) loadMemory(); return; }
-  var admin = canOperateInstallation(), active = memory.tab || "agents";
+  var admin = canOperateInstallation() && !(typeof orgEditor !== "undefined" && (orgEditor || inOrganisationApp())), active = memory.tab || "agents";
   if (!admin && active === "review") active = "agents";
   var pending = Array.isArray(memory.review) ? memory.review.length : 0;
   var choices = [["agents", t("ui.next.memory.tab.agents"), 0]];
@@ -215,6 +216,7 @@ function renderMemoryPane(view) {
     btn.addEventListener("click", function () { memory.tab = entry[0]; render(); });
     tabs.appendChild(btn);
   });
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) adminShortcut(tabs,"knowledge");
   view.appendChild(tabs);
   if (active === "agents") view.appendChild(agentMemoryBlock());
   else if (active === "review") view.appendChild(orgReviewBlock());

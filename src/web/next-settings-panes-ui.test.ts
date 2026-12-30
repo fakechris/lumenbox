@@ -195,11 +195,11 @@ test("Team pane renders 4 sub-tabs, auto-routes org-admin targets, surfaces read
   assert.ok(disk.className.includes("setting-alert"));
   assert.equal(disk.style.borderLeft, undefined);
 
-  // 4 sub-tabs with pending badges on limits (1) and integrations (1)
+  // Skill approvals live only in the administration console.
   const tabs = view.all().filter(n => n.dataset.teamTab);
   assert.deepEqual(tabs.map(n => n.dataset.teamTab), ["people", "access", "limits", "integrations"]);
   assert.match(tabs[2]!.text(), /1/);
-  assert.match(tabs[3]!.text(), /1/);
+  assert.doesNotMatch(tabs[3]!.text(), /1/);
   assert.ok(view.all().some(n => n.id === "org-admin-people"));
 
   // Deep link to org-admin-tokens switches straight to access tab and surfaces scopes read error + Secure store button
@@ -214,7 +214,7 @@ test("Team pane renders 4 sub-tabs, auto-routes org-admin targets, surfaces read
   // Clicking another tab clears organisationPendingTarget so it doesn't snap back
   view.all().find(n => n.dataset.teamTab === "integrations")!.click();
   assert.equal(ctx.organisationPendingTarget, "");
-  assert.match(view.text(), /ORG_SKILLS/);
+  assert.doesNotMatch(view.text(), /ORG_SKILLS/);
 });
 
 test("Audit pane places export strip above timeline, uses event-row and honest paging", async () => {

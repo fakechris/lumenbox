@@ -659,6 +659,7 @@ function restoreEdits(view, kept) {
 }
 
 function render() {
+  if (typeof orgEditor !== "undefined" && orgEditor) return renderOrgEditor();
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
   if (store.ui.press && store.ui.press.drawing === drawing && pressHolds(render)) return;
   store.ui.press = null; // gone elsewhere: nothing of what was held down is there
@@ -838,7 +839,7 @@ function comeBackWhenDue() {
 
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
-  ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
+  ["token", "agent", "conversation", "task", "view", "pane", "fileBox"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
   if (view !== "usage" && /^#spend(?:[?]|$)/.test(url.hash)) url.hash = "";
   sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;

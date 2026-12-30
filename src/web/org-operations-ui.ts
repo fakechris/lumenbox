@@ -208,8 +208,23 @@ async function assetView(id){
   if(id!==generation)return;
   const sync=row("{{ui.org.console.library}} · "+library.skills.length,
     "{{ui.org.console.behind}} "+library.boxes.behind+" · {{ui.org.console.offline}} "+library.boxes.offline+" · {{ui.org.console.waiting}} "+library.waiting);
-  action(sync,"{{ui.org.console.sync-skills}}",b=>change(b,"/api/org-skills/sync",{},"{{ui.org.console.sync-check}}"));
+  link(sync,pages.skills+" →","#skills");
   for(const s of library.skills)row(s.name||s.slug,[s.slug,s.version,s.byName].filter(Boolean).join(" · "));
+  link(row(pages.knowledge,knowledge.pending.length),pages.knowledge+" →","#knowledge");
+  add(panel,"h2","{{ui.org.console.nodes}} · "+nodes.nodes.length);
+  for(const n of nodes.nodes)row(n.name,n.boxes.map(b=>b.name+" · "+b.state).join(" / "));
+  add(panel,"h2","{{ui.org.console.connectors}} · "+links.items.length);
+  for(const x of links.items)row(x.name,[x.provider,x.mode,x.secretNeeded?"{{ui.org.console.review}}":""].filter(Boolean).join(" · "));
+  add(panel,"h2","{{ui.org.console.clients}} · "+clients.tokens.length);
+  for(const t of clients.tokens){
+    const r=row(t.label,[t.kind,t.principalId,t.expiresAt].join(" · "));
+    action(r,"{{ui.org.console.revoke-credential}}",b=>change(b,"/api/client-tokens/revoke",{id:t.id},t.principalId+" · "+t.label+" · {{ui.org.console.revoke-credential}}?"),"act-danger");
+  }
+}
+async function knowledgeView(id){
+  const knowledge=await api("org-knowledge/review");
+  if(id!==generation)return;
+  link(panel,pages.knowledgeItems+" →","#knowledgeItems");
   add(panel,"h2","{{ui.org.console.knowledge}} · "+knowledge.pending.length);
   for(const item of knowledge.pending){
     const audience=item.readers;
@@ -221,15 +236,6 @@ async function assetView(id){
       if(decision==="approved"&&audience.kind==="nobody")continue;
       action(r,label,b=>change(b,"/api/org-knowledge/review/decide",{version:item.version,decision},label+" · "+scope+"?"));
     }
-  }
-  add(panel,"h2","{{ui.org.console.nodes}} · "+nodes.nodes.length);
-  for(const n of nodes.nodes)row(n.name,n.boxes.map(b=>b.name+" · "+b.state).join(" / "));
-  add(panel,"h2","{{ui.org.console.connectors}} · "+links.items.length);
-  for(const x of links.items)row(x.name,[x.provider,x.mode,x.secretNeeded?"{{ui.org.console.review}}":""].filter(Boolean).join(" · "));
-  add(panel,"h2","{{ui.org.console.clients}} · "+clients.tokens.length);
-  for(const t of clients.tokens){
-    const r=row(t.label,[t.kind,t.principalId,t.expiresAt].join(" · "));
-    action(r,"{{ui.org.console.revoke-credential}}",b=>change(b,"/api/client-tokens/revoke",{id:t.id},t.principalId+" · "+t.label+" · {{ui.org.console.revoke-credential}}?"),"act-danger");
   }
 }
 `;

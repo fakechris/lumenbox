@@ -48,35 +48,6 @@ function focusOrganisationTarget(view) {
   }
 }
 
-function organisationAdminBlock() {
-  var section = el("section", "setting"), links = el("div", "list");
-  var head = el("div", "setting-head");
-  head.appendChild(el("h2", "group", t("ui.org.admin.title")));
-  if (!organisationSecurity.signedOut && !organisationSecurity.tokenError && !organisationSecurity.auditError) {
-    var consoleLink = el("a", "act", t("ui.org.console.open"));
-    consoleLink.href = "/admin"; consoleLink.target = "_blank"; consoleLink.rel = "noopener"; head.appendChild(consoleLink);
-  }
-  var entries = [
-    { title: t("ui.org.admin.people"), about: t("ui.org.admin.people.about"), pane: "team", target: "org-admin-people" },
-    { title: t("ui.org.admin.skills"), about: t("ui.org.admin.skills.about"), pane: "team", target: "org-admin-skills" },
-    { title: t("ui.org.admin.tokens"), about: t("ui.org.admin.tokens.about"), pane: "team", target: "org-admin-tokens" },
-    { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "topology", target: "org-access" },
-    { title: t("ui.org.admin.audit"), about: t("ui.org.admin.audit.about"), pane: "audit", target: "org-admin-audit" },
-  ];
-  section.appendChild(head);
-  section.appendChild(el("p", "why", t("ui.org.admin.about")));
-  entries.forEach(function (entry) {
-    var row = el("button", "row"), body = el("span", "body");
-    body.appendChild(el("div", "title", entry.title));
-    body.appendChild(el("div", "why", entry.about));
-    row.appendChild(body);
-    row.addEventListener("click", function () { openOrganisationTarget(entry.pane, entry.target); });
-    links.appendChild(row);
-  });
-  section.appendChild(links);
-  return section;
-}
-
 function organisationSecurityIdentity() {
   var current = typeof settings === "undefined" ? {} : settings;
   var me = current.me || {}, setup = current.setup || {};
@@ -284,13 +255,10 @@ function appConnected(data, record) {
 function renderOrganisationPane(view) {
   if (typeof syncOrganisationSecurityIdentity === "function") syncOrganisationSecurityIdentity();
   if (!canOperateInstallation() || !isOrganisation()) return;
-  if (typeof organisationAdminBlock === "function") view.appendChild(organisationAdminBlock());
   if (typeof organisationSecurityBlock === "function") view.appendChild(organisationSecurityBlock());
   if (!doors.data) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!doors.loading) loadDoors(); return; }
   if (doors.error) view.appendChild(el("p", "why", doors.error));
   var data = doors.data, connected = organisationApps(data).some(function (record) { return appConnected(data, record); });
   [organisationAppBlock(data, connected), organisationAddressBlock(data), organisationActivateBlock()].forEach(function (block) { view.appendChild(block); });
-  if (typeof renderOrgConnectorsAdminBlock === "function") renderOrgConnectorsAdminBlock(view);
-  if (typeof renderOrgCatalogAdminBlock === "function") renderOrgCatalogAdminBlock(view);
 }
 `;

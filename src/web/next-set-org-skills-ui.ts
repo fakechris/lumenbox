@@ -14,6 +14,16 @@
  * (`offerSkillBlock`), and reads there what became of each offer.
  */
 export const NEXT_SET_ORG_SKILLS_CSS = `
+[data-org-skills=offer] .offer-note:not([hidden]),[data-org-skills=offer] .offer-finder input{display:block;width:100%;max-width:none;box-sizing:border-box}
+[data-org-skills=offer] .offer-note{margin:12px 0;min-height:72px;resize:vertical}
+[data-org-skills=offer] details{border-top:var(--set-border-card);padding:10px 0}
+[data-org-skills=offer] h3{margin-top:18px}
+[data-org-skills=offer] .offer-results{max-height:15rem}
+.offer-finder:not([hidden]){display:grid;gap:8px;flex:1 0 100%;min-width:0}
+.offer-results{display:grid;gap:4px;max-height:18rem;overflow:auto;align-content:start}
+.offer-option:not([hidden]){display:grid;text-align:left;gap:3px;padding:12px;border:1px solid transparent;border-radius:9px;background:transparent;color:inherit;overflow-wrap:anywhere}
+.offer-option:hover,.offer-option[aria-pressed=true]{background:var(--set-surface-inset);border-color:var(--blue)}
+[data-org-skills=offer]>.dept-row{flex-wrap:wrap}
 [data-org-skills] p.why { white-space: normal; } [data-org-skills] .dept-row > label { flex: 1; min-width: 200px; }
 [data-shared-skill] p.why { white-space: normal; overflow-wrap: anywhere; }
 `;
@@ -146,7 +156,8 @@ function orgSkillPublishForm() {
       line.appendChild(which);
     } else go.disabled = true;
   } else {
-    var boxPick = selectOf([["", t("ui.next.orgSkills.pickBox")]].concat(sources.map(function (box) { return [box.id, box.name]; })), orgSkills.box);
+    if (typeof boxById === "function") sources=sources.filter(function(b){return boxById(b.id)?.connected;});
+    var boxPick = selectOf([["", t("ui.next.orgSkills.pickBox")]].concat(sources.map(function (box,i) { return [box.id, offerBoxName(box,i)]; })), orgSkills.box);
     boxPick.dataset.focusOnly = "1";
     boxPick.setAttribute("aria-label", t("ui.next.orgSkills.fromBox"));
     boxPick.addEventListener("change", function () {
@@ -155,7 +166,9 @@ function orgSkillPublishForm() {
     });
     line.appendChild(boxPick);
     if (orgSkills.box && orgSkills.boxSkills) {
-      var skillPick = selectOf(orgSkills.boxSkills.map(function (slug) { return [slug, slug]; }), orgSkills.boxSkills[0] || "");
+      var skillPick = selectOf([["",t("ui.next.orgSkills.pickSkill")]].concat(orgSkills.boxSkills.map(function (slug) { return [slug, slug]; })), "");
+      go.disabled=true;
+      skillPick.addEventListener("change",function(){go.disabled=!skillPick.value || !!orgSkills.publishing;});
       skillPick.dataset.editKey = "publish-skill:" + orgSkills.box;
       skillPick.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
       go.addEventListener("click", function () { publishOrgSkill({ box: orgSkills.box, skill: skillPick.value }, go); });
@@ -181,10 +194,11 @@ function orgSkillPublishForm() {
 
 function organisationSkillLink(item, review) {
   var line = el("div", "dept-row"), link = el("a", "", t(review ? "ui.next.orgSkills.reviewLink" : "ui.next.orgSkills.shared"));
-  var params = new URLSearchParams(review ? { view: "settings", pane: "team", orgOffer: item.id } : { view: "settings", pane: "mine", orgSkill: item.slug });
+  var params = new URLSearchParams(review ? { orgOffer: item.id } : { view: "settings", pane: "mine", orgSkill: item.slug });
   params.set("digest", item.digest);
   params.set("lang", "{{@locale}}");
-  link.href = "/?" + params.toString();
+  link.href = review ? "/admin?" + params.toString() + "#skills" : "/?" + params.toString();
+  if (review || (typeof orgEditor !== "undefined" && orgEditor)) { link.target="_blank"; link.rel="noopener"; }
   line.appendChild(link);
   if (navigator.clipboard && navigator.clipboard.writeText) {
     var copy = el("button", "act", t("ui.next.orgSkills.copyLink"));
@@ -352,7 +366,7 @@ function offerReviewBlock(offer) {
     state.request = true; state.error = "";
     orgSkills.reviews.set(key, state); update();
     function here() {
-      var library = settings.pane === "team" || (settings.pane === "skills" && skillsUi.tab === "org");
+      var library = settings.pane === "team" || (settings.pane === "skills" && new URLSearchParams(location.search).has("reviewDraft"));
       return next.view === "settings" && library && location.search === address && canOperateInstallation();
     }
     getJson("/api/org-skills/offers", AbortSignal.timeout(15000)).then(function (got) {
@@ -431,13 +445,22 @@ function orgOfferRow(offer) {
   });
   var yes = el("button", "act-primary", t("ui.next.orgSkills.approve")), no = el("button", "act", t("ui.next.orgSkills.decline"));
   yes.disabled = !(offer.check && offer.check.ok);
-  if (!yes.disabled) body.appendChild(offerReviewBlock(offer));
+  if (!yes.disabled && typeof orgEditor !== "undefined" && orgEditor) {
+    var draft = el("a","act",t("ui.next.orgSkills.reviewDraft"));
+    draft.href="/?"+new URLSearchParams({view:"settings",pane:"skills",reviewDraft:offer.id,digest:offer.digest,lang:"{{@locale}}"}).toString();
+    draft.target="_blank"; draft.rel="noopener"; body.appendChild(draft);
+  } else if (!yes.disabled) body.appendChild(offerReviewBlock(offer));
   var decide = function (decision, reason) {
     orgSkillsWrite(postJson("/api/org-skills/offers/decide", { id: offer.id, decision: decision, reason: reason || "" }), function () {
       var url = new URL(location.href);
       if (linkedSkillOffer([offer], url.searchParams)) {
         url.searchParams.delete("orgOffer"); url.searchParams.delete("digest");
         history.replaceState(null, "", url);
+        if (typeof orgEditor !== "undefined" && orgEditor) {
+          var parentUrl = new URL(window.parent.location.href);
+          parentUrl.searchParams.delete("orgOffer");parentUrl.searchParams.delete("digest");
+          window.parent.history.replaceState(null,"",parentUrl);
+        }
       }
       if (orgSkills.offers) orgSkills.offers = orgSkills.offers.filter(function (row) { return row.id !== offer.id; });
       toast(t(decision === "approved" ? "ui.next.orgSkills.approved" : "ui.next.orgSkills.declined", { name: offer.name }));
@@ -527,6 +550,8 @@ function readBoxSkills(owner, boxId, accept, reject) {
   }, function (err) { if (seq === owner.boxSeq && owner.box === boxId) reject(err); });
 }
 function loadMyOfferBoxSkills(boxId, wantSkill, missingLabel) {
+  if (mySkillOffers.box !== boxId || mySkillOffers.skill !== wantSkill) { mySkillOffers.note="";mySkillOffers.noteSeq++; }
+  mySkillOffers.filter="";mySkillOffers.preview=null;mySkillOffers.warned="";
   mySkillOffers.skill = wantSkill || "";
   mySkillOffers.missingSkill = missingLabel || "";
   mySkillOffers.skills = null;
@@ -691,78 +716,160 @@ function skillLinkBlock() {
   return box;
 }
 
-function offerSkillBlock() {
+function offerBoxName(b, index) {
+  if (typeof boxById === "function" && boxById(b.id)?.yours) return t("ui.next.orgSkills.personalBox");
+  return !b.name || /^personal-|^agentbox-box$/.test(b.name) ? t("ui.next.orgSkills.otherBox", {n:index+1}) : b.name;
+}
+function offerSkillBlock(historyOnly) {
   if (mySkillOffers.data === null) {
-    mySkillOffers.data = false;
-    readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (got) { mySkillOffers.data = got; render(); }, function () { mySkillOffers.data = false; });
+    mySkillOffers.data = false; mySkillOffers.loading=true;
+    readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (got) {
+      mySkillOffers.data = got; mySkillOffers.loading=false; render();
+    }, function () { mySkillOffers.loading=false; render(); });
     return null;
   }
-  if (!mySkillOffers.data || !canDriveAgents()) return null;
+  if (!canDriveAgents()) return null;
+  if (mySkillOffers.loading) return null;
+  if (!mySkillOffers.data) {
+    var retry = el("button", "act", t("ui.next.ask.retry"));
+    retry.addEventListener("click", function () { mySkillOffers.data = null; render(); });
+    return retry;
+  }
   var box = el("section", "setting"), line = el("div", "dept-row"), sources = mySkillOffers.data.sources || [];
   var published = mySkillOffers.data.published || {};
   box.setAttribute("data-org-skills", "offer");
+  if (historyOnly) return offerHistory(box, published);
+  if (typeof boxById === "function") sources=sources.filter(function (b) {return boxById(b.id)?.connected;});
   box.appendChild(el("h2", "group", t("ui.next.orgSkills.offerTitle")));
+  if (!sources.length) {
+    box.appendChild(el("p","why",t("ui.next.orgSkills.offline")));
+    var refreshBoxes=el("button","act",t("ui.next.ask.retry"));
+    refreshBoxes.addEventListener("click",function () { mySkillOffers.data=null; readAgain(["boxes"]); render(); });
+    box.appendChild(refreshBoxes); return box;
+  }
+  var own = sources.find(function (b) { return typeof boxById === "function" && boxById(b.id)?.yours; });
+  if (!mySkillOffers.box && (own || sources.length === 1)) {
+    var id = (own || sources[0]).id;
+    Promise.resolve().then(function () { if (!mySkillOffers.box) loadMyOfferBoxSkills(id, "", ""); });
+  }
   box.appendChild(el("p", "why", t("ui.next.orgSkills.offerNote")));
-  var boxPick = selectOf([["", t("ui.next.orgSkills.pickBox")]].concat(sources.map(function (b) { return [b.id, b.name]; })), mySkillOffers.box);
+  var boxPick = selectOf([["", t("ui.next.orgSkills.pickBox")]].concat(sources.map(function (b,i) { return [b.id, offerBoxName(b,i)+" · "+t("ui.next.box.on")]; })), mySkillOffers.box);
   boxPick.setAttribute("aria-label", t("ui.next.orgSkills.fromBox"));
   boxPick.addEventListener("change", function () { loadMyOfferBoxSkills(boxPick.value, "", ""); });
   line.appendChild(boxPick);
   var go = el("button", "act-primary", t("ui.next.orgSkills.offer"));
   go.disabled = true;
   var selectedSlug = "";
-  if (mySkillOffers.box && mySkillOffers.skills) {
+  if (sources.some(function (b) {return b.id===mySkillOffers.box;}) && mySkillOffers.skills) {
     var hasChosen = mySkillOffers.skill && mySkillOffers.skills.indexOf(mySkillOffers.skill) >= 0;
-    var chosen = hasChosen ? mySkillOffers.skill : (mySkillOffers.missingSkill ? "" : (mySkillOffers.skills[0] || ""));
+    var chosen = hasChosen ? mySkillOffers.skill : "";
     selectedSlug = chosen;
-    var skillOptions = (mySkillOffers.missingSkill || !chosen ? [["", t("ui.next.orgSkills.pickSkill")]] : []).concat(
-      mySkillOffers.skills.map(function (slug) { return [slug, slug]; }),
-    );
-    var skillPick = selectOf(skillOptions, chosen);
-    skillPick.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
-    skillPick.addEventListener("change", function () {
-      mySkillOffers.skill = skillPick.value;
-      if (skillPick.value) mySkillOffers.missingSkill = "";
-      render();
+    var finder = el("div","offer-finder"), search = el("input"), list = el("div","offer-results");
+    search.type="search"; search.placeholder=t("ui.next.skills.searchPlaceholder");
+    search.setAttribute("aria-label",t("ui.next.orgSkills.whichSkill"));
+    search.value=mySkillOffers.filter || "";
+    finder.appendChild(search); finder.appendChild(list);
+    var data = typeof skillsUi !== "undefined" && skillsUi.data;
+    var index = new Map((data && data.boxId === mySkillOffers.box && data.skills || []).map(function (s) { return [s.slug,s]; }));
+    var options = mySkillOffers.skills.map(function (slug) {
+      var item = index.get(slug) || {}, label = item.name || slug;
+      var row = el("button","offer-option");
+      row.setAttribute("data-offer-skill",slug);
+      row.setAttribute("aria-pressed",String(chosen===slug));
+      row.appendChild(el("b","",label));
+      if (label !== slug) row.appendChild(el("small","why",slug));
+      if (item.description) row.appendChild(el("span","why",item.description));
+      row.addEventListener("click",function () {
+        if (mySkillOffers.skill !== slug) {
+          mySkillOffers.note="";mySkillOffers.noteSeq++;mySkillOffers.preview=null;
+        }
+        mySkillOffers.skill=slug;mySkillOffers.missingSkill="";render();
+      });
+      list.appendChild(row);
+      return {row:row,text:[label,slug,item.description].join(" ").toLowerCase()};
     });
-    line.appendChild(skillPick);
+    function filterSkills(){
+      var query=search.value.trim().toLowerCase();
+      mySkillOffers.filter=search.value;
+      options.forEach(function(o){o.row.hidden=o.text.indexOf(query)<0;});
+    }
+    filterSkills();search.addEventListener("input",filterSkills);
+    line.appendChild(finder);
+    var preview = mySkillOffers.preview;
     go.disabled = !chosen;
+    if (!preview) go.textContent = t("ui.next.orgSkills.previewFiles");
     go.addEventListener("click", function () {
-      if (!skillPick.value) return;
+      if (!chosen || chosen !== mySkillOffers.skill || go.disabled) return;
       go.disabled = true;
       var submitBoxSeq = mySkillOffers.boxSeq, submitNoteSeq = mySkillOffers.noteSeq;
-      var payload = { box: mySkillOffers.box, skill: skillPick.value };
+      var payload = { box: mySkillOffers.box, skill: chosen };
+      if (!preview) {
+        postJson("/api/org-skills/preview",payload).then(function (got) {
+          if (submitBoxSeq !== mySkillOffers.boxSeq || mySkillOffers.skill !== payload.skill) return;
+          if (!got.digest || !got.files) { go.disabled = false; return; }
+          mySkillOffers.preview = got; render();
+        },function (error) { go.disabled = false; failed(error); });
+        return;
+      }
+      payload.digest = preview.digest;
       if (mySkillOffers.note && mySkillOffers.note.trim()) payload.note = mySkillOffers.note.trim();
       postJson("/api/org-skills/offer", payload).then(function (got) {
         toast(t("ui.next.orgSkills.offered"));
-        if (mySkillOffers.boxSeq === submitBoxSeq) {
+        if (mySkillOffers.boxSeq === submitBoxSeq && mySkillOffers.skill === payload.skill) {
+          mySkillOffers.preview = null;
+          if (typeof skillsUi !== "undefined" && skillsUi.tab === "offer") skillsUi.tab = "requests";
           if (mySkillOffers.noteSeq === submitNoteSeq) mySkillOffers.note = "";
           mySkillOffers.missingSkill = "";
           mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
         }
         // Read again in the background: the warnings are this answer's, and need no second request to show.
-        readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
+        readLatest(slotIn(mySkillOffers, "slot"), "/api/org-skills/offers/mine", function (fresh) { mySkillOffers.data = fresh; mySkillOffers.loading=false; render(); }, function () {});
         render();
-      }, function (error) { if (mySkillOffers.boxSeq === submitBoxSeq) go.disabled = false; failed(error); });
+      }, function (error) { if (mySkillOffers.preview === preview) { mySkillOffers.preview = null; render(); } failed(error); });
     });
   }
-  line.appendChild(go);
+  if (!preview) line.appendChild(go);
   box.appendChild(line);
+  if (mySkillOffers.skills && !mySkillOffers.skills.length) box.appendChild(el("p","why",t("ui.next.orgSkills.noLocal")));
+  if (selectedSlug && !preview) box.appendChild(el("p","why",selectedSlug));
+  if (preview) {
+    finder.hidden=true;
+    var changeSelection=el("button","act",t("ui.next.orgSkills.reselect"));
+    changeSelection.addEventListener("click",function(){mySkillOffers.preview=null;render();});
+    line.appendChild(changeSelection);
+    box.appendChild(el("h3","group",preview.name || selectedSlug));
+    box.appendChild(el("p","why",preview.description || ""));
+    box.appendChild(el("p","why",t("ui.next.orgSkills.previewHint")));
+    (preview.warnings || []).forEach(function (w) { box.appendChild(el("p","warn",w)); });
+    Object.keys(preview.files).sort().forEach(function (file) {
+      var fold = el("details","fold"); fold.appendChild(el("summary","",file));
+      fold.appendChild(el("pre","",preview.files[file])); box.appendChild(fold);
+    });
+  }
   if (mySkillOffers.missingSkill) {
     var miss = el("p", "why", t("ui.next.orgSkills.updateSourceMissing", { skill: mySkillOffers.missingSkill }));
     miss.setAttribute("role", "alert");
     miss.setAttribute("data-my-offer-missing", "");
     box.appendChild(miss);
   }
-  var noteInput = el("input");
+  var noteInput = el("textarea","offer-note");
   noteInput.value = mySkillOffers.note || "";
   noteInput.placeholder = t("ui.next.orgSkills.changeNotePlaceholder");
   noteInput.setAttribute("aria-label", t("ui.next.orgSkills.changeNotePlaceholder"));
   noteInput.addEventListener("input", function () { mySkillOffers.note = noteInput.value; mySkillOffers.noteSeq += 1; });
-  box.appendChild(noteInput);
+  noteInput.hidden = !preview; box.appendChild(noteInput);
   if (selectedSlug && published[selectedSlug]) {
     box.appendChild(el("p", "why", t("ui.next.orgSkills.updatingVersion", { version: published[selectedSlug].version })));
   }
   if (mySkillOffers.warned) { var warned = el("p", "why", mySkillOffers.warned); warned.setAttribute("role", "alert"); warned.setAttribute("data-my-offer-warning", ""); box.appendChild(warned); }
+  if (preview) box.appendChild(go);
+  return box;
+}
+function offerHistory(box, published) {
+  var sources = mySkillOffers.data.sources || [];
+  box.appendChild(el("h2","group",t("ui.next.orgSkills.requests")));
+  if (mySkillOffers.warned) box.appendChild(el("p","warn",mySkillOffers.warned));
+  if (!(mySkillOffers.data.offers || []).length) box.appendChild(el("p","why",t("ui.next.orgSkills.noRequests")));
   (mySkillOffers.data.offers || []).slice().reverse().forEach(function (offer) {
     var live = published[offer.slug];
     var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state)
@@ -779,6 +886,7 @@ function offerSkillBlock() {
           var upd = el("button", "act", t("ui.next.orgSkills.offerUpdate"));
           upd.addEventListener("click", function () {
             var want = srcName.indexOf("draft/") === 0 ? "" : srcName;
+            if (typeof skillsUi !== "undefined") skillsUi.tab = "offer";
             loadMyOfferBoxSkills(boxId, want, want ? "" : offer.slug);
           });
           linkRow.appendChild(upd);
@@ -831,10 +939,10 @@ function orgSkillsBlock() {
     });
     box.appendChild(review);
   }
-  if (!skills.length) box.appendChild(el("p", "empty", t("ui.next.orgSkills.none")));
+  if (!skills.length && !waiting.length) box.appendChild(el("p", "empty", t("ui.next.orgSkills.none")));
   skills.forEach(function (skill) { box.appendChild(orgSkillRow(skill)); });
   if (skills.length) box.appendChild(orgSkillBoxes(orgSkills.data.boxes || {}));
-  add.open = !skills.length || !!orgSkills.note || orgSkills.from !== "folder" || !!orgSkills.template;
+  add.open = (!waiting.length && !skills.length) || !!orgSkills.note || orgSkills.from !== "folder" || !!orgSkills.template;
   add.appendChild(el("summary", "", t("ui.next.orgSkills.add")));
   add.appendChild(orgSkillPublishForm());
   box.appendChild(add);

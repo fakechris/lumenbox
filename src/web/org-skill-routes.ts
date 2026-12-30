@@ -32,7 +32,7 @@ import {
   revertLocalSkill,
 } from "../host/org-skill-install.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
-import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor, validateOrgSkillNote } from "../host/org-skills.ts";
+import { digestOf, type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor, validateOrgSkillNote } from "../host/org-skills.ts";
 import { readShare } from "../host/skill-share.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
 import { parseSkillFile, SKILL_FILENAME } from "../host/skills.ts";
@@ -114,6 +114,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
   if (!/^(GET|POST) \/api\/org-skills(\/|$)/.test(route)) return undefined;
   const members = [
     "POST /api/org-skills/offer",
+    "POST /api/org-skills/preview",
     "GET /api/org-skills/offers/mine",
     "GET /api/org-skills/box",
     "GET /api/org-skills/consents/mine",
@@ -174,7 +175,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
         { version: skill.version, digest: skill.digest, ...(skill.note !== undefined ? { note: skill.note } : {}) },
       ]),
     );
-    return { status: 200, body: { offers, published, sources: deps.boxes().map(box => ({ id: box.id, name: box.name })) } };
+    return { status: 200, body: { offers, published, sources: deps.boxes().filter(box => deps.box(box.id) !== undefined).map(box => ({ id: box.id, name: box.name })) } };
   }
   if (route === "GET /api/org-skills/offers") {
     // Re-check files and note against current vault before showing to Admin; never echo raw content/note/diff if a credential is detected.
@@ -306,7 +307,8 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const from = deps.boxes().find(box => box.id === deps.params.get("box"));
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
-    const entries = await client.listDir(from.skills).then(listed => listed.entries, () => []);
+    const entries = await client.listDir(from.skills).then(listed => listed.entries, () => undefined);
+    if (!entries) return { status: 503, body: apiError("org-skill-box") };
     return { status: 200, body: { skills: entries.filter(entry => entry.type === "directory" && !entry.name.startsWith(".")).map(entry => entry.name).sort() } };
   }
   if (route === "GET /api/org-skills/history") {
@@ -406,13 +408,14 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     deps.log(`organisation skills: ${deps.by()} reverted ${slug} to revision ${reverted.restoredRevisionId} in ${from.name}`);
     return { status: 200, body: { ...reverted, slug, box: from.id } };
   }
-  if (route === "POST /api/org-skills/offer") {
+  if (route === "POST /api/org-skills/offer" || route === "POST /api/org-skills/preview") {
+    const preview = route === "POST /api/org-skills/preview";
     const skill = typeof body.skill === "string" ? body.skill : "";
     const from = deps.boxes().find(box => box.id === body.box);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined || !/^[A-Za-z0-9._-]+$/.test(skill) || skill.startsWith(".")) return { status: 404, body: apiError("org-skill-box") };
     if (Object.hasOwn(body, "draft")) {
-      if (!from.work || body.draft !== true) return { status: 400, body: apiError("org-skill-invalid", { why: "Invalid draft request." }) };
+      if (preview || !from.work || body.draft !== true) return { status: 400, body: apiError("org-skill-invalid", { why: "Invalid draft request." }) };
       const pkg = await readShare(client, from.work, skill, deps.library.held());
       if ("code" in pkg) return refused(pkg);
       const warnings = reviewWarnings(pkg.files);
@@ -428,7 +431,18 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     }
     const read = await readBoxSkill(client, `${from.skills}/${skill}`);
     if (typeof read === "string") return { status: 400, body: apiError("org-skill-invalid", { why: `${skill} could not be read from ${from.name}: ${read}` }) };
-    const result = deps.library.offer(/^[a-z0-9][a-z0-9._-]*$/.test(skill) ? skill : slugFor(read), read, deps.by(), `box:${from.id}/${skill}`, {
+    const localSlug = /^[a-z0-9][a-z0-9._-]*$/.test(skill) ? skill : slugFor(read);
+    if (preview || Object.hasOwn(body, "digest")) {
+      const refusal = publishRefusal(localSlug, read, deps.library.held());
+      if (refusal) return refused(refusal);
+      const digest = digestOf(read);
+      if (preview) {
+        const { name, description } = parseSkillFile(read[SKILL_FILENAME] ?? "").meta;
+        return { status: 200, body: { digest, name, description, files: read, warnings: reviewWarnings(read) } };
+      }
+      if (body.digest !== digest) return { status: 409, body: apiError("org-skill-invalid", { why: "Files changed. Preview again." }) };
+    }
+    const result = deps.library.offer(localSlug, read, deps.by(), `box:${from.id}/${skill}`, {
       ...(bodyNote !== undefined ? { note: bodyNote } : {}),
     });
     if (!result.ok) return refused(result);

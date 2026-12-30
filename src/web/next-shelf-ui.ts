@@ -100,9 +100,14 @@ function madeNotice() {
     card.appendChild(one);
   });
   var mayConnect = settingsPanes().indexOf("doors") >= 0;
-  card.appendChild(el("div", "why", t(mayConnect ? "ui.next.new.connectWhere" : "ui.next.new.connectAdmin")));
+  var inAdmin = typeof inOrganisationApp === "function" && inOrganisationApp();
+  if (inAdmin) connect.textContent = t("ui.org.console.open");
+  card.appendChild(el("div", "why", inAdmin ? t("ui.next.apps.title") : t(mayConnect ? "ui.next.new.connectWhere" : "ui.next.new.connectAdmin")));
   var leave = function (then) { return function () { shelf.made = null; closeMember(); then(); }; };
-  connect.addEventListener("click", leave(function () { openSettingsPane("doors"); }));
+  connect.addEventListener("click", leave(function () {
+    if (inAdmin) location.assign("/admin?lang={{@locale}}#apps");
+    else openSettingsPane("doors");
+  }));
   open.addEventListener("click", leave(function () { if (made.first) openChat(made.first); }));
   if (mayConnect) acts.appendChild(connect);
   acts.appendChild(open); card.appendChild(acts); box.appendChild(card);

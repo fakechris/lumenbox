@@ -13,7 +13,7 @@ function loadBoxImage() {
   request.then(function (image) {
     if (request !== boxSet.request) return;
     boxSet.image = image;
-    if (next.view === "boxes") {
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) {
       render();
       if (image.running) boxSet.timer = setTimeout(loadBoxImage, 3000);
       else if (boxSet.updating) { boxSet.updating = false; refresh(); }
@@ -21,14 +21,14 @@ function loadBoxImage() {
   }, function (error) {
     if (request !== boxSet.request) return;
     boxSet.image = null;
-    if (next.view === "boxes") failed(error);
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) failed(error);
   });
 }
 /** The sandbox's limits, read whole through their slot (page-read.ts): what a save left is not replaced by a read asked before it. */
 function readBoxLimits() {
   readLatest(slotIn(boxSet, "limitsRead"), "/api/box/limits", function (got) {
     boxSet.limits = got;
-    if (next.view === "boxes") render();
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) render();
   }, failed);
 }
 function loadBoxManagement() {
@@ -261,6 +261,9 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) {
+    adminShortcut(view,"resources"); renderDevicesLayeredWorkspace(view); return;
+  }
   if (!canOperateInstallation()) {
     if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
     return;
@@ -304,7 +307,9 @@ function renderBoxesPane(view) {
   var anchor = el("div");
   anchor.id = "org-admin-boxes"; anchor.setAttribute("tabindex", "-1");
   if (active === "overview") {
-    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
+    if (typeof orgEditor !== "undefined" && orgEditor) {
+      renderBoxes(anchor);
+    } else if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
     if (backend === "kubernetes") {
       [strandedBlock(), clusterBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
     }
@@ -312,7 +317,7 @@ function renderBoxesPane(view) {
     (backend === "kubernetes" ? [browserSitesBlock()] : [regionBlock(), browserSitesBlock(), hostBlock()])
       .forEach(function (block) { if (block) anchor.appendChild(block); });
   } else {
-    [isOrganisation() ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
+    [isOrganisation() && !(typeof orgEditor !== "undefined" && orgEditor) ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
   }
   view.appendChild(anchor);
 }
