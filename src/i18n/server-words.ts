@@ -104,7 +104,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // Signed in with the vendor, but not as a member of the organisation the channel's app belongs to (INV-729).
   "page.asked.title": ["你的加入申请已交给管理员", "Your request to join is with the Admins"],
   "page.asked.who": ["你已用{channel}登录，身份是{name}。登录只证明你是谁，是否加入由管理员决定。", "You signed in with {channel} as {name}. Signing in proves who you are; an Admin decides whether you join."],
-  "page.asked.how": ["管理员批准后，请回到这里重新登录。重复扫码不会重复提交申请。", "Once an admin approves your request, return here and sign in again. Scanning again won’t create another request."],
+  "page.asked.how": ["管理员批准后，请回到这里重新登录。重复扫码不会重复提交申请。", "Once an Admin activates you, return here and sign in again. Scanning again won’t create another request."],
   "page.asked.again": ["重新登录", "Sign in again"],
   "page.not-member.title": ["这个{channel}账号不在这个渠道所属的组织里", "This {channel} account is not on the organisation’s staff list"],
   "page.not-member.how": ["只有该组织的成员能从这里登录。请用组织里的账号重新扫码，或向管理员要一个邀请码。", "Only staff of that organisation can sign in here. Scan again with your account in the organisation, or ask an admin for an invite code."],
