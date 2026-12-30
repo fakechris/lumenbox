@@ -42,7 +42,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 34;
+export const API_REVISION = 35;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -484,7 +484,8 @@ export const SCHEMAS = {
     sidechats: list(ref("SidechatLink"), "Side chats opened from this message. Refresh the source page after a new chat."),
     aside: flag("An agent's words beside its steps: commentary rather than its answer."),
     label: text("For a `notice`: what started the turn."),
-    files: list(text("A file's name."), "Files the agent sent with these words."),
+    files: list(text("A file's name."), "Files sent with these words."),
+    fileReferences: list(ref("MessageFileReference"), "Authorized Markdown links on agent messages. Never infer a delivery from a filename."),
     attachments: list(ref("MessageAttachment"), "The same files, in the same order and as many, each with the id that opens it (`GET /attachments/{id}`)."),
     sentIds: list(text("A `messageId`."), "For `person`: the `messageId`s of what was sent and is answered here (`POST …/messages` answers one)."),
     card: ref("MessageCard"),

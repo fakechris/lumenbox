@@ -52,6 +52,10 @@ export function uploadKindOf(type: string): UploadRecord["kind"] | undefined {
   return type.startsWith("application/") || type.startsWith("text/") ? "file" : undefined;
 }
 
+export function imageMatches(type: string, bytes: Buffer): boolean {
+  return Object.hasOwn(IMAGES, type) && IMAGES[type]!(bytes);
+}
+
 export type UploadRefusal = "upload-type-refused" | "upload-too-large" | "box-not-running" | "box-not-yours" | "box-needs-update";
 
 /** What a page's upload is: a picture by its bytes, a voice note, or a file — any other type is a file too. */
@@ -71,7 +75,7 @@ export async function acceptUpload(chat: Pick<ChatAccess, "store" | "uploads">, 
   const { type } = input, page = "spooled" in input;
   const size = page ? input.spooled.size : input.bytes.length, head = page ? input.spooled.head : input.bytes;
   const kind = page ? pageKindOf(type) : uploadKindOf(type);
-  if (kind === undefined || (kind === "image" && !IMAGES[type]!(head))) return { refused: "upload-type-refused" };
+  if (kind === undefined || (kind === "image" && !imageMatches(type, head))) return { refused: "upload-type-refused" };
   if (size > (kind === "image" ? IMAGE_MAX : page ? PAGE_FILE_MAX_BYTES : UPLOAD_MAX_BYTES)) return { refused: "upload-too-large" };
   const source = page ? { spooled: { path: input.spooled.path, size } } : { base64: input.bytes.toString("base64") };
   let stored: Awaited<ReturnType<ChatAccess["store"]>>;

@@ -24,7 +24,7 @@ import { sightOf } from "./visibility.ts";
 export const LINK_TTL_MS = 5 * 60_000;
 
 /** A download link: `deliverableId` is the one file it opens, a deliverable's id or an attachment's (attachments.ts). */
-export interface DeliverableLink { secret: string; deliverableId: string; credentialId: string; personId: string; expiresAt: number; service: boolean }
+export interface DeliverableLink { secret: string; deliverableId: string; credentialId: string; personId: string; expiresAt: number; service: boolean; sha256?: string }
 
 /** What the deliverable operations read (mount.ts wires it). */
 export interface FileAccess {
@@ -68,12 +68,12 @@ export function getDeliverable(call: Call) {
 }
 
 /** A link to one file's bytes, for the caller: the same one while it has more than a minute left, so asking again answers the same (and `If-None-Match` works); then a new one. */
-export function linkTo(call: Call, route: "deliverables" | "attachments", id: string): { url: string; urlExpiresAt: string } {
+export function linkTo(call: Call, route: "deliverables" | "attachments", id: string, sha256?: string): { url: string; urlExpiresAt: string } {
   const kept = call.deps.files.links.find(call.caller!.credential.id, id);
-  const link: DeliverableLink = kept !== undefined && kept.expiresAt - Date.now() > 60_000 ? kept
+  const link: DeliverableLink = kept !== undefined && kept.sha256 === sha256 && kept.expiresAt - Date.now() > 60_000 ? kept
     : {
       secret: randomBytes(32).toString("base64url"), deliverableId: id, credentialId: call.caller!.credential.id, personId: call.caller!.person.id,
-      expiresAt: Date.now() + LINK_TTL_MS, service: call.caller!.credential.kind === "service",
+      expiresAt: Date.now() + LINK_TTL_MS, ...(sha256 === undefined ? {} : { sha256 }), service: call.caller!.credential.kind === "service",
     };
   if (link !== kept) call.deps.files.links.put(link);
   return { url: `/api/v1/${route}/${encodeURIComponent(id)}/content?link=${link.secret}`, urlExpiresAt: apiTime(new Date(link.expiresAt).toISOString()) };

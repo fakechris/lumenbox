@@ -21,6 +21,7 @@ import { chatFilesRoot } from "../../host/prompt.ts";
 import type { Messages } from "../../channels/messages.ts";
 import type { FileSource } from "../box-write.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
+import { readInboxImage } from "./received-files.ts";
 import { markSidechats } from "../sidechat.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { ChangeLedger, ChangeLine } from "./change-ledger.ts";
@@ -188,6 +189,7 @@ export function chatAccess(world: ChatWorld, registry: ChatRegistry, changes: Ch
       const name = saved.replace(/^inbox\//, "");
       return { name, path: `${chatFilesRoot(conversationIdFor(conversation), box)}/inbox/${name}` };
     },
+    readInboxImage: (agent, conversation, file) => readInboxImage(world.boxOf(agent), conversation, file),
     uploads: {
       put: record => { const now = Date.now(); for (const [id, kept] of uploads) if (kept.expiresAt < now) uploads.delete(id); uploads.set(record.id, record); },
       get: id => uploads.get(id),

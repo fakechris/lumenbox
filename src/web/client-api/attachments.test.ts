@@ -106,6 +106,79 @@ async function serve(t: TestContext, world: Awaited<ReturnType<typeof sent>>) {
 type Attachment = { id: string; name: string; sizeBytes?: number; mimeType?: string; deliverableId?: string; unavailable?: true; unavailableReason?: string };
 type Record_ = { id: string; conversationId: string; name: string; mimeType: string; sizeBytes: number; sha256: string; url: string; urlExpiresAt: string };
 
+test("historical Markdown and inbox images open only through the files of the authorized conversation", async t => {
+  const world = await sent(t);
+  const { TaskStore } = await import("../../host/tasks.ts");
+  const { writeSnapshot } = await import("../../host/task-deliverables.ts");
+  const { handedFilesNote } = await import("../../channels/drop-files.ts");
+  const board = new TaskStore(world.tasksFile);
+  const report = board.create({ title: "Research report", requester: "dee", assigneeId: world.writer.id })!;
+  const at = "2026-12-30T08:00:00.000Z", turnId = "report-turn";
+  const path = "/home/box/work/research/noop-noob/对比研究.md", href = encodeURI(path);
+  const bytes = Buffer.from("Historical report contents.\n");
+  const item = board.deliver(report.id, { name: "对比研究.md", path, size: bytes.length, sha256: writeSnapshot(world.tasksFile, report.id, bytes), at, by: world.writer.id, run: turnId, note: "" })!;
+  board.deliver(report.id, { ...item, run: "later-turn", at: "2026-12-30T09:00:00Z", sha256: writeSnapshot(world.tasksFile, report.id, NOTES) });
+  const privateTask = board.create({ title: "Private report", requester: "pat", assigneeId: world.patBot.id })!;
+  const privatePath = "/home/box/work/research/private/对比研究.md";
+  const privateItem = board.deliver(privateTask.id, { ...item, path: privatePath, sha256: writeSnapshot(world.tasksFile, privateTask.id, bytes) })!;
+  const image = Buffer.from("89504e470d0a1a0a00000000", "hex"), upload = "/home/box/work/chats/main/inbox/截图.png";
+  const forged = "/home/box/work/private.png", symlink = "/home/box/work/chats/main/inbox/symlink.png";
+  for (const file of [upload, forged]) world.sandbox.uploads.set(file, image);
+  world.sandbox.uploads.set(path, NOTES);
+  const note = (path: string) => handedFilesNote("What is this?", [{ path, mimeType: "image/png", sizeBytes: image.length }]);
+  for (const entry of [
+    { role: "user", fromPerson: true, text: note(upload), at, turnId },
+    { role: "assistant", text: `[下载报告](${path}) [not the same file](/home/box/work/对比研究.md) [private report](${privatePath})`, at, turnId },
+    { role: "user", host: true, rollover: true, text: "Do not display this handoff", at, turnId },
+    { role: "user", text: "[agent] Notices:\ninternal fork report", forkReceipts: [{ id: "worker", message: "receipt" }], at, turnId },
+    { role: "assistant", text: "The report is complete.", at, turnId },
+    { role: "assistant", text: `[Earlier delivery](${path})`, at: "2026-12-30T08:30:00Z", turnId: "follow-up" },
+    { role: "assistant", text: `[Ambiguous delivery](${path})`, at: "2026-12-30T09:30:00Z", turnId: "another-follow-up" },
+    { role: "user", fromPerson: true, text: note(forged), at },
+    { role: "user", fromPerson: true, text: note(symlink), at },
+    { role: "user", text: "[scheduled] This turn was started automatically.", at },
+  ]) world.registry.appendTranscript(world.writer.id, entry);
+  const api = await serve(t, world);
+  const dee = (await api.mint({ principalId: "dee", scopes: SCOPE_NAMES })).token, main = conversationIdOf(world.writer.id, "main");
+  const limited = (await api.mint({ principalId: "dee", scopes: ["chat:read"] })).token;
+  type Row = { kind: string; text?: string; attachments?: Attachment[]; fileReferences?: { name: string; href: string; deliverableId: string }[] };
+  const load = (token: string) => api.read<{ items: Row[] }>("listMessages", token, main);
+  const { items } = await load(dee);
+  const ref = { href, name: item.name, deliverableId: deliverableIdOf(report.id, item.id) };
+  assert.deepEqual(items.find(row => row.text?.includes("下载报告"))?.fileReferences, [ref]);
+  assert.deepEqual(await api.refusal(await api.call("getDeliverable", dee, deliverableIdOf(privateTask.id, privateItem.id))), [404, "api-not-found"]);
+  assert.deepEqual(items.find(row => row.text?.includes("Earlier delivery"))?.fileReferences, [ref]);
+  assert.equal(items.find(row => row.text?.includes("Ambiguous delivery"))?.fileReferences, undefined);
+  assert.equal((await load(limited)).items.find(row => row.text?.includes("下载报告"))?.fileReferences, undefined);
+  const delivery = await api.read<Record_>("getDeliverable", dee, ref.deliverableId);
+  const downloaded = await fetch(api.base() + delivery.url);
+  assert.equal(downloaded.status, 200);
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes, "not the changed sandbox file or the later delivery");
+  assert.equal(downloaded.headers.get("x-content-sha256"), digest(bytes));
+  const desktop = await fetch(`${api.base()}/api/transcript?agent=${world.writer.id}&conversation=main`, { headers: api.operator });
+  const timeline = await desktop.json() as { text: string; fileReferences?: unknown }[];
+  assert.ok(timeline.find(row => row.text?.includes("下载报告"))?.fileReferences);
+  assert.ok(!JSON.stringify(timeline).includes("internal fork report"));
+  const saved = await fetch(`${api.base()}/api/tasks/deliverable?task=${report.id}&id=${item.id}`, { headers: api.operator });
+  assert.equal(saved.headers.get("x-content-sha256"), digest(bytes));
+  assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
+  assert.deepEqual(items.filter(row => row.kind === "notice").map(row => row.text), ["started by a timer"]);
+  assert.ok(items.some(row => row.text === "The report is complete."));
+  const person = items.filter(row => row.text === "What is this?");
+  assert.equal(person.length, 3, "the internal marker is not displayed");
+  const [picture, forgedPath, missing] = person.map(row => row.attachments![0]!.id);
+  const attachment = await api.read<Record_>("getAttachment", dee, picture!);
+  assert.deepEqual([attachment.name, attachment.mimeType, attachment.sha256], ["截图.png", "image/png", digest(image)]);
+  const opened = await fetch(api.base() + attachment.url);
+  assert.equal(opened.status, 200);
+  assert.deepEqual(Buffer.from(await opened.arrayBuffer()), image);
+  assert.deepEqual(await api.refusal(await api.call("getAttachment", limited, picture!)), [404, "api-not-found"]);
+  assert.deepEqual(await api.refusal(await api.call("getAttachment", dee, forgedPath!)), [404, "attachment-missing"]);
+  assert.deepEqual(await api.refusal(await api.call("getAttachment", dee, missing!)), [404, "attachment-missing"]);
+  world.sandbox.uploads.set(upload, Buffer.concat([image.subarray(0, image.length - 1), Buffer.from([1])]));
+  assert.deepEqual(await api.refusal(await fetch(api.base() + attachment.url)), [404, "attachment-missing"], "the issued link cannot switch to different bytes");
+});
+
 test("a message's files each open by an id, to the bytes as they were sent, whatever the sandbox does to them afterwards; a lost copy is said", async t => {
   const world = await sent(t);
   const api = await serve(t, world);

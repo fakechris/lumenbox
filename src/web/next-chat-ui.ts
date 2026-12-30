@@ -272,6 +272,18 @@ function bubble(entry, bare, owner) {
     }
   } else if (markdown) node.innerHTML = markdown.render(entry.text, { live: bare }); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  if (entry.fileReferences) node.querySelectorAll("a").forEach(function (link) {
+    var file = entry.fileReferences.find(function (ref) { return ref.href === link.getAttribute("href"); });
+    if (file) {
+      link.href = deliverableAddress(file.task, file.id);
+      link.dataset.delivered = "1";
+      link.onclick = function (event) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openDeliveredFile(file.task, file);
+      };
+    }
+  });
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
   if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId, owner);
   var footer = node;

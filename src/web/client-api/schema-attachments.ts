@@ -9,9 +9,15 @@ import { flag, known, object, text, time } from "./schema-types.ts";
 const attachmentParam = { name: "id", description: "The attachment's id (`Message.attachments[].id`).", schema: { type: "string" as const, maxLength: 1200 } };
 
 export const ATTACHMENT_SCHEMAS = {
+  MessageFileReference: object("A link to a delivered snapshot (files:read).", {
+    href: text("Markdown destination as rendered (URL-encoded). Match within this message only."),
+    name: text("The delivered filename."),
+    deliverableId: text("Opaque id for GET /deliverables/{id}."),
+  }, ["href", "name", "deliverableId"]),
   MessageAttachment: object([
-    "A file the agent sent with these words, in the order and at the place of its name in `files`. The host keeps a copy of each as it is sent",
+    "A file sent with these words, in the order and at the place of its name in `files`. The host keeps a copy of each agent attachment as it is sent",
     "(at most 25 MB: a file past that is refused before anything is sent), so `GET /attachments/{id}` opens what was sent, whatever the sandbox does next.",
+    "For a person’s image, the reference can open the conversation inbox copy if it still exists (files:read; personal or device credentials only).",
   ].join(" "), {
     id: text("What `GET /attachments/{id}` names. Opaque."),
     name: text("Its file name: the same as `files` at this place."),
@@ -29,7 +35,7 @@ export const ATTACHMENT_SCHEMAS = {
     ].join(" "), ["not-kept", "space-limit", "removed"]),
   }, ["id", "name"]),
   Attachment: object([
-    "A file sent in a conversation and a link to its bytes, as they were sent. The link needs no credential, works for five minutes, for this one file,",
+    "A file sent in a conversation and a short-lived link to its bytes. The link needs no credential, works for five minutes, for this one file,",
     "while the credential that asked still works and its person may still reach the agent; then ask again.",
   ].join(" "), {
     id: text("The attachment."),

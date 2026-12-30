@@ -43,6 +43,17 @@ writeFileSync(principalsPath(), JSON.stringify({
 }), { mode: 0o600 });
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
+if (process.env.WALK_REPORT_FIXTURE === "1") {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const { writeSnapshot } = await from("src/host/task-deliverables.ts");
+  const tasks = new TaskStore(), report = tasks.create({ title: "Historical report", requester: "chris", assigneeId: ada.id });
+  const name = "对比研究.md", path = "/home/box/work/research/" + name;
+  for (const [turnId, text] of [["original", "Original report snapshot"], ["later", "Later report snapshot"]]) {
+    const at = new Date().toISOString(), bytes = Buffer.from(text);
+    tasks.deliver(report.id, { name, path, at, by: ada.id, run: turnId, note: "", size: bytes.length, sha256: writeSnapshot(tasks.path, report.id, bytes) });
+    registry.appendTranscript(ada.id, { role: "assistant", text: `[${turnId === "original" ? "下载报告" : "新版报告"}](${path})`, at, turnId });
+  }
+}
 const { OutboxDrafts, OUTBOX_FILE } = await from("src/host/outbox-drafts.ts");
 const receipts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE));
 const expiredRoutine = receipts.attention ? receipts.newId() : undefined;
