@@ -39,3 +39,40 @@ for (const mode of ["on", "off", "other", "denied", "revoked", "expired", "confl
     try { assert.deepEqual(seen, [false,mode === "on",false]); } finally { episode.cleanup(); }
   });
 }
+
+import { join } from "node:path";
+import { MemoryAdmin } from "./memory-admin.ts";
+
+test("personal edits with a message source can correct a previously surfaced project", async () => {
+  const dir = tempDir("edited-"), labs = new PersonalLabs(dir);
+  labs.set("reader", true, "recall");
+  const path = "/home/box/work/云杉.md";
+  let source = "", edit!: (value:string) => void;
+  const seen: string[] = [];
+  const episode = await runEpisode({
+    team:[{name:"Ada"}], principalId:"reader", says:[], personalHistory:{labs, mayRecall:()=>true}, files:{[path]:"notes"},
+    turnOpening: async (_,batch) => { source = "message:" + batch[0]!.id; },
+    drive: async ({registry,frontId,say}) => {
+      const admin = new MemoryAdmin(registry,join(dir,"audit.jsonl"), () => new Date(Date.now()-100));
+      edit = value => {
+        if (value === "TSV") registry.appendMemoryRecords(frontId,[{kind:"fact", at:"2025-01-01T00:00:00Z",
+          text:"云杉: draft", source:"RememberFact", about:"reader", from:[source]}]);
+        const current = admin.detail(frontId).own.find(r=>r.status === "live")!;
+        assert.ok(admin.change({agentId:frontId, scope:"own", key:current.key, version:current.version,
+          text:"云杉: "+value, by:"editor", confirmedBy:"reader"}).ok);
+      };
+      await say("Inspect the selected file");
+    },
+    script: ({messages}) => {
+      seen.push(JSON.stringify(messages));
+      if (seen.length === 3) return {say:"verified"};
+      edit(seen.length === 1 ? "TSV" : "CSV");
+      return {call:"read_file",input:{path}};
+    },
+  });
+  try {
+    assert.match(seen[1]!, /云杉: TSV/);
+    assert.match(seen[2]!, /云杉: CSV/);
+    assert.doesNotMatch(seen[2]!, /云杉: TSV/);
+  } finally { episode.cleanup(); }
+});

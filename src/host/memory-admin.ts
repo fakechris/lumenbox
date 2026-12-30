@@ -158,6 +158,8 @@ export function summarise(agent: Pick<AgentRecord, "id" | "profile">, boxId: str
 export type Scope = "own" | "shared";
 
 export interface ChangeRequest {
+  /** Server-resolved roster identity on an opted-in personal edit. */
+  confirmedBy?: string;
   agentId: string;
   scope: Scope;
   key: string;
@@ -269,6 +271,14 @@ export class MemoryAdmin {
       request.text !== undefined && request.text.trim() !== ""
         ? { at: new Date(this.now().getTime() + 1).toISOString(), kind: current.kind === "note" ? "fact" : current.kind, text: request.text.trim(), source: `web:${request.by}`, ...(current.from !== undefined ? { from: [...current.from] } : {}) }
         : undefined;
+    if (replacement && request.scope === "own" && request.confirmedBy && current.from?.length) {
+      const original = this.registry.readMemoryRecords(request.agentId).find(r => versionOf(r) === current.version);
+      if (original?.about === request.confirmedBy && !original.held && original.review?.decision !== "rejected" &&
+          !original.validUntil && !original.reviewBy && !original.validFrom &&
+          (!original.scope || original.scope === "agent") && (!original.surface || original.surface === "recall")) {
+        Object.assign(replacement, { verifiedBy: request.confirmedBy, verifiedAt: at, about: request.confirmedBy });
+      }
+    }
     const records = replacement === undefined ? [retraction] : [retraction, replacement];
     if (request.scope === "own") this.registry.appendMemoryRecords(request.agentId, records);
     else this.registry.appendSharedMemory(request.agentId, records);

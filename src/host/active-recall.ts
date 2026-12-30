@@ -11,6 +11,7 @@ type Source = {
   catalog: ReadonlyMap<string, string>;
   /** Live authorization for this event, ledger and reader. Absent on stop or revocation. */
   current: () => Scope | undefined;
+  ownsMessage?: (id: string) => boolean;
   now: () => number;
   load: () => readonly MemoryRecord[];
 };
@@ -63,6 +64,7 @@ export class RecallWindow {
         r.verifiedAt && Date.parse(r.verifiedAt) <= now && r.review?.decision !== "rejected" &&
         (r.validFrom === undefined || Date.parse(r.validFrom) <= now) &&
         r.from?.length && r.from.every(ref => {
+          if (ref.startsWith("message:")) return this.source.ownsMessage?.(ref.slice(8)) === true;
           const prefix = `${this.scope.conversation}@`;
           if (!ref.startsWith(prefix)) return false;
           const date = ref.slice(prefix.length);
