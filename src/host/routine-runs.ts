@@ -122,6 +122,7 @@ export interface RunRecord {
    */
   check?: "changed" | "unchanged" | "failed" | "waiting" | "owed";
   checkSaid?: string;
+  review?: import("./service-review.ts").Review;
   /** IDs covered by this outcome. An empty list discharges nothing, even on a successful run. */
   outcomeAlerts?: string[];
 }
@@ -357,6 +358,7 @@ export const DONE_MEANS = "Done means the run ended, not that its work was accep
 export function checkWords(run: Pick<RoutineRun, "check" | "checkSaid">): string | undefined {
   if (run.check === undefined) return undefined;
   const said = run.checkSaid !== undefined ? `: ${run.checkSaid}` : "";
+  if (run.check === "unchanged") return run.checkSaid ?? "unchanged";
   return run.check === "failed" ? `check failed${said}` : run.check === "waiting" ? `check waiting for outbound review${said}` : run.check === "owed" ? `for an earlier change${said}` : `check found${said === "" ? " something new" : said}`;
 }
 

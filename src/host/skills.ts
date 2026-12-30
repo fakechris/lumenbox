@@ -141,6 +141,7 @@ export interface Skill {
   end?: RoutineEnd;
   /** `check: check.sh` — a script in this skill's folder the host runs before each timed window; nothing new, no turn (routine-check.ts, INV-2653). */
   check?: string;
+  reviewEvery?: number;
   /** Structured outbound declarations (`outbound:`): declaration only, never a grant (routine-grants.ts, INV-2961). */
   outbound?: readonly RoutineOutboundDeclaration[];
   /** Where failures, blocks, and stalls escalate (`escalate:`): `owner` (default), `admins`, or an internal chatKey — kept separate from business `deliver` (INV-2960). */
@@ -316,6 +317,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "max_runs",
   "for",
   "check",
+  "service-review",
   "handling",
   "allowed-tools",
   "connectors",
@@ -569,6 +571,9 @@ export function skillFrom(
   if ("problem" in ending) return { problem: ending.problem };
   const checking = routineCheckFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in checking) return { problem: checking.problem };
+  const cadence = parsed.meta["service-review"];
+  if (cadence !== undefined && (!checking.check || !/^[1-9][0-9]*$/.test(cadence) || !Number.isSafeInteger(Number(cadence))))
+    return { problem: slug + ": service-review requires check: and a positive whole number of scheduled checks." };
   const living = residenceFrom(slug, parsed.meta);
   if ("problem" in living) return { problem: living.problem };
   const outbound = routineOutboundFrom(slug, parsed.meta.outbound);
@@ -599,6 +604,7 @@ export function skillFrom(
       ...(mode !== undefined ? { mode } : {}),
       ...(urgency === "urgent" ? { urgency } : {}),
       ...(ending.end !== undefined ? { end: ending.end } : {}),
+      ...(cadence !== undefined ? { reviewEvery: Number(cadence) } : {}),
       ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(outbound.outbound !== undefined ? { outbound: outbound.outbound } : {}),
       ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
