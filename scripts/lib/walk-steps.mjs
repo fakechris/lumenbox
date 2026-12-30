@@ -2506,6 +2506,20 @@ export const STEPS = [
     reload: "after the file",
   },
   {
+    name: "a child result remains readable without the internal fork notice",
+    reportFixture: true,
+    needs: 0,
+    act: async c => {
+      const chip = c.page.locator(".thread .fork-chip").filter({ hasText: "Verify report figures" });
+      await chip.waitFor();
+      c.noticeHidden = !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      await chip.click();
+      await c.page.locator("#screen-body .thread").getByText("All 120 items were counted.", { exact: true }).waitFor();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => want(c.noticeHidden, "the raw report notice is visible in the parent"),
+  },
+  {
     name: "a historical report link previews and downloads its own delivered version",
     reportFixture: true,
     needs: 0,

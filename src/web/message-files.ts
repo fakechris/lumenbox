@@ -4,6 +4,7 @@ import { conversationOfTask } from "../host/goal-mode.ts";
 import type { DisplayEntry } from "./transcript.ts";
 
 const markdown = new MarkdownIt({ html: false });
+const rootedPath = /^\/[^/\\]/;
 type Delivery = { task: string; id: string; name: string; turn?: string; at: string; visible: boolean };
 
 /** Index the whole conversation, not the page of messages. Never consult the current sandbox or guess by basename. */
@@ -24,7 +25,7 @@ export function messageFiles(tasks: Iterable<Task>, agent: string, conversation:
       for (const block of markdown.parse(entry.text, {})) {
         for (const token of block.children ?? []) {
           const href = token.type === "link_open" ? token.attrGet("href") : null;
-          if (typeof href !== "string" || !href.startsWith("/") || href.startsWith("//")) continue;
+          if (typeof href !== "string" || !rootedPath.test(href)) continue;
           let path: string;
           try { path = decodeURIComponent(href); } catch { continue; }
           const matches = paths.get(path);

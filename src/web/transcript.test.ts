@@ -571,7 +571,7 @@ test("a handoff that opened the context is shown as a quiet host row, never as t
     ["trigger", "continued from a handoff the host wrote"],
     ["trigger", "continued from a handoff the host wrote"],
   ]);
-  assert.match((display[3] as { text: string }).text, /## Goals/, "the row opens to the handoff itself");
+  assert.deepEqual(display.flatMap(entry => entry.kind === "trigger" ? [entry.internal === true] : []), [false, false, true, true]);
   assert.ok(!display.some(entry => entry.kind === "text"), "not a user bubble");
 });
 
@@ -721,8 +721,9 @@ test("where the host recorded who said a message, that decides; the text's openi
     assert.deepEqual(notes.map(entry => [entry.kind, (entry as { provenance?: string }).provenance, entry.background === true]),
       [["trigger", "host", false], ["text", undefined, false], ["trigger", "host", false], ["text", undefined, false]],
       "the host's note is a quiet row of the host's, never a bubble, and what the agent says after it is still said to the person");
-    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [["notice", undefined], ["agent", "Back on it."], ["notice", undefined], ["agent", "Continuing."]],
-      "and a phone reads it as a notice with no text, not as something the person sent");
+    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [
+      ["notice", "System context"], ["agent", "Back on it."], ["notice", "System context"], ["agent", "Continuing."],
+    ], "a phone reads the safe notice label, not what the host told the model");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

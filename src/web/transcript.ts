@@ -419,7 +419,8 @@ export function toDisplayEntries(
     // Folded like any other harness cue, so the page shows a quiet row that opens to the note.
     if (entry.kind === "summary" && typeof entry.handoff === "object" && entry.handoff !== null) {
       const lost = (entry.handoff as { lost?: unknown }).lost === true, stretch = (entry.handoff as { rollover?: unknown }).rollover === true;
-      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...(stretch ? { provenance: "host" as const } : {}), text, ...stamp(raw) });
+      const source = stretch ? { provenance: "host" as const, ...(!lost ? { internal: true as const } : {}) } : {};
+      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...source, text, ...stamp(raw) });
       continue;
     }
     // The same handoff, as the conversation's own record holds it when the turn's window is kept elsewhere (INV-2642).

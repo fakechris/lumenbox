@@ -46,6 +46,7 @@ const ada = registry.create({ name: "Ada" });
 if (process.env.WALK_REPORT_FIXTURE === "1") {
   const { TaskStore } = await from("src/host/tasks.ts");
   const { writeSnapshot } = await from("src/host/task-deliverables.ts");
+  const { ForkEvents } = await from("src/host/fork-events.ts");
   const tasks = new TaskStore(), report = tasks.create({ title: "Historical report", requester: "chris", assigneeId: ada.id });
   const name = "对比研究.md", path = "/home/box/work/research/" + name;
   for (const [turnId, text] of [["original", "Original report snapshot"], ["later", "Later report snapshot"]]) {
@@ -53,6 +54,12 @@ if (process.env.WALK_REPORT_FIXTURE === "1") {
     tasks.deliver(report.id, { name, path, at, by: ada.id, run: turnId, note: "", size: bytes.length, sha256: writeSnapshot(tasks.path, report.id, bytes) });
     registry.appendTranscript(ada.id, { role: "assistant", text: `[${turnId === "original" ? "下载报告" : "新版报告"}](${path})`, at, turnId });
   }
+  const forks = new ForkEvents(join(agentboxHome(), "fork-events.jsonl"));
+  const id = "pw-walk-report", child = "fork/walk-report", now = new Date();
+  forks.spawned({ id, agentId: ada.id, parent: "main", child, title: "Verify report figures", brief: "Count the items in the original report." }, now);
+  forks.reported(id, "done", undefined, now);
+  registry.appendTranscript(ada.id, { role: "assistant", text: "All 120 items were counted.", at: now.toISOString() }, child);
+  registry.appendTranscript(ada.id, { role: "user", text: "[agent] Notices:\nInternal report reminder", forkReceipts: [{ id, message: "walk-receipt" }], at: now.toISOString() });
 }
 const { OutboxDrafts, OUTBOX_FILE } = await from("src/host/outbox-drafts.ts");
 const receipts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE));
