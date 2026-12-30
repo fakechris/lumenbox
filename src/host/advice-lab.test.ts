@@ -15,7 +15,7 @@ for (const mode of ["on", "off", "revoked", "denied", "success", "batch", "parti
       team:[{name:"Ada"}], says:["Check the file"], principalId:"one", personalHistory:{labs,mayRecall:()=>allowed},
       files:{"/home/box/work/found.md":"here"},
       script:({system,messages}) => {
-        const hinted = JSON.stringify(messages).includes("Optional worker check");
+        const hinted = JSON.stringify(messages).includes("Optional task check");
         if (!/You are a fork/.test(system)) {
           assert.equal(hinted, false);
           return ++parent === 1 ? {call:"Fork",input:{briefs:["Read the file"]}} : {say:"received"};

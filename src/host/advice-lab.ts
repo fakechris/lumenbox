@@ -39,9 +39,9 @@ export function workerCheck(live: () => boolean, spend: () => boolean, observer 
           !current() || performance.now() >= one.expires) return messages;
       const text = one.kind === "locate"
         ? chinese ? "可选建议：连续两次读取失败。重试前可核对目录和文件名，保持原授权范围。" :
-          "Optional worker check: two reads failed. Consider checking the directory and filename within the existing scope before retrying."
+          "Optional task check: two reads failed. Consider checking the directory and filename within the existing scope before retrying."
         : chinese ? "可选建议：连续两次写入失败。可先核对目标现状，避免覆盖已有修改，保持原授权范围。" :
-          "Optional worker check: two writes failed. Consider checking the target within the existing scope and preserving any changes before retrying.";
+          "Optional task check: two writes failed. Consider checking the target within the existing scope and preserving any changes before retrying.";
       return [...messages.slice(0,-1), {...last, content:[...last.content, {type:"text" as const, text}]}];
     },
   };
