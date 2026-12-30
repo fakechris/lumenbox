@@ -13,7 +13,7 @@ function loadBoxImage() {
   request.then(function (image) {
     if (request !== boxSet.request) return;
     boxSet.image = image;
-    if (next.view === "boxes") {
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) {
       render();
       if (image.running) boxSet.timer = setTimeout(loadBoxImage, 3000);
       else if (boxSet.updating) { boxSet.updating = false; refresh(); }
@@ -21,14 +21,14 @@ function loadBoxImage() {
   }, function (error) {
     if (request !== boxSet.request) return;
     boxSet.image = null;
-    if (next.view === "boxes") failed(error);
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) failed(error);
   });
 }
 /** The sandbox's limits, read whole through their slot (page-read.ts): what a save left is not replaced by a read asked before it. */
 function readBoxLimits() {
   readLatest(slotIn(boxSet, "limitsRead"), "/api/box/limits", function (got) {
     boxSet.limits = got;
-    if (next.view === "boxes") render();
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) render();
   }, failed);
 }
 function loadBoxManagement() {

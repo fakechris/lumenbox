@@ -182,8 +182,8 @@ function renderBoxes(view) {
     list.appendChild(row);
   });
   view.appendChild(list);
-  if (!admin) return;
-  view.appendChild(attachBlock());
+  if (!admin && !workspace) return;
+  if (admin) view.appendChild(attachBlock());
   if (typeof orgEditor !== "undefined" && orgEditor) return;
   var link = el("button", "act", t("ui.next.box.addOpen"));
   link.addEventListener("click", function () { openSettingsPane("boxes"); });

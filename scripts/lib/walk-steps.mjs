@@ -184,8 +184,10 @@ export const STEPS = [
         c.memberApproval = await approval.getByText("OpsOne", { exact: false }).count() > 0;
         await c.page.goto(location);
         await c.page.locator('[data-nav="settings"]').click();
-        await c.page.locator('[data-settings-pane="team"]').click();
-        const facts = c.page.locator(".settings-stage section").filter({ has: c.page.getByRole("heading", { name: c.t("ui.next.waits.operational"), exact: true }) });
+        await c.page.locator('.settings-nav a[href="/admin#home"]').waitFor();
+        await c.page.goto(base+"/admin?lang="+c.lang+"#access");
+        const access = c.page.frameLocator("iframe");
+        const facts = access.locator("#view section").filter({ has: access.getByRole("heading", { name: c.t("ui.next.waits.operational"), exact: true }) });
         await facts.getByText(c.t("ui.next.waits.approval"), { exact: true }).waitFor({ timeout: 15000 });
         c.memberWaitFactsOnly = !inc(await facts.innerText(), "OpsOne") && await facts.getByRole("button").count() === 0;
         await approval.getByRole("button", { name: c.t("ui.next.act.deny"), exact: true }).click();
