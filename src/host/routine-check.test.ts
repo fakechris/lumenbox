@@ -14,7 +14,7 @@ import { routineStateDir, workDir } from "./box-paths.ts";
 import { PolicyGate } from "./policy.ts";
 import { boxCheck, CHECK_FAILING, checkCommand, FRESH_SKIP, type CheckVerdict, readVerdict, type RunCheck } from "./routine-check.ts";
 import type { ToolContext } from "./tools.ts";
-import type { Review } from "./service-review.ts";
+import { observation, type Review } from "./service-review.ts";
 import { ownHistory } from "./own-evidence.ts";
 import { routinesOf, type Hooked, type Scheduled } from "./routine-kinds.ts";
 import { parseSchedule, Scheduler } from "./schedule.ts";
@@ -460,6 +460,10 @@ test("a silent service with exit 0 gets periodic independent review despite a re
 });
 
 test("unusable service reports cannot silence review or disclose unstructured output", async () => {
+  const valid = JSON.stringify({ window: "a", version: "v", extra: "" });
+  const boundary = valid.replace('""', '"' + "b".repeat(300 - valid.length) + '"');
+  assert.equal(observation(readVerdict(ran("skip: " + boundary)), 5, 0).reason, "quiet");
+  assert.deepEqual(observation(readVerdict(ran("skip: " + boundary + "x")), 5, 0), { reason: "missing" });
   const w = world({ routine: { reviewEvery: 5 }, answers: [...TRIED, readVerdict(ran("skip: hidden text")), readVerdict(ran("skip", 1))] });
   await w.scheduler.tick();
   await settle();

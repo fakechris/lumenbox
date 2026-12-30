@@ -43,7 +43,7 @@
  * the ends: a restart lands where the process left off.
  */
 
-import { observation, reviewNote } from "./service-review.ts";
+import { CHECK_SAID_CHARS, observation, reviewNote } from "./service-review.ts";
 import { isHelpCode } from "./routine-help.ts";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
@@ -58,8 +58,6 @@ import { isRoutineSuccess } from "./run-result.ts";
 
 /** How long a check may take. It answers "is there anything new", and a window waits on it. */
 export const CHECK_TIMEOUT_MS = 30_000;
-/** How much of what a check said is kept and shown to the turn. */
-export const CHECK_SAID_CHARS = 300;
 /** A window skipped because its check had not been tried both ways: no longer done (INV-2874), kept for the stall an older ledger still holds. */
 export const CHECK_UNTRIED = "check_untried";
 /** Why a trial whose first run, with nothing seen, said skip cannot make the check relied on. */
@@ -73,7 +71,7 @@ export const CHECK_FAILING = "check_failing";
  * permissions withheld its network (INV-3117): the check ran offline, as the routine's own shell would, and could not answer
  * there. It runs the turn like a failure, says why and where the owner reviews it, and is not counted towards the pause.
  */
-export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string } | { verdict: "failed" | "waiting"; said: string };
+export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string; oversized?: true } | { verdict: "failed" | "waiting"; said: string };
 
 /** The line a check that could not answer without the network it is not yet granted is shown with. */
 export const CHECK_WAITING = "waiting for the owner to review this version's outbound permissions (Automations → Outbound permissions), so it ran without network";
@@ -113,8 +111,10 @@ export function readVerdict(result: { stdout: string; stderr?: string; exit_code
   if (result.exit_code !== 0) return { verdict: "failed", said: oneLine(`it exited ${result.exit_code}${(result.stderr ?? "").trim() !== "" ? `: ${(result.stderr ?? "").trim().split(/\r?\n/).at(-1)}` : ""}`) };
   const answer = /^(run|skip)(?::\s*(.*))?$/.exec(lines.at(-1) ?? "");
   if (answer === null) return { verdict: "failed", said: oneLine(`its last line must be "run", "run: <what is new>", "skip" or "skip: <note>", and it ${lines.length === 0 ? "printed nothing" : `was "${lines.at(-1)}"`}`) };
-  const said = oneLine(answer[2] ?? "");
-  return { verdict: answer[1] === "run" ? "changed" : "unchanged", ...(said !== "" ? { said } : {}) };
+  const raw = answer[2] ?? "";
+  const said = oneLine(raw);
+  return { verdict: answer[1] === "run" ? "changed" : "unchanged", ...(said !== "" ? { said } : {}),
+    ...(raw.length > CHECK_SAID_CHARS ? { oversized: true as const } : {}) };
 }
 
 /** The line the box runs: the script from its skill's folder, its own directory as the first argument. An executable runs itself; anything else is `sh`. */
