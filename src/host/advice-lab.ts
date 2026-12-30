@@ -47,20 +47,28 @@ export function workerCheck(live: () => boolean, spend: () => boolean, observer 
   };
 }
 
-type Grant = { agent: string; live: () => boolean; spent: boolean };
+type Grant = { owner: symbol; agent: string; live: () => boolean; spent: boolean };
 const parents = new WeakMap<PersonalLabs, Map<string, Grant>>();
 const key = (turn: string, step: string) => JSON.stringify([turn, step]);
 
 export function adviceFor(labs: PersonalLabs, check: PersonalHistory["mayRecall"], first?: InboundMessage) {
+  const owner = Symbol();
+  let stopped = false;
   return {
+    stop() {
+      stopped = true;
+      const entries = parents.get(labs);
+      if (entries) for (const [id,grant] of entries) if (grant.owner === owner) entries.delete(id);
+    },
     register(agent: string, turn: string, step: string) {
+      if (stopped) return;
       const live = personalGate(labs, check, first, "advice", agent);
       if (!live) return;
       let entries = parents.get(labs);
       if (!entries) { entries = new Map(); parents.set(labs,entries); }
       if (entries.has(key(turn,step))) return;
       if (entries.size >= 128) entries.delete(entries.keys().next().value!);
-      entries.set(key(turn,step), {agent, live, spent:false});
+      entries.set(key(turn,step), {owner, agent, live, spent:false});
     },
     child(agent: string, by: SpawnPoint, active: () => boolean) {
       if (!by.turnId || !by.step) return;

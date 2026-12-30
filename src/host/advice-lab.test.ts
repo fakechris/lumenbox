@@ -5,7 +5,7 @@ import { runEpisode } from "./scenario.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
-for (const mode of ["on", "off", "revoked", "denied", "success"]) {
+for (const mode of ["on", "off", "revoked", "denied", "success", "batch", "partial"]) {
   test("direct worker advice after consecutive failed reads: " + mode, async () => {
     const labs = new PersonalLabs(tempDir("advice-"));
     if (mode !== "off") labs.set("one", true, "advice");
@@ -25,13 +25,16 @@ for (const mode of ["on", "off", "revoked", "denied", "success"]) {
         if (worker === 2 && mode === "revoked") labs.set("one",false,"advice");
         if (worker === 2 && mode === "denied") allowed = false;
         if (worker > 3) return {say:"blocked"};
+        if (mode === "batch" || mode === "partial") return { calls: [0,1].map(index => ({
+          call:"read_file",input:{path: "/home/box/work/" + (mode === "partial" && index === 1 ? "found" : "absent"+worker+index) + ".md"},
+        })) };
         const name = worker === 2 && mode === "success" ? "found" : "missing" + worker;
         return {call:"read_file",input:{path:"/home/box/work/"+name+".md"}};
       },
     });
     try {
       assert.equal(worker,4);
-      assert.deepEqual(seen, mode === "on" ? [3] : []);
+      assert.deepEqual(seen, mode === "on" || mode === "batch" ? [3] : []);
     } finally { ep.cleanup(); }
   });
 }
@@ -79,4 +82,18 @@ test("grants bind one direct call and one installation, siblings share one sugge
   assert.ok(issued);
   assert.equal(b.result("read_file",true),undefined);
   await issued;
+});
+
+test("a redirect in the parent cancels a running worker's old grant", async () => {
+  const labs = new PersonalLabs(tempDir("worker-parent-"));
+  labs.set("one",true,"advice");
+  const first = {fromId:"user",admissionKind:"person",personId:"one",work:{owner:"lead",labs:labs.choices("one")}} as InboundMessage;
+  const parent = adviceFor(labs,()=>true,first), child = adviceFor(labs,()=>true);
+  parent.register("lead","root","call");
+  const check = child.child("lead",{turnId:"root",step:"call"},()=>true)!;
+  check.result("read_file",true);
+  parent.stop();
+  assert.equal(check.result("read_file",true),undefined);
+  parent.register("lead","root","another");
+  assert.equal(child.child("lead",{turnId:"root",step:"another"},()=>true),undefined);
 });

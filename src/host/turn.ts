@@ -2157,7 +2157,7 @@ ${outcome.text}`;
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
-      recall?.stop(); worker?.stop();
+      recall?.stop(); worker?.stop(); adviceLab?.stop();
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
       if (steered.some(personMessage)) {
@@ -2948,7 +2948,7 @@ ${outcome.text}`;
       ...made(), ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const repeated: string[] = [], unavailable: string[] = [];
-    let failedFile = "";
+    let failedCalls = 0;
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** Tool-use ids whose stored text differs from what the model was shown. */
     const withheld = new Map<string, string>();
@@ -3218,7 +3218,7 @@ ${outcome.text}`;
 
       const ms = Math.max(0, Date.now() - startedAt - waitedMs);
       const status = outcome.approval ? "waiting" : outcome.outcome ?? (!outcome.isError ? "ok" : dispatched && deps.policy?.verdicts.get(toolUse.id)?.verdict !== "refused" ? "failed" : "refused");
-      if (worker && toolUses.length === 1 && dispatched && status === "failed") failedFile = toolUse.name;
+      if (worker && dispatched && status === "failed") failedCalls++;
       if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
@@ -3343,7 +3343,10 @@ ${outcome.text}`;
       estimated, trigger: policyForModel(answering).triggerTokens, fork: isForkConversation(conversation),
       goal: goal !== undefined, name: agent.profile.name, chinese,
     });
-    if (worker) await worker.result(failedFile, !!failedFile);
+    if (worker) {
+      const fileTool = toolUses[0]?.name ?? "";
+      await worker.result(fileTool, failedCalls === toolUses.length && toolUses.every(use => use.name === fileTool));
+    }
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 
