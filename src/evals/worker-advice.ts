@@ -1,6 +1,7 @@
 /** Offline decision boundary for a single worker producing a tabular export.
  * The observer receives selected facts only. It cannot call the worker's tools.
  */
+import { boundedObservation } from "../host/bounded-observation.ts";
 export type Format = "csv" | "json";
 export type Evidence = Readonly<{
   tool: "read_file" | "write_file";
@@ -70,10 +71,8 @@ export class WorkerAdvice {
     const start = performance.now();
     const expires = start + this.ttlMs;
     const { signal } = this.controller;
-    const abort = new Promise<undefined>(resolve => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
-    const timer = setTimeout(() => this.controller.abort(), this.ttlMs);
     try {
-      const format = await Promise.race([abort, this.observe(evidence, signal)]);
+      const format = await boundedObservation(this.controller, this.ttlMs, signal => this.observe(evidence, signal));
       if (!this.matches(snapshot)) this.outcome = "stale";
       else if (signal.aborted || performance.now() >= expires) this.outcome = "timeout";
       else if (format !== "csv" && format !== "json") this.outcome = "abstained";
@@ -85,7 +84,6 @@ export class WorkerAdvice {
     } catch {
       this.outcome = "unavailable";
     } finally {
-      clearTimeout(timer);
       this.waitMs = performance.now() - start;
       this.controller.abort();
     }

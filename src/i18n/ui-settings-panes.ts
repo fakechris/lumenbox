@@ -79,6 +79,8 @@ export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]
   "ui.next.mine.dispatchNote": ["新任务默认仅统计派工前后相同版本的文件读取。首行写「可并行委派」，并分行列出入口、限制、验收时，才会提示考虑派工。", "Counts matching file reads in new tasks. For an optional hint, write Allow parallel delegation on the first line and add Entry, Limits and Acceptance lines."],
   "ui.next.mine.recall": ["项目记忆补查", "Project memory check"],
   "ui.next.mine.recallNote": ["新任务首行写「项目：名称」或成功读取同名文件时，可把开启后你在网页编辑确认的当前对话同名事实补给模型。最多三条，无额外模型调用。", "In new tasks, a leading Project line or a matching filename can surface up to three facts from this conversation you edit on the web after opting in. No extra model calls."],
+  "ui.next.mine.advice": ["子任务纠偏建议", "Delegated task suggestions"],
+  "ui.next.mine.adviceNote": ["新任务中，子任务连续两轮读文件失败或连续两轮写文件失败时，每次派工最多给一条可忽略的本地建议。不读取文件内容，不额外调用模型。", "In new tasks, two consecutive failed reads or writes can trigger one optional local suggestion per delegation. No file contents or extra model calls."],
   "ui.next.mine.context": ["上下文节省", "Compact context"],
   "ui.next.mine.contextNote": ["新任务中，团队目录较长时，变更后先发送成员名单，下一轮补发简介。保留任务要求和权限变更。", "In new tasks with long team directories, send the updated roster first and descriptions on the next turn. Task instructions and permission changes stay visible."],
   "ui.next.mine.history": ["智能历史回忆", "Smart history recall"],
