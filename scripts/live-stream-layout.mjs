@@ -13,6 +13,14 @@ export async function checkLiveStream(page, where) {
       chat.live = { text: intro + "First", turnId: "stream", doing: "" };
       render();
       scrollToEnd(view);
+      // Hold the DOM fixed so that only the transition into a tool pause can move it.
+      const stream = chat.live;
+      const position = view.scrollTop;
+      for (const phase of [null, stream, null, stream]) {
+        chat.live = phase;
+        scrollToEnd(view);
+        if (Math.abs(position - view.scrollTop) > 1) throw Error("tool pause moved the reading position");
+      }
       const live = () => view.querySelector("[data-live-bubble]");
       const first = live().querySelector("h2"), earlier = view.querySelector(".thread .msg-me");
       const link = "[source](https://example.org/" + "docs/".repeat(48) + ")";

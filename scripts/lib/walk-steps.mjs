@@ -3317,6 +3317,29 @@ export const STEPS = [
       await c.open(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
       const lines = n => Array.from({ length: 8 }, (_, i) => `Synthetic place ${n}, line ${i + 1}.`).join("\n");
       for (const n of [1, 2, 3]) { await c.send(lines(n)); await c.idle(); }
+      // Hold the real messages fixed across a tool pause. Place the top edge
+      // inside a message, where the old idle renderer made room under the last one.
+      c.pauseOffsets = await c.page.evaluate(() => {
+        const view = document.getElementById("view"), thread = view.querySelector(".thread");
+        const live = chat.live, spacer = document.createElement("div");
+        try {
+          chat.live = { text: "Working" };
+          scrollToEnd(view);
+          const top = view.getBoundingClientRect().top;
+          const row = [...thread.children].map(n => n.getBoundingClientRect()).find(r => r.bottom > top + 24 && r.height > 30);
+          if (!row || !view.scrollTop) throw Error("No scrollable message for the tool pause");
+          spacer.style.height = Math.round(row.bottom - top - 20) + "px";
+          thread.append(spacer);
+          const working = chat.live;
+          return [working, null, working].map(phase => {
+            chat.live = phase;
+            scrollToEnd(view);
+            return view.scrollTop;
+          });
+        } finally {
+          spacer.remove(); chat.live = live; scrollToEnd(view);
+        }
+      });
       const at = key => c.page.evaluate(key => {
         const view = document.getElementById("view"), top = view.getBoundingClientRect().top, nodes = [...view.querySelectorAll(".thread [data-entry-key]")];
         const node = key ? nodes.find(one => one.dataset.entryKey === key) : nodes.find(one => one.getBoundingClientRect().bottom > top + 5 && one.getBoundingClientRect().top < top + view.clientHeight);
@@ -3376,6 +3399,7 @@ export const STEPS = [
     },
     // The same message, found both times: a missing one has no place to compare.
     expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
+      ...want(Math.max(...c.pauseOffsets) - Math.min(...c.pauseOffsets) <= 1, "tool pause moved the conversation: " + c.pauseOffsets),
       ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
       ...want(c.jumpClear, "Latest is missing or covers the message being read"),
       ...want(c.readNew === false, "the older messages read in are announced as new"),

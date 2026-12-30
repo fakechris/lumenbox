@@ -206,8 +206,8 @@ function chatSent() { chatScroll.hand = false; chatScroll.left = false; }
 /** They are at something in the conversation, by their own scroll or a press that brought them to it: a jump owed is let go, and so is the one Send would still ask for when its answer comes late. */
 function chatStay() { chatScroll.left = true; chat.jump = false; }
 /**
- * Older messages were asked for by somebody reading the end: read in above, they move nothing on screen (INV-3896). The end is
- * drawn with what its top edge would cut scrolled out (scrollToEnd), and that is another message once there are more above.
+ * Older messages were asked for by somebody reading the end: read in above, they move nothing on screen (INV-3896). Hold the last visible
+ * message by its bottom edge even when earlier messages change the grouping above it.
  * It holds in this conversation until they scroll up, or something new stands at the end, which is followed as ever.
  */
 function chatOlder() { chatStay(); chatScroll.older = chatTarget(); }
@@ -221,7 +221,7 @@ function keepChatEnd(view) {
   var to = Math.max(0, view.scrollTop + at.node.getBoundingClientRect().bottom - view.getBoundingClientRect().top - last.foot);
   var under = view.scrollHeight - view.clientHeight - to;
   if (under > was.under + 4) return false; // more under it than there was
-  if (under < 0) thread.style.paddingBottom = Math.ceil(-under) + "px"; // the room scrollToEnd had made there
+  if (under < 0) thread.style.paddingBottom = Math.ceil(-under) + "px"; // keep the previous end in place
   view.scrollTop = to;
   return true;
 }
@@ -288,7 +288,7 @@ function captureJumpPlace(view) {
 
 function restoreJumpPlace(view, saved) {
   var thread = view.querySelector && view.querySelector(".thread");
-  // The room scrollToEnd had made under the end went with the old drawing: somebody a little way up from it is held by that room,
+  // The room kept under the end went with the old drawing: somebody a little way up from it is held by that room,
   // and without it would be near enough to the end to be taken there by the next drawing (INV-3946).
   var go = function (to) {
     if (saved.room && thread && view.scrollHeight - view.clientHeight - to < saved.under - 1) thread.style.paddingBottom = saved.room;
@@ -406,21 +406,12 @@ function dockStart() {
   if (typeof focusStart === "function") focusStart();
 }
 
-/**
- * The end of the conversation, with no message cut in half at its top edge: what the edge would cut is scrolled out whole, and
- * the room is made under the newest message instead. A message taller than a third of the view is left as it falls.
- */
+/** Follow the same bottom edge through text, tool pauses and the final redraw. */
 function scrollToEnd(view) {
   var thread = view.querySelector(".thread");
   if (thread && thread.style) thread.style.paddingBottom = "";
   if (typeof chatScroll !== "undefined") chatScroll.older = "";
   view.scrollTop = view.scrollHeight;
-  // During a stream the top edge moves on every frame. Align only the bottom.
-  if (thread && !(typeof chat !== "undefined" && chat.live)) {
-    var edge = view.getBoundingClientRect().top, cut = Array.prototype.filter.call(thread.children, function (node) { var box = node.getBoundingClientRect(); return box.top < edge && box.bottom > edge; })[0];
-    var over = cut ? cut.getBoundingClientRect().bottom - edge : 0;
-    if (over > 0 && over < view.clientHeight / 3) { thread.style.paddingBottom = Math.ceil(over) + "px"; view.scrollTop = view.scrollHeight; }
-  }
   if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "follow");
 }
 
