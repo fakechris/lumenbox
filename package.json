@@ -1,6 +1,6 @@
 {
   "name": "agentbox",
-  "version": "0.5.28",
+  "version": "0.5.29",
   "private": true,
   "description": "An AI team that works on computers you control and brings back results you can check.",
   "type": "module",

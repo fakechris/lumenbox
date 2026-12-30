@@ -4,10 +4,13 @@ import type { CheckVerdict } from "./routine-check.ts";
 import { ownReader, childErrors } from "./self-runs.ts";
 import type { OwnRuns, Turns } from "./own-evidence.ts";
 
+/** How much of what a check said is kept and shown to the turn. */
+export const CHECK_SAID_CHARS = 300;
+
 /** Evidence references from an opted-in check, never delivery receipts or authority.
  * Keep the raw check output out of history reads, including stderr and arbitrary extra keys. */
 function sample(line?: string) {
-  if (!line || line.length > 300) return;
+  if (!line || line.length > CHECK_SAID_CHARS) return;
   try {
     const data = JSON.parse(line);
     const ref = (x: unknown): x is string => typeof x === "string" && /^[a-zA-Z0-9_.:@/-]{1,80}$/.test(x);
@@ -34,7 +37,7 @@ export interface Review {
 
 export function observation(answer: CheckVerdict, every: number, quiet: number): Review {
   if (answer.verdict === "failed" || answer.verdict === "waiting") return { reason: answer.verdict };
-  const reported = sample(answer.said);
+  const reported = "oversized" in answer && answer.oversized ? undefined : sample(answer.said);
   if (!reported) return { reason: "missing" };
   return { reported, reason: answer.verdict === "changed" ? "signal" : quiet + 1 >= every ? "periodic" : "quiet" };
 }
