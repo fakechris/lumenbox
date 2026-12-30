@@ -358,11 +358,12 @@ try {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=mine");
     await page.locator(".settings-stage").waitFor();
-    await page.evaluate(() => {
+    // Measure before an asynchronous settings refresh replaces this temporary layout fixture.
+    const heights = await page.evaluate(() => {
       mine.policy = { standing: [1, 12].map(n => ({ agentId: "example", description: "Long approval description ".repeat(n) })) };
       document.querySelector(".settings-stage").replaceChildren(standingBlock());
+      return Array.from(document.querySelectorAll(".standing-grant button"), node => node.clientHeight);
     });
-    const heights = await page.locator(".standing-grant button").evaluateAll(nodes => nodes.map(node => node.clientHeight));
     assert.equal(heights.length, 2);
     assert.equal(heights[0], heights[1], where + ": revoke buttons stretch with their rows");
     await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
