@@ -159,6 +159,7 @@ export interface ToolContext extends TellContext, CommentsContext {
   priorRead?: (pointer: string) => string | undefined;
   duty?: import("./jobs-tool.ts").DutyScope;
   executionCheck?: ExecutionCheck;
+  recallFile?: (path: string) => void;
   dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
@@ -3075,6 +3076,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       });
       if (context.turnId && context.toolUseId) context.dispatchStudy?.read(context.turnId, context.toolUseId, input, result);
       if (!input.start_line && !input.end_line) remember?.(result);
+      if (!result.truncated && !input.start_line && !input.end_line) context.recallFile?.(result.path);
       if (!result.truncated) {
         context.files?.observed(context.agent.id, result.path, versionOf(result.content));
       }

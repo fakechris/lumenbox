@@ -322,6 +322,7 @@ export interface TurnDeps {
   files?: FileVersions;
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
+  recallFor?: ReturnType<typeof import("./recall-lab.ts").recallFor>;
   dispatchFor?: ReturnType<typeof import("./dispatch-lab.ts").dispatchFor>;
   dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   /** The door out of the box, when an operator built one. Absent means no host tool. */
@@ -1856,6 +1857,11 @@ ${outcome.text}`;
   if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
+  const recall = work && !capture && !deps.resumeOf && !isolated && !sideWork && !audit && !routineContext &&
+    personOpened && inbound.length === 1 && !isForkConversation(conversation)
+    ? deps.recallFor?.(registry, agent.id, conversation, work, memoryRecall.records,
+      () => !signal?.aborted && forgotten.times === forgets && bus.workAttention?.valid(work, agent.id) === true)
+    : undefined;
   const study = deps.dispatchStudy ?? (!continuing && !audit && !rootRun && !capture &&
     (activeFork?.by || (!isolated && !sideWork && !isForkConversation(conversation) && personOpened && inbound.length === 1))
     ? deps.dispatchFor?.(agent.id, turnId, activeFork?.by) : undefined);
@@ -2144,6 +2150,7 @@ ${outcome.text}`;
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
+      recall?.stop();
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
       if (steered.some(personMessage)) {
@@ -2290,6 +2297,7 @@ ${outcome.text}`;
     let response: Anthropic.Message;
     textAt = undefined;
     try {
+    const outgoing = () => prior?.request(messages, round === 0 && !steered.length) ?? messages;
     const stream = captureStream(recording, () => client.messages.stream(
       {
         model: answering.model,
@@ -2303,7 +2311,7 @@ ${outcome.text}`;
         ...effortConfig(answering, "turn", deps.effort),
         system,
         tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
-        messages: prior?.request(messages, round === 0 && !steered.length) ?? messages,
+        messages: recall ? recall.request(outgoing()) : outgoing(),
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
@@ -3077,7 +3085,7 @@ ${outcome.text}`;
             priorRead: prior?.reader(toolUse.id),
             bus,
             executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck, calledTool), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
-            dispatchStudy: study,
+            dispatchStudy: study, recallFile: recall?.read,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),

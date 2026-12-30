@@ -1,20 +1,9 @@
 import type { InboundMessage, SpawnPoint } from "../agents/admitted-message.ts";
-import { personMessage } from "../agents/work-attention.ts";
 import { DispatchStudy } from "./dispatch-study.ts";
 import type { PersonalHistory } from "./history-request.ts";
-import type { PersonalLabs, Experiment } from "./personal-labs.ts";
+import { personalGate, type PersonalLabs } from "./personal-labs.ts";
 
 type Check = PersonalHistory["mayRecall"];
-
-export function personalGate(labs: PersonalLabs, check: Check, first: InboundMessage | undefined, name: Experiment, agent: string) {
-  const person = first?.personId, pin = first?.work?.labs?.[name];
-  if (!first || !person || !pin || !personMessage(first) || first.work?.owner !== agent) return;
-  const live = () => {
-    try { return labs.pin(person, name) === pin && check?.(agent, person) === true; }
-    catch { return false; }
-  };
-  return live() ? live : undefined;
-}
 
 type Entry = { agent: string; live: () => boolean; study: DispatchStudy };
 const sessions = new WeakMap<PersonalLabs, Map<string, Entry>>();

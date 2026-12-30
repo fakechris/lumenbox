@@ -4193,7 +4193,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           if (refused(agentId)) return;
           const scope = body.scope === "shared" ? "shared" : "own";
+          const editor = personOf();
           const result = memoryAdmin.change({
+            confirmedBy: labs.pin(editor, "recall") ? editor : undefined,
             agentId,
             scope,
             key: String(body.key ?? ""),
