@@ -1479,7 +1479,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       // One lane per turn (bus.ts), so the first message's lane is the turn's (INV-780).
       ...(inbound.length > 0 ? { lane: laneOf(inbound[0]!) } : {}),
       ...(standing !== undefined ? { standing } : {}), ...(person !== undefined ? { person } : {}), ...(orgKnowledge !== undefined ? { orgKnowledge } : {}), ...(memoryConflicts !== undefined ? { memoryConflicts } : {}),
-    });
+    }, deps.contextDeltaBudget?.descriptionsOnly);
   const builtPromptParts = buildParts(memoryRecall);
   if (sideWork) builtPromptParts.stable += SIDE_TURN_NOTE;
   if (work?.isolated) builtPromptParts.stable += WORK_SCOPE_NOTE;
@@ -1534,8 +1534,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     limit: HISTORY_LIMIT - 1, triggerTokens: policyForModel(provider).triggerTokens,
   }) : undefined;
   const placed = (entries: TranscriptEntry[]) => sentBefore?.place(entries) ?? entries;
-  const contextTail = (from: string, { sections, volatile }: typeof promptParts) => sentBefore?.tail(
-    [{ name: "sources", text: from }, ...sections, { name: "fork", text: forkLine }], [from, volatile + forkLine].filter(Boolean).join("\n\n"));
+  const contextTail = (from: string, { sections, volatile }: typeof promptParts, canKeep = false) => sentBefore?.tail(
+    [{ name: "sources", text: from }, ...sections, { name: "fork", text: forkLine }], [from, volatile + forkLine].filter(Boolean).join("\n\n"), canKeep);
   let history = placed(readHistory());
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
@@ -1832,14 +1832,19 @@ ${outcome.text}`;
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
   const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
   const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
-  const initialSources = sources(), tail = contextTail(initialSources, promptParts);
+  const canKeep = !continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "";
+  const initialSources = sources(), tail = contextTail(initialSources, promptParts, canKeep);
   if (initialSources) {
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
     if (!volatileInTail) system[1] = { type: "text", text: promptParts.volatile + forkLine, ...cache };
   }
   const beside = [endedNote, standingNotice, tail, opener].filter(Boolean).map(part => `\n\n${part}`).join("");
   // Only where this history holds the words it follows.
-  if (!continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "") sentBefore?.keep({ turnId, at: openedAt }, beside);
+  const rememberTail = () => {
+    if (canKeep) sentBefore?.keep({ turnId, at: openedAt }, beside);
+  };
+  const afterDelivery = deps.contextDeltaBudget?.descriptionsOnly;
+  if (!afterDelivery) rememberTail();
   const reference = branchMessages(deps.registry, bus, agent.id, conversation, isolated, policyForModel(provider).keepTailTokens);
   const messages: Anthropic.MessageParam[] = [...reference, ...historyToMessages(requestHistory(history, provider, readKept))];
   // Never keep a retrieved hint beside a transcript entry. Permission is only for this request.
@@ -2312,6 +2317,13 @@ ${outcome.text}`;
       response = await stream.finalMessage();
       deadline.release();
       prior?.answered();
+      if (afterDelivery && round === 0 && continuation === 0 && beside && messages.some(m => m.role === "user" &&
+          (typeof m.content === "string" ? m.content.includes(beside) : m.content.some(b => b.type === "text" && b.text.includes(beside))))) {
+        const sizes = sentBefore?.delivered(beside);
+        if (sizes) console.error("[context-delta]", JSON.stringify({ turnId, ...sizes, input: response.usage.input_tokens,
+          cacheRead: response.usage.cache_read_input_tokens ?? null, cacheWrite: response.usage.cache_creation_input_tokens ?? null }));
+        rememberTail();
+      }
       captureReply(recording, response.content);
       call?.end({ status: "completed", responseModel: response.model, stop: response.stop_reason,
         input: response.usage.input_tokens, output: response.usage.output_tokens,

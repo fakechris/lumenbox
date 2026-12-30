@@ -43,3 +43,16 @@ test("only new roots receive the person's opt-in and an old grant never revives"
   rmSync(join(dir, "labs"), { recursive: true });
   assert.equal(labs.pin("one"), undefined);
 });
+
+test("a context choice is pinned and revoked independently of history", () => {
+  const labs = new PersonalLabs(tempDir("context-lab-"));
+  labs.set("one", true, "context");
+  const pins = labs.choices("one");
+  assert.ok(pins?.context);
+  assert.equal(labs.pin("one"), undefined);
+  labs.set("one", true);
+  assert.equal(labs.choices("one")?.context, pins.context);
+  labs.set("one", false, "context");
+  assert.equal(labs.choices("one")?.context, undefined);
+  assert.ok(labs.pin("one"));
+});

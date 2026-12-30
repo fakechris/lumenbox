@@ -305,6 +305,7 @@ export class TaskWorkRoots implements RootPersistence {
           messages: [...new Set([...continuing.messages, message.id])].slice(-128),
         }
       : {
+          labs: focus.labPins?.(message.personId),
           historyLab: focus.historyPin?.(message.personId),
           id: rootId,
           owner: agentId,

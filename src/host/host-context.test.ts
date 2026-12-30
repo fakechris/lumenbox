@@ -446,3 +446,49 @@ test("when the change budget recovers both wires have the same latest facts as a
   const baseline = await measure(false), candidate = await measure(true);
   console.log("context-delta", JSON.stringify({ baseline, candidate, recoveryTurns: 1 }));
 });
+
+test("a large directory update delays descriptions once but never the current roster or corrections", () => {
+  const {registry, cleanup} = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({name:"Lead"}).id);
+    const history: TranscriptEntry[] = [];
+    function send(version: string, ok = true, canKeep = true) {
+      const c = new HostContext({transcript, audience:["reader"], kept:[], shown:[], limit:400, triggerTokens:60_000,
+        deltaBudget: { bytes: 40, deferrable: ["team"], descriptionsOnly: true }});
+      c.place(history);
+      const sections = [{name:"team", brief:() => "# Team\n- " + version + " (id: abc)", text:"# Team\n- " + version + " (id: abc) — " + "detail".repeat(20)},
+        {name:"person",text:"# Correction\n" + version}];
+      const tail = c.tail(sections, sections.map(s=>s.text).join("\n"), canKeep);
+      const row = {role:"user" as const, at:"now", turnId:String(history.length), text:"ask"};
+      history.push(row);
+      if (ok) c.keep(row,tail);
+      return tail;
+    }
+    assert.match(send("first"), /detail/);
+    assert.doesNotMatch(send("next", false), /detail/);
+    assert.match(send("next", false, false), /detail/);
+    const retry = send("next");
+    assert.match(retry, /next \(id: abc\)/);
+    assert.match(retry, /Correction\nnext/);
+    assert.match(retry, /detail/);
+    assert.doesNotMatch(send("updated"), /detail/);
+    assert.match(send("newest"), /newest \(id: abc\) — detail/);
+  } finally { cleanup(); }
+});
+
+test("the opted-in model receives the new directory before its optional bios, with no repeated deferral", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const agent = registry.create({ name: "Ada" }), chat = conversation(registry, agent);
+    const budget = {contextDeltaBudget: { bytes: 4096, deferrable: ["team"], descriptionsOnly: true }};
+    await chat.say("hello", undefined, budget);
+    for (let i=0; i<24; i++) registry.create({ beside: agent.id, name: "Helper"+i, description: "LONG-BIO-" + "q".repeat(108) });
+    const update = (await chat.say("new team", undefined, budget))[0]!;
+    const repair = (await chat.say("continue", undefined, budget))[0]!;
+    for (const wire of Object.values(WIRES)) {
+      assert.match(wire(update).at(-1)!, /Helper23/);
+      assert.doesNotMatch(wire(update).at(-1)!, /LONG-BIO/);
+      assert.match(wire(repair).at(-1)!, /LONG-BIO/);
+    }
+  } finally { cleanup(); }
+});

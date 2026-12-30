@@ -1,0 +1,25 @@
+import { join } from "node:path";
+import { WorkAttention } from "../agents/work-attention.ts";
+import type { AgentRegistry } from "../agents/registry.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
+import { agentboxHome } from "../config.ts";
+import type { TaskStore } from "./tasks.ts";
+import type { PersonalLabs } from "./personal-labs.ts";
+import { historyFor, type PersonalHistory } from "./history-request.ts";
+import type { Vault } from "./vault.ts";
+
+export interface LabOptions extends PersonalHistory { labs?: PersonalLabs }
+
+export function workFocusFor(registry: AgentRegistry, tasks: TaskStore | undefined, options: LabOptions) {
+  return new WorkAttention(join(agentboxHome(), "work-attention.json"),
+    (agent, conversation) => registry.contextStore(agent, conversation).current().epoch,
+    tasks?.workRoots, line => console.error(`[work] ${line}`), options.historyPin, person => options.labs?.choices(person));
+}
+
+export function turnLabs(options: LabOptions & {vault?: Vault}, first?: InboundMessage) {
+  const active = () => options.labs?.enabled("context", first) === true;
+  return {
+    contextDeltaBudget: active() ? { bytes: 4096, deferrable: ["team"], descriptionsOnly: true, active } : undefined,
+    historyPrecheck: historyFor(options, first, () => options.vault?.heldValues() ?? new Map()),
+  };
+}

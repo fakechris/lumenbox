@@ -427,7 +427,7 @@ export function describeTeammate(record: AgentRecord): string {
   return `- ${record.profile.name} (id: ${record.id})${teams}${summary}`;
 }
 
-function teamSection(context: PromptContext): string {
+function teamSection(context: PromptContext, brief = false): string {
   const visible = context.teammates.filter(
     record => record.id !== context.agent.id && !record.profile.hidden
   );
@@ -460,7 +460,7 @@ function teamSection(context: PromptContext): string {
     "Teammates you can message right now:"
   );
   for (const record of visible.slice(0, AGENT_DIRECTORY_LIMIT)) {
-    lines.push(describeTeammate(record));
+    lines.push(describeTeammate(brief ? { ...record, profile: { ...record.profile, description: "" } } : record));
   }
   if (visible.length > AGENT_DIRECTORY_LIMIT) {
     lines.push(`...and ${visible.length - AGENT_DIRECTORY_LIMIT} more; ask the person for a name if you need one.`);
@@ -931,8 +931,10 @@ export function sectionsPresent(context: PromptContext): string[] {
   return rendered(VOLATILE_SECTIONS, context).map(({ name }) => name);
 }
 
-export function buildSystemPromptParts(context: PromptContext): SystemPromptParts {
+export function buildSystemPromptParts(context: PromptContext, compact = false): SystemPromptParts {
   const sections = rendered(VOLATILE_SECTIONS, context);
+  const roster = sections.find(s => s.name === "team");
+  if (compact && roster) roster.brief = () => teamSection(context, true);
   return { stable: joined(rendered(STABLE_SECTIONS, context)), volatile: joined(sections), sections };
 }
 
