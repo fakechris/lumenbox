@@ -322,6 +322,7 @@ export interface TurnDeps {
   files?: FileVersions;
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
+  adviceFor?: ReturnType<typeof import("./advice-lab.ts").adviceFor>;
   recallFor?: ReturnType<typeof import("./recall-lab.ts").recallFor>;
   dispatchFor?: ReturnType<typeof import("./dispatch-lab.ts").dispatchFor>;
   dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
@@ -1857,6 +1858,12 @@ ${outcome.text}`;
   if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
+  const adviceLab = !capture && !deps.resumeOf && !audit && !routineContext && !rootRun ? deps.adviceFor : undefined;
+  const worker = activeFork?.by ? adviceLab?.child(agent.id, activeFork.by, () => {
+    const current = deps.pendingWork?.forks?.byChildConversation(agent.id, conversation);
+    return !signal.aborted && !step.pending && !spendHit && executionCheck.current() &&
+      current?.id === activeFork.id && current.status === "running";
+  }) : undefined;
   const recall = work && !capture && !deps.resumeOf && !isolated && !sideWork && !audit && !routineContext &&
     personOpened && inbound.length === 1 && !isForkConversation(conversation)
     ? deps.recallFor?.(registry, agent.id, conversation, work, memoryRecall.records,
@@ -2150,7 +2157,7 @@ ${outcome.text}`;
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
-      recall?.stop();
+      recall?.stop(); worker?.stop();
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
       if (steered.some(personMessage)) {
@@ -2311,7 +2318,7 @@ ${outcome.text}`;
         ...effortConfig(answering, "turn", deps.effort),
         system,
         tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
-        messages: recall ? recall.request(outgoing()) : outgoing(),
+        messages: worker ? worker.request(messages, chinese) : recall ? recall.request(outgoing()) : outgoing(),
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
@@ -2941,6 +2948,7 @@ ${outcome.text}`;
       ...made(), ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const repeated: string[] = [], unavailable: string[] = [];
+    let failedFile = "";
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** Tool-use ids whose stored text differs from what the model was shown. */
     const withheld = new Map<string, string>();
@@ -2974,7 +2982,11 @@ ${outcome.text}`;
       // tool's answer, with the reason, so the agent can ask rather than guess.
       const toolInput = (toolUse.input ?? {}) as Record<string, unknown>;
       const calledTool = executionTarget(toolUse.name, toolInput);
-      if (calledTool === "Fork") study?.start(turnId, toolUse.id);
+      if (calledTool === "Fork") {
+        study?.start(turnId, toolUse.id);
+        if (personOpened && inbound.length === 1 && !isolated && !sideWork && !isForkConversation(conversation))
+          adviceLab?.register(agent.id, turnId, toolUse.id);
+      }
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
@@ -3206,6 +3218,7 @@ ${outcome.text}`;
 
       const ms = Math.max(0, Date.now() - startedAt - waitedMs);
       const status = outcome.approval ? "waiting" : outcome.outcome ?? (!outcome.isError ? "ok" : dispatched && deps.policy?.verdicts.get(toolUse.id)?.verdict !== "refused" ? "failed" : "refused");
+      if (worker && toolUses.length === 1 && dispatched && status === "failed") failedFile = toolUse.name;
       if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
@@ -3330,6 +3343,7 @@ ${outcome.text}`;
       estimated, trigger: policyForModel(answering).triggerTokens, fork: isForkConversation(conversation),
       goal: goal !== undefined, name: agent.profile.name, chinese,
     });
+    if (worker) await worker.result(failedFile, !!failedFile);
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 

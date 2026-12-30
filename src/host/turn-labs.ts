@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { adviceFor } from "./advice-lab.ts";
 import { recallFor } from "./recall-lab.ts";
 import { dispatchFor } from "./dispatch-lab.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
@@ -21,6 +22,7 @@ export function workFocusFor(registry: AgentRegistry, tasks: TaskStore | undefin
 export function turnLabs(options: LabOptions & {vault?: Vault}, first?: InboundMessage) {
   const active = () => options.labs?.enabled("context", first) === true;
   return {
+    adviceFor: options.labs ? adviceFor(options.labs, options.mayRecall, first) : undefined,
     recallFor: options.labs ? recallFor(options.labs, options.mayRecall, first, () => options.vault?.heldValues()) : undefined,
     dispatchFor: options.labs ? dispatchFor(options.labs, options.mayRecall, first) : undefined,
     contextDeltaBudget: active() ? { bytes: 4096, deferrable: ["team"], descriptionsOnly: true, active } : undefined,

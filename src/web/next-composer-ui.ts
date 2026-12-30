@@ -167,7 +167,7 @@ function rereadRole() {
     // This read may have taken the place of the read back after two home-agent choices: what it says of that is taken in too.
     if (settings.me && now && before === now) {
       if (settings.me.principalId !== got.principalId) return;
-      var keys = ["homeAgentId", "historyLab", "contextLab", "dispatchLab", "recallLab"];
+      var keys = ["homeAgentId", "historyLab", "contextLab", "dispatchLab", "recallLab", "adviceLab"];
       if (keys.some(function (key) { return settings.me[key] !== got[key]; })) {
         keys.forEach(function (key) { settings.me[key] = got[key]; }); render();
       }
