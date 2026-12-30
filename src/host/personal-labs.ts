@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 
 /** One installation, one roster person. A pin identifies an opt-in, never grants access. */
-export const experiments = ["context"] as const;
+export const experiments = ["context", "dispatch"] as const;
 export type Experiment = typeof experiments[number];
 type Feature = Experiment | "history";
 export class PersonalLabs {

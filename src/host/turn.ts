@@ -322,6 +322,7 @@ export interface TurnDeps {
   files?: FileVersions;
   /** Who has taken which piece of work, so two agents do not take the same one. */
   claims?: Claims;
+  dispatchFor?: ReturnType<typeof import("./dispatch-lab.ts").dispatchFor>;
   dispatchStudy?: import("./dispatch-study.ts").DispatchStudy;
   /** The door out of the box, when an operator built one. Absent means no host tool. */
   hostRunner?: HostRunner; evalMode?: boolean; // a missing tool is routed around, not a stop (host/missing-tools.ts)
@@ -1855,7 +1856,9 @@ ${outcome.text}`;
   if (!continuing) messages.push({ role: "user", content: turnText + beside });
   showEvidence(messages, readKept);
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
-  const study = deps.dispatchStudy;
+  const study = deps.dispatchStudy ?? (!continuing && !audit && !rootRun && !capture &&
+    (activeFork?.by || (!isolated && !sideWork && !isForkConversation(conversation) && personOpened && inbound.length === 1))
+    ? deps.dispatchFor?.(agent.id, turnId, activeFork?.by) : undefined);
   if (study && !continuing) {
     if (activeFork) study.child(turnId, activeFork.by);
     else if (!isolated && !audit && !rootRun && !isForkConversation(conversation) && inbound[0]?.fromId === "user") {
