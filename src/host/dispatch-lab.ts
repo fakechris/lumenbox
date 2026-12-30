@@ -29,13 +29,13 @@ export function dispatchFor(labs: PersonalLabs, check: Check, first?: InboundMes
     }
     const live = personalGate(labs, check, first, "dispatch", agent);
     if (!live || !first) return;
-    const text = first.text;
+    const text = first.text.trim();
     const ready = {
-      long: /^(?:可并行委派|allow parallel delegation)[ \t]*$/im.test(text),
+      long: /^(?:可并行委派|allow parallel delegation)[ \t]*\r?\n/i.test(text) && !/^(?:```|~~~|>)/m.test(text),
       entry: /^(?:入口|entry)[:：][ \t]*\S/im.test(text),
       limits: /^(?:限制|limits)[:：][ \t]*\S/im.test(text),
       acceptance: /^(?:验收|acceptance)[:：][ \t]*\S/im.test(text),
-      authorized: !/(不要委派|禁止委派|do not delegate)/i.test(text),
+      authorized: !/((?:不要|禁止|别|不得|不允许|无需)(?:并行)?(?:委派|派工)|do not delegate|no delegation|don.t delegate)/i.test(text),
     };
     const study = new DispatchStudy(Object.values(ready).every(Boolean) ? "advise" : "observe", ready, () => "unknown", live);
     if (!roots) { roots = new Map(); sessions.set(labs, roots); }

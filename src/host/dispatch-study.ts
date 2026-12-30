@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { SpawnPoint } from "../agents/admitted-message.ts";
 import { versionOf } from "./files.ts";
 import type { ReadFileResult } from "../protocol/index.ts";
@@ -10,6 +11,7 @@ type Purpose = "unknown" | "execution" | "clarification" | "verification" | unde
  */
 export class DispatchStudy {
   private root?: string;
+  private readonly measurement = randomUUID();
   private readonly reads = new Set<string>();
   private readonly calls = new Map<string, { at: number; prior: Set<string> }>();
   private readonly workers = new Map<string, Set<string>>();
@@ -59,10 +61,11 @@ export class DispatchStudy {
       const purpose = this.purpose(parent ? "parent" : "worker", call);
       if (purpose !== "execution" && purpose !== "unknown") return;
       const key = purpose + ":" + versionOf(result.path) + ":" + versionOf(result.content);
+      const before = this.candidates;
       if (parent) this.reads.add(key);
       else if (prior?.has(key)) (purpose === "execution" ? this.matched : this.possible).add(key);
       if (this.live) console.info("[dispatch]", JSON.stringify({ role: parent ? "parent" : "worker",
-        mode: this.mode, purpose, candidates: this.candidates, prior: prior?.size }));
+        measurement: this.measurement, mode: this.mode, purpose, candidateDelta: this.candidates - before, prior: prior?.size }));
     } catch {
       // A faulty label must never turn a successful read into a tool failure.
       this.valid = false;

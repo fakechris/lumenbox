@@ -178,6 +178,7 @@ test("personal dispatch only measures candidates on direct calls and needs expli
   assert.equal(open(ask), undefined);
   labs.set("one", true, "dispatch");
   assert.equal(open("inspect")?.open("root", true, true), undefined);
+  assert.equal(open("请审阅这个模板\n```\n" + ask + "\n```")?.open("root", true, true), undefined);
   const study = open(ask)!;
   assert.match(study.open("root", true, true)!, /Fork/);
   const read = (turn: string, content: string) => study.read(turn, "read", {}, {path, content, truncated: false, total_lines: 1});
@@ -211,7 +212,7 @@ test("a new personal task links actual Fork reads without recording the file", a
     says:["Allow parallel delegation\nEntry: sample.md\nLimits: read only\nAcceptance: verify both results"],
     files: { [path]: "mint-17" },
     script: ({system, messages}) => {
-      if (/You are a fork/.test(system)) return ++worker === 1 ? {call:"read_file",input:{path}} : {say:"verified"};
+      if (/You are a fork/.test(system)) return ++worker <= 2 ? {call:"read_file",input:{path}} : {say:"verified"};
       if (++root === 1) {
         hint = JSON.stringify(messages).includes("Consider Fork");
         return {call:"read_file",input:{path}};
@@ -221,7 +222,8 @@ test("a new personal task links actual Fork reads without recording the file", a
   });
   try {
     assert.ok(hint);
-    assert.equal(lines.some(row => JSON.parse(row).candidates === 1), true, JSON.stringify(lines));
+    assert.deepEqual(lines.map(row => JSON.parse(row).candidateDelta), [0, 1, 0]);
+    assert.equal(new Set(lines.map(row => JSON.parse(row).measurement)).size, 1);
     assert.doesNotMatch(lines.join(""), /mint-17|sample.md/);
   } finally { ep.cleanup(); }
 });
