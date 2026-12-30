@@ -192,7 +192,11 @@ export class HostContext {
       .flatMap(entry => entry.kind === "blocks" ? entry.blocks ?? [] : [])
       .flatMap(block => block.type === "tool_use" ? WRITTEN_BY[block.name ?? ""] ?? [] : []));
     const whole = seen.length > 0 && seen.length === records.length && seen.every((r, i) => r === records[i]);
-    this.state = whole ? seen.at(-1)!.state : undefined;
+    // A crash or failed ledger write can leave the previous revision readable.
+    // Never defer again across an opening whose delivery cannot be established.
+    const gap = this.input.deltaBudget?.descriptionsOnly && window.slice(window.findLastIndex(carries) + 1)
+      .some(entry => entry.role === "user" && entry.kind === undefined && entry.text?.trim());
+    this.state = whole && !gap ? seen.at(-1)!.state : undefined;
     return history.map(entry => {
       const one = chain.get(keyOf(entry as Entry));
       if (one === undefined || (entry as Entry).kind !== undefined || (entry as Entry).role !== "user") return entry;

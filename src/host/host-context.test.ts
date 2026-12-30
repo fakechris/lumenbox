@@ -470,7 +470,8 @@ test("a large directory update delays descriptions once but never the current ro
     const retry = send("next");
     assert.match(retry, /next \(id: abc\)/);
     assert.match(retry, /Correction\nnext/);
-    assert.doesNotMatch(retry, /detail/);
+    assert.match(retry, /detail/);
+    assert.doesNotMatch(send("updated"), /detail/);
     assert.match(send("newest"), /newest \(id: abc\) — detail/);
   } finally { cleanup(); }
 });
