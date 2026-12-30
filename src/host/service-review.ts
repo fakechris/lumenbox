@@ -37,7 +37,7 @@ export interface Review {
 
 export function observation(answer: CheckVerdict, every: number, quiet: number): Review {
   if (answer.verdict === "failed" || answer.verdict === "waiting") return { reason: answer.verdict };
-  const reported = answer.oversized ? undefined : sample(answer.said);
+  const reported = "oversized" in answer && answer.oversized ? undefined : sample(answer.said);
   if (!reported) return { reason: "missing" };
   return { reported, reason: answer.verdict === "changed" ? "signal" : quiet + 1 >= every ? "periodic" : "quiet" };
 }
