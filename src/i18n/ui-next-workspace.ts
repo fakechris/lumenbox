@@ -295,6 +295,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.auto.windowTiming": ["最近{completed}次运行中，有{over}次到下次计划时间仍未结束", "{over} of the last {completed} runs finished after the next scheduled time"],
   "ui.next.auto.pendingPushes": ["积压{n}条事件，最早一条已等待{age}秒", "{n} events queued, oldest waiting {age}s"],
   "ui.next.inbox.readGroup": ["将这{n}条标为已读，不补发", "Mark these {n} as read without sending"],
+  "ui.next.inbox.past": ["历史提醒", "Past notices"],
   "ui.next.inbox.history": ["历史提醒（{n}）", "Past notices ({n})"],
   "ui.next.inbox.archive": ["收起{n}条旧求助", "Move {n} requests to history"],
   "ui.next.inbox.restore": ["恢复{n}条提醒", "Restore {n} reminders"],

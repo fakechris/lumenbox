@@ -199,6 +199,16 @@ function renderWork(view) {
       return;
     }
   }
+  if (!system && !next.search && next.noticeHistory?.length) {
+    var notices = el("button", "act", t("ui.next.inbox.past"));
+    notices.id = "work-notices";
+    notices.addEventListener("click", function () {
+      navigateView("inbox");
+      var fold = view.querySelector('[data-fold-key="notice-history"]');
+      if (fold) { fold.open = true; fold.querySelector("summary").focus(); fold.scrollIntoView({ block: "start" }); }
+    });
+    view.appendChild(notices);
+  }
   var rows = next.search ? next.found : system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
   var groups = nextWorkSections(nextWorkGroups(rows, next.mine), Date.now()); // by what each waits on (INV-3242)

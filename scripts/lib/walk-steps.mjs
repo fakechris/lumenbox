@@ -300,7 +300,7 @@ export const STEPS = [
       const item = { ref: "desk-review", kind: "exception", title: "watch@box_internal — A serious risk needs review.", detail: "Review the routine in Automations.",
         with: "Ada", ignored: { code: "failure-stays" }, decision: true, place: { view: "auto", routine: "watch", boxId: "box_internal" },
         duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
-      let hidden = false;
+      let hidden = false, historyOnly = false;
       const repeat = [1,2].map(i => ({ ...item, agentId: "ada", ref: "input-" + i, dutyView: { hidden: false, snapshot: "visible-" + i },
         duty: { process: "watch", kind: "input", version: 0, at: "2026-12-01T00:00:00Z" } }));
       const expired = [1,2].map(i => ({ kind: "exception", ref: "expired-" + i, title: "Expired", detail: "Not sent",
@@ -308,7 +308,7 @@ export const STEPS = [
         expired: { unsent: true, target: "group", boxId: "one", at: "2026-12-01T00:00:00Z" } }));
       const seen = [];
       const routes = [
-        ["**/api/attention*", r => r.fulfill({ json: { mine: hidden ? [item] : [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
+        ["**/api/attention*", r => r.fulfill({ json: { mine: historyOnly ? [] : hidden ? [item] : [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
           history: [{ ...expired[0], ref: "past" }, ...(hidden ? repeat.map((x, i) => ({ ...x, dutyView: { hidden: true, snapshot: "hidden-" + (i+1) } })) : [])] } })],
         ["**/api/outbox/decide", r => {
           const b = r.request().postDataJSON();
@@ -389,6 +389,18 @@ export const STEPS = [
             change.items.every((x,i) => x.id === "input-" + (i+1) && x.snapshot === prefix + (i+1)), "archive lost its reviewed scope or snapshot"));
           if (action === "archive" && !await restore.isVisible()) await history.locator(":scope > summary").click();
         }
+        await page.setViewportSize(size);
+        historyOnly = true;
+        const changes = posts.length;
+        await c.open();
+        await page.locator('[data-nav="work"]').click();
+        c.dutyReview.push(...want(!await page.locator("#needs-meta button").count() && !await page.locator("#inbox-link").isVisible(),
+          "history alone left a reminder in the sidebar"));
+        await page.locator("#work-notices").click({ timeout: 5000 });
+        await history.locator(".row").waitFor({ timeout: 5000 });
+        await history.locator(":scope > summary").click();
+        c.dutyReview.push(...want(!await history.locator(".row").isVisible() && posts.length === changes && seen.length === 2,
+          "opening or closing past notices changed a request or receipt"));
       } finally {
         for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
         await page.setViewportSize(size);

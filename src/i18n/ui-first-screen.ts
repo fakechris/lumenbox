@@ -145,6 +145,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.console.refresh": ["刷新", "Refresh"],
   "ui.org.console.open": ["打开组织管理后台 ↗", "Open admin console ↗"],
   "ui.org.console.overview": ["组织总览", "Overview"],
+  "ui.org.console.joinRequests": ["待审批的加入申请", "Join requests"],
   "ui.org.console.onboarding": ["入职与目录", "Onboarding"],
   "ui.org.console.sandbox-count": ["个人沙盒", "Personal sandboxes"],
   "ui.org.console.members": ["成员与权限", "Members"],

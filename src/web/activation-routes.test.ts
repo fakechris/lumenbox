@@ -145,6 +145,12 @@ test("an Admin activates a person or a department and they are on the roster at 
   }
   const asked = (await api("/api/activations")).data;
   assert.deepEqual(asked.requests.map((request: { subject: string; listed: boolean }) => [request.subject, request.listed]), [["bob", true]]);
+  assert.deepEqual((await api("/api/activations?view=count")).data, { count: 1 });
+  const pending = (await api("/api/activations?view=requests")).data.requests;
+  assert.deepEqual(pending.map((p: { subject: string; at: string }) => [p.subject, p.at]), [["bob", asked.requests[0].at]]);
+  for (const path of ["person", "dismiss"]) {
+    assert.equal((await api("/api/activations/" + path, { channelId: "ding", subject: "bob", role: "viewer", requestedAt: "stale" })).status, 409);
+  }
   assert.equal(await stateOf("20", "bob"), "asked");
   assert.equal(new Principals().list().length, 2, "a request is not a person on the roster, and neither is a directory row");
 
