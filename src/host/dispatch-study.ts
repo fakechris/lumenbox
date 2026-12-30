@@ -3,7 +3,7 @@ import { versionOf } from "./files.ts";
 import type { ReadFileResult } from "../protocol/index.ts";
 
 type Readiness = { long: boolean; entry: boolean; authorized: boolean; limits: boolean; acceptance: boolean };
-type Purpose = "execution" | "clarification" | "verification" | undefined;
+type Purpose = "unknown" | "execution" | "clarification" | "verification" | undefined;
 
 /** One labelled episode. Omit the study for normal operation. Labels confer no authority.
  * Match completed parent reads against direct children of a specific call, never by timing alone.
@@ -14,6 +14,8 @@ export class DispatchStudy {
   private readonly calls = new Map<string, { at: number; prior: Set<string> }>();
   private readonly workers = new Map<string, Set<string>>();
   private readonly matched = new Set<string>();
+  private readonly possible = new Set<string>();
+  get candidates() { return this.possible.size; }
   firstForkAt?: number;
   valid = true;
 
@@ -21,6 +23,7 @@ export class DispatchStudy {
     private readonly mode: "observe" | "advise",
     private readonly ready: Readiness,
     private readonly purpose: (role: "parent" | "worker", call: string) => Purpose,
+    private readonly live?: () => boolean,
   ) {}
 
   get duplicates(): number { return this.matched.size; }
@@ -36,7 +39,7 @@ export class DispatchStudy {
   }
 
   start(turn: string, call: string): void {
-    if (turn === this.root) this.calls.set(call, { at: performance.now(), prior: new Set(this.reads) });
+    if (turn === this.root && (!this.live || this.live())) this.calls.set(call, { at: performance.now(), prior: new Set(this.reads) });
   }
 
   child(turn: string, by?: SpawnPoint): void {
@@ -52,10 +55,14 @@ export class DispatchStudy {
     const prior = this.workers.get(turn);
     if ((!parent && !prior) || input.start_line !== undefined || input.end_line !== undefined || result.truncated) return;
     try {
-      if (this.purpose(parent ? "parent" : "worker", call) !== "execution") return;
-      const key = versionOf(result.path) + ":" + versionOf(result.content);
+      if (this.live && !this.live()) return;
+      const purpose = this.purpose(parent ? "parent" : "worker", call);
+      if (purpose !== "execution" && purpose !== "unknown") return;
+      const key = purpose + ":" + versionOf(result.path) + ":" + versionOf(result.content);
       if (parent) this.reads.add(key);
-      else if (prior?.has(key)) this.matched.add(key);
+      else if (prior?.has(key)) (purpose === "execution" ? this.matched : this.possible).add(key);
+      if (this.live) console.info("[dispatch]", JSON.stringify({ role: parent ? "parent" : "worker",
+        mode: this.mode, purpose, candidates: this.candidates, prior: prior?.size }));
     } catch {
       // A faulty label must never turn a successful read into a tool failure.
       this.valid = false;

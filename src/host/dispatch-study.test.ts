@@ -163,3 +163,65 @@ test("forcing a fork does not grant the child permission to read", async () => {
     assert.equal(ep.score.said.at(-1)?.text, "Permission required");
   } finally { ep.cleanup(); }
 });
+
+import { turnLabs } from "./turn-labs.ts";
+import { PersonalLabs } from "./personal-labs.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
+
+test("personal dispatch only measures candidates on direct calls and needs explicit readiness for a hint", () => {
+  const labs = new PersonalLabs(tempDir("dispatch-"));
+  let allow = true;
+  const options = { labs, mayRecall: () => allow };
+  const open = (text: string) => turnLabs(options, { fromId: "user", admissionKind: "person", personId: "one",
+    text, work: { owner: "lead", labs: labs.choices("one") } } as InboundMessage).dispatchFor?.("lead", "root");
+  const ask = "可并行委派\n入口: sample.md\n限制: 只读\n验收: 核对两份报告";
+  assert.equal(open(ask), undefined);
+  labs.set("one", true, "dispatch");
+  assert.equal(open("inspect")?.open("root", true, true), undefined);
+  const study = open(ask)!;
+  assert.match(study.open("root", true, true)!, /Fork/);
+  const read = (turn: string, content: string) => study.read(turn, "read", {}, {path, content, truncated: false, total_lines: 1});
+  read("root", "one");
+  study.start("root", "spawn");
+  const child = turnLabs(options).dispatchFor!;
+  assert.equal(child("other", "child", by), undefined);
+  assert.equal(child("lead", "nested", {turnId: "child", step:"spawn"}), undefined);
+  assert.equal(child("lead", "child", by), study);
+  study.child("child", by);
+  read("child", "two");
+  assert.equal(study.candidates, 0);
+  read("child", "one");
+  assert.equal(study.candidates, 1);
+  assert.equal(study.duplicates, 0);
+  allow = false;
+  assert.equal(child("lead", "child", by), undefined);
+  allow = true;
+  labs.set("one", false, "dispatch");
+  assert.equal(child("lead", "child", by), undefined);
+});
+
+test("a new personal task links actual Fork reads without recording the file", async t => {
+  const labs = new PersonalLabs(tempDir("dispatch-wire-"));
+  labs.set("one", true, "dispatch");
+  const lines: string[] = [];
+  t.mock.method(console, "info", (tag: string, row: string) => { if (tag === "[dispatch]") lines.push(row); });
+  let root = 0, worker = 0, hint = false;
+  const ep = await runEpisode({
+    team: [{name:"Ada"}], principalId:"one", personalHistory: { labs, mayRecall: () => true },
+    says:["Allow parallel delegation\nEntry: sample.md\nLimits: read only\nAcceptance: verify both results"],
+    files: { [path]: "mint-17" },
+    script: ({system, messages}) => {
+      if (/You are a fork/.test(system)) return ++worker === 1 ? {call:"read_file",input:{path}} : {say:"verified"};
+      if (++root === 1) {
+        hint = JSON.stringify(messages).includes("Consider Fork");
+        return {call:"read_file",input:{path}};
+      }
+      return root === 2 ? {call:"Fork",input:{briefs:["Check sample.md"]}} : {say:"complete"};
+    },
+  });
+  try {
+    assert.ok(hint);
+    assert.equal(lines.some(row => JSON.parse(row).candidates === 1), true, JSON.stringify(lines));
+    assert.doesNotMatch(lines.join(""), /mint-17|sample.md/);
+  } finally { ep.cleanup(); }
+});

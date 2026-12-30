@@ -196,7 +196,7 @@ function renderMinePane(view) {
   view.appendChild(tabs);
   var blocks = [];
   if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
-  else if (active === "labs") blocks = ["history", "context"].map(labSetting);
+  else if (active === "labs") blocks = ["history", "context", "dispatch"].map(labSetting);
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
   else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];
