@@ -1,9 +1,12 @@
+import { personMessage } from "../agents/work-attention.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
+import type { PersonalHistory } from "./history-request.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** One installation, one roster person. A pin identifies an opt-in, never grants access. */
-export const experiments = ["context", "dispatch"] as const;
+export const experiments = ["context", "dispatch", "recall"] as const;
 export type Experiment = typeof experiments[number];
 type Feature = Experiment | "history";
 export class PersonalLabs {
@@ -60,4 +63,14 @@ export class PersonalLabs {
       rmSync(temp, { force: true });
     }
   }
+}
+
+export function personalGate(labs: PersonalLabs, check: PersonalHistory["mayRecall"], first: InboundMessage | undefined, name: Experiment, agent: string) {
+  const person = first?.personId, pin = first?.work?.labs?.[name];
+  if (!first || !person || !pin || !personMessage(first) || first.work?.owner !== agent) return;
+  const live = () => {
+    try { return labs.pin(person, name) === pin && check?.(agent, person) === true; }
+    catch { return false; }
+  };
+  return live() ? live : undefined;
 }
