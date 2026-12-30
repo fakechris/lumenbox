@@ -486,6 +486,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
   "POST /api/org-skills/sync": { not: "puts every box right to what is already published" },
   "POST /api/org-skills/consent": { not: "a member's own yes or no for their box (org-skill-setup.jsonl)" },
+  "POST /api/org-skills/preview": { not: "reads and validates a member's local skill files without submitting or publishing them" },
   "POST /api/org-skills/offer": { not: "a member offering a skill; deciding it is the Admin's act" },
   "POST /api/org-skills/install": { not: "a member installing a shared skill into their own sandbox" },
   "POST /api/org-skills/update": { not: "a member updating a shared skill in their own sandbox" },
