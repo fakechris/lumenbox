@@ -11,9 +11,9 @@ import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { credentialFor, credentialSet, providerNames, resolveProvider } from "../host/provider.ts";
-import { applyConfigEnv, loadConfig, saveConfig } from "../config.ts";
+import { agentboxHome, applyConfigEnv, loadConfig, saveConfig } from "../config.ts";
 import { readSupervisionConfig, supervisionFromBody } from "../supervision/config.ts";
 import { newRunId } from "../supervision/main.ts";
 import { enqueue, listRuns, readStatus, requestStop, runDir } from "../supervision/queue.ts";
@@ -62,7 +62,13 @@ function lastFlag(logFile: string | undefined): string | undefined {
   return [...lines].reverse().find(line => /watchdog: (stalled|stopped-unattended|verification-failing) /.test(line));
 }
 
-export const defaultSupervisionLog = () => join(homedir(), "Library", "Logs", "LumenBox", "supervision.log");
+/** The desktop log belongs only to the default personal installation. Never fall back
+ * to it when a separate organisation or a custom home has no watchdog log. */
+export function flagLog(organisation: boolean, home = agentboxHome(), userHome = homedir()): string {
+  return organisation || resolve(home) !== join(userHome, ".agentbox")
+    ? join(home, "watchdog", "watchdog.log")
+    : join(userHome, "Library", "Logs", "LumenBox", "supervision.log");
+}
 
 export async function supervisionRoute(route: string, deps: SupervisionRouteDeps): Promise<RouteAnswer> {
   if (!route.includes(" /api/supervision")) return undefined;
