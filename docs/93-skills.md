@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-22
+     updated: 2026-12-29
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -155,6 +155,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
+| `service-review` | Review a service at least once per N checked windows, including quiet windows (§4). | Ordinary check behavior. | Missing `check`, or N is not a positive safe integer. |
 | `handling` | `read-only` defaults to file reads, directory listings, silence and run reports. Explicitly list other observation tools such as WebSearch and ReadHistory to use them within the agent’s permissions. Mixed tools such as Jobs, arbitrary shell, delegation and unknown operations are excluded. The skill note lists removed entries. Run reporting and checkpoints stay available. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
 | `process` | Group routines with this business process name in the same sandbox. The run history records the parsed instructions’ revision and a reference to the input message. | — | — |
 | `process_owners` | Comma-separated names displayed together for the process. These names grant no access. | — | — |
@@ -431,6 +432,34 @@ Two switches, for two different reasons:
   ended routine is not held and not paused: changing the line in its file has it back at its
   next window. "Run now" refuses it. A recurring routine an agent creates with none of the three
   is reminded once in the write's result, and not refused.
+- **`service-review`** (INV-3951) opts a scheduled check into service supervision. Use a
+  dedicated routine with a stable slug in its Box, an assigned runner, a goal in `because`
+  and verification instructions in the body. It can check an independently managed program.
+  This neither starts the program nor changes its permissions. For example:
+
+  ```yaml
+  schedule: "@every 1h"
+  check: probe.sh
+  service-review: 6
+  ```
+
+  Use the normal check trial and the same policy gate. End the probe with a single line such as
+  `skip: {"window":"w2","version":"v1","expected":8,"processed":8,"artifact":"a1","receipt":"r2"}`.
+  Use `run:` with the same format for early investigation. This format is separate from alert ID checks.
+  Keep the JSON within 300 characters. Include window and version. Optional artifact, receipt
+  and recovery are references. Each reference uses 1–80 ASCII letters, digits or `_.:@/-`.
+  Optional expected, processed and gaps are nonnegative safe integers. Never include secrets.
+  References are claims by the check. Verify actual effects separately before retrying writes.
+
+  A missing or malformed sample also requests investigation. With a valid quiet sample,
+  the sixth checked window in this example gives the runner a review even if the probe keeps
+  saying skip. Count from the last successful checked turn for this runner using the run ledger.
+  A paused or held routine stays paused or held. Missed windows do not count as checks.
+  `ReadHistory` with `runs=:services` lists the current runner's responsibilities, including
+  paused reviews. Use `runs=:services/slug` for retained samples from that runner in that Box,
+  and `runs=slug/runId` for the associated execution and host receipts. No retained sample
+  means the evidence is unavailable. It cannot prove service failure or successful delivery.
+
 - **`check`** is the routine's own answer to "is there anything new" (`routine-check.ts`,
   INV-2653), asked before a timed window and without a model call. The host runs the script in
   the routine's box as `sh <script> <dir>` (an executable file runs itself), from the skill's

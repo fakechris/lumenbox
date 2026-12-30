@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { RunLedger } from "./routine-ledger.ts";
-import { Scheduler } from "./schedule.ts";
+import { parseSchedule, Scheduler } from "./schedule.ts";
 import { TurnLedger } from "./resume.ts";
 import { ownHistory, turnPage } from "./own-evidence.ts";
 import { ownReader } from "./self-runs.ts";
@@ -56,16 +56,16 @@ test("late and interleaved receipts remain linked over pages after restart witho
   assert.match(scheduler(tempDir("unreadable-")).turnReads("a", undefined as never, {} as never).ownRuns("*"), /read_failed/);
 });
 
-test("a known run id never grants access, and a failed lookup does not look like no work", () => {
+test("a known run id never grants access, and a failed lookup does not look like no work", async () => {
   const query = read([{ ...start, agent: "b" }, { ...start, slug: "returns@else" }]);
   assert.equal(query("returns/r1"), query("returns/absent"));
   const ctx = { ownRuns: query } as ToolContext;
   for (const extra of [{ side: true }, { audit: {} }, { ownRuns: undefined }]) {
-    assert.ok(ownHistory({ ...ctx, ...extra } as ToolContext, { runs: "*" }).isError);
+    assert.ok((await ownHistory({ ...ctx, ...extra } as ToolContext, { runs: "*" })).isError);
   }
-  assert.ok(ownHistory(ctx, { runs: "*", agent: "b" }).isError);
-  assert.ok(ownHistory(ctx, { runs: "*", from: -1 }).isError);
-  assert.match(ownHistory({ ...ctx, ownRuns: () => { throw Error("private"); } }, { runs: "*" }).text, /read failed/);
+  assert.ok((await ownHistory(ctx, { runs: "*", agent: "b" })).isError);
+  assert.ok((await ownHistory(ctx, { runs: "*", from: -1 })).isError);
+  assert.match((await ownHistory({ ...ctx, ownRuns: () => { throw Error("private"); } }, { runs: "*" })).text, /read failed/);
 });
 
 test("turn links require matching box, agent and root, not a similar conversation", () => {
@@ -106,7 +106,7 @@ test("the actual ReadHistory tool can follow a run reference from a restarted sc
   for (const answer of answers) assert.match(answer, /unavailable/);
 });
 
-test("current request links only owned jobs, delegations, file snapshots and draft outcomes", () => {
+test("current request links only owned jobs, delegations, file snapshots and draft outcomes", async () => {
   const work = { id: "w", owner: "a", conversation: "main", status: "waiting", epoch: 1, generation: 2, taskId: "t1",
     messages: [], peers: [], awaiting: [], delegations: [{ id: "d1", from: "a", to: "b", request: "w" }] } as const;
   const task = { id: "t1", assigneeId: "a", workRoot: { state: work }, brief: { requests: ["b1"] },
@@ -116,14 +116,14 @@ test("current request links only owned jobs, delegations, file snapshots and dra
   const context = { ownRuns: read([]), work, bus: { workAttention: { byId: () => work } },
     tasks: { get: () => task }, jobWatch: { watchedJobs: () => [{ jobId: "j", agentId: "a", work }, { jobId: "private", agentId: "b", work }] },
     outbox: { list: () => [draft, { ...draft, work: { ...work, id: "private" }, id: "private" }] } } as unknown as ToolContext;
-  const result = ownHistory(context, { runs: "@" }).text;
+  const result = (await ownHistory(context, { runs: "@" })).text;
   assert.doesNotMatch(result, /private/);
   const { events, coverage } = JSON.parse(result);
   assert.deepEqual(events.map((r: { id: string }) => r.id), ["d1", "j", "out", "f1"]);
   assert.equal(events[2].uncertain, true);
   assert.equal(coverage.jobs, "watched only");
   const unowned = { ...context, bus: { workAttention: { byId: () => ({ ...work, owner: "b" }) } } } as unknown as ToolContext;
-  assert.doesNotMatch(ownHistory(unowned, { runs: "@" }).text, /"events"/);
+  assert.doesNotMatch((await ownHistory(unowned, { runs: "@" })).text, /"events"/);
 });
 
 test("older omitted rows are not negative delivery evidence", () => {
@@ -148,4 +148,33 @@ test("a new runner supersedes the old retry without exposing the new run or its 
   assert.deepEqual(summary(history).map((r: { run: string }) => r.run), ["r1"]);
   assert.doesNotMatch(history, /private-|"retrying"/);
   assert.equal(query("returns/private-run"), query("returns/absent"));
+});
+
+test("after restart the actual ReadHistory tool discovers a service and follows it to its unverified sample", async t => {
+  const path = join(tempDir("service-tool-"), "runs");
+  let host = scheduler(path);
+  const answers: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], get scheduler() { return host; },
+    drive: async ({ frontId, say }) => {
+      writeFileSync(path, JSON.stringify({ slug: "exports", agent: frontId, at: base.at, event: "unchanged",
+        review: { reason: "quiet", reported: { window: "w9", version: "v1", artifact: "batch9" } } }) + "\n");
+      const parsed = parseSchedule("@every 30m");
+      assert.ok("schedule" in parsed);
+      host = new Scheduler({ path, defaultAgent: () => frontId, run: async () => {}, due: async () => [
+        { slug: "exports", name: "Export audit", schedule: parsed.schedule, path: "/skills/exports/SKILL.md", check: "probe.sh", reviewEvery: 6 },
+      ] });
+      await say("Which service am I reviewing and what was its last sample?");
+    },
+    script: ({ messages }) => {
+      const last = messages.at(-1)?.content;
+      if (Array.isArray(last)) for (const b of last) if (b.type === "tool_result") answers.push(JSON.stringify(b.content));
+      return answers.length < 2 ? { call: "ReadHistory", input: { runs: answers.length ? ":services/exports" : ":services" } } : { say: "Check batch9." };
+    },
+  });
+  t.after(result.cleanup);
+  assert.equal(answers.length, 2);
+  assert.match(answers[0]!, /Export audit/);
+  assert.match(answers[1]!, /batch9/);
+  assert.match(answers[1]!, /unverified/);
 });

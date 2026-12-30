@@ -1455,7 +1455,7 @@ export function buildTools(
       input_schema: {
         type: "object",
         properties: {
-          runs: { type: "string", description: "Own runs: * or slug. Detail: slug/runId. @: current request. Page with from." },
+          runs: { type: "string", description: "Own runs: * or slug, slug/runId, @ current request, :services or :services/slug. Page with from." },
           conversation: { type: "string", description: "An explicit earlier conversation to inspect; omitted reads this work. Use main for earlier team-room work." },
           search: {
             type: "string",

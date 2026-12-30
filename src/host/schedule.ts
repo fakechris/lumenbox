@@ -1,5 +1,5 @@
 import type { AgentRegistry } from "../agents/registry.ts";
-import { ownReader, childErrors } from "./self-runs.ts";
+import { schedulerReader } from "./service-review.ts";
 /**
  * A routine runs under its current owner, budget, scope and policy. Triggers
  * never imply human consent. One run holds the routine at a time.
@@ -179,8 +179,7 @@ export class Scheduler {
   turnReads(agent: string, boxId: string, registry: AgentRegistry, turns?: import("./own-evidence.ts").Turns) {
     return {
       routineRunOf: (c: string, id?: string) => this.liveRunIn(c, id),
-      ownRuns: ownReader(this.ledger.evidence, agent, boxId, name => this.keyOf({ slug: name, boxId }), key => this.live.running(key),
-        id => childErrors(registry.readContextTranscriptsByEpoch(agent, id)), () => this.ledger.availability, turns),
+      ownRuns: schedulerReader(this, this.deps, this.ledger, agent, boxId, registry, turns),
     };
   }
   reportHistory() { return [...this.reportRecords.values()]; }

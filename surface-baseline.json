@@ -3233,6 +3233,7 @@
   "skill/frontmatter/schedule": "key",
   "skill/frontmatter/scope": "key",
   "skill/frontmatter/secrets": "key",
+  "skill/frontmatter/service-review": "key",
   "skill/frontmatter/sign_in": "key",
   "skill/frontmatter/sign_in_start": "key",
   "skill/frontmatter/signed_in": "key",
