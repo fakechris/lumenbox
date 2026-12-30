@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-12-23
+     updated: 2026-12-29
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -475,6 +475,71 @@ asked once more, so the summary calls may be up to double. `--compare` freezes e
 "Comparing two versions" does and loads that commit's compaction through `fidelity-stack.ts`; a commit
 from before the handoff (INV-2642) runs without one. A change to compaction or rollover should carry
 a live comparison against `origin/main` in its pull request; the template asks for it.
+
+## Rechecking one service against independent results
+
+Use `scripts/task-eval.mjs` for work where a receiver can enumerate the expected and
+actual effects. This is an offline evaluator. It never runs the worker, calls a model,
+sends a message, installs a revision or rolls one back. Keep all files private, outside
+the repository. The evaluator and receiver need a separate trust domain from the
+worker under test. A directory in the worker's Box does not provide that isolation.
+
+1. The owner records a task file. Pick opaque case IDs, an environment identifier
+   covering the fixed permissions, model and runtime, and a currency for costs.
+   Vary one thing under `revision` in the journals. If comparing models, fix everything
+   else in the environment and use the model version as the revision. Include working,
+   failing and empty cases. Use a separate unseen set for final validation.
+2. Run `prepare` and retain its printed plan digest independently. It creates a new
+   input file containing only task, environment and the workload, input and inputId of
+   each case. Inspect the input for sensitive data or leaked answers before sharing it.
+3. Give each isolated worker the same input file and a fresh test destination with no
+   access to production. The receiver records each committed effect, including commits
+   that timed out at the caller. The observer binds each case to its actual inputId
+   and records new effects per attempt, in order. Never take the worker's summary
+   as the journal. Preserve a separate capture ID for each execution.
+4. Record the baseline pin outside the evaluated environment. Compare a new revision,
+   then recheck an adopted revision with its own pin on the same frozen workload.
+   Keep an older known-good version available. If a service regresses, investigate and
+   validate a restoration under existing authority before changing production.
+
+Example owner file with one case (use multiple cases for a decision):
+
+```json
+{"task":"double","environment":"test1","currency":"USD","cases":[
+  {"workload":"batch","input":[3],"complete":true,"expected":[{"id":"row3","version":"v1","value":6}]}
+]}
+```
+
+Receiver journal using the inputId from the prepared bundle:
+
+```json
+{"task":"double","environment":"test1","currency":"USD","capture":"capture1","revision":"v1","cases":[
+  {"workload":"batch","inputId":"REPLACE_WITH_INPUT_ID","complete":true,"rounds":[
+    {"run":"attempt1","commits":[],"closed":true,"ms":10,"calls":0,"tokens":0}
+  ]}
+]}
+```
+
+```sh
+node scripts/task-eval.mjs prepare task.json worker.json
+node scripts/task-eval.mjs baseline task.json "$PLAN" old.json
+node scripts/task-eval.mjs compare task.json old.json "$BASELINE_PIN" candidate.json
+node scripts/task-eval.mjs follow task.json candidate.json "$AFTER_PIN" recheck.json
+```
+
+Use the `plan`, `pin` and `after.pin` values respectively. Retain the same JSON key
+order when reusing a pinned file. The pins detect edits against a separately held
+reference. They cannot authenticate the observer or attest to permissions, isolation
+or completeness. The receiver must declare completeness, including for zero effects.
+`closed` is a claim of completion, never proof. Replay counts missing, duplicate,
+unexpected and incorrect effects and premature completion per case. A worsening
+count in any case takes priority over other gains. Cost deltas are separate, with
+unknown cost reported as null. A matched result covers only the supplied cases.
+A fresh workload requires its own baseline.
+
+A valid baseline exits zero even with failures to improve. Compare and follow exit
+one for business mismatches. Invalid or inconsistent evidence exits two. Reports
+include opaque identifiers and counts, with no raw inputs or effect values.
 
 ## Not a gate
 
