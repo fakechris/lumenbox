@@ -1,3 +1,4 @@
+import { stillOwed } from "./review-settle.ts";
 /** Explicit delivery intentions. Rejections are receipts, never implicit review submissions. */
 import { HARNESS_ACTORS } from "./task-actors.ts";
 import { proposalNotCommitted } from "./task-transition.ts";
@@ -70,7 +71,7 @@ export function deliverTask(board: TaskStore, id: string, action: DeliveryAction
   if (action === "submit" && task.proposedBy !== undefined && !HARNESS_ACTORS.has(by)) return refused(proposalNotCommitted(task));
   if (action === "submit" && !reviewed && by !== task.requester) { const missing = missingDelivery(task); if (missing) return refused(missing); }
   const status = action === "accept" ? { status: "done" as const } : handed ? { status: "blocked" as const } : reviewed ? { status: "review" as const }
-    : deliveredTurn === undefined ? { status: "done" as const, closed: "delivery" as const } : {};
+    : deliveredTurn === undefined && !stillOwed(board, task) ? { status: "done" as const, closed: "delivery" as const } : {};
   const updated = board.update(id, { ...status, ...details, ...handed, ...(evidence ? { evidence } : {}), delivery }, by, run, now);
   if (!updated) return undefined;
   return { ...updated, outcome: updated.coerced ? "refused" : "applied" };

@@ -46,7 +46,7 @@ export const REVIEW_LAPSE_MS = envNumber("AGENTBOX_REVIEW_LAPSE_DAYS", 7) * 86_4
 export type SignOff = "blocks" | "asked" | "undecided";
 
 /** The board as the rule reads it: a lookup and the whole list (task-deps.ts owns what waits on what). */
-type Board = { get(id: string): Task | undefined; list(): Task[] };
+type Board = Pick<TaskStore, "get" | "list" | "owes">;
 const blocksAny = (task: Task, board: Board): boolean => (dependencyView(task, board).blocks ?? []).length > 0;
 
 /** What the page shows beside a result: why it waits for the person, only while it does. */
@@ -98,7 +98,7 @@ function outOfScope(task: Task, world: SettleWorld): boolean {
   // its closing reply with it. Said here, in the rule, so that whatever asks (a change on the board, the turn's end, the
   // hourly sweep, the sweep at start) gets the one answer: no entrance has a condition of its own.
   if (task.delivery?.deliveredTurn !== undefined && world.turnRunning?.(task.delivery.deliveredTurn) === true) return true;
-  return answeredElsewhere(task, world) || world.checking(task) || world.checks?.running(task) === true;
+  return stillOwed(world.board, task) || answeredElsewhere(task, world) || world.checking(task) || world.checks?.running(task) === true;
 }
 
 /** A named agent reviewer that has not yet spoken on this delivery: its verdict comes before anything ends the work. */
@@ -129,6 +129,13 @@ export function lapsedClose(task: Task, world: SettleWorld, now: Date): string |
   const days = Math.floor((now.getTime() - inReviewSince(task)) / 86_400_000);
   if (now.getTime() - inReviewSince(task) < REVIEW_LAPSE_MS) return undefined;
   return `ended unreviewed: waited ${days} days for a look and nothing depends on it. Not accepted by a person — reopen it if it still matters.`;
+}
+
+/** Submission records a result. For automatic requests, closing the card also
+ * removes the owner's eligibility to read later returns. Leave it to the same
+ * turn-finish / quiet-drain path as an ordinary answer while anything is owed. */
+export function stillOwed(board: Board, task: Task): boolean {
+  return task.workRoot?.automatic === true && board.owes?.(task.workRoot.state) === true;
 }
 
 /** Ends a delivered result nobody needs to answer; called a tick after each move into review, once the check listener has spoken. */
@@ -181,7 +188,7 @@ export function settleDeliveredBy(board: TaskStore, turnId: string, world: Settl
     // Asked as the turn ends, with the answer as it is then: somebody may have named a reviewer or asked to see it after it
     // was submitted. Then it goes into review as a submission does, under its own delivery, and is not left open for ever.
     if (reviewOnDelivery(task, world)) { board.update(task.id, { status: "review", delivery: task.delivery! }, SETTLE_ACTOR); settleDelivered(board, task.id, world); }
-    else board.update(task.id, { status: "done", note, closed: "delivery" }, SETTLE_ACTOR);
+    else if (!stillOwed(board, task)) board.update(task.id, { status: "done", note, closed: "delivery" }, SETTLE_ACTOR);
   }
 }
 
