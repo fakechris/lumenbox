@@ -14,6 +14,11 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+const simulatorBold = (page, bubble) => page.locator(`.thread ${bubble} p`).filter({ hasText: "还需要接入" }).evaluate(p => {
+  const bold = p.querySelector("strong");
+  return bold?.textContent.startsWith("Xcode") && bold.textContent.endsWith("和点击。") && bold.querySelector("code")?.textContent === "simctl"
+    && bold.nextSibling?.textContent.startsWith("还需要接入") && !p.textContent.includes("**");
+});
 const checkApprovalStep = async (c, settled = false) => {
   const fold = c.page.locator(".thread details.fold").filter({ has: c.page.locator(".step-what", { hasText: "OpsOne" }) }).last();
   const text = await fold.count() ? await fold.textContent() : "";
@@ -2119,6 +2124,21 @@ export const STEPS = [
         `the first streamed words stand ${c.sendingOrder?.live < c.sendingOrder?.sent ? "above" : "below"} the message still being sent (${JSON.stringify(c.sendingOrder)}), not above it`),
     ],
     needs: 0,
+  },
+  {
+    name: "Chinese bold with inline code ends at the sentence boundary while streaming and after reopening",
+    act: async c => {
+      await c.send(c.w.simulator);
+      await c.page.locator(".thread [data-live-bubble]").filter({ hasText: "还需要接入" }).waitFor({ timeout: 10000 });
+      c.liveBold = await simulatorBold(c.page, "[data-live-bubble]");
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.liveBold, "the streamed sentence lost bold or exposed stars"),
+      ...want(await simulatorBold(c.page, ".msg"), "the saved sentence lost bold or exposed stars"),
+    ],
+    needs: 0,
+    reload: "after the simulator answer",
   },
   {
     // INV-2767: a turn's end took its words off the page before the record holding them was read again, so the redraw the

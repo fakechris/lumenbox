@@ -23,6 +23,7 @@ export const WORDS = {
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
+    simulator: "说明模拟器验收的关键技术点",
     streamedLive: "再查一次登录日志", midwayLive: "昨天还能登录",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
     planOnly: "整理两份草稿", resumePlan: "继续",
@@ -49,6 +50,7 @@ export const WORDS = {
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
+    simulator: "Explain simulator testing in Chinese",
     streamedLive: "Check the sign-in log once more", midwayLive: "It worked yesterday",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
     planOnly: "Organize two drafts", resumePlan: "continue",
@@ -221,6 +223,10 @@ p=\arg\min_{k\in\{0,\ldots,9\}}
       : [text(`${s.workerDone}\nHANDOFF: ${JSON.stringify({ status: "done", reason: "The synthetic file was read." })}`, { wait: 20000 })];
   }
   // One step, then one line the turn ends on (INV-2767): the line streams after the read the turn's start asked for has landed.
+  if (has(w.simulator)) return [
+    text("模拟器验收的关键技术点已经核实：**Xcode 自带的 `simctl` 能启动模拟器、安装 App、截图和录屏，但不能单靠它完成通用的界面识别和点击。**还需要接入 XCUITest、Appium 或专门的模拟器控制工具，Agent 才能真正操作并验证页面。"),
+    text("以上是验收范围。", { wait: 1800 }),
+  ];
   if (has(w.slowRead)) return rounds < 1 ? [call("bash", { command: "git log --oneline -3" })] : [text(s.slowDone, { wait: 1500 })];
   // Multiple narrated tool calls + one Tell + one closing reply in a single turn (INV-2771).
   if (has(w.multiStep)) {
