@@ -1312,11 +1312,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
         taskId: current.taskId, workId: current.id, agentId: agent.id, conversation, turnId, requested: true,
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
-      bus.workAttention.settle(work, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined);
-      // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
-      // ending, which the chat door applied and the web door never reached. A turn that put up a card
-      // has not finished the exchange: a press on it continues this work.
-      const card = decision.status === "answered" && !toolsUsedThisTurn.has("ShowUI") ? read() : undefined;
+      const settled = bus.workAttention.finishRunning(work, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined);
+      // Only a committed answer closes the card. ShowUI waits for a press (INV-1822).
+      const card = settled && decision.status === "answered" && !toolsUsedThisTurn.has("ShowUI") ? read() : undefined;
       if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);

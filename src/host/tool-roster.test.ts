@@ -11,7 +11,7 @@ import { catalogHint, orderChatTools, describeDeferred, lookupPair, RESIDENT_TOO
 import { buildTools, dispatchTool, PERSON_FACING_TOOLS, SILENCE_TOOL } from "./tools.ts";
 import { turnRoster } from "./turn-roster.ts";
 import { resolveProvider } from "./provider.ts";
-import { runEpisode } from "./scenario.ts";
+import { runEpisode, type EpisodeOptions } from "./scenario.ts";
 import { tr } from "../i18n/messages.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -262,23 +262,35 @@ test("reordering only permutes offered objects, including when external discover
   assert.equal(scoped[0]!.name, "Tell");
 });
 
+// Start the job while its request is live. A completed request cannot be reopened to manufacture a callback.
+function workNotice(followUp: string) {
+  let start: (() => void) | undefined;
+  const drive: EpisodeOptions["drive"] = async ({ bus, frontId, say }) => {
+    const attention = bus.workAttention!;
+    start = () => attention.hold(attention.get(frontId, "main")!, "catalog-job");
+    await say("Check the first item.");
+    const work = attention.get(frontId, "main")!;
+    assert.equal(work.wait, "dependency");
+    attention.release(work, "catalog-job");
+    assert.equal(bus.deliverSystem(frontId, "Work has finished.", "main", work).how, "queued");
+    await bus.idle();
+    await say(followUp);
+  };
+  return { drive, startJob() { start?.(); start = undefined; } };
+}
+
 test("a work notice preserves the common chat tools and moves the current catalog into the host context", async () => {
   const seen: { offered: string[]; catalog?: string }[] = [];
+  const notice = workNotice("Check another item.");
   const episode = await runEpisode({
     team: [{ name: "Nova" }], says: [], provider: { ...resolveProvider("anthropic"), promptCaching: false },
     script: ({ offered, system }) => {
+      notice.startJob();
       const catalog = system.split("\n").findLast(line => line.startsWith("FindMcpTool:"));
       seen.push({ offered, catalog });
       return { say: "Finished." };
     },
-    drive: async ({ bus, frontId, say }) => {
-      await say("Check the first item.");
-      const attention = bus.workAttention!;
-      const work = attention.existing(frontId, "main", attention.get(frontId, "main")!.id);
-      assert.equal(bus.deliverSystem(frontId, "Work has finished.", "main", work).how, "queued");
-      await bus.idle();
-      await say("Check another item.");
-    },
+    drive: notice.drive,
   });
   try {
     assert.equal(seen.length, 3);
@@ -298,9 +310,11 @@ test("a work notice preserves the common chat tools and moves the current catalo
 test("a cached GPT schema cannot ask a person during a callback or silence their follow-up", async () => {
   const turns: { offered: string[]; system: string; result: string; bytes: number }[] = [];
   const ask = { question: "Which version?", options: ["A", "B"], default: "A" };
+  const notice = workNotice("Check another version.");
   const episode = await runEpisode({
     team: [{ name: "Nova" }], says: [], provider: { ...resolveProvider("openai"), model: "gpt-6.1-terra" },
     script: ({ offered, system, messages, toolSchemaBytes }) => {
+      notice.startJob();
       turns.push({ offered, system, result: JSON.stringify(messages.at(-1)), bytes: toolSchemaBytes });
       switch (turns.length) {
         case 2: return { calls: [
@@ -312,14 +326,7 @@ test("a cached GPT schema cannot ask a person during a callback or silence their
         default: return { say: "Finished." };
       }
     },
-    drive: async ({ bus, frontId, say }) => {
-      await say("Check the first item.");
-      const attention = bus.workAttention!;
-      const work = attention.existing(frontId, "main", attention.get(frontId, "main")!.id);
-      assert.equal(bus.deliverSystem(frontId, "Work has finished.", "main", work).how, "queued");
-      await bus.idle();
-      await say("Check another version.");
-    },
+    drive: notice.drive,
   });
   try {
     assert.ok(turns[0]!.offered.includes("AskUser"));

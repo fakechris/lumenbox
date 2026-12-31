@@ -154,7 +154,8 @@ for (const recovers of [true, false]) {
   test(`empty reply after successful tools (INV-2032, ${recovers ? "recovers" : "explains how to retry"})`, async t => {
     const greeting = "Hello! I'm Ada. How can I help?";
     const events: string[] = [];
-    const tasks = new TaskStore(null);
+    const path = join(tempDir("empty-reply-"), "tasks.jsonl");
+    const tasks = new TaskStore(path);
     let toolList: string[] = [];
     const trigger = DEFAULT_POLICY.triggerTokens;
     const envTrigger = process.env.AGENTBOX_COMPACT_AT_TOKENS;
@@ -207,6 +208,10 @@ for (const recovers of [true, false]) {
       assert.equal(transcript.filter(entry => "kind" in entry && entry.kind === "results").length, 2, "the unsolicited repeat never ran");
       const last = transcript.at(-1);
       assert.ok(last?.role === "assistant" && "text" in last);
+      const restored = new WorkAttention(undefined, undefined, new TaskStore(path).workRoots);
+      const state = restored.byId(tasks.list().find(row => row.workRoot?.automatic)!.workRoot!.state.id)!;
+      assert.equal(state.status, recovers ? "answered" : "waiting");
+      assert.equal(state.wait, recovers ? undefined : "empty_output");
       if (recovers) {
         assert.equal(last.text, greeting);
       } else {
