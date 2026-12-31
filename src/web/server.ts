@@ -3167,10 +3167,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         // Off local the token is not how a person gets in, so the answer does not offer it (INV-2204).
         if (exposure !== undefined && exposure.level !== "local") { send(res, 401, apiError(decision.reason === "token-in-address" || decision.reason === "token-not-here" ? decision.reason : "sign-in-needed")); return; }
-        send(res, 401, {
-          error:
-            "This UI needs a token. Open it with ?token=… or send an Authorization: Bearer header.",
-        });
+        send(res, 401, apiError("local-ui-token"));
         return;
       }
       if ("setCookie" in decision && decision.setCookie) {
@@ -4625,11 +4622,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           // new tenant's access.
           if (knock.incarnation !== incarnationOf(identity) || principals.isKnown(identity)) {
             knocks.delete(identity);
-            send(res, 409, {
-              error:
-                "That knock went stale — the channel was replaced or the id is already " +
-                "linked. Ask them to send another message.",
-            });
+            send(res, 409, apiError("join-stale"));
             return;
           }
           const role: Role = body.role === "viewer" || body.role === "admin" ? body.role : "driver";

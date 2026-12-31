@@ -43,7 +43,7 @@ export async function testModel(choice: { provider: string; model: string }, cho
   try {
     const turn = await chosen.ask({ instructions: "You are being tested. Call the ping tool once, with no arguments.", input: [{ role: "user", content: "ping" }], tools: [{ name: "ping", description: "Answers pong.", parameters: { type: "object", properties: {} } }] });
     const tools = turn.calls.some(call => call.name === "ping");
-    return { ok: tools, ms: Date.now() - started, tools, ...(tools ? {} : { error: "the model answered but did not call a tool; a supervisor needs tool calls" }) };
+    return { ok: tools, ms: Date.now() - started, tools, ...(tools ? {} : apiError("supervision-no-tool")) };
   } catch (error) {
     return { ok: false, ms: Date.now() - started, error: redact(error instanceof Error ? error.message : String(error)).slice(0, 300) };
   }

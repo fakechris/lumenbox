@@ -21,7 +21,7 @@ export type TurnSink = (event: InTurnEvent) => void;
 export type HostSink = (event: HostTurnEvent) => void;
 
 export type TurnEventBody =
-  | { type: "text"; agentId: string; agentName: string; delta: string }
+  | { type: "text"; agentId: string; agentName: string; delta: string; hostNotice?: "empty_output" }
   /**
    * The model's opening line on a person-opened turn, said alongside its first tool calls
    * (docs/31 layer 1a). Delivered to the chat at once so the person sees the acknowledgement

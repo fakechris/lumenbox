@@ -1115,6 +1115,16 @@ export const STEPS = [
     note: c => `ended ${c.endedIn} ms after the press; turn/execution IDs ${JSON.stringify(c.stopIds)}`,
   },
   {
+    name: "a missing reply stays a localized host notice after reload",
+    act: async c => { await c.send(c.w.modelEmpty); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.empty")), "missing localized empty reply notice"),
+      ...want(!seen.bubbles.some(b => inc(b.text, c.t("ui.next.chat.ended.empty"))), "host notice appeared as an answer"),
+    ],
+    needs: 0,
+    reload: "stays",
+  },
+  {
     name: "model authentication failure keeps recovery advice after reload",
     act: async c => { await c.send(c.w.modelAuth); await c.idle(); },
     expect: async (c, seen) => [

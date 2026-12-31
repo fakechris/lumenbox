@@ -1,3 +1,4 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
 import { ADMIN_WORKSPACE_JS, WORKSPACES } from "./org-workspace-ui.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
@@ -152,13 +153,15 @@ function action(r,label,run,style){
 // A change on its way holds the pane (INV-3846): nothing else on it can be started until it is answered, so two
 // answers never race for the notice and a field cannot offer a second save of what the first already changed.
 let writing=0;
+${REQUEST_FAILURE_JS}
 async function api(path,body){
   if(body){writing++;panel.inert=true}
   try{
-    const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
+    const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},
+      method:body?"POST":"GET",body:body?JSON.stringify(body):undefined}).catch(requestFailed);
     const data=await res.json().catch(()=>null);
     if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
-    if(!res.ok||!data){if([401,403].includes(res.status)){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}throw Error(data?.error||String(res.status))}
+    if(!res.ok||!data){if([401,403].includes(res.status)){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}throw Error(data?.error||"{{ui.request.unreadable}}")}
     return data
   }finally{if(body&&--writing===0)panel.inert=false}
 }

@@ -67,7 +67,16 @@ function imageBlock() {
   else if (state.available && !image.running) box.appendChild(el("p", "why", t("ui.next.boxset.available")));
   box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
   if (!upgradeApp) box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedVersion || state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
-  if (image.last) box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: image.last.outcome, when: new Date(image.last.at).toLocaleString() }) + (image.last.detail ? " · " + image.last.detail : "")));
+  if (image.last) {
+    var last = image.last, outcome = t("ui.next.boxset.result." + last.outcome);
+    box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: outcome, when: new Date(last.at).toLocaleString("{{@locale}}") })));
+    if (last.detail) {
+      var details = el("details", "fold");
+      details.appendChild(el("summary", "", t("ui.next.boxset.result.details")));
+      details.appendChild(el("pre", "raw", last.detail));
+      box.appendChild(details);
+    }
+  }
   if (image.running) {
     box.appendChild(el("div", "needbox", t("ui.next.boxset.updating")));
     // Every line the server kept, in a box that scrolls. It stays at the newest line until the person scrolls up to read,

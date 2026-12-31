@@ -58,6 +58,7 @@ export type TranscriptEntry =
        * `replySince`, so it is never delivered as though the agent had said it.
        */
       host?: true;
+      hostNotice?: "empty_output";
     }
   /** An assistant turn that called tools; carries text and tool_use blocks. */
   | {

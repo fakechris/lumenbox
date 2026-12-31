@@ -218,11 +218,11 @@ function statusRow(entry) {
     return line;
   }
   // A failed turn (INV-2824) is the same kind of line, not a fold that hides the sentence and not something the agent said.
-  if (entry.what === "connection" || entry.what === "failed") {
+  if (entry.what === "connection" || entry.what === "failed" || entry.what === "empty") {
     var fail = el("div", "status-fail");
     var said = el("div", "receipt");
     said.appendChild(el("span", "mark-off", entry.what === "connection" ? "⊘" : "!"));
-    said.appendChild(el("span", "what-said", t(entry.what === "connection" ? "ui.next.chat.ended.connection" : "ui.next.chat.ended.failed")));
+    said.appendChild(el("span", "what-said", t("ui.next.chat.ended." + entry.what)));
     if (entry.at) said.appendChild(el("span", "why", agoText(entry.at)));
     fail.appendChild(said);
     var nl = String.fromCharCode(10);

@@ -88,7 +88,7 @@ test("an answer being written outlasts what the page or the person sends about a
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
     sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
   };
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "postJson"], globals);
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "requestFailed", "unreadableResponse", "postJson"], globals);
   const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(questionCard(page, "q1")); page.restoreEdits!(view, kept); };
   const press = () => all(view).find(node => node.tagName === "BUTTON")!.press!();
   redraw(); press();
@@ -106,7 +106,7 @@ test("an answer being written outlasts what the page or the person sends about a
 test("in every part of the page that is drawn again, a field somebody typed in is theirs; telling the host what was looked at forgets none (INV-3536)", async () => {
   const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
   const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "postJson"], {
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "requestFailed", "unreadableResponse", "postJson"], {
     store: { ui: { forms: {} } }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
     document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
@@ -123,7 +123,7 @@ test("in every part of the page that is drawn again, a field somebody typed in i
 
 test("what is written about one thing is let go only by a request about it; a form named for nothing shows what the server holds after any (INV-3550)", async () => {
   const parts = ["view", "need-focus", "screen-body"], roots = Object.fromEntries(parts.map(id => [id, el("div")])), replies = [true];
-  const page = pageFunctions([...EDITS, "editSentBy", "postJson"], {
+  const page = pageFunctions([...EDITS, "editSentBy", "requestFailed", "unreadableResponse", "postJson"], {
     JSON, document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => { const ok = replies.shift() ?? true; return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve({}) }); },
   });

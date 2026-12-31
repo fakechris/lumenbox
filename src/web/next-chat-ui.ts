@@ -901,7 +901,7 @@ function applyChatEvent(event) {
   else if (event.type === "text" && typeof event.delta === "string") {
     chat.live = chat.live || { text: "", doing: "" };
     if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at;
-    chat.live.text += event.delta;
+    chat.live.text += event.hostNotice === "empty_output" ? t("ui.next.chat.ended.empty") : event.delta;
     scheduleLivePatch();
   }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
