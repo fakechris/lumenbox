@@ -30,6 +30,7 @@ function page() {
   const line = { hidden: true, textContent: "" };
   let drawn = 0, timer = 0;
   const c = vm.createContext({
+    AbortSignal, fetch: async () => ({ status: 502 }),
     next: { view: "chat", loading: false }, boxes: {}, settings: {}, member: {}, panel: {}, chat: { agentId: "", conversation: "main" }, workFiles: {},
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
     setTimeout(fn: () => void, delay: number) { timers.push({ fn, delay, id: ++timer }); return timer; },
@@ -391,4 +392,22 @@ test("a flight snapshot taken after the roster cannot acknowledge an intervening
   await tick(); await p.elapse();
   assert.equal(p.run("next.agents.ada.name"), "Now");
   assert.deepEqual(p.asked(), []);
+});
+
+test("a closed stream with a confirmed expired session stops until the user signs in", async () => {
+  const p = page();
+  let checks = 0, href = "";
+  p.c.fetch = async (url: string) => { assert.equal(url, "/api/me"); checks++; return { status: 401 }; };
+  p.c.location = { href: "https://example.org/?adminAlert=example" };
+  p.c.el = () => ({ style: {} });
+  Object.assign(p.line, { replaceChildren(link: { href: string }) { href = link.href; } });
+  p.run("streamOpen()");
+  const first = p.sources[0]!;
+  first.readyState = 2; first.onerror!();
+  await p.elapse();
+  first.onerror!();
+  await p.elapse();
+  assert.equal(href, p.c.location.href);
+  assert.equal(p.run("stream.state"), "signed-out");
+  assert.deepEqual([checks, p.sources.length, p.timers.length], [1, 1, 0]);
 });

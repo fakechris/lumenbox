@@ -25,6 +25,7 @@ export type GoalRefusal =
   | "goal-stopped";
 
 /** Why nothing ran. `nothing-to-run`: the turn returned before it opened, because what it was for no longer stands. */
+export const NOTHING_TO_RUN_REASON = "the turn returned before it opened";
 export type NotStartedCode = ContinuationRefusal | GoalRefusal | "nothing-to-run";
 
 /** Who cut a running turn short. `host` covers a pause and any other reason the host gives in words. */

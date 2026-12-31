@@ -69,7 +69,7 @@ import type { AcpDelegates } from "./acp-delegate.ts";
 import type { DelegateSessions } from "./delegate-sessions.ts";
 import { classifyFailureOf, classifyStructuredFailureOf, keepFirstSpecific, type FailureCategory } from "./failure-taxonomy.ts";
 import { ToolSchemaGuard } from "./tool-schema-guard.ts";
-import { visibleTo, type Skill } from "./skills.ts";
+import { routineInstructions, visibleTo, type Skill } from "./skills.ts";
 import {
   classifyLimit,
   continuationPrompt,
@@ -1382,7 +1382,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
   const dutySkills = visibleTo(offeredSkills, agent.profile.name, agent.id);
-  const visibleSkillCount = dutySkills.length;
+
   // Project history against the same admission policy used to describe the final tool roster.
   const openingRun = inbound[0]?.routineRunId ? deps.routineRunOf?.(conversation, workId) : undefined;
   if (inbound[0]?.routineRunId && openingRun?.id !== workId && deps.routineRunOf)
@@ -1413,6 +1413,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Both replay paths must use the current roster (INV-3134).
   const replayScope = sharedRoutineScope(inbound);
   const replayTools = replayScope ? narrowTools(effectiveTools, [...replayScope]) : effectiveTools;
+  // Suppress the index and its read-first reminder when the run cannot open files.
+  const hideSkillIndex = routineContext && (!box || !toolAllowed(replayTools, "read_file") || !toolAllowed(openingRun.toolScope, "read_file"));
   const resumable = deps.resumeOf && !isolated
     ? new Set(toolsInBox(currentTools(), { kind: deps.boxKind, workDir: deps.boxWorkDir }).map(t => t.name)) : undefined;
   const canReplay = (name: string, input: Record<string, unknown>) =>
@@ -1458,7 +1460,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       memoryQuery,
       sharedMemory,
       sharedMemoryRecall: historicalRecall(sharedMemoryRecall, generation),
-      skills: offeredSkills,
+      skills: hideSkillIndex ? [] : offeredSkills,
       place: placeOf(registry, agent.id, deps.bundles),
       transcript: readHistory(),
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
@@ -1824,7 +1826,7 @@ ${outcome.text}`;
     system[0] = identity();
   }
   // The transcript keeps the person's words. Only the API copy carries these reminders.
-  const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
+  const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, !hideSkillIndex && dutySkills.length > 0) : undefined;
   const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog, toolMode].filter(Boolean).join("\n\n");
   const canKeep = !continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "";
   const initialSources = sources(), tail = contextTail(initialSources, promptParts, canKeep);
@@ -1832,6 +1834,9 @@ ${outcome.text}`;
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
     if (!volatileInTail) system[1] = { type: "text", text: promptParts.volatile + forkLine, ...cache };
   }
+  // Use the actual roster, including deferred tools. Keep private instructions out of saved context tails.
+  const instructions = bound && routineRun === openingRun && routineRun.routineSlug && !rosterTools.some(t => t.name === "read_file")
+    ? routineInstructions(dutySkills, routineRun.routineSlug) : undefined;
   const beside = [endedNote, standingNotice, tail, opener].filter(Boolean).map(part => `\n\n${part}`).join("");
   // Only where this history holds the words it follows.
   const rememberTail = () => {
@@ -1876,6 +1881,7 @@ ${outcome.text}`;
   }
   // A continued turn still needs its volatile tier somewhere: on the message the wire ends with.
   if (continuing && tail !== undefined) appendUserNudge(messages, tail);
+  if (instructions) appendUserNudge(messages, instructions);
 
   // The prompt in three digests (INV-782): stable prefix, volatile tail, canonical tools. Raw order is compared at fetch.
   // Compare with the previous turn in this conversation
@@ -2056,6 +2062,7 @@ ${outcome.text}`;
     const from = sources(), parts = buildParts(memoryRecall), rebuilt = contextTail(from, parts);
     if (rebuilt !== undefined) appendUserNudge(messages, rebuilt);
     else system[1] = { type: "text", text: [from, parts.volatile + forkLine].filter(Boolean).join("\n\n"), ...cache };
+    if (instructions) appendUserNudge(messages, instructions);
     const restored = retainLiveResults(fresh, messages, answering, system, schemas);
     pressure.refreshed(answering, estimateRequestTokens({ messages, system, tools: schemas }), restored, reason);
     showEvidence(messages, readKept);
