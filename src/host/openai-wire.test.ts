@@ -364,6 +364,10 @@ test("tool_choice crosses the wire: any is required, a named tool is a function 
     ] as Anthropic.Tool[],
   };
   assert.equal(toOpenAIRequest(base).tool_choice, undefined, "absent stays absent");
+  const scoped = { ...base, model: "gpt-6.1-terra", allowedToolNames: ["WebSearch"] };
+  assert.equal(toOpenAIRequest({ ...scoped, tool_choice: { type: "none" } }, true).tool_choice, "none");
+  assert.equal(toOpenAIRequest({ ...scoped, allowedToolNames: [] }, true).tool_choice, "none");
+  assert.ok(!("allowedToolNames" in toOpenAIRequest(scoped)));
   assert.equal(toOpenAIRequest({ ...base, tool_choice: { type: "any" } }).tool_choice, "required");
   assert.deepEqual(toOpenAIRequest({ ...base, tool_choice: { type: "tool", name: "WebSearch" } }).tool_choice, {
     type: "function",

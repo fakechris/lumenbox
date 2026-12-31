@@ -9,6 +9,7 @@ import { Claims } from "./claims.ts";
 import { declaredTools } from "./side-effects.ts";
 import { catalogHint, orderChatTools, describeDeferred, lookupPair, RESIDENT_TOOLS, splitRoster } from "./tool-roster.ts";
 import { buildTools, dispatchTool, PERSON_FACING_TOOLS, SILENCE_TOOL } from "./tools.ts";
+import { turnRoster } from "./turn-roster.ts";
 import { resolveProvider } from "./provider.ts";
 import { runEpisode } from "./scenario.ts";
 import { tr } from "../i18n/messages.ts";
@@ -58,6 +59,30 @@ test("with every flag on, the list a model sees is at most 30 definitions, and e
   }
   const offered = new Set(everything.map(tool => tool.name));
   for (const name of RESIDENT_TOOLS) assert.ok(offered.has(name) || declaredTools().includes(name), `${name} is a real tool`);
+});
+
+test("crossing the direct-tool budget on a callback does not replace the catalog or retain a revoked tool", () => {
+  const roster = (granted: typeof everything, personCanAnswer: boolean) => turnRoster(granted, {
+    stable: true, tailRoster: true, personIsHere: true, personCanAnswer, canNotifyChat: false, silenceOffered: !personCanAnswer,
+    outcome: false, outbound: false, directMcp: [], externalCount: 0, audit: false,
+  });
+  const boundary = [
+    ...everything.filter(t => !PERSON_FACING_TOOLS.has(t.name) && t.name !== SILENCE_TOOL).slice(0, 27),
+    ...everything.filter(t => ["AskUser", "HandOverDesktop", "ShowUI", "Tell", SILENCE_TOOL].includes(t.name)),
+  ];
+  for (const list of [boundary, everything]) {
+    const notice = roster(list, false), user = roster(list, true);
+    assert.deepEqual(notice.schemas, user.schemas);
+    assert.ok(user.schemas.length <= 30);
+    for (const turn of [notice, user]) {
+      assert.ok(turn.schemas.some(t => t.name === "FindMcpTool"));
+      assert.ok([...turn.tools, ...turn.deferred].some(t => t.name === "Tell"));
+    }
+    assert.ok(![...notice.tools, ...notice.deferred].some(t => t.name === "AskUser"));
+    assert.ok(user.tools.some(t => t.name === "AskUser"));
+    const revoked = roster(list.filter(t => t.name !== "AskUser"), true);
+    assert.ok(![...revoked.schemas, ...revoked.deferred].some(t => t.name === "AskUser"));
+  }
 });
 
 test("a list already within budget is sent whole: a narrowed verifier keeps its four tools and gets no pair", () => {
@@ -260,5 +285,44 @@ test("a work notice preserves the common chat tools and moves the current catalo
     const count = first!.offered.indexOf("UseMcpTool") + 1;
     assert.ok(count > 1);
     assert.deepEqual(first!.offered.slice(0, count), notice!.offered.slice(0, count));
+  } finally { episode.cleanup(); }
+});
+
+test("a cached GPT schema cannot ask a person during a callback or silence their follow-up", async () => {
+  const turns: { offered: string[]; system: string; result: string; bytes: number }[] = [];
+  const ask = { question: "Which version?", options: ["A", "B"], default: "A" };
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: [], provider: { ...resolveProvider("openai"), model: "gpt-6.1-terra" },
+    script: ({ offered, system, messages, toolSchemaBytes }) => {
+      turns.push({ offered, system, result: JSON.stringify(messages.at(-1)), bytes: toolSchemaBytes });
+      switch (turns.length) {
+        case 2: return { calls: [
+          { call: "AskUser", input: ask },
+          { call: "UseMcpTool", input: { tool: "AskUser", arguments: ask } },
+        ] };
+        case 4: return { call: SILENCE_TOOL, input: { reason: "No news" } };
+        case 5: return { call: "AskUser", input: ask };
+        default: return { say: "Finished." };
+      }
+    },
+    drive: async ({ bus, frontId, say }) => {
+      await say("Check the first item.");
+      const attention = bus.workAttention!;
+      const work = attention.existing(frontId, "main", attention.get(frontId, "main")!.id);
+      assert.equal(bus.deliverSystem(frontId, "Work has finished.", "main", work).how, "queued");
+      await bus.idle();
+      await say("Check another version.");
+    },
+  });
+  try {
+    assert.ok(turns[0]!.offered.includes("AskUser"));
+    assert.ok(turns.every(t => t.bytes === turns[0]!.bytes));
+    assert.match(turns[1]!.system, /Do not call these tools.*AskUser/);
+    assert.match(turns[2]!.result, /not among the tools/);
+    assert.match(turns[2]!.result, /unavailable/);
+    assert.match(turns[3]!.system, /Do not call these tools.*NothingToSay/);
+    assert.match(turns[4]!.result, /cannot end silently/);
+    assert.equal(episode.score.questions, 1);
+    assert.ok(episode.observations.some(item => item.name === "AskUser:delivered"));
   } finally { episode.cleanup(); }
 });

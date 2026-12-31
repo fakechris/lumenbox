@@ -12,6 +12,7 @@ import type { ResultChecks } from "./result-check-policy.ts";
 import { bindExecution, followScope } from "./derived-execution.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo, owedWorldOf } from "./work-owed.ts"; import { withReports } from "./fork-report.ts";
+import { turnRoster } from "./turn-roster.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer, unavailableMessage, type NotOffered } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
@@ -154,11 +155,9 @@ import {
   FORK_PROMPT_LINE,
   isForkConversation,
   PARALLEL_SAFE_TOOLS,
-  PERSON_FACING_TOOLS,
-  PERSON_RESPONSE_TOOLS,
   SILENCE_TOOL,
   PARALLEL_TOOL_LIMIT,
-  buildTools, toolOffers, toolsInBox, routineAllowsTool, routineAllowsGatewayTool,
+  buildTools, toolOffers, toolsInBox, routineAllowsTool,
   dispatchTool, boxErrorOutcome,
   type ToolContext,
   type ToolOutcome,
@@ -166,8 +165,8 @@ import {
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { forwardedFor } from "./fork-handoff.ts";
 import { turnSource } from "./usage-source.ts";
-import { applyRoutineOutcomeRoster, resolveTurnWorkId, quietRoutineEnd, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
-import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
+import { resolveTurnWorkId, quietRoutineEnd, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
+import { hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-policy.ts";
 import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
@@ -190,7 +189,7 @@ import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits
 import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { byToolName, catalogHint, executionTarget, lookupPair, orderChatTools, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
+import { byToolName, executionTarget, sharedRoutineScope } from "./tool-roster.ts";
 import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -1531,8 +1530,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
   // What earlier turns of this audience were sent stays where it was sent (host-context.ts).
+  const stableChat = conversation === MAIN_CONVERSATION && volatileInTail && !audit && !isolated && !routineContext &&
+    !deps.templateSetup && !deps.evalMode && !replayScope && provider.wire === "openai" && /^(openai\/)?gpt-/i.test(provider.model);
   const sentBefore = volatileInTail ? new HostContext({
-    deltaBudget: deps.contextDeltaBudget,
+    deltaBudget: deps.contextDeltaBudget, restartOnAudienceChange: stableChat,
     transcript: registry.transcriptPathFor(agent.id, historyConversation),
     audience: [personOf(deps.caller), inbound[0] && laneOf(inbound[0]), contextMode, !!audit],
     kept: [...ownMemory, ...sharedMemory, ...(org?.surfacedFor(...orgReader) ?? []).map(({ item }) => item)],
@@ -1724,7 +1725,7 @@ ${outcome.text}`;
   /**
    * Whether this is a turn nobody is waiting on (INV-775): a teammate's wake, a fork landing,
    * a schedule, a webhook, a listener, or a room message that named nobody. Only then is
-   * `NothingToSay` offered. A person's own turn is never one — nor a resume of one, which
+   * `NothingToSay` executable. A person's own turn is never one — nor a resume of one, which
    * continues work somebody asked for.
    */
   let silenceOffered =
@@ -1761,31 +1762,21 @@ ${outcome.text}`;
   }
 
   let offered = currentTools()
-    // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined)
       && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined)
       && (tool.name !== "OrgSkills" || (deps.orgSkills !== undefined && deps.orgSkills.mode() !== "single-machine" && !isolated && !audit)))
-    .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
-    // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
-    .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
     .filter(tool => !deps.evalMode || !EVAL_WITHHELD_TOOLS.has(tool.name))
-    // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
-    // wherever a person opened the turn and is reading for the answer.
-    .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
     .filter(tool => bound || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
   if (routineOutcomeOffered) offered = offered.map(withRunCalls);
-  const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered, policyView?.hasUpdates);
-  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
-    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
-  const deferred = roster.deferred;
-  const scoped = [...roster.resident, ...directMcp, ...lookupPair(externalCount, deferred, discovering, tailRoster)]
-    .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
-    .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-
-  const tools = tailRoster ? orderChatTools(scoped, directMcp, PERSON_FACING_TOOLS, SILENCE_TOOL) : scoped;
+  const { tools, deferred, schemas, catalog, mode: toolMode } = turnRoster(
+    toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), {
+      stable: stableChat && !unbound, tailRoster, personIsHere, personCanAnswer, canNotifyChat, silenceOffered,
+      outcome: routineOutcomeOffered, updates: policyView?.hasUpdates, directMcp, externalCount, discovering, routineScope, audit: !!audit,
+      outbound: routineOutcomeOffered && (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true),
+    });
   const rosterTools = [...tools, ...deferred];
   const readKept = rosterTools.some(tool => tool.name === "ReadKept");
   if (!audit && deps.hooks?.has("PreCompact")) {
@@ -1836,8 +1827,7 @@ ${outcome.text}`;
   }
   // The transcript keeps the person's words. Only the API copy carries these reminders.
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, !hideSkillIndex && dutySkills.length > 0) : undefined;
-  const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
-  const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
+  const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog, toolMode].filter(Boolean).join("\n\n");
   const canKeep = !continuing && inbound[0]?.noticeOf === undefined && turnText.trim() !== "";
   const initialSources = sources(), tail = contextTail(initialSources, promptParts, canKeep);
   if (initialSources) {
@@ -1899,7 +1889,7 @@ ${outcome.text}`;
   const promptFingerprint: PromptFingerprint = {
     stable: promptHashOf(stable()),
     volatile: promptHashOf(promptParts.volatile),
-    tools: promptHashOf(toolsFingerprintOf(tools)),
+    tools: promptHashOf(toolsFingerprintOf(schemas)),
   };
   const ledgerConversation = conversation !== MAIN_CONVERSATION ? conversation : undefined;
   const previousFingerprint = deps.turns?.lastPromptFingerprint(agent.id, ledgerConversation);
@@ -2073,8 +2063,8 @@ ${outcome.text}`;
     if (rebuilt !== undefined) appendUserNudge(messages, rebuilt);
     else system[1] = { type: "text", text: [from, parts.volatile + forkLine].filter(Boolean).join("\n\n"), ...cache };
     if (instructions) appendUserNudge(messages, instructions);
-    const restored = retainLiveResults(fresh, messages, answering, system, tools);
-    pressure.refreshed(answering, estimateRequestTokens({ messages, system, tools }), restored, reason);
+    const restored = retainLiveResults(fresh, messages, answering, system, schemas);
+    pressure.refreshed(answering, estimateRequestTokens({ messages, system, tools: schemas }), restored, reason);
     showEvidence(messages, readKept);
     if (signal.aborted) throw new TurnAborted();
   }
@@ -2216,7 +2206,7 @@ ${outcome.text}`;
     emit({ type: "round", agentId: agent.id, round });
 
     // Only restored bytes may be discounted, and only for the soft trigger.
-    let requestEstimate = estimateRequestTokens({ messages, system, tools });
+    let requestEstimate = estimateRequestTokens({ messages, system, tools: schemas });
     const wire = `${answering.label}|${answering.baseUrl ?? ""}`;
     let estimated = calibratedTokens(wire, requestEstimate.total);
     const historySize = estimated - calibratedTokens(wire, requestEstimate.floor);
@@ -2227,14 +2217,14 @@ ${outcome.text}`;
         [...tools, ...deferred].some(t => t.name === "Checkpoint")) {
       appendUserNudge(messages, progressReminder(chinese));
       readLoad.nudged = true;
-      requestEstimate = estimateRequestTokens({ messages, system, tools });
+      requestEstimate = estimateRequestTokens({ messages, system, tools: schemas });
       estimated = calibratedTokens(wire, requestEstimate.total);
     }
     if (round > 0 && pressure.needed(answering, requestEstimate, messages.length)) {
       await refreshContext("history");
       if (closingReply && !audit) appendUserNudge(messages, closingNudge(chinese, interimDelivered));
       if (deps.policy?.isStopped(agent.id)) return;
-      requestEstimate = estimateRequestTokens({ messages, system, tools });
+      requestEstimate = estimateRequestTokens({ messages, system, tools: schemas });
       estimated = calibratedTokens(wire, requestEstimate.total);
     }
     // Said once per turn whether or not it is a problem: the prompt's size was invisible
@@ -2244,7 +2234,7 @@ ${outcome.text}`;
     if (round === 0) {
       console.error(
         `[prompt] ${agent.profile.name}: system+tools ≈ ${calibratedTokens(wire, requestEstimate.floor)} ` +
-          `tokens, whole request ≈ ${estimated} (${tools.length} tools)`
+          `tokens, whole request ≈ ${estimated} (${schemas.length} tools)`
       );
     }
     // The floor is compared calibrated too (verification review): an uncalibrated
@@ -2282,7 +2272,7 @@ ${outcome.text}`;
         // The estimate must describe the payload actually sent (verification review):
         // calibrating the wire against a pre-prune figure taught the factor that
         // requests are cheaper than they are, and every later estimate inherited it.
-        requestEstimate = estimateRequestTokens({ messages, system, tools });
+        requestEstimate = estimateRequestTokens({ messages, system, tools: schemas });
       }
     }
 
@@ -2295,7 +2285,7 @@ ${outcome.text}`;
       const permit = task && audit.planId ? deps.resultChecks?.reserve(task, audit.planId, agent.id, answering) : undefined;
       if (!permit?.allowed) { emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: permit?.reason ?? "This result check has no spending authority." }); return; }
     }
-    const offered = outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools;
+    const offered = outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : schemas;
     const context = observed?.snapshot(system, offered, messages, requestEstimate, answering, history);
     const links = { task: taskBinding?.taskId, fork: activeFork?.id, parent: taskBinding?.parent,
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
@@ -2325,6 +2315,7 @@ ${outcome.text}`;
           : {}),
         ...effortConfig(answering, "turn", deps.effort),
         system,
+        ...(schemas.length !== tools.length && answering.wire === "openai" ? { allowedToolNames: tools.map(t => t.name) } : {}),
         tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
         messages: worker ? worker.request(messages, chinese) : recall ? recall.request(outgoing()) : outgoing(),
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),

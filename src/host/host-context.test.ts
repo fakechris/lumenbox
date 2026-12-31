@@ -492,3 +492,40 @@ test("the opted-in model receives the new directory before its optional bios, wi
     }
   } finally { cleanup(); }
 });
+
+test("OpenAI main chat reuses the transcript through a callback without replaying either lane's private context", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const capture: Capture = { params: [] };
+    const client = fakeModelReplying([answer("research ".repeat(6000)), answer("received"), answer("follow-up"), answer("next")], { capture, streamText: true });
+    const send = async (fromId: string, text: string) => {
+      await runTurn(ada, [{ id: text, fromId, admissionKind: fromId === "user" ? "person" : undefined, fromName: fromId, text, priority: false, receivedAt: "" }], new AbortController().signal,
+        { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
+          provider: { ...PROVIDER, wire: "openai", model: "gpt-6.1-terra" } });
+      return toOpenAIRequest(capture.params.at(-1) as Anthropic.MessageCreateParamsNonStreaming);
+    };
+    const first = await send("user", "Research it");
+    const notice = await send("system", "Work finished");
+    const follow = await send("user", "What changed?");
+    const next = await send("user", "Go on");
+    const official = capture.params.map(p => toOpenAIRequest(p as Anthropic.MessageCreateParamsNonStreaming, true));
+    const names = (index: number) => {
+      const choice = official[index]!.tool_choice;
+      assert.ok(typeof choice === "object" && choice.type === "allowed_tools");
+      return choice.allowed_tools.tools.map(t => t.function.name);
+    };
+    assert.deepEqual(official[1]!.tools, official[2]!.tools);
+    assert.ok(names(1).includes("NothingToSay") && !names(2).includes("NothingToSay"));
+    assert.ok(names(2).includes("Tell") && !names(1).includes("Tell"));
+    assert.equal(notice.tool_choice, undefined, "no unsupported choice for compatible endpoints");
+    assert.ok(notice.messages.some(m => typeof m.content === "string" && m.content.length >= 54000));
+    assert.deepEqual(follow.tools, notice.tools);
+    assert.deepEqual(first.tools, notice.tools);
+    assert.deepEqual(follow.messages.slice(0, notice.messages.length - 1), notice.messages.slice(0, -1));
+    assert.doesNotMatch(JSON.stringify(notice.messages.slice(0, -1)), /<host_context>/);
+    assert.doesNotMatch(JSON.stringify(follow.messages.slice(0, -1)), /<host_context>/);
+    assert.match(JSON.stringify(follow.messages.at(-1)), /<host_context>/);
+    assert.deepEqual(next.messages.slice(0, follow.messages.length), follow.messages);
+  } finally { cleanup(); }
+});

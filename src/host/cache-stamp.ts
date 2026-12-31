@@ -3,7 +3,7 @@ import { buildInfo, type BuildInfo } from "./build-info.ts";
 import type { PrefixReport } from "./cache-prefix.ts";
 
 // Bump when the host changes cache policy, independently of the release number.
-export const CACHE_POLICY = "context-delta-v1";
+export const CACHE_POLICY = "context-delta-v2";
 export type CacheStamp = BuildInfo & { deployment: string; policy: string };
 const processId = randomUUID();
 export function cacheStamp(env: Record<string, string | undefined>): CacheStamp {
