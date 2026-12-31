@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { API } from "typescript/unstable/sync";
-import type { Node, SourceFile } from "typescript/unstable/ast";
-import { isClassDeclaration, isClassExpression, isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
+import { API } from "typescript/sync";
+import type { Node, SourceFile } from "typescript/ast";
+import { isClassDeclaration, isClassExpression, isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/ast/is";
 
 import { otherWriters } from "./other-writers.ts";
 
@@ -56,7 +56,7 @@ export function inventory(file: string, tree: SourceFile) {
 export function executionWrites(): Site[] {
   const api = new API();
   try {
-    const snapshot = api.updateSnapshot({ openProjects: [join(root, "..", "tsconfig.json")] });
+    const snapshot = api.createSnapshot({ openProjects: [join(root, "..", "tsconfig.json")] });
     const program = snapshot.getProjects()[0]!.program;
     const sites = [];
     const other = new Map(otherWriters);

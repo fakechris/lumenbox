@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import { API } from "typescript/unstable/sync";
-import type { Node } from "typescript/unstable/ast";
-import { isCallExpression, isIdentifier, isPropertyAccessExpression, isIfStatement, isReturnStatement, isContinueStatement } from "typescript/unstable/ast/is";
+import { API } from "typescript/sync";
+import type { Node } from "typescript/ast";
+import { isCallExpression, isIdentifier, isPropertyAccessExpression, isIfStatement, isReturnStatement, isContinueStatement } from "typescript/ast/is";
 import { register, recovery } from "./testing/execution-register.ts";
 
 import assert from "node:assert/strict";
@@ -40,7 +40,7 @@ test("execution state ownership covers each discovered writer, including additio
 test("report routine control flow and reviewed recovery limits", () => {
   const api = new API();
   try {
-    const snapshot = api.updateSnapshot({ openProjects: [join(import.meta.dirname, "../../tsconfig.json")] });
+    const snapshot = api.createSnapshot({ openProjects: [join(import.meta.dirname, "../../tsconfig.json")] });
     const program = snapshot.getProjects()[0]!.program;
     // Scan inert fixtures in this very source file. Moving an existing write into
     // either form of class must change its registered owner even at equal counts.

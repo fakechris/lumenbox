@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join, relative } from "node:path";
 import { readFileSync } from "node:fs";
-import { API } from "typescript/unstable/sync";
-import type { Node } from "typescript/unstable/ast";
-import { SyntaxKind } from "typescript/unstable/ast";
+import { API } from "typescript/sync";
+import type { Node } from "typescript/ast";
+import { SyntaxKind } from "typescript/ast";
 import {
   isCallExpression, isElementAccessExpression, isIdentifier, isImportDeclaration, isImportSpecifier,
   isNamedImports, isNoSubstitutionTemplateLiteral, isObjectLiteralExpression,
   isPropertyAccessExpression, isPropertyAssignment, isSpreadAssignment, isStringLiteral,
-} from "typescript/unstable/ast/is";
+} from "typescript/ast/is";
 
 // This is a review inventory, never runtime authorization. The evidence at a call
 // site must survive a rename, formatting change or unrelated comment. A new caller,
@@ -110,7 +110,7 @@ function principalImports(file: string, tree: Node) {
 test("every production user admission exposes its reviewed source and execution evidence", () => {
   const root = join(import.meta.dirname, ".."), api = new API();
   try {
-    const snapshot = api.updateSnapshot({ openProjects: [join(root, "..", "tsconfig.json")] });
+    const snapshot = api.createSnapshot({ openProjects: [join(root, "..", "tsconfig.json")] });
     const program = snapshot.getProjects()[0]!.program;
     const rows: string[] = [];
     const systems: string[] = [];
