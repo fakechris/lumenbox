@@ -421,7 +421,18 @@ export const STEPS = [
     name: "a message sent: the agent works and the working line says what it is doing",
     // Read while it works: the first step starts within a second, and the line must name it, whatever it says.
     act: async c => { await c.send(c.w.report); await until(c.page, async () => (await c.seen()).live.length > 0, 10000); await c.page.waitForTimeout(900); },
-    expect: async (_c, seen) => want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+    expect: async (c, seen) => {
+      const order = await c.page.locator(".thread").evaluate((thread, title) => {
+        const question = [...thread.querySelectorAll(".msg-me")].find(node => node.textContent.includes(title));
+        const pin = [...thread.querySelectorAll("button.pin")].find(node => node.textContent.includes(title));
+        const live = thread.querySelector(".livebar");
+        return [question, pin, live].map(node => node?.getBoundingClientRect().top ?? null);
+      }, c.w.report);
+      return [
+        ...want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+        ...want(order.every(y => y !== null) && order[0] < order[1] && order[1] < order[2], "request, task and progress out of order: " + JSON.stringify(order)),
+      ];
+    },
     needs: 0,
     reload: "mid-turn",
   },
