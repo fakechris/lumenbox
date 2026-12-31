@@ -208,10 +208,21 @@ export class ForkEvents {
     this.path = path ?? undefined;
     if (this.path === undefined || !existsSync(this.path)) return;
     try {
+      const checked: ForkChild["steps"] = [];
       for (const line of readFileSync(this.path, "utf8").split("\n")) {
         if (line.trim() === "") continue;
         this.lines += 1;
-        try { this.apply(JSON.parse(line) as ForkEvent); } catch { /* a torn line: one step lost, the fork stays */ }
+        try {
+          const event = JSON.parse(line) as ForkEvent;
+          if (!event || typeof event !== "object") throw new Error("invalid fork event");
+          const step = this.apply(event)?.steps.at(-1);
+          if (step?.check) checked.push(step);
+        } catch {
+          // A lost step may have replaced any earlier report. Compaction removes this
+          // damaged line, so it must also remove the checks the line invalidated.
+          for (const step of checked) delete step.check;
+          checked.length = 0;
+        }
       }
     } catch (error) {
       this.onWarn(`fork-events: cannot read ${this.path} (${error instanceof Error ? error.message : String(error)})`);

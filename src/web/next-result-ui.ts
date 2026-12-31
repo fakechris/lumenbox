@@ -15,6 +15,7 @@
  * is shown where it did not. The files open where the card stands, and the look can be put off
  * (next-need-ui.ts). The card stands above the conversation with whatever else waits (next-dock-ui.ts).
  */
+import { NOTHING_TO_RUN_REASON } from "../agents/turn-outcome.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS } from "../host/delivery-report.ts";
 
 export const NEXT_RESULT_JS = `
@@ -143,6 +144,12 @@ function planFeedback(card, todos) {
 function interruptedLine() {
   var attention = chat.plan && chat.plan.attention;
   if (!attention || attention.status !== "waiting" || attention.wait !== "interrupted" || !attention.said) return null;
+  // Older records do not say whether this was a redundant notification. Claim neither failure nor success.
+  if (!attention.unread?.length && attention.said === ${JSON.stringify(NOTHING_TO_RUN_REASON)}) {
+    var note = el("div", "receipt", t("ui.work.noStart"));
+    if (note.dataset) note.dataset.interrupted = "1";
+    return note;
+  }
   var line = el("div", "status-fail"), said = el("div", "receipt"), detail = el("details", "fold");
   if (line.dataset) line.dataset.interrupted = "1";
   var unread = attention.unread && attention.unread.length;

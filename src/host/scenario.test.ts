@@ -154,7 +154,8 @@ for (const recovers of [true, false]) {
   test(`empty reply after successful tools (INV-2032, ${recovers ? "recovers" : "explains how to retry"})`, async t => {
     const greeting = "Hello! I'm Ada. How can I help?";
     const events: string[] = [];
-    const tasks = new TaskStore(null);
+    const path = join(tempDir("empty-reply-"), "tasks.jsonl");
+    const tasks = new TaskStore(path);
     let toolList: string[] = [];
     const trigger = DEFAULT_POLICY.triggerTokens;
     const envTrigger = process.env.AGENTBOX_COMPACT_AT_TOKENS;
@@ -207,6 +208,10 @@ for (const recovers of [true, false]) {
       assert.equal(transcript.filter(entry => "kind" in entry && entry.kind === "results").length, 2, "the unsolicited repeat never ran");
       const last = transcript.at(-1);
       assert.ok(last?.role === "assistant" && "text" in last);
+      const restored = new WorkAttention(undefined, undefined, new TaskStore(path).workRoots);
+      const state = restored.byId(tasks.list().find(row => row.workRoot?.automatic)!.workRoot!.state.id)!;
+      assert.equal(state.status, recovers ? "answered" : "waiting");
+      assert.equal(state.wait, recovers ? undefined : "empty_output");
       if (recovers) {
         assert.equal(last.text, greeting);
       } else {
@@ -6680,6 +6685,53 @@ test("an agent finds what a teammate decided in another conversation, reads it b
   } finally {
     episode.cleanup();
   }
+});
+
+test("a recap on main can find this agent's earlier topic without mistaking a teammate's files for chat (INV-3989)", async () => {
+  const { transcriptIndexFor } = await import("./transcript-index.ts");
+  const other = "feishu-oc_planning";
+  let phase = 0, hint = "", hits = "", source = "", self = "";
+  const episode = await runEpisode({
+    team: [{ name: "Atlas" }, { name: "Nova" }], says: [],
+    script: ({ messages }) => {
+      const last = JSON.stringify(messages.at(-1)).replaceAll("\\n", "\n").replaceAll('\\"', '"');
+      switch (phase++) {
+        case 0: return { say: "收到，周三复核样稿。" };
+        case 1: return { call: "UseMcpTool", input: { tool: "ReadHistory", arguments: {} } };
+        case 2: {
+          hint = last;
+          const args = /SearchHistory\((\{[^}]+\})\)/.exec(hint);
+          if (!args) return { say: "只能看到当前会话。" };
+          return { call: "UseMcpTool", input: { tool: "SearchHistory", arguments: JSON.parse(args[1]!) } };
+        }
+        case 3: {
+          hits = last;
+          const match = /you · (feishu-oc_planning) (\S+) ·/.exec(hits);
+          if (!match) return { say: "没有找到可核对的旧话题。" };
+          return { call: "ReadHistory", input: { conversation: match[1], around: match[2] } };
+        }
+        default:
+          source = last;
+          return { say: source.includes("周三复核样稿") ? "飞书话题里，我们约好周三复核样稿。" : "无法确认。" };
+      }
+    },
+    drive: async ({ registry, frontId, bus, say }) => {
+      self = frontId;
+      registry.appendTranscript(registry.resolve("Nova").id, { role: "assistant", text: "Nova unrelated draft", at: new Date().toISOString() });
+      bus.sendFromUser(frontId, "我们约好周三复核样稿。", fixtureAdmission({ conversation: other }));
+      await bus.wake(frontId); await bus.idle();
+      await say("总结一下之前我们都讨论过什么");
+      transcriptIndexFor(registry).close();
+    },
+  });
+  try {
+    assert.match(hint, /SearchHistory/);
+    assert.ok(hint.includes(self));
+    assert.doesNotMatch(hint, /周三复核样稿/);
+    assert.match(hits, /feishu-oc_planning/);
+    assert.doesNotMatch(hits, /总结一下之前|Nova unrelated draft/);
+    assert.match(source, /周三复核样稿/);
+  } finally { episode.cleanup(); }
 });
 
 test("delegated, colleague reported, coordinator converges (INV-2037)", async () => {

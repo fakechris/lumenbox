@@ -62,6 +62,8 @@ export interface HostContextInput {
   /** The transcript this turn's history is read from. */
   transcript: string;
   audience: readonly unknown[];
+  /** Callback tails are temporary. A human may reuse only the current uninterrupted audience chain. */
+  replay?: "same-audience" | "current-only";
   /** Every memory and organisation item this turn may be shown, the recalls it is shown, and the text of the sections that quote others. */
   kept: MemoryRecall["records"];
   shown: readonly MemoryRecall[];
@@ -209,8 +211,13 @@ export class HostContext {
   /** The newest whole tier this audience was sent and the changes after it, while all of it may still be shown. */
   private chain(): Sent[] {
     const file = this.initial ? undefined : fileVersion(this.path);
-    const mine = read(this.path).filter(one => one.audience === this.audience);
+    const records = read(this.path);
+    const mine = records.filter(one => one.audience === this.audience);
     this.initial ??= { file, revision: mine.length ? digest(mine.at(-1)) : undefined };
+    // Re-inserting an old lane's context would invalidate the transcript all
+    // the way back to its first turn. Start with fresh facts at the new tail.
+    if (this.input.replay === "current-only" ||
+        (this.input.replay === "same-audience" && records.at(-1)?.audience !== this.audience)) return [];
     const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
     if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
     if (chain.some((r, i) => i > 0 && r.previous !== undefined && r.previous !== digest(chain[i - 1]))) return [];

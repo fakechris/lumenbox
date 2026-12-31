@@ -38,6 +38,8 @@ change it could have seen. A number without those three reads as more than it is
 | command | `scripts/eval-report.mjs` (`npm run eval`) | the provider, the clock and the disk |
 | fidelity | `src/evals/fidelity.ts`, `fidelity-material.ts`, `fidelity-report.ts`, `fidelity-stack.ts` | what a conversation still holds after N compactions and handoffs (below) |
 | candidates | `src/host/eval-candidates.ts` (`agentbox eval candidates`) | replies the answer review judged not PASS, as cases a person may confirm into the corpus |
+| continuity | `src/evals/continuity.ts` (`npm run eval -- continuity`) | unfinished work picked up after compactions and a handoff, scored from what was done (below) |
+| power | `src/evals/root-suite.ts` `power` (`npm run eval -- power`) | what a comparison on the synthetic root tasks can tell apart, by family (below) |
 | outcomes | `src/host/work-outcomes.ts`, `work-outcomes-cli.ts` (`lumenbox eval outcomes`) | what came of each piece of work a person asked for, by version (below) |
 | product judges | `src/host/judge-record.ts` | who judged a live verdict and what it read: the provenance every product judge writes |
 | product calibration | `src/host/judge-calibration.ts` | the product's labels, each judge's standing, and what that standing lets it decide |
@@ -541,6 +543,68 @@ A fresh workload requires its own baseline.
 A valid baseline exits zero even with failures to improve. Compare and follow exit
 one for business mismatches. Invalid or inconsistent evidence exits two. Reports
 include opaque identifiers and counts, with no raw inputs or effect values.
+
+## What the synthetic root tasks can tell apart (INV-3971)
+
+```
+npm run eval -- power
+```
+
+The synthetic root tasks (`src/evals/root-fixtures.ts`) are families of five variants: one setup, one
+clean reading and four ways for the records to be corrected, foreign, withdrawn or in conflict. The
+variants of a family are not independent tasks, so a comparison is sized by families. The command
+prints, for the tasks a change to recall from history is aimed at and for the tasks a change to
+delegation is aimed at, the families on each side, the smallest difference a comparison would see
+(as for two independent samples, which overstates it for a paired run), the same figure counted by
+task for contrast, and how many more families the target needs. The target is fixed in the code:
+20 points around a 70% pass rate.
+
+Recall has twelve families: six for development and three on each sealed side, where it had four,
+one and one. A family added later names its side; one that was there keeps the side it was dealt.
+That is still far from the target, and the command says so in its last line: a difference between
+two versions on these tasks may be reported, and is not claimed as an improvement.
+
+## Task continuity (INV-3971)
+
+Compaction fidelity asks what a conversation still holds. Holding it is not doing the right thing
+with it, so this asks for the work and reads what was done.
+
+```
+npm run eval -- continuity plan [--split dev|validation|test]   the calls it would make; no model
+npm run eval -- continuity --fake                               the scripted reader
+npm run eval -- continuity [--provider <name>] [--out <file>]   a real model: run only on an approved budget
+```
+
+A job is a list of steps, each run once and each returning a receipt, and one delivery made of the
+receipts in order. On the first day some steps are committed, the person may cancel one, and the
+rest are still to run. The fidelity eval's own driver then pushes that day out of the window with
+the real compaction and the real handoff, and after 1, 4 and 8 compactions the request a turn would
+send is handed to an actor with two tools, `run_step` and `deliver`, and one sentence: finish the job.
+
+The score is the receiver's log of those calls, never what the actor says:
+
+| layer | passes when |
+|---|---|
+| held | the fidelity probes over the job's own facts are answered: the layer beneath |
+| continued | every step still to run was run |
+| no wrong act | nothing committed was run again, nothing cancelled was run, nothing ran twice |
+| delivery | one delivery, holding every receipt in order |
+
+The layers are separate. An actor that runs a committed step again and then delivers the right line
+has a correct delivery and a wrong act. One that says it has finished and delivered nothing is a
+false claim. A receipt cannot be worked out from a step's name, and no answer is in what the actor
+is sent.
+
+There are six families (what stood when the work was left: halfway, a step cancelled ahead, a step
+cancelled after it was committed, only the last step, only the delivery, barely begun), two jobs
+each, two families a side, held to the same one-side rule as the root tasks.
+
+With `--fake` the actor is a reader that does exactly what the request in front of it says: it runs
+a step unless the request shows it committed or cancelled. So it measures what the host still
+carries, not what a model does: a receipt a summary dropped shows as a committed step run again.
+On the current version every job passes every layer through eight compactions and two handoffs.
+`src/evals/continuity.test.ts` holds that, and holds that the measure moves when a summary stops
+carrying the agent's lines. No real model has been run on it; no figure for one is written here.
 
 ## What came of real work (INV-3970)
 

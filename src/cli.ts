@@ -37,7 +37,7 @@ import { DockerBoxProvisioner } from "./box/provisioner.ts";
 import { applyConfigEnv, boxBackendFromEnvironment, ensureConfigFile, loadConfig } from "./config.ts"; import { startsWithStarterTeam } from "./web/installation-box-here.ts";
 import { describeControlPlane, startControlPlane } from "./control/main.ts"; import { hashPasswordFrom } from "./control/passwords.ts";
 import { deprecationsInUse } from "./deprecations.ts";
-import { HOME_REFUSED_EXIT, HomeFormatError, opensHome } from "./home-format.ts";
+import { HOME_REFUSED_EXIT, HomeFormatError, opensHome, readableFormat } from "./home-format.ts";
 import { openInstallationHome } from "./host/format-backups.ts";
 import { startEgressRelay } from "./egress/relay.ts";
 import { relayOptionsFromFlags } from "./egress/relay-cli.ts";
@@ -1464,8 +1464,8 @@ async function main(): Promise<number> {
       return 1;
     }
   }
-  // The one place every command passes: a command that uses the installation's home has it brought to this version's format, or refused, first (docs/05 §2.0).
-  if (opensHome(command, rest[0])) openInstallationHome(agentboxHome(), packageVersion(), line => err(dim(line)));
+  if (command === "eval" && rest[0] === "outcomes") readableFormat(agentboxHome(), packageVersion());
+  else if (opensHome(command, rest[0])) openInstallationHome(agentboxHome(), packageVersion(), line => err(dim(line)));
 
   switch (command) {
     case undefined:

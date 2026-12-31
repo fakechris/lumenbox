@@ -550,6 +550,9 @@ test("a scheduled noop with an empty final response is silent in the ledger, tra
       assert.deepEqual(await scheduler.runNow("check"), { ok: true });
       await world.settled();
       assert.equal(scheduler.runs("check")[0]?.outcome, "noop");
+      const restarted = world.start();
+      assert.deepEqual(restarted.runs("check").map(run => run.outcome), ["noop"]);
+      await world.settled();
       assert.deepEqual(world.pushed, []);
       const entries = registry.readTranscript(frontId, routineConversation("check")) as { role: string; host?: boolean; text?: string }[];
       assert.ok(!entries.some(e => e.role === "assistant" && e.host && e.text));

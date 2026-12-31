@@ -9,6 +9,10 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "interrupt-independent-wait", file: "src/agents/work-transition.ts", from: "dropped && waitingOnDependency(next)", to: "dropped", witness: "restart loses the job watcher", test: "src/agents/work-attention.test.ts" },
+  { name: "overwrite-wait-on-lost-notice", file: "src/agents/work-attention.ts", from: "value && mayReportLostNotice(value)", to: "value", witness: "a failed delegation notice cannot displace", test: "src/host/abandoned-turn.test.ts" },
+  { name: "finish-over-confirmation", file: "src/agents/work-attention.ts", from: 'current?.status !== "running" || !sameRequest(current, stamp)', to: "!current || !sameRequest(current, stamp)", witness: "only the live task and generation", test: "src/agents/work-attention.test.ts" },
+  { name: "forget-send-before-dispatch", file: "src/host/delivery-recovery.ts", from: 'this.record(delivery, view.title, "sending", by,', to: 'if (false) this.record(delivery, view.title, "sending", by,', witness: "SIGKILL after recipient acceptance", test: "src/host/send-recovery.sweep.ts" },
   { name: "trust-command-log-progress", file: "src/host/progress.ts", from: "if (state === \"ok\" && !outcome.isError)", to: "if (true)", witness: "changing logs never renew", test: "src/host/progress.test.ts" },
   { name: "renew-goal-on-output", file: "src/host/progress.ts", from: "rounds.flatMap(r => [...r.signatures", to: "rounds.flatMap(r => [r.resultHash, ...r.signatures", witness: "a change of exit code resets a goal stall", test: "src/host/goal-loop.test.ts" },
   { name: "renew-continuous-work-on-output", file: "src/host/continuous-work.ts", from: "...(round.statuses ?? [])", to: "round.resultHash, ...(round.statuses ?? [])", witness: "rolling history still detects a stall", test: "src/host/continuous-work.test.ts" },

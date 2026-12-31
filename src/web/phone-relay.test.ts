@@ -21,14 +21,21 @@ useTempDirCleanup();
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE", "AGENTBOX_MOBILE_RELAY"] as const;
 
-async function installation(t: TestContext) {
+async function installation(t: TestContext, legacy = false) {
   const relay = await startRelayServer(0, "127.0.0.1");
   const home = tempDir("phone-relay-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_MOBILE_RELAY: relay.url });
-  // A personal installation: the Owner alone, on this Mac.
-  writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }], installation: { mode: "single-machine", ownerId: "local:owner" } }));
+  // Pre-edition desktops used the address of a channel sender as the roster id.
+  if (legacy) {
+    const id = "feishu-personal:sender";
+    const channel = { id: "feishu-personal", type: "feishu", name: "Chat", incarnation: 1, boxId: "sandbox", createdAt: new Date().toISOString() };
+    writeFileSync(join(home, "channels.json"), JSON.stringify({ channels: [channel] }));
+    writeFileSync(join(home, "principals.json"), JSON.stringify({
+      principals: [{ id, name: "Sender", role: "driver", identities: [{ identity: id, incarnation: 1 }], anchors: [] }],
+    }));
+  } else writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }], installation: { mode: "single-machine", ownerId: "local:owner" } }));
   // One agent on the Mac, whose desktop a phone may watch.
   const { AgentRegistry } = await import("../agents/registry.ts");
   new AgentRegistry(join(home, "agents")).create({ name: "Ada" });
@@ -37,7 +44,7 @@ async function installation(t: TestContext) {
   const logs: string[] = [];
   // The Mac's sandbox, standing in (client-api/testing/fakes.ts): a desktop a phone may watch with a ticket.
   const sandbox = await fakeBox(t);
-  const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), onLog: line => logs.push(line), onReady: url => { base = url; } });
+  const stop = await startWebServer({ desktop: legacy, port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), onLog: line => logs.push(line), onReady: url => { base = url; } });
   t.after(async () => {
     stop();
     await relay.close();
@@ -49,6 +56,12 @@ async function installation(t: TestContext) {
     const answer = await fetch(`${base.replace(/\/$/, "")}${path}`, body === undefined ? { headers: operator } : { method: "POST", headers: operator, body: JSON.stringify(body) });
     return { status: answer.status, data: await answer.json() as Record<string, unknown> };
   };
+  if (legacy) {
+    const listing = await page("/api/devices");
+    assert.equal(listing.status, 200, String(listing.data.code));
+    assert.equal((await page("/api/me")).data.label, "owner");
+    assert.equal((await page("/api/installation/merge")).data.offered, false);
+  }
   // The server connects out to the relay as it starts: until it has, the page says so rather than show a code that cannot work.
   let shown = await page("/api/devices/pairing", {});
   for (let tries = 0; shown.status !== 200 && tries < 100; tries += 1) {
@@ -62,9 +75,12 @@ async function installation(t: TestContext) {
 
 /** A phone paired with a fresh code from the page: its key, its device id and its first access token. */
 async function pairPhone(page: Awaited<ReturnType<typeof installation>>["page"], name: string, link?: string) {
-  const offer = parsePairingOfferUri(link ?? ((await page("/api/devices/pairing", {})).data as { link: string }).link);
+  // Model an off-LAN phone. Never probe the test machine's network interfaces.
+  const parsed = parsePairingOfferUri(link ?? ((await page("/api/devices/pairing", {})).data as { link: string }).link);
+  const offer = { ...parsed, directUrls: [] };
   const keypair = generateX25519Keypair();
   const paired = await pairPhoneWithOffer({ offer, deviceKeypair: keypair, deviceName: name, platform: "ios" });
+  assert.equal(paired.mode, "relay");
   const tokens = paired.reply.tokens as { accessToken: string; refreshToken: string; deviceId: string };
   assert.equal(tokens.deviceId, paired.deviceId, "the pairing signs the phone in as a device of the client API's store");
   return { offer, keypair, deviceId: paired.deviceId, access: tokens.accessToken, refresh: tokens.refreshToken };
@@ -177,4 +193,12 @@ test("phone access needs a relay a phone may be sent to; an organisation pairs t
   assert.equal(relayAddressOf("not an address"), undefined);
   assert.equal(pairingRelay(undefined, "organisation"), undefined);
   assert.deepEqual(pairingRelay(undefined, "single-machine"), { on: false });
+});
+
+test("a pre-edition desktop can pair a phone on first launch without claiming a channel identity", async t => {
+  const { page, shown } = await installation(t, true);
+  const paired = await pairPhone(page, "Test phone", shown.link);
+  const listing = await page("/api/devices");
+  assert.equal(listing.status, 200);
+  assert.deepEqual((listing.data.devices as { id: string }[]).map(device => device.id), [paired.deviceId]);
 });

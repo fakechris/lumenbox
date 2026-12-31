@@ -4,7 +4,7 @@ import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, queuedOnceStale, unfinishedFor, writtenAs } from "./late-result.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, refreshQueue, unfinishedFor } from "./late-result.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
@@ -27,14 +27,14 @@ export type { Lane } from "./admission-options.ts";
  * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
 import { randomUUID } from "node:crypto";
-import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
+import { batchLimitsFrom, boundBatch, selectBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
 import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
 import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
 import { AgentNotFoundError, clampMessage, MAIN_CONVERSATION, type AgentRecord, type AgentRegistry } from "./registry.ts";
-import { chooseLane, laneOf, SYSTEM_SENDER } from "./lanes.ts";
+import { SYSTEM_SENDER } from "./lanes.ts";
 import { isolated, Notifier } from "../host/notifier.ts";
 import { withdrawReceipt } from "./job-receipt.ts";
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
@@ -132,6 +132,7 @@ export class AgentBus {
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
   heard?: import("./heard-record.ts").HeardRecord;
+  spentReports?: (agent: string, counted?: ReadonlySet<string>) => (message: InboundMessage) => boolean;
   resourceAllowed: (message: InboundMessage) => boolean = () => true;
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
@@ -499,38 +500,26 @@ export class AgentBus {
    */
   drain(agentId: string, conversation: string, now: number = Date.now()): InboundMessage[] {
     this.dropStaleWork(agentId);
-    const queue = this.pending.get(agentId) ?? [];
+    let queue = this.pending.get(agentId) ?? [];
     if (conversation === SIDE_LANE) {
       const taken = boundBatch(sideBatch(this.sideReady(agentId)), this.batchLimits);
       this.pending.set(agentId, queue.filter(message => !taken.includes(message)));
       return taken.map(message => ({ ...message, side: true as const }));
     }
-    const mine = queue.filter(
-      message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true)
-    );
-    if (mine.length === 0) return [];
-
-    // One lane per turn — so a person's question is never batched into the same turn
-    // as a nightly digest, and never queues behind one either.
-    const chosen = chooseLane(mine, now);
-    if (chosen === undefined) return [];
-
-    const inLane = mine.filter(message => laneOf(message) === chosen);
-    // A kickoff — a message flagged steerable:false — is one piece of work with its own
-    // card and board row, and it gets a turn of its own: the first one alone when it is
-    // at the head, and otherwise everything ahead of it. Chat messages still batch (R1a):
-    // two lines typed in quick succession are one thought, and a turn per line would
-    // answer each with half the context. Before this, three links queued behind a
-    // running turn were drained into one turn together, and the three cards that
-    // promised three answers all showed the same one.
-    // Different principals must never share the authority of a batched turn.
-    const otherPrincipal = inLane.findIndex((message, i) => i > 0 && !canShareTurn(message, inLane[0]));
-    const sameAuthority = inLane.findIndex(message => message.work?.id !== inLane[0]?.work?.id || message.work?.generation !== inLane[0]?.work?.generation || message.fromId !== inLane[0]?.fromId && chosen === "agent");
-    const boundary = Math.min(otherPrincipal < 0 ? inLane.length : otherPrincipal, sameAuthority < 0 ? inLane.length : sameAuthority);
-    const samePrincipal = inLane.slice(0, boundary);
-    const firstKickoff = samePrincipal.findIndex(message => message.steerable === false);
-    const taken = boundBatch( // and at most so many, so much: the rest is the next turn's (INV-1572)
-      firstKickoff === 0 ? samePrincipal.slice(0, 1) : firstKickoff > 0 ? samePrincipal.slice(0, firstKickoff) : samePrincipal, this.batchLimits);
+    // The final read belongs after eligibility and batch selection. Keep the original
+    // admissions for custody, even when a reminder will open a newer report.
+    let taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits);
+    while (taken.some(m => m.forkReceipt)) {
+      const spent = this.spentReports?.(agentId);
+      const stale = taken.filter(m => spent?.(m));
+      if (!stale.length) break;
+      for (const message of stale) this.inbox?.drop(message.admission);
+      queue = queue.filter(m => !stale.includes(m));
+      if (!queue.length) { this.pending.delete(agentId); return []; }
+      this.pending.set(agentId, queue);
+      taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits);
+    }
+    if (!taken.length) return [];
     const work = this.workAttention?.begin(agentId, conversation, taken);
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
@@ -676,17 +665,12 @@ export class AgentBus {
   }
 
   queuedCount(agentId: string, conversation: string): number {
-    const queue = this.pending.get(agentId);
-    if (queue === undefined) return 0;
-    return queue.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length;
+    return this.pending.get(agentId)?.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length ?? 0;
   }
 
   private dropStaleWork(agentId: string): void {
     const queue = this.pending.get(agentId) ?? [];
-    const kept = queue.flatMap(message => {
-      const stays = !this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message) ? undefined : this.workAttention ? queuedOnceStale(this.workAttention, agentId, message) : message;
-      return writtenAs(this.inbox, agentId, message, stays);
-    });
+    const kept = refreshQueue(queue, agentId, this.inbox, this.workAttention, this.resourceAllowed, this.spentReports?.(agentId));
     if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
   }
   /** A colleague's errands that may run now: the person's work is waiting and none of their turns is running (docs/99 §5). */
@@ -699,7 +683,11 @@ export class AgentBus {
     return (this.pending.get(agentId) ?? []).filter(message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true));
   }
   heldCount(agentId: string, conversation: string): number { return this.queuedCount(agentId, conversation) - this.ready(agentId, conversation).length; }
-  relatedPending(agentId: string, stamp: WorkStamp): number { return (this.pending.get(agentId) ?? []).filter(message => message.work?.id === stamp.id && message.work.generation === stamp.generation).length; }
+  /** Page callers count runnable reminders. Settlement supplies the reports it already counts. */
+  relatedPending(agentId: string, stamp: WorkStamp, counted?: ReadonlySet<string>): number {
+    const spent = this.spentReports?.(agentId, counted);
+    return (this.pending.get(agentId) ?? []).filter(m => m.work?.id === stamp.id && m.work.generation === stamp.generation && !spent?.(m)).length;
+  }
 
   /** Whether a turn holds this conversation: taken from its queue or running in it, so nothing else may start here. The conversation is always named (INV-2850). */
   isActive(agentId: string, conversation: string): boolean { return this.flight.occupying(agentId, conversation) !== undefined; }
@@ -910,6 +898,7 @@ export class AgentBus {
     this.chains.set(key, run.catch(() => {}));
 
     await run;
+    if (this.pending.get(agentId)?.some(m => m.forkReceipt)) this.dropStaleWork(agentId);
 
     // Follow up on arrivals and priority interrupts. Existing workers coalesce the wake.
     if (this.ready(agentId, conversation).length > 0 || this.ready(agentId, SIDE_LANE).length > 0) {

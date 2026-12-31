@@ -78,7 +78,9 @@ owns it. A home with content and no `FORMAT` is **format 0** — every installat
 Changes to stored data are **numbered migrations**, `HOME_MIGRATIONS` in that file: migration `n`
 brings a home from `n - 1` to `n`. At start, in `src/cli.ts`'s `main` — the one place every command
 passes — a command that uses the installation's home has each migration the home has not had run
-in order, before it reads or writes anything.
+in order, before it reads or writes anything. The read-only report `eval outcomes` checks format
+compatibility without creating or upgrading the home. Formats 0–3 share the ledgers it reads.
+A migration changing those ledgers must cover this reader too.
 
 Which commands those are is a list (`HOME_COMMANDS`), and every command the dispatch knows is on
 it or on `HOMELESS_COMMANDS`; a test holds the dispatch to the two. A word that is no command
