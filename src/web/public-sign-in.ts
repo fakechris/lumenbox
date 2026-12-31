@@ -1,18 +1,20 @@
 import { createHash } from "node:crypto";
 import { brandMeta, escapeBrandHtml, productBrand } from "./brand.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { SYSTEM_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS } from "./lumen-theme.ts";
 import { tr } from "../i18n/messages.ts";
 
-const css = `*{box-sizing:border-box}
-body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#f5f7fa;color:#172539;
-font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
-main{width:min(100%,380px);padding:52px 40px 44px;text-align:center;background:#fff;border:1px solid #e7ebf0;border-radius:22px;box-shadow:0 12px 36px rgba(27,45,78,.06),0 2px 6px rgba(27,45,78,.02)}
-h1{font-size:34px;line-height:1.2;font-weight:700;letter-spacing:-1.4px;overflow-wrap:anywhere;margin:0 0 36px}
-img{display:block;margin:0 auto 16px;width:auto;max-width:100%;height:52px;object-fit:contain}
-a{display:flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:12px 16px;border-radius:12px;background:#135ed8;color:white;text-decoration:none;font-size:16px;line-height:1.4;font-weight:600}
-a:hover{background:#0f51c0}a:active{background:#0c459e}a:focus-visible{outline:3px solid #73adff;outline-offset:4px}
-svg{width:22px;height:22px;fill:currentColor;flex:none}
-@media(max-width:480px){body{background:white}main{padding:28px 4px;border:0;box-shadow:none}}`;
+const css = SYSTEM_BASE + LUMEN_TYPE + LUMEN_BRAND + LUMEN_ACTIONS + `
+body { display: grid; place-items: center; height: auto; min-height: 100vh; min-height: 100svh; padding: 24px; }
+main { width: min(100%, 280px); min-width: 0; }
+.brand { justify-content: center; padding: 0; gap: 11px; margin: 0 0 28px; font-size: 25px; }
+h1 { margin: 0; font: inherit; overflow-wrap: anywhere; line-height: 1.25; }
+.brand .logo { width: 36px; height: 36px; border-radius: 9px; flex: none; font-size: 18px; }
+.brand img { max-width: 40%; height: 36px; object-fit: contain; }
+.act-primary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; font-size: 15px; text-decoration: none; }
+.act-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
+`;
 const digest = createHash("sha256").update(css).digest("base64");
 export const signInPolicy = "default-src 'none'; img-src data:; style-src 'sha256-" + digest +
   "'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -23,11 +25,12 @@ const symbol = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
 /** Publish only the configured identity and one same-origin action. */
 export function signInPage(locale: Locale): string {
   const brand = productBrand();
-  const logo = brand.logo ? `<img alt="" src="${brand.logo}">` : "";
+  const logo = brand.logo ? `<img alt="" src="${brand.logo}">`
+    : `<span class="logo" aria-hidden="true">${escapeBrandHtml(brand.mark)}</span>`;
   return `<!doctype html><html lang="${locale === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8">` +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">' +
     `<title>${escapeBrandHtml(brand.title)}</title>${brandMeta(brand)}<style>${css}</style></head>` +
-    `<body><main>${logo}<h1>${escapeBrandHtml(brand.name)}</h1>` +
-    `<a href="/enter">${symbol}${tr("page.public.dingtalk", locale)}</a></main></body></html>`;
+    `<body><main><div class="brand">${logo}<h1>${escapeBrandHtml(brand.name)}</h1></div>` +
+    `<a class="act-primary" href="/enter">${symbol}${tr("page.public.dingtalk", locale)}</a></main></body></html>`;
 }
