@@ -70,6 +70,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // One button per channel that can sign in now, named by its type (INV-2227).
   "page.bootstrap.with-feishu": ["用飞书登录", "Sign in with Feishu"],
   "page.public.dingtalk": ["使用钉钉登录", "Sign in with DingTalk"],
+  "page.public.pending": ["申请已提交，等待管理员审核", "Request sent. Awaiting admin approval."],
   "page.bootstrap.with-dingtalk": ["用钉钉登录", "Sign in with DingTalk"],
   "page.bootstrap.expires": ["验证码 24 小时后过期，只能用一次。", "The code expires after 24 hours and works once."],
   // Off the local level: the channels' apps come from the server's environment, never a page opened with a token (INV-2227).

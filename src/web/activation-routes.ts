@@ -70,14 +70,15 @@ export function admission(deps: AdmissionDeps) {
    * Admins. `refused`: this installation admits nobody this way (a personal installation, or a door
    * with no app behind it). The first sign-in on an activation is written down, once.
    */
-  function admit(channelId: string, subject: string, name: string): "admitted" | "asked" | "refused" {
+  function admit(channelId: string, subject: string, name: string, allowRequest = true): "admitted" | "asked" | "refused" {
     principals.reload();
     const source = deps.credentials(channelId)?.source, identity = `${channelId}:${subject}`;
     if (principals.isKnown(identity)) {
       if (source !== undefined) activations.admitted(source, subject, principals.resolve(identity).id);
       return "admitted";
     }
-    if (source === undefined || principals.installation().mode === "single-machine") return "refused";
+    if (!allowRequest || source === undefined || principals.installation().mode === "single-machine") return "refused";
+    if (stateOf(source, subject) === "active") return "refused";
     if (activations.request(source, { subject, name })) deps.log(`asked to join: ${identity} (${name}) signed in via ${channelId} and is not activated`);
     return "asked";
   }

@@ -276,6 +276,7 @@ test("an activation belongs to the door it was made against, and a request outli
     assert.equal(readFileSync(path, "utf8").trim().split("\n").length, 1);
 
     kept.activateDepartment(credentials("ding").source, snapshot, "1", false, "driver", "p-ana", () => false);
+    assert.equal(door().admit("ding", "bob", "Bob"), "refused", "an incomplete activation is neither a roster grant nor a pending request");
     // The door's app is replaced before the roster gained anybody: a new incarnation is a different source, and its subjects are not presumed to be the old ones.
     incarnation = 2;
     assert.deepEqual(door().activated(credentials("ding").source, "p-ana"), [], "an activation made against the old door makes nobody through the new one");

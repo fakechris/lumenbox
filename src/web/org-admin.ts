@@ -101,7 +101,9 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <a href="/">← {{ui.org.console.back}}</a></div>
 <div class="settings-shell"><aside class="settings-nav"><select class="settings-compact" aria-label="${title}"></select>
 <nav class="settings-group" aria-label="${title}"></nav></aside>
-<main class="settings-stage"><header class="settings-stage-head"><h1></h1><button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
+<main class="settings-stage"><header class="settings-stage-head"><h1></h1>
+<a class="act-primary" id="review-join" href="#join" hidden></a>
+<button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
@@ -232,18 +234,22 @@ function boxesView({boxes,people}){
     transfer.disabled=true;select.onchange=()=>{transfer.disabled=!select.value};
   }
 }
+const reviewJoin=document.querySelector("#review-join");
 function joinCount(count){
   const text=pages.join+(count?" ("+count+")":"");
   document.querySelector('nav a[href="#join"]').textContent=text;
   compact.querySelector('option[value="join"]').textContent=text;
+  reviewJoin.hidden=compact.value!=="home"||!count;
+  reviewJoin.textContent=reviewJoin.hidden?"":"{{ui.org.console.reviewJoin}} · "+count;
 }
+let countRead=0;
 async function refreshJoinCount(){
   if(document.hidden||writing)return;
-  const id=generation;
+  const id=generation,read=++countRead;
   try{
     const data=await api("activations?view=count");
-    if(id===generation&&!writing)joinCount(data.count);
-  }catch{if(id===generation)joinCount(0)}
+    if(id===generation&&read===countRead&&!writing)joinCount(data.count);
+  }catch(e){if(id===generation&&read===countRead&&e.denied)joinCount(0)}
 }
 function joinRequests(requests){
   const label="{{ui.org.console.joinRequests}}";
@@ -369,6 +375,7 @@ ${ADMIN_WORKSPACE_JS}
 async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   compact.value=key;
+  reviewJoin.hidden=true;
   if(pages.approvals){
     document.querySelector('nav a[href="#approvals"]').textContent=pages.approvals;
     compact.querySelector('option[value="approvals"]').textContent=pages.approvals;
@@ -380,6 +387,17 @@ async function draw(message=""){
     if(workspaces.includes(key))return openEditor(key);
     if(key==="approvals")return await approvalCenter(id);
     if(key==="knowledge")return await knowledgeView(id);
+    if(pages.join && ["home","join","people"].includes(key)){
+      try{
+        const data=await api("activations?view=requests");
+        if(id!==generation)return;
+        joinRequests(data.requests);
+      }catch(e){
+        if(id!==generation)return;
+        say(e.message,true);
+        if(key==="join")return;
+      }
+    }
     if(key==="home"){add(panel,"h2",pages.approvals);await approvalCenter(id);}
     if(id!==generation)return;
     const settings={tickets:["admin/handovers",ticketsView],sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
@@ -404,17 +422,6 @@ async function draw(message=""){
     if(key==="assets")return await assetView(id);
     if(key==="work")return await workView(id);
     if(key==="audit")return await auditView();
-    if(pages.join && ["home","join","people"].includes(key)){
-      try{
-        const data=await api("activations?view=requests");
-        if(id!==generation)return;
-        joinRequests(data.requests);
-      }catch(e){
-        if(id!==generation)return;
-        say(e.message,true);
-        if(key==="join")return;
-      }
-    }
     if(key==="join"){
       const d=await api("activations?channelId="+encodeURIComponent(door));
       const list=[];
