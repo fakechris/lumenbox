@@ -97,6 +97,8 @@ export interface RunFidelityOptions {
   dir: string;
   material?: Material;
   checkpoints?: readonly number[];
+  /** Beside the probes, at each checkpoint: handed the request a turn at that point would send (continuity.ts). */
+  at?: (point: { n: number; handoffs: number; messages: Anthropic.MessageParam[] }) => Promise<void>;
   windowTokens?: number;
   log?: (line: string) => void;
 }
@@ -232,6 +234,7 @@ export async function runFidelity(options: RunFidelityOptions): Promise<Fidelity
         answers: material.facts.map((fact, index) => ({ fact: fact.id, answer: answers[index]!, verdict: verdictOf(fact, answers[index]!) })),
       });
       log(`after ${compactions} compaction(s) and ${handoffs} handoff(s): ${observations.at(-1)!.answers.filter(one => one.verdict === "hit").length}/${material.facts.length} facts answered`);
+      await options.at?.({ n: compactions, handoffs, messages });
     }
     const at = new Date(clock).toISOString();
     say({ role: "user", text: material.routine.person.replaceAll("{day}", String(day)), at, fromPerson: true });
