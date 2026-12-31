@@ -166,7 +166,7 @@ function drawPhoneCode(what) {
     parts.push(el("p", "why", t("ui.next.phoneCode.renews")));
   } else if (what.kind === "paused") {
     action = phoneCodeAction(t("ui.next.phoneCode.show"), askPhoneCodeAgain);
-    parts.push(action, el("p", "why", t("ui.next.phoneCode.paused")));
+    parts.push(el("p", "", t("ui.next.phoneCode.paused")), action);
   } else if (what.kind === "done") {
     frame.dataset.done = "1";
     frame.innerHTML = '${DONE_ICON}';
@@ -184,14 +184,15 @@ function drawPhoneCode(what) {
     var error = what.error, data = error.data || {}, code = data.code;
     mine.dialog.dataset.state = code || "failed";
     if (code === "sign-in-again" && (data.signIn || []).length) {
+      parts.push(el("p", "", t("ui.next.phoneCode.verifyWhy")));
       data.signIn.forEach(function (way) {
         var link = el("a", "act-primary", way.channel ? t("ui.next.phoneCode.verifyWith", { channel: way.channel }) : t("ui.next.mine.signInAgain"));
         link.href = way.href; parts.push(link); action = action || link;
       });
-      parts.push(el("p", "", t("ui.next.phoneCode.verifyWhy")), el("p", "why", t("ui.next.phoneCode.verifyThen")));
+      parts.push(el("p", "why", t("ui.next.phoneCode.verifyThen")));
     } else if (code === "phone-lan-off") {
       action = phoneCodeAction(t("ui.next.mine.lanEnable"), allowPhoneLan);
-      parts.push(action, el("p", "why", t("ui.next.mine.lanAsk")));
+      parts.push(el("p", "", t("ui.next.mine.lanAsk")), action);
     } else {
       var says = el("p", "", error.message || String(error));
       says.setAttribute("role", "alert");
