@@ -233,15 +233,25 @@ test("desktop preflight rechecks a replaced daemon and rejects missing native ca
 
 test("health identifies the daemon artifact, and a failed probe cannot leave a stale current identity", async t => {
   let status = 200;
-  const { server, url } = await serve((_path, respond) => respond(status, JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL, version: "0.4.19", build: { version: "0.4.19", commit: "12345678" } })));
+  let builtAt = "2026-02-01T00:00:00Z";
+  const { server, url } = await serve((_path, respond) => respond(status, JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL,
+    contract: { contract: 1, engines: {}, builtAt }, version: "0.4.19", build: { version: "0.4.19", commit: "12345678" } })));
   t.after(() => server.close());
   const client = new BoxClient({ baseUrl: url, token: "test" });
   await client.health();
   assert.deepEqual(client.identity?.build, { version: "0.4.19", commit: "12345678" });
   assert.ok(client.identity?.observedAt);
+  assert.equal(client.imageBuild, builtAt + "@0.4.19+12345678");
+  builtAt = "private.invalid/team/image";
+  await client.health();
+  assert.equal(client.imageBuild, undefined);
+  builtAt = "2026-03-01T00:00:00Z";
+  await client.health();
+  assert.equal(client.imageBuild, builtAt + "@0.4.19+12345678");
   status = 503;
   await assert.rejects(client.health());
   assert.equal(client.identity, undefined);
+  assert.equal(client.imageBuild, undefined);
 });
 
 test("protocol negotiation chooses the highest shared value and accepts legacy callers", async () => {

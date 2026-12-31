@@ -86,6 +86,7 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
 
 const cell = (row: WorkOutcome): string =>
   [row.taskId, row.startedAt.slice(0, 16), row.version ?? "?", row.kind, row.execution.is, row.verification.is, row.delivery.is, row.acceptance.is,
+    `box ${row.boxImage}`, row.boxImages.some(image => image !== row.boxImage) ? `observed ${row.boxImages.join(",")}` : "",
     `asks ${row.asks ?? "?"}+${row.approvals}`, row.waitedMs === undefined ? "waited ?" : `waited ${Math.round(row.waitedMs / 60_000)}m`,
     row.tokens === undefined ? "tokens ?" : `tokens ${row.tokens}`, `cut ${row.interruptions}/resumed ${row.recoveries}`, row.labs.length > 0 ? `labs ${row.labs.join(",")}` : ""].filter(Boolean).join("  ");
 
@@ -106,7 +107,7 @@ export async function cmdOutcomes(args: string[], io: { home: string; out: (line
   for (const line of renderOutcomes(report)) io.out(line);
   if (!flags.has("rows")) return 0;
   io.out("");
-  io.out("Each piece of work: task, began, version, kind, execution, check, delivery, the person, asks+approvals, waited, tokens, turns cut/resumed");
+  io.out("Each piece of work: task, began, version, kind, execution, check, delivery, the person, Box build, asks+approvals, waited, tokens, turns cut/resumed");
   for (const row of found.rows) io.out(`  ${cell(row)}`);
   return 0;
 }

@@ -4,6 +4,7 @@
  * Everything the agent does inside the box goes through here.
  */
 
+import { observedImage } from "./image-stamp.ts";
 import { browserKey, browserPublicKey } from "./browser-key.ts";
 import { signAction } from "../protocol/browser-consent.ts";
 import { withBrowserSites } from "./browser-sites-feed.ts";
@@ -261,6 +262,7 @@ export class BoxClient {
   identity?: Pick<HealthResult, "build" | "protocol" | "protocolMin" | "capabilities"> & { selectedProtocol?: number; observedAt: string };
   /** Which boxd process last answered `health` (INV-2838); absent until it has, and on an image that does not say. */
   bootId?: string;
+  imageBuild?: string;
 
   async health(timeoutMs = 5000): Promise<HealthResult> {
     const controller = new AbortController();
@@ -275,10 +277,12 @@ export class BoxClient {
       const health = (await response.json()) as HealthResult;
       const { build, protocol, protocolMin, capabilities } = health;
       this.identity = { build, protocol, protocolMin, capabilities, selectedProtocol: selectedProtocol(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL), observedAt: new Date().toISOString() };
+      this.imageBuild = observedImage(health);
       this.bootId = health.boot_id;
       return health;
     } catch (error) {
       this.identity = undefined;
+      this.imageBuild = undefined;
       this.bootId = undefined;
       if (error instanceof BoxError) throw error;
       throw new BoxError(
