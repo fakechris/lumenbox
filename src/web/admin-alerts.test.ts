@@ -157,6 +157,7 @@ test("runtime reports require an admin, a readable agent and a fixed event witho
   assert.match(sent[0]!, /^demo:@u123 Example\n数据源异常.*队列/);
   const restored = load();
   const again = await post({}, false, restored);
+  assert.equal((await post({ reason: "silent" }, false, restored))?.status, 409);
   assert.deepEqual(again?.body, { id: alerts.view().recent![0]!.id, statuses: ["accepted"] });
   assert.equal((await post({ phase: "recovered", observed: incident + 3600 }, false, restored))?.status, 200);
   await tick();

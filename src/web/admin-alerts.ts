@@ -144,7 +144,10 @@ export class AdminAlerts {
     if (last) {
       if (last.event.incident > event.incident) return;
       if (last.event.incident === event.incident) {
-        if (last.event.phase === event.phase) return this.state.recent.find(row => row.id === last.id);
+        if (last.event.phase === event.phase) {
+          if (last.event.reason !== event.reason || last.event.observed !== event.observed) return;
+          return this.state.recent.find(row => row.id === last.id);
+        }
         if (last.event.phase === "recovered" || event.phase === "opened" || event.observed <= last.event.observed) return;
       } else if (event.incident <= last.event.observed) return;
     }
