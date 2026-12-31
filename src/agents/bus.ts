@@ -4,7 +4,7 @@ import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, queuedOnceStale, unfinishedFor, writtenAs } from "./late-result.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { atRequest, lateResult, noticeOptions, refreshQueue, unfinishedFor } from "./late-result.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
@@ -132,6 +132,7 @@ export class AgentBus {
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
   heard?: import("./heard-record.ts").HeardRecord;
+  spentReports?: (agent: string) => (message: InboundMessage) => boolean;
   resourceAllowed: (message: InboundMessage) => boolean = () => true;
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
@@ -676,17 +677,12 @@ export class AgentBus {
   }
 
   queuedCount(agentId: string, conversation: string): number {
-    const queue = this.pending.get(agentId);
-    if (queue === undefined) return 0;
-    return queue.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length;
+    return this.pending.get(agentId)?.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length ?? 0;
   }
 
   private dropStaleWork(agentId: string): void {
     const queue = this.pending.get(agentId) ?? [];
-    const kept = queue.flatMap(message => {
-      const stays = !this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message) ? undefined : this.workAttention ? queuedOnceStale(this.workAttention, agentId, message) : message;
-      return writtenAs(this.inbox, agentId, message, stays);
-    });
+    const kept = refreshQueue(queue, agentId, this.inbox, this.workAttention, this.resourceAllowed, this.spentReports?.(agentId));
     if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
   }
   /** A colleague's errands that may run now: the person's work is waiting and none of their turns is running (docs/99 §5). */
@@ -699,7 +695,10 @@ export class AgentBus {
     return (this.pending.get(agentId) ?? []).filter(message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true));
   }
   heldCount(agentId: string, conversation: string): number { return this.queuedCount(agentId, conversation) - this.ready(agentId, conversation).length; }
-  relatedPending(agentId: string, stamp: WorkStamp): number { return (this.pending.get(agentId) ?? []).filter(message => message.work?.id === stamp.id && message.work.generation === stamp.generation).length; }
+  relatedPending(agentId: string, stamp: WorkStamp): number {
+    const spent = this.spentReports?.(agentId);
+    return (this.pending.get(agentId) ?? []).filter(m => m.work?.id === stamp.id && m.work.generation === stamp.generation && !spent?.(m)).length;
+  }
 
   /** Whether a turn holds this conversation: taken from its queue or running in it, so nothing else may start here. The conversation is always named (INV-2850). */
   isActive(agentId: string, conversation: string): boolean { return this.flight.occupying(agentId, conversation) !== undefined; }
@@ -910,6 +909,7 @@ export class AgentBus {
     this.chains.set(key, run.catch(() => {}));
 
     await run;
+    if (this.pending.get(agentId)?.some(m => m.forkReceipt)) this.dropStaleWork(agentId);
 
     // Follow up on arrivals and priority interrupts. Existing workers coalesce the wake.
     if (this.ready(agentId, conversation).length > 0 || this.ready(agentId, SIDE_LANE).length > 0) {

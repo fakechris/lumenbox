@@ -523,6 +523,22 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a historical unopened turn explains what to check without claiming the previous reply failed",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "the turn returned before it opened";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", reason: said, said } } });
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        const line = c.page.locator(".thread [data-interrupted]");
+        await line.waitFor({ state: "visible", timeout: 8000 });
+        c.unopened = await line.innerText();
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+    },
+    expect: async c => want(c.unopened === c.t("ui.work.noStart"), "an unopened attempt leaked its internal reason or claimed interruption"),
+    needs: 0,
+  },
+  {
     // INV-3603. A request left waiting on a fork's report that nothing is coming to read: the host's answer for it is built
     // and covered in web/work-attention.ts and the restart scenario; what each button does, in web/next-interrupted-ui.test.ts.
     // Here: the default page draws the line, the report it names and both things there are to do.

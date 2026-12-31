@@ -76,7 +76,11 @@ for (const background of [false, true]) {
         return { say: "Noted." };
       };
 
+      const parentExits: string[] = [];
       const episode = await runEpisode({
+        onBusEvent: event => {
+          if (event.type === "turn_ended" && event.conversation === "main") parentExits.push(event.outcome.how);
+        },
         team: [{ name: "Ada" }],
         says: [],
         pendingWork,
@@ -129,6 +133,8 @@ for (const background of [false, true]) {
           assert.deepEqual(children().map(fork => fork.steps.filter(step => step.event === "fork.reported").map(step => step.status)), [["done"], ["done"]]);
           assert.deepEqual(children().map(fork => fork.status), ["done", "done"]);
           assert.deepEqual(forkRounds.slice(roundsWhilePaused).sort(), ["alpha", "beta"], "each fork took one more turn, and only one");
+          assert.ok(!parentExits.includes("not_started"), "a consumed report must not open an empty parent turn");
+          assert.equal(bus.workAttention?.get(frontId, "main")?.status, "answered", "after both reports, the reply stands");
           const last = parentSaw.at(-1)!;
           for (const [index, fork] of children().entries()) {
             assert.equal(count(last, `[fork ${fork.id}] A fork you started has finished`), 1, `fork ${index + 1} reached the parent once`);

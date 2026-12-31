@@ -4,6 +4,7 @@ import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
 import { owesOf } from "./work-owed.ts";
+import { spentReports } from "./fork-report.ts";
 import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -662,6 +663,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     if (event.type === "turn_ended") turnEnded?.(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, options.inbox, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
+  bus.spentReports = spentReports({ registry, pendingWork: ledger });
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
   if (options.history?.length) bus.workAttention!.existing(front.id, "main", "scenario-existing-work");
   // Engines kept alive as sessions (docs/81): the bus delivers their notes, as the orchestrator's does.

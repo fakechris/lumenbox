@@ -70,6 +70,7 @@ export const UI_TASK_FOCUS: Record<string, readonly [string, string]> = {
   "ui.work.confirmationPending": ["等待你的确认", "Waiting for your confirmation"],
   "ui.work.planPending": ["计划还有未完成的步骤", "Plan has unfinished steps"],
   "ui.work.collaborationPending": ["等待相关工作的结果", "Waiting for related results"],
+  "ui.work.noStart": ["这次处理没有启动。请先查看已有回复，如有遗漏再补充说明。", "This step didn’t start. Check the replies above and follow up if anything is missing."],
   "ui.work.interrupted": ["执行已中断，当前请求仍保留", "Execution interrupted; request retained"],
   "ui.work.unreadReport": ["有分身报告尚未读取。你可以继续处理，或停止这项工作。", "A fork's report has not been read. You can continue, or stop this work."],
   "ui.work.unreadReport.continue": ["继续", "Continue"],
