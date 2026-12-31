@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evidenceDigest } from "./review-dispatch.ts";
 import type { Task, TaskChange } from "./tasks.ts";
-import { cmdOutcomes } from "./work-outcomes-cli.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { cmdOutcomes, readOutcomeInput } from "./work-outcomes-cli.ts";
 import { ENOUGH, outcomeReport, renderOutcomes, workOutcomes, type OutcomeInput } from "./work-outcomes.ts";
 
 const T0 = Date.parse("2026-12-01T10:00:00Z");
@@ -141,6 +142,51 @@ test("the command reads an installation's files and leaves every one of them as 
     assert.match(out.join("\n"), /t1 {2}2026-12-01T10:01 {2}0\.5\.29 {2}request {2}ended {2}unverified {2}delivered {2}accepted/);
     assert.equal(await cmdOutcomes(["--since", "x"], { home, out: () => {}, err: () => {} }), 2);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("fork checks survive restart only for the current report, request and result", t => {
+  const home = mkdtempSync(join(tmpdir(), "fork-outcomes-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const task = work(1, "answered", []);
+  const state = task.workRoot!.state;
+  const save = () => writeFileSync(join(home, "tasks.jsonl"), JSON.stringify({ kind: "task", task }) + "\n");
+  save();
+  const read = () => workOutcomes(readOutcomeInput(home)).rows[0]!.verification.is;
+  const forks = new ForkEvents(join(home, "fork-events.jsonl"));
+  forks.spawned({ id: "child", agentId: ADA, parent: "main", child: "side", brief: "check", childScope: { workId: state.id } });
+  const check = { source: "fork-verifier", treeDigest: "0123456789abcdef", generation: 1, at: at(1), passed: true,
+    root: { workId: state.id, generation: state.generation, epoch: state.epoch, digest: evidenceDigest(task) } } as const;
+  const report = (passed: boolean) => forks.reported("child", "done", undefined, new Date(at(2)), undefined, undefined, { ...check, passed });
+  report(true);
+  report(true);
+  assert.equal(read(), "passed");
+  task.title = "replacement";
+  save();
+  assert.equal(read(), "unverified");
+  task.title = "never printed";
+  save();
+  forks.steered("child");
+  assert.equal(read(), "unverified");
+  report(false);
+  assert.equal(read(), "failed");
+  forks.reported("child", "done");
+  assert.equal(read(), "unverified");
+  report(true);
+  state.epoch++;
+  save();
+  assert.equal(read(), "unverified");
+  state.epoch--;
+  save();
+  assert.equal(read(), "passed");
+  const feed = join(home, "fork-events.jsonl");
+  writeFileSync(feed, '{"event":\n' + '{}\n'.repeat(4000), { flag: "a" });
+  assert.equal(read(), "unverified");
+  const restarted = new ForkEvents(feed);
+  restarted.spawned({ id: "other", agentId: ADA, parent: "main", child: "other", brief: "trigger compaction" });
+  assert.ok(statSync(feed).size < 12000, "the damaged feed was compacted");
+  assert.equal(read(), "unverified", "compaction must not resurrect an invalidated verdict");
+  restarted.reported("child", "done", undefined, new Date(at(3)), undefined, undefined, check);
+  assert.equal(read(), "passed", "a fresh check can establish coverage again");
 });
 
 test("only checks against the current delivery contribute to coverage", () => {

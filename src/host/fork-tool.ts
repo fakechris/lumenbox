@@ -23,6 +23,7 @@ import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import { fenceLine } from "./fork-fence.ts";
+import { forkRoot } from "./fork-check.ts";
 import { advanceForkGeneration, forgetForkBaseline, forkStatesFor } from "./fork-verification.ts";
 import { spawnPoint } from "./usage-source.ts";
 import {
@@ -361,7 +362,8 @@ export async function cancelForkById(
  * restart): it continues when they answer, and nothing is read before then.
  */
 export function reportWhenDone(
-  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent" | "routineRunOf" | "routineOriginOf" | "conversation" | "executionCheck"> & { box?: ToolContext["box"] },
+  context: Pick<ToolContext, "tasks" | "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent"
+    | "routineRunOf" | "routineOriginOf" | "conversation" | "executionCheck"> & { box?: ToolContext["box"] },
   target: { id: string; child: string; parent: string },
   childOpen?: () => boolean
 ): Promise<void> {
@@ -413,10 +415,12 @@ export function reportWhenDone(
       throwIfTurnFailed(context, target.child);
       const handoff = readHandoff(readChildAssistantText(context, target.child));
       const known = context.pendingWork?.forks?.get(target.id);
+      const root = forkRoot(context, known), last = known?.steps.at(-1);
       const pendingStates = forkStatesFor(context.box, target.id, managedWorktreeForFork(context, target.id), handoff.status, { doneWhen: known?.doneWhen, brief: known?.brief });
-      const states = typeof pendingStates === "string" ? pendingStates : await pendingStates;
+      const { text: states, check } = typeof pendingStates === "string" ? { text: pendingStates, check: undefined } : await pendingStates;
       const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
-      context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
+      const verified = check && known?.steps.at(-1) === last ? { ...check, ...(root ? { root } : {}) } : undefined;
+      context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body, verified);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
       tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${states}${fenceLine(context, target.id)}`);
@@ -817,10 +821,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       const handoff = readHandoff(said);
       handoffs[index] = handoff.status;
       const known = forkId !== undefined ? context.pendingWork?.forks?.get(forkId) : undefined;
+      const root = forkRoot(context, known), last = known?.steps.at(-1);
       const pendingStates = forkStatesFor(context.box, forkId, forkId !== undefined ? managedWorktreeForFork(context, forkId) : undefined, handoff.status, { doneWhen: known?.doneWhen ?? spec.doneWhen, brief: spec.brief });
-      const states = typeof pendingStates === "string" ? pendingStates : await pendingStates;
+      const { text: states, check } = typeof pendingStates === "string" ? { text: pendingStates, check: undefined } : await pendingStates;
       const wtStatus = forkId !== undefined ? await settleChildWorktree(context, forkId, handoff.status) : undefined;
-      if (forkId !== undefined) context.pendingWork?.forks?.reported(forkId, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
+      const verified = check && known?.steps.at(-1) === last ? { ...check, ...(root ? { root } : {}) } : undefined;
+      if (forkId !== undefined) context.pendingWork?.forks?.reported(forkId, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body, verified);
       const label =
         handoff.status === "done"
           ? ""
