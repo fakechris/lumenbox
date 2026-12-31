@@ -51,7 +51,8 @@ import { lastSpendByPrincipal } from "./ledger-store.ts";
 import { newestByKey } from "./newest-by-key.ts";
 import { vaultPath } from "./vault.ts";
 
-export const MERGE_JOURNAL = "principal-merge.json";
+import { MERGE_JOURNAL } from "./desktop-upgrade.ts";
+export { MERGE_JOURNAL };
 /** More people than this is a team, not one person with many apps: no offer. */
 export const MAX_SELF = 12;
 

@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { databaseAt } from "./org-db.ts";
+import { setupOrganisation } from "./org-migrate.ts";
 import { BootstrapAdmins } from "./bootstrap.ts";
 import { editionEvidence, ensureOwner, holdsSeveralPeople, openRoster, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
 import { Principals, soleAdmin } from "./principals.ts";
@@ -136,8 +138,91 @@ test("opening an existing roster never infers ownership or rewrites identities",
         assert.equal(readFileSync(path, "utf8"), text);
         const mode = installation?.mode ?? "organisation";
         assert.equal(new Principals(path).installation().mode, mode);
-        assert.deepEqual(editionEvidence(roster, desktop), { mode, why: installation ? "recorded" : desktop ? "people" : "server" });
+        assert.deepEqual(editionEvidence(roster, desktop), { mode: !installation && desktop ? "unresolved" : mode, why: installation ? "recorded" : desktop ? "people" : "server" });
       } finally { rmSync(home, { recursive: true, force: true }); }
     }
   }
+});
+
+test("legacy desktop upgrades are independent of channel count and do not make senders the Owner", () => {
+  for (const count of [1, 5]) {
+    const { home, path, codePath } = fixture();
+    const channels = new Map([["door", 1]]);
+    const people = Array.from({ length: count }, (_, n) => {
+      const id = "door:user" + n;
+      return { id, role: "driver", name: "Sender", identities: [{ identity: id, incarnation: 1 }], anchors: [] };
+    });
+    writeFileSync(path, JSON.stringify({ principals: people }));
+    writeFileSync(join(home, "directory.json"), "{}");
+    writeFileSync(join(home, "invites.json"), JSON.stringify({ invites: [{ principalId: "local:owner" }] }));
+    const options = { desktop: true, channels };
+    assert.equal(ensureOwner(path, codePath, { ...options, desktop: false }), "server");
+    assert.equal(ensureOwner(path, codePath, options), "created-on-upgrade");
+    const principals = new Principals(path);
+    assert.equal(soleAdmin(principals.list()), OWNER_ID);
+    assert.equal(principals.installation().mode, "single-machine");
+    assert.ok(principals.installation().upgraded, "new-install secret grants do not run on upgrade");
+    assert.deepEqual(principals.channelContacts().map(c => c.identity), people.map(p => p.id));
+    for (const { id } of people) {
+      assert.equal(principals.isKnown(id), false);
+      assert.equal(principals.allowsContact("door", id), false);
+      assert.equal(principals.byId(id), undefined);
+    }
+    const saved = readFileSync(path, "utf8");
+    assert.equal(ensureOwner(path, codePath, options), "not-empty");
+    assert.equal(readFileSync(path, "utf8"), saved);
+  }
+});
+
+test("concrete organisation decisions survive a desktop start even with only a legacy sender", () => {
+  const id = "door:user", channels = new Map([["door", 1]]);
+  const sender = { id, name: "Sender", role: "driver", identities: [id] };
+  const source = { channelId: "door", incarnation: 1, tenantKey: "team" };
+  for (const [file, evidence] of [
+    ["invites.json", { allowOrganisationInvites: true }],
+    ["connect.json", { nodes: [{ enrolledBy: "admin", enrolledAt: "2026-01-01" }] }],
+    ["directory.json", { door: { source, snapshot: { people: [], departments: [] } } }],
+    ["activations.jsonl", { type: "activate-person", source, subject: "staff" }],
+    ["guests.jsonl", { kind: "answers", mode: "guests", agentId: "helper" }],
+    ["principal-merge.json", { state: "pending" }],
+  ] as const) {
+    const { home, path, codePath } = fixture();
+    const original = JSON.stringify({ principals: [sender] });
+    writeFileSync(path, original);
+    writeFileSync(join(home, file), JSON.stringify(evidence));
+    ensureOwner(path, codePath, { desktop: true, channels });
+    assert.equal(readFileSync(path, "utf8"), original, file);
+    const edition = editionEvidence(JSON.parse(original), true, home);
+    assert.equal(edition.mode, file === "principal-merge.json" ? "unresolved" : "organisation", file);
+  }
+  const { home, path, codePath } = fixture();
+  const options = { desktop: true, channels };
+  for (const record of [
+    { principals: [], installation: { mode: "organisation" } },
+    { principals: [sender], bootstrap: { redeemedAt: 1 } },
+    { principals: [sender, { ...sender, id: "member" }] },
+    { principals: [{ ...sender, adminScopes: ["audit"] }] },
+    { principals: [{ ...sender, identities: [{ identity: id, incarnation: 2 }] }] },
+  ]) {
+    writeFileSync(path, JSON.stringify(record));
+    ensureOwner(path, codePath, options);
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), record);
+  }
+  const original = JSON.stringify({ principals: [sender] });
+  writeFileSync(path, original);
+  writeFileSync(join(home, "directory.json"), "{");
+  assert.throws(() => ensureOwner(path, codePath, options));
+  assert.equal(readFileSync(path, "utf8"), original);
+  writeFileSync(join(home, "directory.json"), "{}");
+  assert.equal(ensureOwner(path, codePath, options), "created-on-upgrade");
+});
+
+test("an explicitly provisioned organisation database protects an empty desktop roster", () => {
+  const { home, path, codePath } = fixture();
+  setupOrganisation(home, () => ({ backend: "sqlite" }));
+  try {
+    assert.equal(ensureOwner(path, codePath, { desktop: true }), "closed");
+    assert.equal(editionEvidence({}, true, home).evidence, "organisation database");
+    assert.equal(new Principals(path).list().length, 0);
+  } finally { databaseAt(home)?.close(); }
 });
