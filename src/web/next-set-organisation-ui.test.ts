@@ -62,6 +62,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     getJson: answer,
     canOperateInstallation: () => role === "admin",
     isOrganisation: () => organisation,
+    openPhoneCode: () => {},
     openSettingsPane: (pane: string, tab?: string) => opened.push(tab ? pane + "/" + tab : pane),
     settings: { pane: "organisation", me: { id: "admin-a", name: "Synthetic admin", role }, setup: { edition: organisation ? "organisation" : "personal" } },
     document,

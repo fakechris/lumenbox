@@ -19,7 +19,7 @@ const { WebContentsView, session: electronSession } = require("electron");
 const { randomBytes } = require("node:crypto");
 const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
-const { JoinRefused, SESSION_COOKIE } = require("./organisations.cjs");
+const { JoinRefused, SESSION_COOKIE, signInAgain, signInPathOf } = require("./organisations.cjs");
 const { PERSONAL, allowedRequest, installationList, readCounts } = require("./installations.cjs");
 
 /**
@@ -39,7 +39,7 @@ const RAIL_CSS_PX = 76;
  * `onCounts(organisations)` hears every finished count read: the organisation entries of the
  * first level (ids, names, numbers — installations.cjs installationList), never a token.
  */
-function installationViews({ store, traceSends, mainWindow, openOutside, log, onCounts = () => {} }) {
+function installationViews({ store, traceSends, mainWindow, openOutside, signIn, log, onCounts = () => {} }) {
   /** connection id → { view, origin } for the window they were made in. */
   const views = new Map();
   const counts = new Map();
@@ -92,7 +92,8 @@ function installationViews({ store, traceSends, mainWindow, openOutside, log, on
       if (!ok) log(`installations: ${record.id} asked for another origin; cancelled`);
       callback({ cancel: !ok });
     });
-    await ses.cookies.set({ url: record.origin, name: SESSION_COOKIE, value: token, path: "/", httpOnly: true, secure: record.origin.startsWith("https:"), sameSite: "lax" });
+    const keepSession = value => ses.cookies.set({ url: record.origin, name: SESSION_COOKIE, value, path: "/", httpOnly: true, secure: record.origin.startsWith("https:"), sameSite: "lax" });
+    await keepSession(token);
     const view = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } });
     if (traceSends && record.origin.startsWith("https:")) {
       const trace = require("./ui-auth.cjs").sendHeaders(record.origin, true, ses.webRequest);
@@ -104,6 +105,25 @@ function installationViews({ store, traceSends, mainWindow, openOutside, log, on
     }
     view.webContents.setUserAgent(`${view.webContents.getUserAgent()} LumenBoxOrgView/1`);
     view.webContents.setWindowOpenHandler(({ url }) => windowOpenAction(url, record.origin, openOutside));
+    // Signing in again (connecting a phone asks for a recent sign-in): in the sign-in window, then back to what asked.
+    let signingIn = false;
+    const again = async path => {
+      if (signingIn) return;
+      signingIn = true;
+      try {
+        const done = await signInAgain({ store, record, path, signIn: address => signIn(address, { parent: win, openOutside }) });
+        if (!done || view.webContents.isDestroyed()) return;
+        await keepSession(done.token);
+        await view.webContents.loadURL(record.origin + done.back);
+      } catch (error) { log(`installations: ${record.id} did not sign in again: ${error.message}`); }
+      finally { signingIn = false; }
+    };
+    view.webContents.on("will-navigate", (event, url) => {
+      const path = signInPathOf(url, record.origin);
+      if (path === undefined) return;
+      event.preventDefault();
+      void again(path);
+    });
     view.webContents.on("will-navigate", (event, url) => { if (windowOpenAction(url, record.origin, openOutside).action === "deny") event.preventDefault(); });
     view.webContents.on("destroyed", () => { ses.clearStorageData().catch(() => {}); });
     view.setVisible(false);

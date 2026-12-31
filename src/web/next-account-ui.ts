@@ -4,8 +4,11 @@
  * Reads the active person and all signed-in accounts held by this browser from `settings.me`
  * (returned by `GET /api/me`). Switching calls `POST /api/accounts/switch` and reloads the page
  * so every role-gated view and stream reflects the chosen identity; logging out calls
- * `POST /api/logout` and lands on `/login`.
+ * `POST /api/logout` and lands on `/login`. Beside the card, the icon that connects a phone
+ * (next-phone-code-ui.ts). `me.signOut` is the server's answer to whether there is anything to sign out
+ * of: a personal installation opened on its own computer has nobody else to be, so neither is offered.
  */
+import { NEXT_PHONE_CODE_BUTTON, NEXT_PHONE_CODE_CSS, NEXT_PHONE_CODE_JS } from "./next-phone-code-ui.ts";
 
 export const NEXT_ACCOUNT_CSS = `
 .acct { position: relative; margin: 4px 0 6px; }
@@ -45,18 +48,18 @@ body[data-side-collapsed="1"] .acct-btn { justify-content: center; padding: 6px;
 body[data-side-collapsed="1"] .acct-btn .acct-meta, body[data-side-collapsed="1"] .acct-btn .acct-chev { display: none; }
 body[data-side-collapsed="1"] .acct-menu { left: 0; right: auto; width: 236px; }
 }
-`;
+${NEXT_PHONE_CODE_CSS}`;
 
 export const NEXT_ACCOUNT_HTML = `
     <div class="acct" id="acct" hidden>
-      <button type="button" class="acct-btn" id="acct-btn" aria-haspopup="menu" aria-expanded="false">
+      <div class="acct-row"><button type="button" class="acct-btn" id="acct-btn" aria-haspopup="menu" aria-expanded="false">
         <span class="acct-av" id="acct-av"></span>
         <span class="acct-meta">
           <span class="acct-name" id="acct-name"></span>
           <span class="acct-role" id="acct-role"></span>
         </span>
         <span class="acct-chev" aria-hidden="true">▾</span>
-      </button>
+      </button>${NEXT_PHONE_CODE_BUTTON}</div>
       <div class="acct-menu" id="acct-menu" role="menu" hidden></div>
     </div>
 `;
@@ -124,7 +127,6 @@ function accountLogout(payload) {
 function renderAccount() {
   var wrap = $("acct"), btn = $("acct-btn"), menu = $("acct-menu");
   if (!wrap || !btn || !menu) return;
-  if (navigator.userAgent.indexOf("LumenBoxOrgView/") !== -1) { wrap.hidden = true; return; }
   var me = settings.me;
   if (!me || (!me.name && !me.role && !me.identity)) { wrap.hidden = true; return; }
   wrap.hidden = false;
@@ -137,7 +139,9 @@ function renderAccount() {
 
   var accounts = Array.isArray(me.accounts) ? me.accounts : [];
   menu.textContent = "";
-  if (accounts.length > 0) {
+  // Inside the desktop app an organisation is left, and another joined, in the app's own settings.
+  var inApp = navigator.userAgent.indexOf("LumenBoxOrgView/") !== -1, signsOut = me.signOut !== false && !inApp;
+  if (accounts.length > 0 && !inApp) {
     menu.appendChild(el("div", "acct-sec", "{{ui.account.signed-in-accounts}}"));
     accounts.forEach(function (acct) {
       var row = el("div", "acct-item");
@@ -184,6 +188,16 @@ function renderAccount() {
     consoleLink.setAttribute("role", "menuitem");
     menu.appendChild(consoleLink);
   }
+  [["{{ui.next.mine.connectPhone}}", openPhoneCode], ["{{ui.next.mine.tab.devices}}", function () {
+    mine.tab = "devices"; openSettingsPane("mine");
+  }]].forEach(function (entry) {
+    var item = el("button", "acct-act", entry[0]);
+    item.type = "button"; item.setAttribute("role", "menuitem");
+    item.addEventListener("click", function () { closeAccountMenu(); entry[1](); });
+    menu.appendChild(item);
+  });
+  if (!signsOut) return;
+  menu.appendChild(el("div", "acct-sep"));
   var addBtn = el("button", "acct-act", "{{ui.account.switch-person}}");
   addBtn.type = "button";
   addBtn.setAttribute("role", "menuitem");
@@ -238,4 +252,4 @@ function renderAccount() {
     if (event.key === "lumenbox_acct_change") location.reload();
   });
 })();
-`;
+${NEXT_PHONE_CODE_JS}`;

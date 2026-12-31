@@ -127,6 +127,17 @@ export function listBrowserAccounts(
   return readValidAccounts(cookieHeader, deps).entries.map(entry => publicAccount(entry));
 }
 
+/** The account half of `GET /api/me`: how this browser is signed in, who else it holds, and whether there is anything to sign out of. */
+export function accountView(cookieHeader: string | undefined, deps: AccountSessionDeps, gateway: boolean) {
+  const accounts = gateway ? [] : listBrowserAccounts(cookieHeader, deps);
+  return {
+    authMode: gateway ? "gateway" as const : "session" as const,
+    accounts,
+    // A personal installation opened with its own credential: one person, and no sign-in page that could let them back in.
+    signOut: gateway || accounts.length > 0 || deps.principals.installation().mode === "organisation",
+  };
+}
+
 /**
  * Issues Set-Cookie headers for a new sign-in while preserving other valid signed-in accounts
  * already held by this browser.

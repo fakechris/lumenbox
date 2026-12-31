@@ -604,7 +604,7 @@ function firstRunPage() {
 function startOrganisations(onConnectionsChanged) {
   const store = connectionStore({ file: path.join(app.getPath("userData"), "organisations.json"), keychain: systemKeychain() });
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
-  installations = installationViews({ store, traceSends: health.traceSends, mainWindow: () => mainWindow, openOutside, log, onCounts: organisations => signals.organisationsRead(organisations) });
+  installations = installationViews({ store, traceSends: health.traceSends, mainWindow: () => mainWindow, openOutside, signIn: measuredSignIn, log, onCounts: organisations => signals.organisationsRead(organisations) });
   const windows = organisationWindows({ signIn: measuredSignIn, store, views: installations, personalOrigin: new URL(PAGE).origin, parentWindow: () => mainWindow, openOutside, log, onConnectionsChanged });
   windows.handle(() => mainWindow?.webContents);
   installations.start();

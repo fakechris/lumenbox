@@ -620,8 +620,10 @@ test("minting a token or showing a pairing code needs a sign-in in the last ten 
     assert.equal((await fetch(`${box.base}/api/me`, { headers: { cookie } })).status, 200, `${what} reads the page`);
     for (const [path, body] of mints) {
       const refused = await post(path, cookie, body);
-      const answer = await refused.json() as { code: string; error: string };
+      const answer = await refused.json() as { code: string; error: string; signIn?: { href: string; channel?: string }[] };
       assert.deepEqual([refused.status, answer.code], [403, "sign-in-again"], `${what} mints nothing at ${path}`);
+      // The panel that asked is told where to sign in as the same person and be back at it.
+      if (path === "/api/devices/pairing") assert.deepEqual(answer.signIn, [{ href: "/auth/ding?next=%2F%3Fconnect%3Dphone", channel: answer.signIn?.[0]?.channel }]);
       assert.match(answer.error, /10/, "and says how recent");
     }
   }
@@ -657,9 +659,10 @@ test("minting a token or showing a pairing code needs a sign-in in the last ten 
   assert.ok((await listed(recent)).includes(memberCode), "a recent session sees the ordinary member code");
 
   // Signed in again through the door: the new cookie carries the time, and the mint names it on the record.
-  const entry = await fetch(`${box.base}/auth/ding`, { redirect: "manual" });
+  const entry = await fetch(`${box.base}/auth/ding?next=%2F%3Fconnect%3Dphone`, { redirect: "manual" });
   const state = new URL(entry.headers.get("location")!).searchParams.get("state")!;
   const back = await fetch(`${box.base}/auth/ding/callback?state=${state}&code=union-dee`, { redirect: "manual", headers: { cookie: entry.headers.getSetCookie()[0]!.split(";")[0]! } });
+  assert.equal(back.headers.get("location"), "/?connect=phone", "back where the code is shown");
   const cookie = back.headers.getSetCookie()[0]!.split(";")[0]!;
   for (const [path, body] of mints) assert.equal((await post(path, cookie, body)).status, 200, `a fresh sign-in mints at ${path}`);
   const minted = readFileSync(join(box.home, "tokens.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; kind: string; by: string; signedInAt?: string }).filter(line => line.by === "ding:dee-staff");

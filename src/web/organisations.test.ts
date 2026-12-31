@@ -12,15 +12,19 @@ useTempDirCleanup();
 
 type Keychain = { items: Map<string, string>; set(a: string, s: string): Promise<void>; get(a: string): Promise<string | undefined>; remove(a: string): Promise<void> };
 type Connection = { id: string; name: string; origin: string; identity: string; person: string; role: string };
-type Store = { list(): Connection[]; get(id: string): Connection | undefined; token(id: string): Promise<string | undefined>; add(c: Omit<Connection, "id">, token: string): Promise<Connection>; remove(id: string): Promise<boolean> };
+type Store = { list(): Connection[]; get(id: string): Connection | undefined; token(id: string): Promise<string | undefined>; add(c: Omit<Connection, "id">, token: string): Promise<Connection>; renew(id: string, c: { identity: string; person: string; role: string }, token: string): Promise<Connection | undefined>; remove(id: string): Promise<boolean> };
 const load = createRequire(import.meta.url);
 const { memoryKeychain, systemKeychain } = load("../../electron/keychain.cjs") as { memoryKeychain(): Keychain; systemKeychain(platform: string): Keychain };
 const orgs = load("../../electron/organisations.cjs") as {
   connectionStore(o: { file: string; keychain: Keychain }): Store;
   parseOrganisationAddress(input: string): { origin: string; code?: string };
-  readOrganisation(origin: string, token: string, f?: typeof fetch): Promise<{ identity: string; name: string; role: string }>;
+  readOrganisation(origin: string, token: string, f?: typeof fetch): Promise<{ identity: string; principalId?: string; name: string; role: string }>;
+  signInPathOf(url: string, origin: string): string | undefined;
+  returnPathOf(path: string, origin: string): string;
+  signInAgain(o: { store: Store; record: Connection; path: string; signIn(a: { origin: string; path: string }): Promise<string | undefined>;
+    read(origin: string, token: string): Promise<{ identity: string; principalId?: string; name: string; role: string }> }): Promise<{ token: string; back: string } | undefined>;
   sessionTokenIn(cookies: { name: string; value: string }[]): string | undefined;
-  signInUrl(a: { origin: string; code?: string }): string;
+  signInUrl(a: { origin: string; code?: string; path?: string }): string;
 };
 
 test("an organisation address is https, or this computer's loopback; an invite link carries its code to the sign-in page (INV-1690)", () => {
@@ -61,6 +65,35 @@ test("a connection is a record in the shell's file and a token in the keychain, 
   writeFileSync(file, JSON.stringify({ connections: [{ id: "org-x", origin: "https://x", token: "leaked" }] }));
   assert.throws(() => store.list(), /tokens live in the keychain only/);
   await assert.rejects(systemKeychain("linux").set("org-x", "t"), /macOS keychain/, "no keychain: nowhere else to keep it");
+});
+
+test("a sign-in an organisation's page asks for happens in the sign-in window, renews that person's connection and comes back to what asked", async t => {
+  const origin = "https://acme.example", asked = "/auth/ding?next=%2F%3Fconnect%3Dphone";
+  assert.equal(orgs.signInPathOf(origin + asked, origin), asked);
+  assert.equal(orgs.signInPathOf(`${origin}/login`, origin), "/login");
+  for (const other of [`${origin}/`, `${origin}/auth/ding/callback?code=1`, `${origin}/admin`, `https://evil.example${asked}`, "not an address"]) assert.equal(orgs.signInPathOf(other, origin), undefined, other);
+  assert.equal(orgs.signInUrl({ origin, path: asked }), origin + asked);
+  assert.equal(orgs.returnPathOf(asked, origin), "/?connect=phone");
+  for (const path of ["/login", "/login?next=https%3A%2F%2Fevil.example%2F", "/login?next=%2F%2Fevil.example"]) assert.equal(orgs.returnPathOf(path, origin), "/", path);
+
+  const dir = tempDir("org-again-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = orgs.connectionStore({ file: join(dir, "organisations.json"), keychain: memoryKeychain() });
+  const record = await store.add({ origin, name: "Acme", identity: "web:aa", person: "Ana", role: "driver" }, "old");
+  const people: Record<string, { identity: string; principalId: string; name: string; role: string }> = {
+    old: { identity: "web:aa", principalId: "ana", name: "Ana", role: "driver" }, again: { identity: "ding:ana", principalId: "ana", name: "Ana", role: "admin" },
+    bo: { identity: "ding:bo", principalId: "bo", name: "Bo", role: "admin" },
+  };
+  const signIn = (token: string | undefined) => orgs.signInAgain({ store, record, path: asked, read: async (_origin, held) => people[held]!, signIn: async address => {
+    assert.deepEqual(address, { origin, path: asked });
+    return token;
+  } });
+  assert.equal(await signIn(undefined), undefined, "the window was closed");
+  assert.equal(await signIn("bo"), undefined, "somebody else signed in there");
+  assert.equal(await store.token(record.id), "old", "and the connection is as it was");
+  assert.deepEqual(await signIn("again"), { token: "again", back: "/?connect=phone" });
+  assert.equal(await store.token(record.id), "again");
+  assert.deepEqual(store.list().map(one => [one.id, one.name, one.identity, one.role]), [[record.id, "Acme", "ding:ana", "admin"]]);
 });
 
 /** One `agentbox web` in its own process and its own AGENTBOX_HOME, as the app or a server starts it. */

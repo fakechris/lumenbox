@@ -4,7 +4,8 @@
  *
  * - `POST /api/devices/pairing`: a pairing code and its QR code, for two minutes, once. Only after a
  *   sign-in in the last ten minutes (recent-sign-in.ts): a copied cookie must not become a phone that
- *   stays signed in for months. The QR code holds `lumenbox://pair#server=<origin>&code=<code>` — in the
+ *   stays signed in for months. An older one is answered `sign-in-again` with `signIn`, the ways to sign
+ *   in and come back. The QR code holds `lumenbox://pair#server=<origin>&code=<code>` — in the
  *   fragment, so nothing on the way logs it. A personal installation with phone access on shows the
  *   relay's instead (`lumenbox://pair#hostPub=…&relay=…&route=…&pairSecret=…`, phone-relay.ts).
  * - `GET /api/devices`: the person's signed-in devices. Never a token.
@@ -18,6 +19,10 @@ import { type ApiError, apiError } from "./api-error.ts";
 import type { DeviceView } from "./device-credentials.ts";
 import type { PairingFor } from "./device-sign-in.ts";
 import { QR_MAX_BYTES, qrSvg } from "./qr.ts";
+import type { SignInAgainWay } from "./sign-in.ts";
+
+/** The page with the panel that connects a phone open: where a sign-in made for it comes back to (next-phone-code-ui.ts). */
+export const CONNECT_PHONE_ADDRESS = "/?connect=phone";
 
 export interface DeviceRouteDeps {
   readJson(): Promise<Record<string, unknown>>;
@@ -31,6 +36,8 @@ export interface DeviceRouteDeps {
     remove(id: string, by: string, may: (device: { principalId: string }) => boolean): boolean;
   };
   freshSignIn(): { ok: true; signedInAt?: string } | { ok: false; error: ApiError };
+  /** Where to sign in again and be back at `next` (sign-in.ts); the page only follows it. */
+  signInAgain?(next: string): SignInAgainWay[];
   publicUrl(): string | undefined;
   /**
    * A personal installation's phones (docs/110 §3, INV-2327): `on`, they pair through the encrypted relay
@@ -93,7 +100,7 @@ export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise
   }
 
   const fresh = deps.freshSignIn();
-  if (!fresh.ok) return { status: 403, body: fresh.error };
+  if (!fresh.ok) return { status: 403, body: { ...fresh.error, ...(deps.signInAgain ? { signIn: deps.signInAgain(CONNECT_PHONE_ADDRESS) } : {}) } };
   if (route === "POST /api/devices/lan") {
     if (!lan) return { status: 403, body: apiError("phone-lan-owner") };
     const body = await deps.readJson().catch(() => undefined);

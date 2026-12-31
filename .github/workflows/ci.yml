@@ -196,7 +196,18 @@ jobs:
         run: bash scripts/ci-install-layout-browser.sh
       - name: panel layout and first-use guide browser regressions
         if: matrix.run == 'layout'
+        env:
+          UI_LAYOUT_SHOTS: layout-shots
         run: npm run test:layout
+      # What the page looked like, for whoever reviews the change: the pictures the checks take on the way.
+      - name: the pictures the layout checks took
+        if: always() && matrix.run == 'layout'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: layout-shots
+          path: layout-shots
+          if-no-files-found: ignore
+          retention-days: 7
       # A whole conversation on the real page, both languages (INV-2388, docs/27): what 0.4.14 shipped broken
       # while the other tests were green.
       - name: half of a whole conversation walked on the real page

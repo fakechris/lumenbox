@@ -4,6 +4,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { accountView, type AccountSessionDeps } from "./account-routes.ts";
 import { parseCookies } from "./auth.ts";
 import {
   clearSessionCookie,
@@ -264,4 +265,16 @@ test("enterprise logout, switch to another person, and multi-account identity sw
     assert.match(appHtml, /id="acct-btn"/);
     assert.doesNotMatch(appHtml, /\{\{ui\./);
   }
+});
+
+test("a personal installation opened with its own credential has nothing to sign out of; an organisation, a signed-in browser and a gateway do", () => {
+  const deps = (mode: "single-machine" | "organisation") => ({
+    principals: { isKnown: () => true, resolve: () => ({ id: "p", name: "P", role: "admin", identities: ["web:p"] }), installation: () => ({ mode, ownerId: "p" }) },
+    epochs: { of: () => 0 }, sessionSecret: "k", secureCookies: false, roleLabel: () => "owner",
+  }) as unknown as AccountSessionDeps;
+  const signedIn = `${SESSION_COOKIE}=${encodeURIComponent(makeSession("web:p", "k"))}`;
+  assert.deepEqual(accountView(undefined, deps("single-machine"), false), { authMode: "session", accounts: [], signOut: false });
+  assert.equal(accountView(signedIn, deps("single-machine"), false).signOut, true);
+  assert.equal(accountView(undefined, deps("organisation"), false).signOut, true);
+  assert.deepEqual(accountView(signedIn, deps("single-machine"), true), { authMode: "gateway", accounts: [], signOut: true });
 });
