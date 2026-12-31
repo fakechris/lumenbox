@@ -118,7 +118,7 @@ export function withReports(host: Records, agentId: string, conversation: string
 
 /** One snapshot per queue inspection, never shared across turns. A stale reminder can
  * still open a newer unread report. Use the exact same projection as the turn. */
-export const spentReports = (host: Records) => (agent: string) => {
+export const spentReports = (host: Records) => (agent: string, counted?: ReadonlySet<string>) => {
   const snapshots = new Map<string, ReturnType<typeof reportsIn>>();
   return (message: InboundMessage): boolean => {
     if (!message.forkReceipt || message.fromId !== SYSTEM_SENDER) return false;
@@ -129,7 +129,10 @@ export const spentReports = (host: Records) => (agent: string) => {
       reports = reportsIn(host, agent, conversation, message.routineRunId);
       snapshots.set(key, reports);
     }
-    return openReports(reports, conversation, message.work, [message]).length === 0;
+    const inputs = openReports(reports, conversation, message.work, [message]);
+    // Empty projections are always spent. Only settlement can discount a live
+    // reminder, and only when every input is already on its unread list.
+    return inputs.every(input => input.forkReceipt !== undefined && counted?.has(input.forkReceipt));
   };
 };
 
