@@ -27,7 +27,7 @@ export const NEXT_PHONE_CODE_CSS = `
 .phone-code-frame[data-code] { background: #fff; }
 .phone-code-frame[data-done] { color: var(--ok, var(--accent)); }
 .phone-code p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
-.phone-code p.why { color: var(--muted); font-size: 12.5px; }
+.phone-code p.why { color: var(--muted); font-size: 12.5px; white-space: normal; overflow: visible; }
 .phone-code .act-primary { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 10px; padding: 10px 12px; text-align: center; text-decoration: none; }
 @media (min-width: 721px) {
 .phone-code { margin: auto auto 18px 260px; }
