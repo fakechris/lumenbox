@@ -51,9 +51,19 @@ async function boot(server=startWebServer) {
     boxProvisioner: { kind: "docker", boxName: "test-box", label: "Docker", connect: dial, endpoint: dial },
     personalBoxDriver: driver ?? { start: async () => "http://127.0.0.1:1", remove: async () => {} },
     loginFetch: async (url, init) => {
-      if (String(url).endsWith("oauth/token")) return Response.json({ access_token: JSON.parse(init.body).code });
-      const name = new Headers(init.headers).get("authorization").slice(7);
-      return Response.json({ code: 0, data: { open_id: name, name } });
+      const { pathname } = new URL(url);
+      if (pathname.endsWith("oauth/token")) return Response.json({ access_token: JSON.parse(init.body).code });
+      if (pathname.endsWith("/tenant_access_token/internal")) return Response.json({ code: 0, tenant_access_token: "fixture-tenant" });
+      const auth = new Headers(init.headers).get("authorization");
+      if (pathname.endsWith("/user_info")) {
+        const name = auth.slice(7);
+        return Response.json({ code: 0, data: { open_id: name, name } });
+      }
+      assert.equal(auth, "Bearer fixture-tenant");
+      assert.match(pathname, /^\/open-apis\/contact\/v3\/users\//);
+      const name = pathname.split("/").at(-1);
+      if (name !== "Ada" && name !== "Sam") return Response.json({ code: 41050 }, { status: 400 });
+      return Response.json({ code: 0, data: { user: { open_id: name, department_ids: ["10"] } } });
     },
   });
 }
