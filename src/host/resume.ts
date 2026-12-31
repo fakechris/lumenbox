@@ -82,6 +82,7 @@ interface BeginRecord {
   event: "begin";
   executionId?: string;
   boxId?: string;
+  boxImage?: string;
   taskBinding?: TaskBinding;
   agentId: string;
   at: string;
@@ -327,7 +328,8 @@ export class TurnLedger {
   }
 
   /** Records that a turn is starting. Returns the handle its end is reported against. */
-  begin(options: Pick<BeginRecord, "principalId" | "personId" | "chatModel" | "audit" | "executionId" | "boxId" | "taskBinding"> & {
+  begin(options: Pick<BeginRecord, "principalId" | "personId" | "chatModel" | "audit" | "executionId" | "boxId" | "boxImage" | "taskBinding"
+    | "model" | "build" | "promptHash" | "promptFingerprint" | "promptChanged"> & {
     causedBy?: string[];
     agentId: string;
     about: string;
@@ -340,11 +342,6 @@ export class TurnLedger {
     personCanAnswer?: boolean;
     attempt?: number;
     conversation?: string;
-    model?: string;
-    build?: { version: string; commit: string };
-    promptHash?: string;
-    promptFingerprint?: PromptFingerprint;
-    promptChanged?: PromptSegment[];
     volatileInTail?: boolean;
     contextEpoch?: number;
     contextMode?: "normal" | "clean" | "recover";
@@ -358,6 +355,7 @@ export class TurnLedger {
       id: options.id,
       event: "begin", ...(options.audit ? { audit: options.audit } : {}),
       ...(options.executionId !== undefined ? { executionId: options.executionId } : {}),
+      ...(options.boxImage !== undefined ? { boxImage: options.boxImage } : {}),
       ...(options.boxId !== undefined ? { boxId: options.boxId } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
       ...resumeSelection(options),

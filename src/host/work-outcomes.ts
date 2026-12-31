@@ -17,9 +17,10 @@
  * message, no file content. Two versions side by side are an observation, never a cause: the people, the days and the
  * tasks differ too, and the page says so.
  *
- * What no record holds is said, not filled in: the box image a turn ran on.
+ * A later Box connection cannot supply the image of a turn with no observation.
  */
 
+import { imageStamp } from "../box/image-stamp.ts";
 import { wilsonInterval, type Interval } from "../evals/stats.ts";
 import { comparisonState } from "./delivery-evidence.ts";
 import { deliveredWith } from "./delivery-report.ts";
@@ -66,6 +67,8 @@ export interface WorkOutcome {
   money?: number;
   /** The app version its first turn began under; every version a turn of it ran under. Absent when its first turn has no build. */
   version?: string; versions: string[];
+  /** First turn, including none or unknown. Distinct observed builds in encounter order. */
+  boxImage: string; boxImages: string[];
   model?: string; models: string[];
   /** The experiments the person had on when it began (INV-3908), by name: never the pin. Empty when none is recorded. */
   labs: string[];
@@ -92,7 +95,7 @@ export interface OutcomeInput {
 /** Why a task with a root is not a row, counted: nothing is left out without a number. */
 export interface Skipped { notAPersons: number; unknownSource: number; proposals: number; unverifiedHistory: number; outsideWindow: number }
 
-interface TurnBegin { id: string; event: "begin"; at: string; workId?: string; attempt?: number; model?: string; build?: { version?: string } }
+interface TurnBegin { id: string; event: "begin"; at: string; workId?: string; attempt?: number; boxImage?: string; model?: string; build?: { version?: string } }
 interface TurnEnd { id: string; event: "end"; at: string; how?: string; outcome?: { how?: string } }
 
 const parse = <T>(line: string): T | undefined => { try { return JSON.parse(line) as T; } catch { return undefined; } };
@@ -269,6 +272,9 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
     const spent = usage.get(state.id) ?? [];
     const whole = spent.length > 0 && (input.usageFromStart === true || (input.usageAfterMs !== undefined && started > input.usageAfterMs));
     const prices = whole && input.rates !== undefined ? spent.map(row => priceOf(row, input.rates!)) : [];
+    const first = mine[0]?.begin.boxImage;
+    const boxImage = first === "none" ? first : imageStamp(first) ?? "unknown";
+    const boxImages = [...new Set(mine.flatMap(turn => imageStamp(turn.begin.boxImage) ?? []))];
     const version = mine[0]?.begin.build?.version;
     const versions = [...new Set(mine.flatMap(turn => turn.begin.build?.version ?? []))];
     const models = [...new Set([...mine.flatMap(turn => turn.begin.model ?? []), ...spent.map(row => row.model)])];
@@ -284,7 +290,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
       recoveries: mine.filter(turn => (turn.begin.attempt ?? 1) > 1).length,
       ...(whole ? { tokens: spent.reduce((sum, row) => sum + tokensOf(row), 0) } : {}),
       ...(prices.length > 0 && prices.every(price => price !== undefined) ? { money: prices.reduce<number>((sum, price) => sum + price!, 0) } : {}),
-      ...(version !== undefined ? { version } : {}), versions,
+      ...(version !== undefined ? { version } : {}), versions, boxImage, boxImages,
       ...(models[0] !== undefined ? { model: models[0] } : {}), models,
       labs: [...Object.entries(state.labs ?? {}).flatMap(([name, pin]) => (pin ? [name] : [])), ...(state.historyLab ? ["history"] : [])].sort(),
     });
@@ -402,7 +408,7 @@ export function renderOutcomes(report: OutcomeReport): string[] {
     `  ${skipped.notAPersons} not asked for by a person · ${skipped.unknownSource} with no record of who asked · ${skipped.proposals} proposal(s)`,
     `  ${skipped.unverifiedHistory} restored from history and unverified · ${skipped.outsideWindow} outside the range`,
     `  ${report.unattributedApprovals} approval request(s) that name no piece of work counted here`,
-    "  Box image is unknown. Fork checks cover only retained reports linked to the current result.",
+    "  Box builds come from the connected image’s last health report. Fork checks cover only retained reports linked to the current result.",
     "  A person who did nothing accepted nothing. Versions side by side are an observation: the people, the days and the tasks differ too.",
   ];
 }

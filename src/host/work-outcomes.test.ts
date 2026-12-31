@@ -1,3 +1,5 @@
+import { turnImage } from "./turn-box.ts";
+import { TurnLedger } from "./resume.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -256,4 +258,29 @@ test("usage must cover the whole work across archive and live boundaries", async
     assert.equal(await read([batch(1), "{torn"], []), undefined);
     assert.equal(await read([batch(2, "other")], [{ ...c, at: at(16), source: { role: "child", root: "w1" } }], 15), 10);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("the first Box build survives restart and stays separate from the app version", t => {
+  const home = mkdtempSync(join(tmpdir(), "image-outcomes-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const tasks = [1, 2, 3, 4].map(n => work(n, "answered", []));
+  writeFileSync(join(home, "tasks.jsonl"), tasks.map(task => JSON.stringify({ kind: "task", task })).join("\n"));
+  const ledger = new TurnLedger(join(home, "turns.jsonl"));
+  const a = "2026-01-01T00:00:00Z", b = "2026-02-01T00:00:00Z";
+  const link = { imageBuild: a };
+  const before = turnImage(link, "docker");
+  link.imageBuild = b;
+  const after = turnImage(link, "docker");
+  assert.equal(turnImage(undefined, "docker"), "unknown");
+  const turns = [["w1", before], ["w1", after], ["w2", after], ["w3", turnImage(link, "host")], ["w4", undefined], ["w4", after]] as const;
+  for (const [i, [workId, image]] of turns.entries()) {
+    ledger.begin({ id: String(i), agentId: ADA, about: "", workId, build: { version: "1", commit: "c" }, ...(image ? { boxImage: image } : {}) });
+    ledger.end(String(i), "done");
+  }
+  const found = workOutcomes(readOutcomeInput(home));
+  const by = new Map(found.rows.map(row => [row.id, row]));
+  assert.deepEqual(by.get("w1")?.boxImages, [a, b]);
+  assert.deepEqual(["w1", "w2", "w3", "w4"].map(id => by.get(id)?.boxImage), [a, b, "none", "unknown"]);
+  assert.deepEqual(by.get("w4")?.boxImages, [b]);
+  assert.deepEqual(outcomeReport(found).byVersion.map(g => [g.name, g.works]), [["1", 4]]);
 });

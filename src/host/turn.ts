@@ -34,6 +34,7 @@ import { PERSON_STOP, SEND_NOW, stepInterrupt } from "../agents/step-interrupt.t
 import { notRun, runToolBatch, type BatchCut } from "./tool-batch.ts";
 import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-paths.ts";
 import { randomUUID } from "node:crypto";
+import { boxNameOf, turnImage } from "./turn-box.ts";
 import { buildInfo } from "./build-info.ts";
 import { envNumber, hostTokens } from "../config.ts";
 import { expandCardBlock } from "./show-ui-lang.ts";
@@ -231,15 +232,6 @@ const MAX_MALFORMED_RETRIES = 1;
  * by the write-down it announces would be delivered as the answer.
  */
 const FILED_ANSWER_FLOOR = 80;
-
-/** The name of the box an agent lives in, for the spend ledger; undefined when the roster cannot say. */
-function boxNameOf(registry: AgentRegistry, agentId: string): string | undefined {
-  try {
-    return registry.boxOf(agentId).name;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * The door a conversation came through: `web` for the main conversation, else the channel
@@ -1968,7 +1960,7 @@ ${outcome.text}`;
     // for round one; the volatile half is rebuilt on continuation, and that rewrite is the
     // same code with newer state, not a different prompt.
     model: provider.model,
-    build: buildInfo(),
+    build: buildInfo(), boxImage: turnImage(box, deps.boxKind),
     promptHash: promptHashOf(stable(), promptParts.volatile),
     promptFingerprint,
     ...(promptChanged !== undefined ? { promptChanged } : {}),
