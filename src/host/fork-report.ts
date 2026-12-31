@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentBus } from "../agents/bus.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
-import type { AgentRegistry } from "../agents/registry.ts";
+import { MAIN_CONVERSATION, type AgentRegistry } from "../agents/registry.ts";
 import { SYSTEM_SENDER } from "../agents/senders.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { Delivery } from "../agents/turn-outcome.ts";
@@ -113,7 +113,27 @@ export function unreadReports(host: Records, work: { id: string; owner: string; 
  */
 export function withReports(host: Records, agentId: string, conversation: string, work: WorkStamp | undefined, inbound: readonly InboundMessage[]): readonly InboundMessage[] {
   const run = inbound.find(message => message.routineRunId !== undefined)?.routineRunId;
-  const { unread, read } = reportsIn(host, agentId, conversation, run);
+  return openReports(reportsIn(host, agentId, conversation, run), conversation, work, inbound);
+}
+
+/** One snapshot per queue inspection, never shared across turns. A stale reminder can
+ * still open a newer unread report. Use the exact same projection as the turn. */
+export const spentReports = (host: Records) => (agent: string) => {
+  const snapshots = new Map<string, ReturnType<typeof reportsIn>>();
+  return (message: InboundMessage): boolean => {
+    if (!message.forkReceipt || message.fromId !== SYSTEM_SENDER) return false;
+    const conversation = message.conversation ?? MAIN_CONVERSATION;
+    const key = JSON.stringify([conversation, message.routineRunId]);
+    let reports = snapshots.get(key);
+    if (!reports) {
+      reports = reportsIn(host, agent, conversation, message.routineRunId);
+      snapshots.set(key, reports);
+    }
+    return openReports(reports, conversation, message.work, [message]).length === 0;
+  };
+};
+
+function openReports({ unread, read }: ReturnType<typeof reportsIn>, conversation: string, work: WorkStamp | undefined, inbound: readonly InboundMessage[]): readonly InboundMessage[] {
   if (unread.length + read.length === 0) return inbound;
   // A reminder of a report already read, or of one a newer report has replaced, opens nothing.
   const current = new Map([...unread, ...read].map(fork => [fork.id, fork.handed.id])), stale = new Set(read.map(fork => fork.handed.id));

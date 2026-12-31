@@ -6,7 +6,7 @@
  * runner hands the same reading to the bus. It imports no turn code, so the turn itself can use it.
  */
 import { stepInterrupt, SEND_NOW, PERSON_STOP } from "../agents/step-interrupt.ts";
-import { interrupted, notStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
+import { interrupted, notStarted, NOTHING_TO_RUN_REASON, type TurnOutcome } from "../agents/turn-outcome.ts";
 
 /** How the turn loop closed itself: the `how` and category of its ledger line, and what it was for. Absent when it never opened. */
 export interface TurnEnd { how: string; category?: string; workId?: string; taskId?: string }
@@ -35,7 +35,7 @@ export const abortedOutcome = (signal: AbortSignal, category?: string): TurnOutc
 /** The outcome of a turn that returned, from how it said it closed. */
 export function outcomeOfEnd(end: TurnEnd | undefined, signal: AbortSignal): TurnOutcome {
   // It returned before it opened: nothing was in it, or the check it was for no longer stands.
-  if (end === undefined) return notStarted("nothing-to-run", "the turn returned before it opened");
+  if (end === undefined) return notStarted("nothing-to-run", NOTHING_TO_RUN_REASON);
   if (among(AS_COMPLETED, end.how)) return { how: "completed", as: end.how };
   if (end.how === "incomplete") {
     if (end.category === SEND_NOW) return { how: "interrupted", by: "send_now" };

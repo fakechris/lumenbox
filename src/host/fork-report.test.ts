@@ -8,12 +8,16 @@ import { join } from "node:path";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { ForkEvents } from "./fork-events.ts";
-import { keepReport, owedForks, REPORT_CHARS, UNSAVED, unreadReports, withReports } from "./fork-report.ts";
+import { keepReport, spentReports, owedForks, REPORT_CHARS, UNSAVED, unreadReports, withReports } from "./fork-report.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { PendingWork } from "./pending-work.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+import { owedCount, owedTo, owedWorldOf } from "./work-owed.ts";
+import { requestOutcome } from "./request-settlement.ts";
+import { outcomeOfEnd } from "./turn-end.ts";
 
 useTempDirCleanup();
 
@@ -21,8 +25,8 @@ const WORK = { id: "w1", owner: "ada", conversation: "main", generation: 1, epoc
 function world(standing: "focus" | "aside" | "over" = "focus") {
   const dir = tempDir("fork-report-"), pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
-  const spawn = (child: string, over: { routineRunId?: string } = {}) => {
-    const id = pendingWork.prepare({ kind: "fork", agentId: "ada", workId: "w1", parent: "main", child, brief: "east", data: { background: true } });
+  const spawn = (child: string, over: { routineRunId?: string } = {}, workId = "w1") => {
+    const id = pendingWork.prepare({ kind: "fork", agentId: "ada", workId, parent: "main", child, brief: "east", data: { background: true } });
     pendingWork.forks!.spawned({ id, agentId: "ada", parent: "main", child, brief: "east", ...over });
     return { id, agentId: "ada", parent: "main" };
   };
@@ -161,6 +165,7 @@ function real(at = (() => { const dir = tempDir("fork-report-orders-"); return {
   bus.holdUntil = new Promise<void>(() => {});
   const pendingWork = new PendingWork(join(at.dir, "pending-work.jsonl")); pendingWork.forks = new ForkEvents(join(at.dir, "fork-events.jsonl"));
   const transcript: unknown[] = [], host = { bus, pendingWork, registry: { readTranscript: () => transcript } };
+  bus.spentReports = spentReports(host);
   const queued = () => ((bus as unknown as { pending: Map<string, InboundMessage[]> }).pending.get("ada") ?? []);
   /** What a turn of the request the conversation is on opens with, beside the person's word; and the entry it then writes. */
   const turn = (word = say(`w${++serial}`)) => {
@@ -168,7 +173,7 @@ function real(at = (() => { const dir = tempDir("fork-report-orders-"); return {
     transcript.push({ role: "user", forkReceipts: opens.flatMap(message => message.forkReceipt ? [{ id: message.forkReceipt, message: message.id }] : []) });
     return opens.filter(message => /FORK_RESULT/.test(message.text)).length;
   };
-  return { at, focus, inbox, bus, pendingWork, host, queued, turn };
+  return { at, focus, inbox, bus, pendingWork, host, queued, turn, transcript };
 }
 let serial = 0;
 /** Ada's request has a fork out and waits; the fork reports while the request has the focus, and nothing has read it yet. */
@@ -245,3 +250,63 @@ for (const moved of ["nothing else happened", "the focus moved", "the request wa
     } else assert.deepEqual([after.turn(), after.turn()], [1, 0]);
   });
 }
+
+// INV-3973. Exercise the actual one-at-a-time, non-steerable drain. Passing the whole
+// queue to withReports bypasses the second wake that used to interrupt the reply.
+test("reading sibling reports together leaves no wake that reopens the request", async () => {
+  for (const [count, serial] of [[1, false], [2, true], [2, false], [3, false]] as const) {
+    const w = world(), focus = new WorkAttention(join(w.dir, "work.json")), inbox = new Inbox<InboundMessage>(join(w.dir, "inbox.jsonl"));
+    const first = focus.begin("ada", "main", [say("m1")])!;
+    const events: string[] = [], read: string[] = [];
+    const bus: AgentBus = new AgentBus({ tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false } as never,
+      async (_agent, messages, signal, conversation, acknowledge) => {
+        const opened = withReports(w, "ada", conversation, first, messages);
+        if (!opened.length) return outcomeOfEnd(undefined, signal);
+        const receipts = opened.map(m => ({ id: m.forkReceipt!, message: m.id }));
+        w.transcript.push({ role: "user", forkReceipts: receipts });
+        read.push(...receipts.map(r => r.id));
+        acknowledge();
+        const owed = owedTo(owedWorldOf({ ...w, bus }), focus.byId(first.id)!);
+        const d = requestOutcome({ work: first, how: "done", now: Date.now(), confirmation: false, owed: owedCount(owed) > 0, unfinished: false, requested: false }, () => undefined);
+        focus.settle(first, d.status, d.reason, d.wait, d.status === "waiting" ? d.onDrain : undefined);
+        return outcomeOfEnd({ how: "done" }, signal);
+      }, e => { if (e.type === "turn_ended") events.push(e.outcome.how); }, inbox, true, undefined, focus);
+    bus.spentReports = spentReports(w);
+    let release!: () => void;
+    bus.holdUntil = new Promise<void>(resolve => { release = resolve; });
+    const children = Array.from({ length: count }, (_, i) => w.spawn("fork/" + i, {}, first.id));
+    for (const child of children) focus.hold(first, child.id);
+    focus.settle(first, "waiting", "waiting for reports", "dependency");
+    if (serial) release();
+    for (const child of children) {
+      keepReport({ ...w, bus }, { ...child, status: "done" }, "result", first,
+        (text, mark) => bus.deliverSystem("ada", text, "main", first, undefined, undefined, undefined, mark));
+      focus.release(first, child.id);
+      if (serial) {
+        await bus.runExclusive("ada");
+        if (child !== children.at(-1)) assert.equal(focus.byId(first.id)?.wait, "dependency");
+      }
+    }
+    release();
+    await bus.wake("ada");
+    await bus.idle();
+    assert.deepEqual(read.sort(), children.map(c => c.id).sort());
+    assert.deepEqual(events, Array(serial ? count : 1).fill("completed"));
+    assert.equal(focus.byId(first.id)?.status, "answered");
+    assert.equal(new WorkAttention(join(w.dir, "work.json")).byId(first.id)?.status, "answered");
+    assert.equal(new Inbox(join(w.dir, "inbox.jsonl")).pending().length, 0);
+  }
+});
+
+test("restart after reading a report but before dropping its notification preserves an independent wait", () => {
+  const before = reportedTo();
+  assert.equal(before.turn(), 1);
+  before.focus.settle(before.first, "waiting", "needs approval", "confirmation");
+  assert.equal(before.inbox.pending().length, 1);
+  const after = real(before.at);
+  after.transcript.push(...before.transcript);
+  after.bus.recover();
+  assert.deepEqual(after.bus.drain("ada", "main"), []);
+  assert.equal(after.focus.byId(before.first.id)?.wait, "confirmation");
+  assert.equal(new Inbox(before.at.inbox).pending().length, 0);
+});
