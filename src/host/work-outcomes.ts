@@ -189,24 +189,26 @@ function elapsed(waits: Wait[]): number | undefined {
   return total;
 }
 
-function asksOf(task: Task): Wait[] | undefined {
+function asksOf(task: Task, isAgent: (id: string) => boolean): Wait[] | undefined {
   // The latest wait alone cannot establish how many earlier questions were lost.
-  const latest = task.wait;
-  if (task.history.length >= HISTORY_LIMIT || (latest?.for === "blocked" && !task.history.some(change => lineId(change) === latest.id))) return;
+  if (task.history.length >= HISTORY_LIMIT) return;
+  const latest = waitOf(task, isAgent);
+  let outstanding = latest?.for === "blocked" ? latest : undefined;
   const waits: Wait[] = [];
   let open: Wait | undefined;
   for (const change of task.history) {
     if (change.status === undefined) continue;
     if (open) { open.end = time(change.at); open = undefined; }
     if (change.status === "blocked" && change.by === task.assigneeId) {
-      const kept = latest?.for === "blocked" && lineId(change) === latest.id ? latest : undefined;
+      const kept = outstanding && lineId(change) === outstanding.id ? outstanding : undefined;
+      if (kept) outstanding = undefined;
       const end = kept?.left ?? kept?.answer?.at;
       const wait = { start: time(change.at), end: time(end) };
       waits.push(wait);
       if (end === undefined) open = wait;
     }
   }
-  return waits;
+  return outstanding ? undefined : waits;
 }
 
 const APPROVAL_ENDS = new Set(["approval-granted", "approval-granted-session", "approval-granted-always", "approval-denied", "approval-expired", "approval-withdrawn"]);
@@ -250,7 +252,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
     if (state.unresolved) { skipped.unverifiedHistory += 1; continue; }
     const mine = turns.get(state.id) ?? [], started = time(mine[0]?.begin.at) ?? time(task.createdAt) ?? 0;
     if ((input.fromMs !== undefined && started < input.fromMs) || (input.toMs !== undefined && started >= input.toMs)) { skipped.outsideWindow += 1; continue; }
-    const asked = asksOf(task), approved = approvals.get(state.id) ?? [];
+    const asked = asksOf(task, isAgent), approved = approvals.get(state.id) ?? [];
     const waitedMs = asked && elapsed([...asked, ...approved]);
     const spent = usage.get(state.id) ?? [];
     const whole = spent.length > 0 && (input.usageFromStart === true || (input.usageAfterMs !== undefined && started > input.usageAfterMs));
