@@ -86,10 +86,13 @@ try {
     await context.addCookies([{ name: "lumen-lang", value: lang, url: base }]);
     const page = await context.newPage(), panel = page.locator("#phone-code");
     page.on("pageerror", error => errors.push(error.message));
-    // DingTalk's own page: whoever is signed in there presses once, and it sends them back.
-    await context.route("https://login.dingtalk.com/**", route => {
-      const asked = new URL(route.request().url()).searchParams;
-      return route.fulfill({ status: 302, headers: { location: `${asked.get("redirect_uri")}?state=${asked.get("state")}&code=union-dee&authCode=union-dee` } });
+    // DingTalk's own page is not opened: whoever is signed in there presses once, and it sends them back.
+    await page.route(url => url.origin === base && url.pathname === "/auth/dingtalk", async route => {
+      const start = await route.fetch({ maxRedirects: 0 }), asked = new URL(start.headers().location);
+      assert.equal(asked.origin, "https://login.dingtalk.com", where);
+      const back = new URL(asked.searchParams.get("redirect_uri"));
+      back.search = new URLSearchParams({ state: asked.searchParams.get("state"), code: "union-dee", authCode: "union-dee" });
+      await route.fulfill({ response: start, headers: { ...start.headers(), location: back.href } });
     });
     // Every code the page is given, and the first one made short, so that its replacement is seen here.
     const codes = [];
@@ -104,6 +107,8 @@ try {
       const box = await panel.boundingBox();
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1, `${where}: the panel leaves the window (${JSON.stringify(box)})`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${where}: the page is wider than the window`);
+      const cut = await panel.evaluate(node => [node, ...node.querySelectorAll("h2, p, a, button")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline").map(one => one.textContent));
+      assert.deepEqual(cut, [], `${where}: words wider than their place`);
       return panel.innerText();
     };
     const shoot = name => (shots ? page.screenshot({ path: join(shots, `phone-code-${edition}-${name}-${lang}-${width}.png`) }) : undefined);
