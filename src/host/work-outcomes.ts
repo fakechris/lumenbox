@@ -28,7 +28,8 @@ import type { PolicyEvent } from "./policy-events.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
 import { priceOf, type Rates } from "./spend.ts";
 import { isBookkeeper } from "./task-actors.ts";
-import { answerIn, blockedFor } from "./task-meaning.ts";
+import { answerIn, blockedFor, lineId, waitOf } from "./task-meaning.ts";
+import { HISTORY_LIMIT } from "./task-transition.ts";
 import type { Task, TaskChange } from "./tasks.ts";
 import type { UsageSum } from "./usage-history.ts";
 import type { UsageRecord } from "./usage.ts";
@@ -53,7 +54,7 @@ export interface WorkOutcome {
   delivery: Read<Delivery>;
   acceptance: Read<Acceptance>;
   /** Times the work stopped to ask the person (its holder parked it with a question), and approvals it asked for. */
-  asks: number; approvals: number;
+  asks?: number; approvals: number;
   /** How long it stood waiting for those answers. Absent when one of them has no end on record. */
   waitedMs?: number;
   /** Requests the person made on this same work after the first: a count, never read as a correction. */
@@ -64,7 +65,7 @@ export interface WorkOutcome {
   tokens?: number;
   /** Absent when tokens are, or when a model in it has no rate. */
   money?: number;
-  /** The app version its first turn began under; every version a turn of it ran under. Absent when no turn of it is on record. */
+  /** The app version its first turn began under; every version a turn of it ran under. Absent when its first turn has no build. */
   version?: string; versions: string[];
   model?: string; models: string[];
   /** The experiments the person had on when it began (INV-3908), by name: never the pin. Empty when none is recorded. */
@@ -79,6 +80,8 @@ export interface OutcomeInput {
   usage: readonly (UsageRecord | UsageSum)[];
   /** The usage record still holds its first row: nothing older was let go, so every piece of work's cost is all there. */
   usageFromStart?: boolean;
+  /** When a prefix is missing, only work after the uncertain boundary is covered. */
+  usageAfterMs?: number;
   verdicts: readonly VerificationRecord[];
   policy: readonly PolicyEvent[];
   rates?: Rates;
@@ -127,7 +130,7 @@ function executionOf(task: Task, turns: readonly { begin: TurnBegin; end?: TurnE
 function verificationOf(task: Task, verdicts: readonly VerificationRecord[]): Read<Verification> {
   const passed: string[] = [], failed: string[] = [];
   const files = comparisonState(task);
-  if (files === "equal") passed.push("the delivered file compared equal"); else if (files !== undefined && files !== "missing") failed.push(`the delivered file's comparison is ${files}`);
+  if (files === "equal") passed.push("the delivered file compared equal"); else if (files === "different" || files === "failed") failed.push(`the delivered file's comparison is ${files}`);
   const goal = task.pursuit?.lastVerdict;
   if (goal !== undefined) (goal.passed ? passed : failed).push(`the goal's verifier ${goal.passed ? "passed it" : "did not pass it"}`);
   // A verdict is on the evidence as it stood: one given on an earlier version of the result says nothing of this one.
@@ -153,6 +156,11 @@ function deliveryOf(task: Task): Read<Delivery> {
 function acceptanceOf(task: Task, isAgent: (id: string) => boolean): Read<Acceptance> {
   let found: { is: Acceptance; at: number; from: string } | undefined, status: TaskChange["status"];
   const take = (is: Acceptance, at: string, from: string) => { const ms = time(at) ?? 0; if (found === undefined || ms >= found.at) found = { is, at: ms, from }; };
+  // The board keeps the answer even after the corresponding line rolls off.
+  const answer = waitOf(task, isAgent)?.answer;
+  if (answer?.what === "accepted") take("accepted", answer.at, "the person marked it done");
+  if (answer?.what === "returned") take("changes_requested", answer.at, "the person sent the result back");
+  if (answer?.what === "dropped") take("stopped", answer.at, "the person dropped it");
   for (const change of task.history) {
     const what = change.closed === undefined ? answerIn(change, status, task, isAgent) : undefined;
     if (what === "accepted") take("accepted", change.at, "the person marked it done");
@@ -168,31 +176,52 @@ function acceptanceOf(task: Task, isAgent: (id: string) => boolean): Read<Accept
   return found === undefined ? { is: "unknown", from: "no action of the person on record" } : { is: found.is, from: found.from };
 }
 
-/** The questions its holder parked it with, and how long each stood: a move to blocked by the assignee, until the next move off it. */
-function asksOf(task: Task): { count: number; waitedMs?: number } {
-  let count = 0, waited = 0, open: number | undefined, complete = true;
+type Wait = { start: number | undefined; end: number | undefined };
+
+/** Distinct requests can occupy the same minutes of the person's time. */
+function elapsed(waits: Wait[]): number | undefined {
+  let total = 0, through = -Infinity;
+  for (const { start, end } of waits.sort((a, b) => (a.start ?? 0) - (b.start ?? 0))) {
+    if (start === undefined || end === undefined || end < start) return;
+    total += Math.max(0, end - Math.max(start, through));
+    through = Math.max(through, end);
+  }
+  return total;
+}
+
+function asksOf(task: Task): Wait[] | undefined {
+  // The latest wait alone cannot establish how many earlier questions were lost.
+  const latest = task.wait;
+  if (task.history.length >= HISTORY_LIMIT || (latest?.for === "blocked" && !task.history.some(change => lineId(change) === latest.id))) return;
+  const waits: Wait[] = [];
+  let open: Wait | undefined;
   for (const change of task.history) {
     if (change.status === undefined) continue;
-    if (open !== undefined) { const end = time(change.at); if (end === undefined) complete = false; else waited += Math.max(0, end - open); open = undefined; }
-    if (change.status === "blocked" && change.by === task.assigneeId) { count += 1; open = time(change.at); if (open === undefined) complete = false; }
+    if (open) { open.end = time(change.at); open = undefined; }
+    if (change.status === "blocked" && change.by === task.assigneeId) {
+      const kept = latest?.for === "blocked" && lineId(change) === latest.id ? latest : undefined;
+      const end = kept?.left ?? kept?.answer?.at;
+      const wait = { start: time(change.at), end: time(end) };
+      waits.push(wait);
+      if (end === undefined) open = wait;
+    }
   }
-  return { count, ...(complete && open === undefined ? { waitedMs: waited } : {}) };
+  return waits;
 }
 
 const APPROVAL_ENDS = new Set(["approval-granted", "approval-granted-session", "approval-granted-always", "approval-denied", "approval-expired", "approval-withdrawn"]);
 
 /** The approvals each piece of work asked for, by the work the request names, and how long each took to be settled. */
-function approvalsByWork(policy: readonly PolicyEvent[]): Map<string, { count: number; waitedMs?: number }> {
+function approvalsByWork(policy: readonly PolicyEvent[]): Map<string, Wait[]> {
   const ends = new Map<string, number>();
   for (const event of policy) if (APPROVAL_ENDS.has(event.kind) && "id" in event && !ends.has(event.id)) { const at = time(event.at); if (at !== undefined) ends.set(event.id, at); }
-  const found = new Map<string, { count: number; waitedMs?: number }>();
+  const found = new Map<string, Wait[]>();
   for (const event of policy) {
     if (event.kind !== "approval-requested") continue;
     const work = event.returnTo?.work.id;
     if (work === undefined) continue;
-    const mine = found.get(work) ?? { count: 0, waitedMs: 0 }, asked = time(event.at), end = ends.get(event.id);
-    mine.count += 1;
-    if (asked === undefined || end === undefined || mine.waitedMs === undefined) delete mine.waitedMs; else mine.waitedMs += Math.max(0, end - asked);
+    const mine = found.get(work) ?? [];
+    mine.push({ start: time(event.at), end: ends.get(event.id) });
     found.set(work, mine);
   }
   return found;
@@ -206,10 +235,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
   const agents = new Set<string>([...input.tasks.flatMap(task => task.assigneeId ?? []), ...input.usage.map(row => row.agentId)]);
   const isAgent = (id: string) => agents.has(id);
   const usage = new Map<string, (UsageRecord | UsageSum)[]>();
-  let earliest = Number.POSITIVE_INFINITY;
   for (const row of input.usage) {
-    const at = time(row.at);
-    if (at !== undefined) earliest = Math.min(earliest, at);
     const root = row.source?.root;
     if (root !== undefined) usage.set(root, [...(usage.get(root) ?? []), row]);
   }
@@ -224,11 +250,12 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
     if (state.unresolved) { skipped.unverifiedHistory += 1; continue; }
     const mine = turns.get(state.id) ?? [], started = time(mine[0]?.begin.at) ?? time(task.createdAt) ?? 0;
     if ((input.fromMs !== undefined && started < input.fromMs) || (input.toMs !== undefined && started >= input.toMs)) { skipped.outsideWindow += 1; continue; }
-    const asked = asksOf(task), approved = approvals.get(state.id) ?? { count: 0, waitedMs: 0 };
-    const waitedMs = asked.waitedMs === undefined || approved.waitedMs === undefined ? undefined : asked.waitedMs + approved.waitedMs;
-    // The usage record is a window with sums behind it: work begun before the oldest row it still holds is not all there, so its cost is not known.
-    const spent = usage.get(state.id) ?? [], whole = spent.length > 0 && (input.usageFromStart === true || started >= earliest);
+    const asked = asksOf(task), approved = approvals.get(state.id) ?? [];
+    const waitedMs = asked && elapsed([...asked, ...approved]);
+    const spent = usage.get(state.id) ?? [];
+    const whole = spent.length > 0 && (input.usageFromStart === true || (input.usageAfterMs !== undefined && started > input.usageAfterMs));
     const prices = whole && input.rates !== undefined ? spent.map(row => priceOf(row, input.rates!)) : [];
+    const version = mine[0]?.begin.build?.version;
     const versions = [...new Set(mine.flatMap(turn => turn.begin.build?.version ?? []))];
     const models = [...new Set([...mine.flatMap(turn => turn.begin.model ?? []), ...spent.map(row => row.model)])];
     const ends = mine.map(turn => turn.end?.outcome?.how ?? turn.end?.how);
@@ -236,14 +263,14 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
       id: state.id, taskId: task.id, startedAt: new Date(started).toISOString(),
       kind: task.pursuit !== undefined && task.workRoot?.automatic !== true ? "goal" : task.brief?.fileDelivery || (task.deliverables ?? []).length > 0 ? "file" : task.brief?.adviceOnly ? "advice" : "request",
       execution: executionOf(task, mine), verification: verificationOf(task, input.verdicts), delivery: deliveryOf(task), acceptance: acceptanceOf(task, isAgent),
-      asks: asked.count, approvals: approved.count, ...(waitedMs !== undefined ? { waitedMs } : {}),
+      ...(asked ? { asks: asked.length } : {}), approvals: approved.length, ...(waitedMs !== undefined ? { waitedMs } : {}),
       laterRequests: Math.max(0, (task.workRoot?.requests?.length ?? 1) - 1),
       // A turn with no end on record that another followed was lost with the process; the newest may simply be running.
       interruptions: ends.filter((how, index) => how === "interrupted" || (how === undefined && index < ends.length - 1)).length,
       recoveries: mine.filter(turn => (turn.begin.attempt ?? 1) > 1).length,
       ...(whole ? { tokens: spent.reduce((sum, row) => sum + tokensOf(row), 0) } : {}),
       ...(prices.length > 0 && prices.every(price => price !== undefined) ? { money: prices.reduce<number>((sum, price) => sum + price!, 0) } : {}),
-      ...(versions[0] !== undefined ? { version: versions[0] } : {}), versions,
+      ...(version !== undefined ? { version } : {}), versions,
       ...(models[0] !== undefined ? { model: models[0] } : {}), models,
       labs: [...Object.entries(state.labs ?? {}).flatMap(([name, pin]) => (pin ? [name] : [])), ...(state.historyLab ? ["history"] : [])].sort(),
     });
@@ -310,7 +337,7 @@ export interface OutcomeReport {
 
 export function outcomeReport(found: ReturnType<typeof workOutcomes>): OutcomeReport {
   const { rows } = found, n = rows.length, share = (test: (row: WorkOutcome) => boolean) => rate(rows.filter(test).length, n);
-  const byVersion = grouped(rows, row => row.version ?? "(no turn on record)"), told = byVersion.filter(group => !group.name.startsWith("("));
+  const byVersion = grouped(rows, row => row.version ?? "(unknown start version)"), told = byVersion.filter(group => !group.name.startsWith("("));
   return {
     works: n, all: groupOf("all", rows), byVersion, byKind: grouped(rows, row => row.kind),
     byLab: [...new Set(rows.flatMap(row => row.labs))].sort().map(lab => ({ lab, on: groupOf("on", rows.filter(row => row.labs.includes(lab))), off: groupOf("not recorded", rows.filter(row => !row.labs.includes(lab))) })),
