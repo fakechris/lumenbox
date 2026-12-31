@@ -96,6 +96,9 @@ Before admitting testers
   and verify a single request in the Admin overview. Approve it there and
   sign in again. External contacts and unknown employee status must not
   generate requests or see a receipt.
+  In the mobile app, repeat these checks through the organisation's native
+  sign-in. A verified applicant gets `asked_to_join` at code exchange, without
+  device credentials, until approved.
   Check that the ingress has no proxy-generated error pages or public asset cache.
 - Verify the normal internal service and box traffic separately. Test device
   discovery and sign-in separately as described below. Keep invitations private.
@@ -150,12 +153,13 @@ provider. Use an IP allowlist if those details must remain private.
    `/api/v1/devices` and `/api/operator-session` return 404 at the edge.
 3. Start at `POST /api/v1/auth/oauth/start` with state and S256. Open the
    returned same-origin `/auth/<channel-id>?device=...` in the system browser.
-   The registered DingTalk callback stays on this server. Only an employee on
-   the roster receives a one-use code and state at `lumenbox://oauth/callback`,
+   The registered DingTalk callback stays on this server. A verified employee
+   receives a one-use code and state at `lumenbox://oauth/callback`,
    `lumenbox://login/complete` or an explicitly registered HTTPS app link.
    Exchange with the original verifier and redirect URI at
    `POST /api/v1/auth/oauth/exchange` on the scanned origin. A restart during
-   login discards pending codes; start again. No web session is issued.
+   login discards pending codes; start again. Only rostered employees get
+   device credentials at exchange. No web session is issued.
 4. Verify `GET /api/v1/me` and conversations with the device bearer,
    `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout`. Device access
    follows normal rotation and revocation, not the one-hour browser grant.

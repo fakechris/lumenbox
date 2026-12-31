@@ -63,7 +63,7 @@ const bindingOf = (cookieHeader: string | undefined, name: string): string | und
 };
 
 /** Who the vendor vouches for, in the door's own subject — or that they are outside its organisation. */
-export type Vouched = { subject: string; name?: string } | { notMember: true };
+export type Vouched = { subject: string; name?: string; employee?: true } | { notMember: true };
 
 interface AppCredentials { strictEmployee?: boolean; appId: string; appSecret: string; redirectUri: string; fetch: typeof fetch }
 
@@ -74,6 +74,8 @@ export interface DoorSignIn {
   authorizeUrl(app: { appId: string; redirectUri: string }, state: string): string;
   /** The authorization code, as the person, a subject in the door's namespace. Throws on a vendor failure. */
   vouch(code: string, app: AppCredentials): Promise<Vouched>;
+  /** Separate, tenant-scoped proof where the personal OAuth response only proves identity. */
+  verifyEmployee?(subject: string, app: AppCredentials): Promise<boolean>;
 }
 
 const json = async <T>(response: Response): Promise<T> => (await response.json()) as T;
@@ -86,6 +88,27 @@ function feishu(lark: boolean): DoorSignIn {
     authorizeUrl: ({ appId, redirectUri }, state) =>
       `https://${accountsHost}/open-apis/authen/v1/authorize?client_id=${encodeURIComponent(appId)}` +
       `&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
+    async verifyEmployee(subject, app) {
+      const signal = AbortSignal.timeout(10_000);
+      const tokenResponse = await app.fetch(`https://${apiHost}/open-apis/auth/v3/tenant_access_token/internal`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ app_id: app.appId, app_secret: app.appSecret }),
+        signal,
+      });
+      const token = await json<{ code?: number; tenant_access_token?: string }>(tokenResponse);
+      if (!tokenResponse.ok || token.code !== 0 || !token.tenant_access_token) return false;
+      const lookup = `https://${apiHost}/open-apis/contact/v3/users/${encodeURIComponent(subject)}?user_id_type=open_id`;
+      const response = await app.fetch(lookup, { headers: { authorization: `Bearer ${token.tenant_access_token}` }, signal });
+      const { code, data } = await json<{ code?: number; data?: { user?: {
+        open_id?: string; department_ids?: string[]; status?: { is_resigned?: boolean; is_exited?: boolean };
+      } } }>(response);
+      const user = data?.user;
+      // A visible contact alone does not prove membership: require a department in this tenant.
+      return response.ok && code === 0 && user?.open_id === subject && Array.isArray(user.department_ids)
+        && user.department_ids.some(id => typeof id === "string" && id.trim() !== "")
+        && user.status?.is_resigned !== true && user.status?.is_exited !== true;
+    },
     async vouch(code, app) {
       const tokenResponse = await app.fetch(`https://${apiHost}/open-apis/authen/v2/oauth/token`, {
         method: "POST",
@@ -142,9 +165,9 @@ const dingtalk: DoorSignIn = {
     const userid = found.result?.userid;
     // contact_type 1 is an external contact of the organisation: known to it, not in it.
     const contact = found.result?.contact_type;
-    if (app.strictEmployee && contact !== 0 && contact !== "0") return { notMember: true };
-    if (Number(found.result?.contact_type ?? 0) !== 0 || typeof userid !== "string" || userid === "") return { notMember: true };
-    return { subject: userid, ...(me.nick ? { name: me.nick } : {}) };
+    const employee = contact === 0 || contact === "0";
+    if ((app.strictEmployee && !employee) || Number(contact ?? 0) !== 0 || typeof userid !== "string" || userid === "") return { notMember: true };
+    return { subject: userid, ...(me.nick ? { name: me.nick } : {}), ...(employee ? { employee: true } : {}) };
   },
 };
 
@@ -278,7 +301,8 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       return true;
     };
     try {
-      const vouched = await door.vouch(code, { appId, appSecret, redirectUri, fetch: deps.fetch, strictEmployee: !!deps.employeeOnlyDenial });
+      const app = { appId, appSecret, redirectUri, fetch: deps.fetch, strictEmployee: !!deps.employeeOnlyDenial };
+      const vouched = await door.vouch(code, app);
       if ("notMember" in vouched) {
         deps.attempts?.failed(res, "not-a-member", undefined, false);
         if (backToApp({ kind: "refused", why: "not-a-member" })) return;
@@ -302,14 +326,17 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
         deps.principals.reload();
         deps.log("First administrator enrolled through authenticated sign-in.");
       }
-      // The one rule that decides admission here: an identity linked to a Principal gets a
-      // session; any other waits for an Admin — never a session for whoever the vendor knows.
-      // An identity nobody holds yet is admitted by an Admin's activation and nothing else (INV-2202,
-      // docs/107): activated, they become a person on the roster here; otherwise they have asked to join.
-      // Since INV-2220 the activation made the person when it was pressed: `admit` only finds them, and makes nobody.
-      // The public native flow permits a return code only for rostered employees.
-      const allowRequest = !deps.employeeOnlyDenial || pending.device === undefined;
-      const admitted = deps.admit(channelId, vouched.subject, vouched.name ?? vouched.subject, allowRequest);
+      // Roster admission is unchanged, but only tenant-verified employees may enqueue a request.
+      const name = vouched.name ?? vouched.subject;
+      let admitted = deps.admit(channelId, vouched.subject, name, vouched.employee === true);
+      if (admitted === "refused" && door.verifyEmployee && await door.verifyEmployee(vouched.subject, app)) {
+        const live = deps.records().find(entry => entry.id === channelId);
+        if (!live || live.incarnation !== pending.incarnation || deps.env(keys.id) !== pending.appId || expired(pending)) {
+          send(res, 409, apiError("sign-in-channel-changed"));
+          return;
+        }
+        admitted = deps.admit(channelId, vouched.subject, name, true);
+      }
       if (admitted !== "admitted") deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
       if (admitted !== "admitted" && pending.device !== undefined) {
         deps.log(`device sign-in: ${identity} via ${channelId} is not ${admitted === "asked" ? "activated" : "linked"}`);

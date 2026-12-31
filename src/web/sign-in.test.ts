@@ -49,7 +49,7 @@ test("a door is offered only for a Feishu or DingTalk channel with its app set o
   assert.deepEqual(invitationLink(" ", "4F7KQZ"), { linkUnavailable: "public-url-unset" });
 });
 
-test("an organisation's /login offers its Feishu door; the door's sign-in gives a known person the session the app reads, a stranger the waiting page; the invite comes as a link (INV-1701)", async t => {
+test("Feishu web and device sign-in queue verified employees, not contacts; rostered users and invite links still work (INV-1701)", async t => {
   const home = tempDir("inv1701-sign-in-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   const publicUrl = "https://org.example";
@@ -70,9 +70,24 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   }));
   // The vendor, faked: the authorization code is the open_id it vouches for.
   const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input).endsWith("oauth/token")) return Response.json({ access_token: JSON.parse(String(init!.body)).code });
-    const subject = new Headers(init?.headers).get("authorization")!.slice(7);
-    return Response.json({ code: 0, data: { open_id: subject, name: subject } });
+    const url = new URL(String(input));
+    const auth = new Headers(init?.headers).get("authorization");
+    if (url.pathname.endsWith("oauth/token")) return Response.json({ access_token: JSON.parse(String(init!.body)).code });
+    if (url.pathname.endsWith("/user_info")) return Response.json({ code: 0, data: { open_id: auth!.slice(7), name: auth!.slice(7) } });
+    if (url.pathname.endsWith("/tenant_access_token/internal")) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { app_id: "app", app_secret: "secret" });
+      return Response.json({ code: 0, tenant_access_token: "feishu-tenant" });
+    }
+    assert.match(url.pathname, /^\/open-apis\/contact\/v3\/users\/ou_/);
+    assert.equal(url.searchParams.get("user_id_type"), "open_id");
+    assert.equal(auth, "Bearer feishu-tenant");
+    const subject = url.pathname.split("/").at(-1);
+    if (subject === "ou_other_tenant") return Response.json({ code: 41050 }, { status: 400 });
+    return Response.json({ code: 0, data: { user: {
+      open_id: subject === "ou_mismatch" ? "ou_employee" : subject,
+      ...(subject === "ou_contact" ? {} : { department_ids: ["0"] }),
+      status: { is_resigned: subject === "ou_departed" },
+    } } });
   }) as typeof fetch;
   let base = "";
   stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false, loginFetch, onLog: () => {}, onReady: url => { base = url; } });
@@ -163,9 +178,58 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(deniedApi.status, 401);
   assert.match(deniedApi.headers.get("content-type")!, /^application\/json/);
 
-  const stranger = await signIn("ou_stranger");
-  assert.equal(stranger.status, 403, "somebody nobody linked or activated has asked to join");
-  assert.equal(stranger.headers.getSetCookie().length, 0, "and gets no session");
+  const verifier = "a".repeat(43);
+  const redirectUri = "lumenbox://oauth/callback";
+  const postOAuth = (action: "start" | "exchange", body: object) => fetch(`${base}/api/v1/auth/oauth/${action}`, {
+    method: "POST", headers: { ...html, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const native = async (subject: string) => {
+    const started = await postOAuth("start", {
+      provider: "fixture", redirectUri, state: "feishu-state", codeChallengeMethod: "S256",
+      codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
+    });
+    assert.equal(started.status, 200);
+    const entry = new URL((await started.json()).authorizationUrl);
+    const back = await signIn(subject, entry.pathname + entry.search);
+    assert.equal(back.status, 302);
+    assert.equal(back.headers.getSetCookie().length, 0);
+    const link = new URL(back.headers.get("location")!);
+    assert.ok(link.href.startsWith(redirectUri + "?"));
+    assert.equal(link.searchParams.get("state"), "feishu-state");
+    return link.searchParams;
+  };
+  const exchange = async (query: URLSearchParams) => postOAuth("exchange", {
+    code: query.get("code"), codeVerifier: verifier, redirectUri, platform: "ios", deviceName: "Phone",
+  });
+  for (const subject of ["ou_contact", "ou_other_tenant", "ou_departed", "ou_mismatch"]) {
+    const denied = await native(subject);
+    assert.equal(denied.get("error"), "access_denied");
+    assert.equal(denied.has("code"), false);
+  }
+  const deniedWeb = await signIn("ou_contact");
+  assert.equal(deniedWeb.status, 403);
+  assert.doesNotMatch(await deniedWeb.text(), /data-page="asked-to-join"/);
+  const approvals = `${base}/api/activations`;
+  const adminHeaders = { authorization: "Bearer fixture", "content-type": "application/json" };
+  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0 });
+  const pendingExchange = await exchange(await native("ou_employee"));
+  assert.equal(pendingExchange.status, 200);
+  const receipt = await pendingExchange.json();
+  assert.deepEqual(Object.keys(receipt).sort(), ["message", "status"]);
+  assert.equal(receipt.status, "asked_to_join");
+  assert.match(receipt.message, /admin/i);
+  const web = await signIn("ou_employee");
+  assert.equal(web.status, 403);
+  assert.equal(web.headers.getSetCookie().length, 0);
+  assert.match(await web.text(), /data-page="asked-to-join"/);
+  const { requests } = await (await fetch(approvals + "?view=requests", { headers: adminHeaders })).json();
+  assert.deepEqual(requests.map((row: { subject: string }) => row.subject), ["ou_employee"]);
+  assert.equal((await fetch(approvals + "/person", {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ channelId: "fixture", subject: "ou_employee", requestedAt: requests[0].at, role: "driver" }),
+  })).status, 200);
+  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0 });
+  assert.equal((await (await exchange(await native("ou_employee"))).json()).status, "authenticated");
 
   const invite = async () => (await fetch(`${base}/api/channels/invite`, { method: "POST", headers: { authorization: "Bearer fixture", "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as Promise<{ code: string; link?: string; linkUnavailable?: string }>;
   assert.equal((await invite()).code, "invites-disabled");
@@ -365,22 +429,6 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       return result;
     }
     employees["unknown-type"] = { userid: "ana-staff" };
-    const failedWrite = t.mock.method(Activations.prototype, "request", () => { throw new Error("storage unavailable"); });
-    await refused(await signIn("union-bob"));
-    failedWrite.mock.restore();
-    for (const language of ["zh", "en"]) {
-      const pending = await signIn("union-bob", false, language);
-      assert.equal(pending.status, 202);
-      assert.equal(pending.headers.getSetCookie().length, 0);
-      assert.equal(pending.headers.get("location"), null);
-      assert.match(pending.headers.get("cache-control")!, /no-store/);
-      assert.equal(pending.headers.get("content-security-policy"), english.headers.get("content-security-policy"));
-      const html = await pending.text();
-      assert.match(html, language === "zh" ? /等待管理员审核.*重新登录/ : /Awaiting admin approval.*Sign in again/);
-      assert.match(html, /href="\/enter"/);
-      assert.doesNotMatch(html, /bob|<script|\/api|org.example/i);
-    }
-    for (const user of ["union-nobody", "union-eve", "unknown-type"]) await refused(await signIn(user));
     await refused(await fetch(outside + "/api/activations?view=count"));
     const jar = (response: Response) => response.headers.getSetCookie().map(row => row.split(";")[0]).join("; ");
     const internal = await signIn("union-ana", true);
@@ -389,8 +437,6 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     const ok = await signIn("union-ana");
     assert.equal(ok.status, 302);
     const audit = records();
-    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-a-member"));
-    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-activated"));
     assert.ok(audit.some(row => row.door === "pilot-login" && row.outcome === "signed-in" && row.account === "p-ana"));
     assert.ok(audit.some(row => row.door === "door" && row.outcome === "signed-in"), "private login keeps its own ledger category");
     const headers = { cookie: jar(ok) };
@@ -428,18 +474,47 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       assert.equal(link.searchParams.get("state"), start.state);
       return link.searchParams;
     }
-    for (const user of ["union-bob", "union-eve", "unknown-type"]) {
-      const result = await authorize(outside, user);
-      assert.equal(result.get("error"), "access_denied");
-      assert.equal(result.has("code"), false);
-    }
-    assert.ok(records().some(row => row.door === "pilot-admission" && row.outcome === "limited"));
     assert.equal((await post(outside, "oauth/start", { ...start, provider: "other" })).status, 400);
     assert.equal((await post(outside, "oauth/start", { ...start, redirectUri: "lumenbox://other" })).status, 400);
     assert.equal((await post(outside, "oauth/start", { ...start, state: undefined })).status, 400);
     const exchange = (server: string, link: URLSearchParams, codeVerifier = verifier) => post(server, "oauth/exchange", {
       code: link.get("code"), codeVerifier, redirectUri: start.redirectUri, deviceName: "Phone", platform: "android",
     });
+    const unrecorded = t.mock.method(Activations.prototype, "request", () => { throw new Error("storage unavailable"); });
+    const failed = await authorize(outside, "union-bob");
+    unrecorded.mock.restore();
+    assert.equal(failed.get("error"), "access_denied");
+    assert.equal(failed.has("code"), false);
+    const pendingCode = await authorize(outside, "union-bob");
+    assert.equal(pendingCode.has("error"), false);
+    assert.equal((await (await exchange(base, pendingCode)).json()).code, "auth-code-invalid");
+    const pendingExchange = await exchange(outside, pendingCode);
+    assert.equal(pendingExchange.status, 200);
+    const receipt = await pendingExchange.json();
+    assert.deepEqual(Object.keys(receipt).sort(), ["message", "status"]);
+    assert.equal(receipt.status, "asked_to_join");
+    assert.match(receipt.message, /管理员/);
+    assert.equal((await (await exchange(outside, pendingCode)).json()).code, "auth-code-invalid");
+    for (const user of ["union-nobody", "union-eve", "unknown-type"]) await refused(await signIn(user));
+    const unknownEmployee = await authorize(outside, "unknown-type");
+    assert.equal(unknownEmployee.get("error"), "access_denied");
+    assert.equal(unknownEmployee.has("code"), false);
+    const admissionAudit = records().filter(row => row.door === "pilot-admission");
+    assert.ok(admissionAudit.some(row => row.reason === "not-a-member"));
+    assert.ok(admissionAudit.some(row => row.reason === "not-activated"));
+    for (const language of ["zh", "en"]) {
+      const pending = await signIn("union-bob", false, language);
+      assert.equal(pending.status, 202);
+      assert.equal(pending.headers.getSetCookie().length, 0);
+      assert.equal(pending.headers.get("location"), null);
+      assert.match(pending.headers.get("cache-control")!, /no-store/);
+      assert.equal(pending.headers.get("content-security-policy"), english.headers.get("content-security-policy"));
+      const html = await pending.text();
+      assert.match(html, language === "zh" ? /等待管理员审核.*重新登录/ : /Awaiting admin approval.*Sign in again/);
+      assert.match(html, /href="\/enter"/);
+      assert.doesNotMatch(html, /bob|<script|\/api|org.example/i);
+    }
+    assert.ok(records().some(row => row.door === "pilot-admission" && row.outcome === "limited"));
     const me = (access: string) => fetch(outside + "/api/v1/me", { headers: { authorization: "Bearer " + access } });
     const privateLink = await authorize(base, "union-ana");
     assert.equal((await (await exchange(outside, privateLink)).json()).code, "auth-code-invalid");
@@ -463,7 +538,6 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     await refused(await post(outside, "pair", {}));
     assert.equal((await post(outside, "logout", {}, authorization)).status, 200);
     assert.equal((await me(tokens.accessToken)).status, 401);
-    const againNative = await (await exchange(outside, await authorize(outside, "union-ana"))).json();
     source = "198.51.100.8";
     if (pilot === "any") {
       for (source of ["198.51.100.8", "2001:db8::7"]) {
@@ -487,6 +561,9 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     assert.deepEqual(await (await fetch(activations + "?view=count", { headers })).json(), { count: 0 });
     const member = await signIn("union-bob");
     assert.equal(member.status, 302);
+    const nativeMember = await (await exchange(outside, await authorize(outside, "union-bob"))).json();
+    assert.equal(nativeMember.status, "authenticated");
+    assert.equal((await me(nativeMember.tokens.accessToken)).status, 200);
     const memberHeaders = { cookie: jar(member) };
     assert.equal((await fetch(outside + "/api/me", { headers: memberHeaders })).status, 200);
     for (const view of ["count", "requests"]) {
@@ -520,8 +597,8 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     assert.equal((await fetch(outside + "/admin", { headers: restored })).status, 200);
     writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
     await refused(await fetch(outside + "/admin", { headers: restored }));
-    assert.equal((await me(againNative.tokens.accessToken)).status, 401);
-    assert.equal((await post(outside, "refresh", { refreshToken: againNative.tokens.refreshToken })).status, 401);
+    assert.equal((await me(nativeMember.tokens.accessToken)).status, 401);
+    assert.equal((await post(outside, "refresh", { refreshToken: nativeMember.tokens.refreshToken })).status, 401);
     return;
   }
 
