@@ -178,8 +178,15 @@ test("fork checks survive restart only for the current report, request and resul
   state.epoch--;
   save();
   assert.equal(read(), "passed");
-  writeFileSync(join(home, "fork-events.jsonl"), '{"event":', { flag: "a" });
+  const feed = join(home, "fork-events.jsonl");
+  writeFileSync(feed, '{"event":\n' + '{}\n'.repeat(4000), { flag: "a" });
   assert.equal(read(), "unverified");
+  const restarted = new ForkEvents(feed);
+  restarted.spawned({ id: "other", agentId: ADA, parent: "main", child: "other", brief: "trigger compaction" });
+  assert.ok(statSync(feed).size < 12000, "the damaged feed was compacted");
+  assert.equal(read(), "unverified", "compaction must not resurrect an invalidated verdict");
+  restarted.reported("child", "done", undefined, new Date(at(3)), undefined, undefined, check);
+  assert.equal(read(), "passed", "a fresh check can establish coverage again");
 });
 
 test("only checks against the current delivery contribute to coverage", () => {
