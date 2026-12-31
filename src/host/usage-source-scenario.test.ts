@@ -130,10 +130,18 @@ test("a person's request handed to a colleague stays the person's, and each fork
 
 test("a request taken up again after a restart is the same piece of work: the new turn has an id of its own and the request's root", async () => {
   const usage = new UsageLog(join(tempDir("usage-source-"), "usage.jsonl"));
+  let interrupt: (() => void) | undefined;
   const episode = await runEpisode({
-    team: [{ name: "Ada" }], says: [], usage, script: () => ({ say: "Working on it." }),
+    team: [{ name: "Ada" }], says: [], usage, script: () => {
+      interrupt?.();
+      interrupt = undefined;
+      return { say: "Working on it." };
+    },
     drive: async ({ bus, frontId, say }) => {
+      const attention = bus.workAttention!;
+      interrupt = () => attention.settle(attention.get(frontId, "main")!, "waiting", "execution interrupted", "interrupted");
       await say("Find the price.");
+      assert.equal(attention.get(frontId, "main")?.wait, "interrupted");
       const first = usage.everything().rows[0]!;
       // As the orchestrator queues it (resumeInterrupted): in the person's place, and not from a person.
       bus.sendFromUser(frontId, "The host restarted while you were working. Carry on.", { execution: { kind: "derived", source: "resume", id: first.turnId! }, synthetic: true, steerable: false,
