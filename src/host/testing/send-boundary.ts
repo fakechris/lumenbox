@@ -1,5 +1,5 @@
 /** A separate file stands in for a remote recipient. The recovery owner never reads it. */
-import { appendFileSync } from "node:fs";
+import { appendLine } from "../jsonl.ts";
 import { join } from "node:path";
 import { Deliveries } from "../deliveries.ts";
 import { DeliveryRecovery } from "../delivery-recovery.ts";
@@ -20,7 +20,7 @@ export function sendBoundary(root: string, cut?: "before" | "after") {
     task: id => tasks.get(id), reply: row => "reply " + row.id, isWorking: () => false,
     send: async row => {
       if (cut === "before") process.kill(process.pid, "SIGKILL");
-      appendFileSync(join(root, "recipient"), row.id + "\n");
+      appendLine(join(root, "recipient"), row.id);
       if (cut === "after") process.kill(process.pid, "SIGKILL");
     },
   });
