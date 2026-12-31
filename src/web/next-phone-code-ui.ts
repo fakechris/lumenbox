@@ -107,6 +107,8 @@ function askPhoneCode() {
   if (!mine || mine.done) return;
   clearTimeout(mine.timer);
   if (Date.now() >= mine.until) { drawPhoneCode({ kind: "paused" }); return; }
+  // Until an answer says when to renew, the ten minutes still end: a slow one leaves no code up past them.
+  mine.timer = setTimeout(askPhoneCode, mine.until - Date.now());
   if (document.hidden) return; // shown again: the visibility listener asks
   mine.asking = true;
   postJson("/api/devices/pairing", {}).then(function (got) {
@@ -114,6 +116,7 @@ function askPhoneCode() {
     if (!samePhoneCode(mine) || mine.done) return;
     if (Date.now() >= mine.until) { drawPhoneCode({ kind: "paused" }); return; }
     drawPhoneCode({ kind: "code", code: got });
+    clearTimeout(mine.timer);
     // Half a minute before it ends, so a code just scanned can still be confirmed on the phone; and never sooner than
     // five seconds, so a clock that disagrees with the server's cannot ask in a loop.
     mine.renewAt = Date.now() + Math.max(5000, Date.parse(got.expiresAt) - Date.now() - 30000);
@@ -123,6 +126,7 @@ function askPhoneCode() {
   }, function (error) {
     mine.asking = false;
     if (!samePhoneCode(mine) || mine.done) return;
+    clearTimeout(mine.timer);
     drawPhoneCode({ kind: "refused", error: error });
   });
 }

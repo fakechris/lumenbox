@@ -10,14 +10,14 @@ import { NEXT_PHONE_CODE_JS } from "./next-phone-code-ui.ts";
 type Answer = { settle(got: unknown): void; refuse(error: Error): void };
 
 function panels() {
-  const state = { now: 1_000_000, drawn: [] as { panel: unknown; kind: string }[], timers: [] as { run: () => void; at: number }[] };
+  const state = { now: 1_000_000, drawn: [] as { panel: unknown; kind: string }[], timers: [] as { run: () => void; at: number; ms: number }[] };
   const waiting: Record<string, Answer[]> = { "/api/devices": [], "/api/devices/pairing": [] };
   const ask = (path: string) => new Promise((settle, refuse) => { waiting[path]!.push({ settle, refuse }); });
   const document = { hidden: false, addEventListener: () => {} };
   const context: Record<string, any> = vm.createContext({
     phones: { panel: null }, settings: { me: { name: "Dee" } }, document, $: () => null, getJson: ask, postJson: ask, URL,
     location: { href: "http://127.0.0.1/" }, Date: { now: () => state.now, parse: (text: string) => Number(text) }, Promise, Math,
-    setTimeout: (run: () => void, ms: number) => state.timers.push({ run, at: state.now + ms }), clearTimeout: (id: number) => { if (id) state.timers[id - 1] = { run: () => {}, at: Infinity }; },
+    setTimeout: (run: () => void, ms: number) => state.timers.push({ run, at: state.now + ms, ms }), clearTimeout: (id: number) => { if (id) state.timers[id - 1] = { run: () => {}, at: Infinity, ms: 0 }; },
   });
   vm.runInContext(NEXT_PHONE_CODE_JS, context);
   context.drawPhoneCode = (what: { kind: string }) => { state.drawn.push({ panel: context.phones.panel, kind: what.kind }); };
@@ -34,7 +34,7 @@ function panels() {
   const code = () => answer("/api/devices/pairing", { link: "lumenbox://pair#x", expiresAt: String(state.now + 120_000) });
   /** Time goes on to the next thing the panel set for itself, polls aside. */
   const next = () => {
-    const due = state.timers.filter(timer => timer.at < Infinity && timer.at - state.now !== 2500).sort((a, b) => a.at - b.at)[0]!;
+    const due = state.timers.filter(timer => timer.at < Infinity && timer.ms !== 2500).sort((a, b) => a.at - b.at)[0]!;
     state.now = due.at; due.at = Infinity; due.run();
   };
   return { state, waiting, context, document, open, answer, code, next, last: () => state.drawn.at(-1)?.kind };
@@ -75,6 +75,18 @@ test("the code is renewed before it ends, and put away ten minutes after the pan
     page.next();
   }
   assert.deepEqual([page.state.now - opened, page.last()], [600_000, "paused"]);
+});
+
+test("a renewal still on its way at ten minutes does not leave the code before it on the panel", async () => {
+  const page = panels(), opened = page.state.now;
+  page.open();
+  await page.answer("/api/devices", { devices: [] });
+  for (let at = 0; at < 540_000; at += 90_000) { await page.code(); page.next(); }
+  assert.deepEqual([page.state.now - opened, page.last(), page.waiting["/api/devices/pairing"]!.length], [540_000, "code", 1]);
+  page.next();
+  assert.deepEqual([page.state.now - opened, page.last()], [600_000, "paused"]);
+  await page.code();
+  assert.equal(page.last(), "paused");
 });
 
 test("a code that arrives after the ten minutes is not shown, and a page out of sight puts its code away too", async () => {
