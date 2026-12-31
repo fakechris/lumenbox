@@ -312,6 +312,9 @@ export function describeCandidates(run: CandidateRun, out: string): string[] {
 }
 
 const USAGE = [
+  "usage: lumenbox eval outcomes [--from <iso>] [--to <iso>] [--rows] [--json]",
+  "  What came of each piece of work a person asked for, by version: whether it ended, was checked, was delivered,",
+  "  and what the person did about it. Read from this installation's records; writes nothing.",
   "usage: lumenbox eval candidates [--from <iso>] [--to <iso>] [--box <id|name>] [--out <file>] [--in-repo]",
   "  Replies the answer review judged not PASS, with what was asked and what was answered, as candidate",
   "  evaluation cases in a local file. The last 30 days unless a range is given. Makes no model call and",
@@ -319,6 +322,7 @@ const USAGE = [
 ].join("\n");
 
 export async function cmdEval(args: string[], io: { home: string; out: (line: string) => void; err: (line: string) => void }): Promise<number> {
+  if (args[0] === "outcomes") return (await import("./work-outcomes-cli.ts")).cmdOutcomes(args.slice(1), io); // INV-3970: read only
   if (args[0] !== "candidates") {
     io.err(USAGE);
     return 2;
