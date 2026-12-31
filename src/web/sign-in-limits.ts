@@ -226,18 +226,18 @@ export interface SignInGuard {
 /** The limiter and the record behind one call per outcome. Disabled — local — it does nothing at all. */
 export function signInGuard(options: {
   enabled: boolean; limiter?: SignInLimiter; store?: LoginLimitsStore;
-  alert?: (door: SignInDoor, seconds: number) => void;
+  alert?: (door: SignInDoor, seconds: number, reason?: string) => void;
   record: (record: SignInRecord) => void; log: (line: string) => void; now?: () => Date;
 }): SignInGuard {
   const now = () => options.now?.().getTime() ?? Date.now();
   const limiter = options.limiter ?? new SignInLimiter(now, undefined, undefined, options.store);
   const muted = options.store?.load("alert:", now()) ?? new Map<string, unknown>();
-  const alert = (door: SignInDoor, seconds: number) => {
+  const alert = (door: SignInDoor, seconds: number, reason?: string) => {
     if (!options.alert || Number(muted.get(door) ?? 0) > now()) return;
     const until = now() + 15 * 60_000;
     muted.set(door, until);
     options.store?.save("alert:" + door, until, until);
-    options.alert(door, seconds);
+    options.alert(door, seconds, reason);
   };
   const line = (attempt: Attempt, outcome: SignInRecord["outcome"], more: Partial<SignInRecord>): SignInRecord => ({
     at: (options.now?.() ?? new Date()).toISOString(), door: attempt.door, outcome, address: attempt.address,
@@ -266,7 +266,7 @@ export function signInGuard(options: {
       if (!options.enabled) return;
       options.record(line(attempt, "failed", { reason }));
       const wait = counts && limiter.failed(attempt);
-      if (wait) alert(attempt.door, wait);
+      if (wait) alert(attempt.door, wait, reason);
     },
     succeeded(attempt) {
       // Who got in, at every level: the record of sign-ins is not only the ones that failed (R8).

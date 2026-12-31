@@ -1,3 +1,4 @@
+import { runtimeText, type RuntimeNotice } from "./runtime-notice.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,9 +10,9 @@ import type { Locale } from "../i18n/locale.ts";
 type Level = "all" | "limits" | "off";
 type Recipient = { key: string; person: string; door: string; identity: string; type: string };
 type Delivery = { person: string; door: string; key: string; status: "pending" | "accepted" | "unknown" | "unavailable" | "filtered" | "combined" };
-type Alert = { kind?: SpendNotice["kind"]; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
+type Alert = { runtime?: RuntimeNotice; kind?: SpendNotice["kind"]; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
   zh: string; en: string; deliveries: Delivery[] };
-type State = { levels: Record<string, Level>; recent: Alert[] };
+type State = { latest?: Record<string, { event: RuntimeNotice; id: string }>; levels: Record<string, Level>; recent: Alert[] };
 type Dependencies = {
   people(): { id: string; role: string; name: string; identities: readonly string[] }[];
   current(person: string, identity: string): boolean;
@@ -30,6 +31,9 @@ export function alertLink(base: string | undefined, id: string): string | undefi
   try {
     const url = new URL(base);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    if (/^(?:127\.|0\.0\.0\.0$)|(?:^|\.)localhost$/.test(host) ||
+        /^\[(?:::1?|::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]+|0:0))\]$/.test(host)) return;
     url.hash = ""; url.search = ""; url.searchParams.set("adminAlert", id);
     return url.href;
   } catch { return; }
@@ -125,15 +129,30 @@ export class AdminAlerts {
     }
   }
 
-  loginLimit(door: string, seconds: number) {
-    return this.deliver("", undefined, undefined, { door, seconds });
+  loginLimit(door: string, seconds: number, reason?: string) {
+    return this.deliver("", undefined, undefined, { door, seconds, reason });
   }
 
   publish(text: string, agentId?: string, detail?: SpendNotice) {
     return this.deliver(text, agentId, detail);
   }
 
-  private deliver(text: string, agentId?: string, detail?: SpendNotice, security?: { door: string; seconds: number }) {
+  runtime(agentId: string, event: RuntimeNotice) {
+    if (this.failed) return;
+    const last = this.state.latest?.["agent:" + agentId];
+    if (last) {
+      if (last.event.incident > event.incident) return;
+      if (last.event.incident === event.incident) {
+        if (last.event.phase === event.phase) return this.state.recent.find(row => row.id === last.id);
+        if (last.event.phase === "recovered" || event.phase === "opened" || event.observed <= last.event.observed) return;
+      } else if (event.incident <= last.event.observed) return;
+    }
+    const targets = this.recipients();
+    if (!targets.some(t => (this.state.levels[t.key] ?? "all") === "all")) return;
+    return this.deliver("", agentId, undefined, undefined, event);
+  }
+
+  private deliver(text: string, agentId?: string, detail?: SpendNotice, security?: { door: string; seconds: number; reason?: string }, runtime?: RuntimeNotice) {
     if (this.failed) return;
     const id = randomUUID(), at = new Date().toISOString();
     const turnId = detail?.turnId;
@@ -144,9 +163,13 @@ export class AdminAlerts {
     const runId = turn?.routineRunId;
     const link = alertLink(this.deps.publicUrl(), id);
     const describeFor = (zh: boolean) => {
+      if (runtime && agentId) return [clean(this.deps.name(agentId)), runtimeText(runtime, zh), id.slice(0, 8)].join("\n");
       if (security?.door === "pilot-api" || security?.door === "pilot-admission") return [
         zh ? "受控入口多次拒绝访问" : "Repeated access refusals on the pilot entrance",
         at.slice(0, 19).replace("T", " ") + " UTC · " + security.door,
+        ...(security.door === "pilot-api" && security.reason && ["grant-expired", "grant-required", "grant-unknown", "grant-mismatch", "route-unavailable", "upgrade-refused"].includes(security.reason)
+          ? [(zh ? "本次拒绝原因 " : "Trigger reason ") + security.reason,
+            ...(security.reason === "grant-expired" ? [zh ? "授权已过期，请重新登录。" : "Grant expired. Sign in again."] : [])] : []),
         zh ? "请在登录审计中核对来源和拒绝原因。重复记录已合并，正常登录不受影响。" :
           "Check the sign-in audit for the source and reason. Duplicate entries are grouped. Normal sign-in remains available.",
         "sign-ins.jsonl · " + id.slice(0, 8),
@@ -173,19 +196,28 @@ export class AdminAlerts {
         detail && (zh ? "触发时仍在运行。请查看调用明细，确认是否需要在会话中停止。" : "Still running at alert time. Check the calls and stop in the conversation if needed."),
         zh ? "设置 → 团队 → 额度与策略 · " + id.slice(0, 8) : "Settings → Team → Budgets & policies · " + id.slice(0, 8)].filter(Boolean).join("\n");
     };
-    const item: Alert = { id, at, zh: describeFor(true), en: describeFor(false), deliveries: [],
+    const item: Alert = { id, at, ...(runtime && { runtime }), zh: describeFor(true), en: describeFor(false), deliveries: [],
       ...(detail && { kind: detail.kind }), ...(agentId && { agentId }), ...(turnId && { turnId }), ...(conversation && { conversation }), ...(runId && { runId }) };
     const targets = this.recipients();
     for (const { key, person, door } of targets) {
       const level = this.state.levels[key] ?? "all";
-      const filtered = level === "off" || (level === "limits" && detail?.kind === "calls");
+      const filtered = level === "off" || (level === "limits" && (!!runtime || detail?.kind === "calls"));
       const combined = turnId && detail?.kind !== "day" && this.state.recent.some(old => old.kind !== "day" && old.turnId === turnId && old.agentId === agentId &&
         old.deliveries.some(d => d.key === key && (d.status === "accepted" || d.status === "pending")));
       item.deliveries.push({ key, person, door, status: filtered ? "filtered" : combined ? "combined" : "pending" });
     }
-    this.state.recent = [item, ...this.state.recent].slice(0, 100);
+    const previous = this.state;
+    this.state = { ...previous, recent: [item, ...previous.recent].slice(0, 100) };
+    if (runtime && agentId) {
+      this.state.latest = { ...previous.latest, ["agent:" + agentId]: { event: runtime, id } };
+      try { this.save(); } catch {
+        this.state = previous;
+        this.deps.log("Could not reserve runtime notice. No message sent.");
+        return;
+      }
+    }
     const persist = () => { try { this.save(); } catch { this.deps.log("Could not save admin alert delivery state"); } };
-    persist();
+    if (!runtime) persist();
     for (const [i, target] of targets.entries()) {
       const d = item.deliveries[i];
       if (!d || d.status !== "pending") continue;

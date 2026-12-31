@@ -133,6 +133,16 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     const identity = decision.sessionIdentity;
     return decision.allow && identity?.startsWith(id + ":") && doors.principals.resolve(identity).id === grant.person && active();
   }
+  // Diagnostic only. A missing or unrecognised cookie does not prove a prior login.
+  function rejection(req: IncomingMessage) {
+    const cookies = parseCookies(req.headers.cookie ?? "");
+    const nonce = cookies.get(proof);
+    if (!nonce || req.headers.authorization) return "grant-required";
+    const grant = grants.get(digest(nonce));
+    if (!grant) return "grant-unknown";
+    if (grant.session !== digest(cookies.get(SESSION_COOKIE) ?? "")) return "grant-mismatch";
+    return grant.expires <= Date.now() ? "grant-expired" : "grant-required";
+  }
   // Streaming HTTP and upgraded connections must lose access too.
   const streams = new Set<IncomingMessage>();
   const sweep = () => {
@@ -172,7 +182,7 @@ export async function startPilot(config: { channel: string | undefined; port: nu
         }
         server.emit("request", req, res);
       } else {
-        if (req.url?.startsWith("/api/")) audit.denied(req, route === "deny" ? "route-unavailable" : "grant-required");
+        if (req.url?.startsWith("/api/")) audit.denied(req, route === "deny" ? "route-unavailable" : rejection(req));
         deny(res);
       }
     } catch { deny(res); }

@@ -6427,7 +6427,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   if (exposure.level !== "local") desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log), idleMs: DESKTOP_IDLE_MS });
   signIns = signInGuard({
     enabled: organisation() || exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log,
-    ...(limitStore && { store: limitStore, alert: (door, seconds) => { adminAlerts.loginLimit(door, seconds); } }),
+    ...(limitStore && { store: limitStore, alert: adminAlerts.loginLimit.bind(adminAlerts) }),
   });
   try {
     await once(server.listen(options.port, host), "listening");
