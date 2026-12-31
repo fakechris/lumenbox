@@ -330,9 +330,10 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   // Settings → Team → People: which edition this installation is, and why (INV-2423).
   "ui.next.team.edition.single-machine": ["单机部署。只有机主可以使用本机上的桌面应用。", "Single-machine installation. Only the Owner can use the desktop app on this computer."],
   "ui.next.team.edition.organisation": ["组织部署。安装记录已确认部署模式。", "Organisation installation. The installation record confirms this mode."],
-  "ui.next.team.edition.upgraded": ["个人版。升级时保留了所有者，未绑定的渠道账号不属于成员。", "Personal installation. The upgrade kept the owner. Unlinked channel accounts are not members."],
+  "ui.next.team.edition.upgraded": ["个人版。升级后由本机机主管理，未绑定的渠道账号不属于成员。", "Personal installation. The local Owner manages this installation. Unlinked channel accounts are not members."],
   "ui.next.team.edition.server": ["组织部署。LumenBox 以服务器模式运行。", "Organisation installation. LumenBox runs as a server."],
-  "ui.next.team.edition.people": ["旧安装需要确认所有者。确认前沿用组织权限。", "This older installation needs an ownership decision. Organization permissions still apply."],
+  "ui.next.team.edition.setup": ["组织版。已查到组织专属的开通记录。", "Organisation installation confirmed by an organisation setup record."],
+  "ui.next.team.edition.people": ["版本待确认。确认所有者之前保留原有权限。", "Edition pending. Existing permissions remain until ownership is confirmed."],
   "ui.next.doors.contact": ["允许向此渠道的默认智能体发消息", "Allow messages to this channel’s default agent"],
   "ui.next.doors.contacts": ["渠道联系人", "Channel contacts"],
   "ui.next.doors.contactHint": ["联系人没有成员权限。允许发消息后，只能联系该渠道的默认智能体。绑定本人账号请使用连接码。", "Contacts have no member role. Permission covers only this channel’s default agent. Use a linking code for your own account."],

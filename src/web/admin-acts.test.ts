@@ -88,6 +88,11 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
   const promptKey = ((await (await fetch(`${base}/api/prompt-parts`, { headers: operator })).json()) as { parts: { key: string }[] }).parts[0]!.key;
 
   assert.equal((await post("/api/channels/public-url", { publicUrl: "https://org.example.test" }, ana)).status, 200);
+  const incident = Math.floor(Date.now() / 3600000) * 3600;
+  const runtimeBody = { agentId: agent, incident, observed: incident, phase: "opened", reason: "silent" };
+  assert.equal((await post("/api/admin/runtime-alerts", runtimeBody, bo)).status, 403);
+  assert.equal((await post("/api/admin/runtime-alerts", runtimeBody, operator)).status, 409, "no private admin destinations");
+  assert.equal(lines().at(-1)?.act, "runtime.notice");
   const organisationSettingsResponse = await fetch(`${base}/api/channels`, { headers: ana });
   const organisationSettings = await organisationSettingsResponse.json() as { organisationDiscoveryQr?: { link?: string; qrSvg?: string } };
   assert.equal(organisationSettingsResponse.status, 200);

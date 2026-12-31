@@ -394,6 +394,8 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     assert.notEqual(await admin.text(), landing);
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3601000 });
     await refused(await fetch(outside, { headers }));
+    await refused(await fetch(outside + "/api/me", { headers }));
+    assert.ok(records().some(row => row.door === "pilot-api" && row.reason === "grant-expired"));
     t.mock.timers.reset();
     const stream = await fetch(outside + "/api/events", { headers, signal: AbortSignal.timeout(5000) });
     assert.equal(stream.status, 200);

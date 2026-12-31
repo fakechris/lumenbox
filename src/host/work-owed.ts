@@ -30,7 +30,7 @@ export interface OwedWorld {
   /** The consents waiting on a person, each with the work it returns to. */
   approvals(): readonly { returnTo?: { work: { id: string } } }[];
   /** Messages queued for the owner that are part of this work. */
-  queued(agentId: string, work: WorkStamp): number;
+  queued(agentId: string, work: WorkStamp, counted: ReadonlySet<string>): number;
   /** The open records of the pending-work ledger. */
   ledger(): readonly Pick<OpenFork, "id" | "kind" | "workId">[];
   /** The forks whose report is on record for this work and that no turn of it has read (INV-3603): owed whether or not anything is queued. */
@@ -42,12 +42,13 @@ const NOT_AWAITED = new Set(["reminder", "command"]);
 
 /** Everything `work` is still owed. `ledgerWorkId` is the id its ledger records carry, when that is not the root's own (a turn resumed under another). */
 export function owedTo(world: OwedWorld, work: Pick<CurrentWork, "id" | "owner" | "conversation" | "generation" | "epoch" | "awaiting">, ledgerWorkId: string = work.id): Owed {
+  const reports = world.reports?.(work) ?? [];
   return {
     approvals: world.approvals().filter(item => item.returnTo?.work.id === work.id).length,
     awaiting: [...work.awaiting],
-    queued: world.queued(work.owner, work),
+    queued: world.queued(work.owner, work, new Set(reports)),
     ledger: world.ledger().filter(item => item.workId === ledgerWorkId && !NOT_AWAITED.has(item.kind)).map(item => `${item.kind}:${item.id}`),
-    reports: world.reports?.(work) ?? [],
+    reports,
   };
 }
 
@@ -75,7 +76,7 @@ export interface LiveOwedWorld extends OwedWorld {
 /** One OwedWorld builder shared by the orchestrator's routine runs and tests (INV-2958). */
 export function owedWorldOf(host: {
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[]; settlements?: { on(listener: () => unknown): () => void } };
-  bus?: { relatedPending?(agentId: string, work: WorkStamp): number };
+  bus?: { relatedPending?(agentId: string, work: WorkStamp, counted?: ReadonlySet<string>): number };
   pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void; forks?: import("./pending-work.ts").PendingWork["forks"] };
   registry?: Partial<Parameters<typeof unreadReports>[0]["registry"]>;
 }): LiveOwedWorld {
@@ -85,7 +86,7 @@ export function owedWorldOf(host: {
   ];
   return {
     approvals: () => host.policy?.pending() ?? [],
-    queued: (agentId, work) => host.bus?.relatedPending?.(agentId, work) ?? 0,
+    queued: (agentId, work, counted) => host.bus?.relatedPending?.(agentId, work, counted) ?? 0,
     ledger: () => host.pendingWork?.open() ?? [],
     reports: work => host.registry?.readTranscript ? unreadReports({ registry: host.registry as never, pendingWork: host.pendingWork as never }, work) : [],
     ...(sources.length > 0 ? {

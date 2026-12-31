@@ -1,3 +1,4 @@
+import { runtimeNotice } from "./runtime-notice.ts";
 /** Each agent's spend lines and today's spend, read and set from the page (INV-1615): admin only, like the roster. */
 
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -21,8 +22,21 @@ export async function spendLimitRoute(
   route: string,
   limits: SpendLimits,
   deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; agentName?: (id: string) => string | undefined; record: WriteAdminAct },
-  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view">
+  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view" | "runtime">
 ): Promise<{ status: number; body: unknown } | undefined> {
+  if (route === "POST /api/admin/runtime-alerts") {
+    if (deps.refusedAdmin()) return { status: 0, body: null };
+    const body = await deps.readJson();
+    const event = body && runtimeNotice(body, Math.floor(Date.now() / 1000));
+    if (!event || !notices || typeof body.agentId !== "string" || !deps.agentName?.(body.agentId)) {
+      return { status: 400, body: { ok: false } };
+    }
+    const refused = unrecorded(deps.record, { act: "runtime.notice", subject: body.agentId, after: JSON.stringify(event) });
+    if (refused) return refused;
+    const item = notices.runtime(body.agentId, event);
+    return item ? { status: 200, body: { id: item.id, statuses: item.deliveries.map(d => d.status) } }
+      : { status: 409, body: { ok: false } };
+  }
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     const row = (id: string): SpendToday & { name?: string; budgetMode: BudgetMode; operating?: OperatingMode } => {
