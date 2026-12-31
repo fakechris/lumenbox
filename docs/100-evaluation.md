@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-12-29
+     updated: 2026-12-30
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -38,6 +38,7 @@ change it could have seen. A number without those three reads as more than it is
 | command | `scripts/eval-report.mjs` (`npm run eval`) | the provider, the clock and the disk |
 | fidelity | `src/evals/fidelity.ts`, `fidelity-material.ts`, `fidelity-report.ts`, `fidelity-stack.ts` | what a conversation still holds after N compactions and handoffs (below) |
 | candidates | `src/host/eval-candidates.ts` (`agentbox eval candidates`) | replies the answer review judged not PASS, as cases a person may confirm into the corpus |
+| outcomes | `src/host/work-outcomes.ts`, `work-outcomes-cli.ts` (`lumenbox eval outcomes`) | what came of each piece of work a person asked for, by version (below) |
 | product judges | `src/host/judge-record.ts` | who judged a live verdict and what it read: the provenance every product judge writes |
 | product calibration | `src/host/judge-calibration.ts` | the product's labels, each judge's standing, and what that standing lets it decide |
 | labelling sheet | `src/host/judge-sheet.ts`, `src/web/calibration-routes.ts`, `src/web/next-calibration-ui.ts` | Settings → Supervision → calibration: what may be shown, and the yes or no |
@@ -540,6 +541,52 @@ A fresh workload requires its own baseline.
 A valid baseline exits zero even with failures to improve. Compare and follow exit
 one for business mismatches. Invalid or inconsistent evidence exits two. Reports
 include opaque identifiers and counts, with no raw inputs or effect values.
+
+## What came of real work (INV-3970)
+
+The corpus measures short tasks with a known answer. It does not say what happened to the work
+people actually asked for, and the numbers over a window of time (`autonomy-metrics.ts`) are not
+about any one piece of work. This reads the installation's own records and prints one page:
+
+```
+lumenbox eval outcomes [--from <iso>] [--to <iso>] [--rows] [--json]
+```
+
+One row is one piece of work a person asked for. Four things are kept apart, each read from its
+own record, and none stands in for another:
+
+| | values | read from |
+|---|---|---|
+| execution | ended, failed, interrupted, running | the work's root and how its newest turn ended |
+| check | passed, failed, unverified | the comparison of a delivered file, a goal's verdict, a reviewer's verdict on the result as it stands |
+| delivery | delivered, not delivered, unknown | a submission, a file handed over, the request recorded as answered; a failed channel |
+| the person | accepted, sent back, stopped, unknown | what the person did on the work, and only that |
+
+A person who did nothing accepted nothing: work the host closed after a delivery, or that lapsed,
+reads `unknown`. A check nobody made reads `unverified`, never `passed`. A verdict given on an
+earlier version of the result says nothing about the current one.
+
+Beside the four a row has: how often the work stopped to ask the person and for approvals, how long
+it waited for them, later requests the person made on the same work (a count; it is not read as a
+correction), turns cut short and turns that picked it up again, the tokens of the whole work with
+everything under it, the app version its first turn began under, its models, and the experiments
+the person had on when it began.
+
+The page groups by version, by kind of work and by experiment. Every rate is a count over all the
+work in the group with its 95% interval, so what no record speaks of counts against the rate; the
+lines under "What the records can say at all" give how much of the work each of the four can be
+said of. A group of fewer than 20 is printed and marked "too few to say". Each version is set
+against the one before it: "apart" when the two intervals do not meet, "not told apart" otherwise.
+Either is an observation. The people, the days and the tasks differ between versions too, so it is
+never a cause.
+
+What it does not have, because no record holds it: the box image a turn ran on, and a fork's
+independent verification, whose receipt is read once when the fork settles and is not kept. Cost
+is given only when the usage record still reaches back to where the work began; part of a cost is
+not printed as the cost.
+
+It writes nothing: no state, no cache, no report file. The rows hold ids, times and counts, no
+title, no message and no file content, and stay on the machine they were read on.
 
 ## Not a gate
 

@@ -26,7 +26,7 @@ import { randomBytes, timingSafeEqual, createHash, createHmac } from "node:crypt
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileRevision } from "./file-revision.ts";
-import { routinePromptLines } from "./routine-prompt.ts";
+import { routinePromptLines, skillDirection } from "./routine-prompt.ts";
 
 export interface WebhookRecord {
   /** In the URL, so it is public. Random rather than the slug: a slug names the work. */
@@ -412,7 +412,7 @@ export function webhookPrompt(input: {
     routinePromptLines(input.offered).quiet("there is nothing to do"),
     "The rules for unattended work in your system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step is a recommendation in your result, not an action.",
     "",
-    `You are running the **${input.skillName}** routine. Read \`${input.path}\` and follow it.`,
+    `You are running the **${input.skillName}** routine. ${skillDirection(input.path, input.offered)}`,
     "",
     "What arrived is below, exactly as it was sent" +
       (input.from === undefined ? "" : ` (from ${input.from})`) +

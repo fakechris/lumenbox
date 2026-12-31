@@ -26,7 +26,7 @@ import { MESSAGES, tr } from "../i18n/messages.ts";
 import { LOGIN_HTML } from "./login-html.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
 import {
-  brandHomeHtml, brandLoginTitle, brandNameHtml, brandSignInHeading, escapeBrandHtml, productBrand,
+  brandMeta, brandHomeHtml, brandLoginTitle, brandNameHtml, brandSignInHeading, escapeBrandHtml, productBrand,
 } from "./brand.ts";
 
 const MARKER = /\{\{(@?[\w.-]+)\}\}/g;
@@ -70,6 +70,7 @@ function fill(name: string, locale: Locale, inScript: boolean): string {
 function brandFill(name: string, locale: Locale, inScript: boolean): string {
   if (inScript) throw new Error(`{{${name}}} belongs in the page, not in a script`);
   const brand = productBrand();
+  if (name === "@brand.meta") return brandMeta(brand);
   if (name === "@brand.title") return escapeBrandHtml(brand.title);
   if (name === "@brand.home") return brandHomeHtml(brand);
   if (name === "@brand.name") return brandNameHtml(brand);

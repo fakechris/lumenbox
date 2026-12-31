@@ -9,8 +9,9 @@ import { HSTS, type Exposure } from "./exposure.ts";
 import { PilotCapacity, pilotHttp } from "./pilot-capacity.ts";
 import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
+import { localeFromAcceptLanguage } from "../i18n/locale.ts";
+import { signInPage, signInPolicy } from "./public-sign-in.ts";
 
-const page = '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>身份验证</title><body><a href="/enter">使用钉钉登录</a></body></html>';
 const proof = "__Host-access";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 function deny(res: ServerResponse) {
@@ -18,9 +19,11 @@ function deny(res: ServerResponse) {
   res.removeHeader("retry-after");
   res.removeHeader("set-cookie");
   res.removeHeader("location");
+  const page = signInPage(localeFromAcceptLanguage(res.req.headers["accept-language"]) ?? "zh");
   res.writeHead(401, {
+    vary: "Accept-Language",
     "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "content-security-policy": signInPolicy,
   });
   res.end(page);
 }
@@ -55,12 +58,14 @@ function contains(list: BlockList, address: string | undefined): boolean {
 
 export function pilotNetwork(origin: string, proxyAddresses: string | undefined, clientAddresses: string | undefined) {
   const proxies = network(proxyAddresses, "AGENTBOX_TRUSTED_PROXIES");
-  const clients = network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
+  // Missing or malformed configuration must never widen an existing installation.
+  const clients = clientAddresses === "any" ? undefined : network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
   const authority = new URL(origin).host;
   return (req: { socket: { remoteAddress?: string | undefined }; headers: IncomingMessage["headers"] }) => {
     const source = req.headers["x-forwarded-for"];
     return contains(proxies, req.socket.remoteAddress) && req.headers.host?.toLowerCase() === authority
-      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string" && contains(clients, source);
+      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string"
+      && !source.includes("%") && (clients ? contains(clients, source) : isIP(source) !== 0);
   };
 }
 

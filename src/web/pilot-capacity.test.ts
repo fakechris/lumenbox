@@ -15,6 +15,16 @@ test("login start budgets cover a sliding minute and an existing login can still
   assert.ok(capacity.start("a"));
 });
 
+test("rotating addresses in one IPv6 /64 cannot consume the instance login budget", () => {
+  const capacity = new PilotCapacity();
+  for (let i = 1; i <= 24; i++) assert.ok(capacity.start("2001:db8::" + i));
+  assert.equal(capacity.start("2001:0db8:0:0:1234:5678:9abc:def0"), false);
+  assert.ok(capacity.start("2001:db8:0:1::1"));
+  for (let i = 0; i < 24; i++) assert.ok(capacity.start("192.0.2.1"));
+  assert.equal(capacity.start("::ffff:192.0.2.1"), false);
+  assert.ok(capacity.start("::ffff:192.0.2.2"));
+});
+
 test("callback limits reserve capacity for other sources and release slots on failure and completion", async () => {
   const capacity = new PilotCapacity();
   let finish!: () => void;

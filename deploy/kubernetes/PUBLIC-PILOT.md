@@ -9,10 +9,13 @@ with no old service workers, shared cookies or cached application pages.
 The optional listener is off by default. In the organisation Deployment set
 `AGENTBOX_EXPOSURE=public`, `AGENTBOX_PUBLIC_URL` to the exact HTTPS origin,
 `AGENTBOX_TRUSTED_PROXIES` to the direct TLS proxy addresses,
-`AGENTBOX_PILOT_CLIENTS` to the approved VPN egress or tester addresses, and
+`AGENTBOX_PILOT_CLIENTS` to `any` for roaming employees or to approved client addresses, and
 `AGENTBOX_PILOT_DINGTALK_CHANNEL` to the exact configured channel ID. Register
 the HTTPS callback ending in `/auth/<channel-id>/callback` with DingTalk.
-Both address lists require comma-separated IP addresses or CIDRs with nonzero
+With `any`, the login page is reachable from every network. A trusted proxy,
+a single valid client IP, DingTalk employee verification and roster membership
+are still mandatory. Omitting the policy stops startup when the listener is enabled.
+For address lists use comma-separated IP addresses or CIDRs with nonzero
 prefixes. Use the smallest ranges possible. Never trust a shared pod subnet.
 The immediate peer must be a named proxy. It must overwrite Host with the public
 authority, X-Forwarded-Proto with https and X-Forwarded-For with a single
@@ -80,15 +83,15 @@ Before admitting testers
   Keep port 7777, databases, box endpoints and administrative services private.
   Verify actual firewall and CNI enforcement. Allow the ingress controller
   to reach only 7780. Keep the original service available to its internal clients.
-- Restrict source addresses or use a corporate access gateway. Pin Host,
+- Apply the chosen client policy. Pin Host,
   replace forwarding headers, enforce HTTPS, disable proxy caching and set
   private, no-store on all responses at the edge. Disable access logs containing
   queries, cookies or redirect locations. Limit request rates and connections.
   Support streaming and WebSocket upgrades.
-- Confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
+- With `any`, verify that an employee can switch networks and an anonymous visitor still cannot read data. With an address list, confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
   authorised administrator, sign-out and removal using test accounts. Confirm
   the directory returns explicit employee status. Missing status denies access.
-  Check that the ingress has no branded error pages or public asset cache.
+  Check that the ingress has no proxy-generated error pages or public asset cache.
 - Verify the normal internal service and box traffic separately. Native device
   enrollment, invitations and anonymous API discovery are outside this entrance.
 
@@ -156,7 +159,35 @@ uploading the body. Established streams keep their own lifetime policies.
 A rolling minute allows 24 login starts per forwarded client address and
 90 per instance. Callback processing has separate limits of three concurrent
 attempts per address and eight per instance. Each identity provider request
-has a ten-second deadline. At capacity a new attempt returns the neutral
+has a ten-second deadline. At capacity a new attempt returns the same
 sign-in page. Already admitted users do not need a new login for each request.
 Keep request, connection and upload limits at the TLS proxy. Users sharing a
-VPN egress address share the per-address budget.
+VPN egress address share the per-address budget. IPv6 clients in the same
+/64 share both limits. Keep ingress rate limits in place for distributed traffic.
+
+## Sign-in branding
+
+The public sign-in page shows the installation name and a DingTalk button.
+Without a brand file the name is LumenBox. Set `AGENTBOX_BRAND_FILE` to an
+operator-managed JSON file and restart the organisation service. For example
+
+```json
+{
+  "name": "North",
+  "title": "North Workspace",
+  "description": "North team workspace",
+  "logo": "symbol.png",
+  "favicon": "tab.svg"
+}
+```
+
+Only `name` is required. The title defaults to the name, description to the
+title, and favicon to the logo. Title, name, description and images are public.
+Use a PNG or static SVG up to 128 KiB each in the same directory. Use a simple
+filename without a directory or URL. Copy projected files to regular files
+before startup. Symbolic links are rejected. Export SVG as paths without scripts,
+external references or embedded stylesheets. Use unquoted local references
+such as `url(#gradient)`. Remove private artwork metadata
+before deployment. The server embeds the selected images in the HTML. It does
+not send the configuration file or a client-side branding script. Keep the
+existing CSP and do not intercept the application's 401 responses at the proxy.
