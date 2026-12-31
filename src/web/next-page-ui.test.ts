@@ -6356,12 +6356,14 @@ test("Mac uses the host label even with stale task fields and counts only runnin
 test("a request failure uses the current page language, preserving cancellations and structured refusals", async () => {
   for (const locale of ["zh", "en"] as const) {
     const requestFailed = pageFunction("requestFailed", {}, locale);
-    const unreadableResponse = pageFunction("unreadableResponse", {}, locale);
+    const unreadableResponse = pageFunction("unreadableResponse", { requestFailed }, locale);
     const request = (fetch: () => Promise<unknown>) =>
       pageFunction("getJson", { fetch, requestFailed, unreadableResponse }, locale)("/api/state") as Promise<unknown>;
-    await assert.rejects(request(async () => { throw new TypeError("Failed to fetch"); }), locale === "zh" ? /无法连接/ : /Could not connect/);
+    const offline = { name: "TypeError", message: locale === "zh" ? /无法连接/ : /Could not connect/ };
+    await assert.rejects(request(async () => { throw new TypeError("Failed to fetch"); }), offline);
+    await assert.rejects(request(async () => ({ json: async () => { throw new TypeError("Disconnected"); } })), offline);
     await assert.rejects(request(async () => ({ json: async () => { throw new SyntaxError("Unexpected token"); } })),
-      locale === "zh" ? /无法读取/ : /Could not read/);
+      { name: "SyntaxError", message: locale === "zh" ? /无法读取/ : /Could not read/ });
     const abort = Object.assign(new Error("cancelled"), { name: "AbortError" });
     await assert.rejects(request(async () => { throw abort; }), error => error === abort);
     await assert.rejects(request(async () => ({ ok: false, status: 403, json: async () => ({ error: "denied", code: "permission" }) })),
