@@ -75,9 +75,12 @@ async function installation(t: TestContext, legacy = false) {
 
 /** A phone paired with a fresh code from the page: its key, its device id and its first access token. */
 async function pairPhone(page: Awaited<ReturnType<typeof installation>>["page"], name: string, link?: string) {
-  const offer = parsePairingOfferUri(link ?? ((await page("/api/devices/pairing", {})).data as { link: string }).link);
+  // Model an off-LAN phone. Never probe the test machine's network interfaces.
+  const parsed = parsePairingOfferUri(link ?? ((await page("/api/devices/pairing", {})).data as { link: string }).link);
+  const offer = { ...parsed, directUrls: [] };
   const keypair = generateX25519Keypair();
   const paired = await pairPhoneWithOffer({ offer, deviceKeypair: keypair, deviceName: name, platform: "ios" });
+  assert.equal(paired.mode, "relay");
   const tokens = paired.reply.tokens as { accessToken: string; refreshToken: string; deviceId: string };
   assert.equal(tokens.deviceId, paired.deviceId, "the pairing signs the phone in as a device of the client API's store");
   return { offer, keypair, deviceId: paired.deviceId, access: tokens.accessToken, refresh: tokens.refreshToken };
