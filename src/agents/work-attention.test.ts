@@ -181,3 +181,40 @@ test("a connection failure before any tool does not keep the chat, and any other
   assert.equal(waitHow("aborted", true, 3, false, false), "done");
   assert.equal(waitHow("failed", false, 0, true, true), MODEL_AUTH_REJECTED);
 });
+
+test("restart loses the job watcher, not the request's independent wait or answer", () => {
+  for (const wait of ["confirmation", "scheduled", "plan", "handoff", "capability", "empty_output", "failed", "model_auth_rejected", "execution", "interrupted", "answered"] as const) {
+    const path = join(tempDir("attention-watch-"), "work.json");
+    const focus = new WorkAttention(path);
+    const stamp = focus.begin("Mia", "main", [user("request")])!;
+    focus.hold(stamp, "job-1");
+    if (wait === "answered") focus.settle(stamp, "answered", "delivered");
+    else focus.settle(stamp, "waiting", "specific reason", wait);
+    const before = focus.byId(stamp.id)!;
+    const restored = new WorkAttention(path).byId(stamp.id)!;
+    assert.deepEqual([restored.status, restored.wait, restored.reason, restored.awaiting],
+      [before.status, before.wait, before.reason, []], wait);
+  }
+});
+
+test("only the live task and generation may settle work, and recovery cannot revive a closed request", () => {
+  const path = join(tempDir("attention-writer-"), "work.json");
+  let epoch = 0;
+  const focus = new WorkAttention(path, () => epoch);
+  const work = focus.begin("Mia", "main", [{ ...user("request"), taskBinding: { taskId: "invoice", role: "executor" } }])!;
+  focus.settle(work, "waiting", "Review the invoice", "confirmation");
+  assert.equal(focus.finishRunning(work, "answered"), false, "a late turn cannot settle over confirmation");
+  for (const changed of [{ taskId: "another" }, { generation: work.generation - 1 }, { owner: "Bo" }, { conversation: "side" }, { epoch: 7 }]) {
+    focus.settle({ ...work, ...changed }, "answered");
+    assert.equal(focus.byId(work.id)?.wait, "confirmation", JSON.stringify(changed));
+  }
+  focus.settle(work, "answered", "delivered");
+  const after = new WorkAttention(path, () => epoch);
+  assert.throws(() => after.existing("Mia", "main", work.id), /ended/);
+  assert.equal(after.byId(work.id)?.status, "answered");
+  const next = after.begin("Mia", "main", [user("next")])!;
+  epoch++;
+  assert.throws(() => after.existing("Mia", "main", next.id), /context/);
+  assert.equal(after.get("Mia", "main"), undefined);
+  assert.equal(after.begin("Mia", "main", [user("fresh")])?.epoch, epoch);
+});

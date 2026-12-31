@@ -592,14 +592,16 @@ function renderThread(view) {
   var asking = mine.filter(function (row) { return row.status === "blocked" && row.mayAnswer !== false && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the composer pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(), made = deliveredAmong(); placeDock(agent ? needDock(agent) : null, agent);
-  var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
+  var running = [], owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body"), notMine = !owed.has(row.id);
     var reason = notMine && nextStateOf(row).key === "answer" ? t("ui.next.line.waiting-for-response") : reasonOf(row, notMine);
     body.appendChild(el("div", "title", row.title)); body.appendChild(lineNode("why", reason));
     pin.appendChild(chip(workState(row, notMine))); pin.appendChild(body);
     pin.addEventListener("click", function () { openPanel(row.id); });
-    thread.appendChild(pin);
+    // Keep this conversation's live work with progress. Other topics and blockers stay pinned.
+    if ((row.conversation || "main") === chat.conversation && nextStateOf(row).key === "running") running.push(pin);
+    else thread.appendChild(pin);
   });
   heldLines().forEach(function (line) { thread.appendChild(line); }); // next-views-ui.ts
   // The plan shown is the plan of what the person asked: one an agent made for work nobody here asked for stays with that work.
@@ -610,6 +612,7 @@ function renderThread(view) {
   var older = olderTopicsButton(); if (older) thread.appendChild(older);
   var topics = topicsBetween(delivered), drew = drawEntries(thread, chat.entries, function (entry) { return settled.before(entry).concat(made.before(entry), topics.before(entry)); });
   topics.rest().concat(settled.rest(), made.rest()).forEach(function (node) { thread.appendChild(node); });
+  running.forEach(function (pin) { thread.appendChild(pin); });
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(surfaceItem(id).node); });
@@ -901,7 +904,7 @@ function applyChatEvent(event) {
   else if (event.type === "text" && typeof event.delta === "string") {
     chat.live = chat.live || { text: "", doing: "" };
     if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at;
-    chat.live.text += event.delta;
+    chat.live.text += event.hostNotice === "empty_output" ? t("ui.next.chat.ended.empty") : event.delta;
     scheduleLivePatch();
   }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.

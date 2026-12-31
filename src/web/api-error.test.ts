@@ -79,8 +79,6 @@ test("Settings speaks the reader's language: prompt parts, connector setup, the 
  * reads them.
  */
 const KEPT_AS_WRITTEN: Record<string, string[]> = {
-  // A probe result shown beside the model a person is testing, next to the vendor's own error text.
-  "src/web/supervision-routes.ts": ["the model answered but did not call a tool; a supervisor needs tool calls"],
   // The box's resource reading, one field of a diagnostics view whose other fields are the box's own output.
   "src/web/diagnostics-routes.ts": ["no box connected"],
   // The MCP side door answers programs, in JSON-RPC; it never reaches the page.
@@ -89,7 +87,7 @@ const KEPT_AS_WRITTEN: Record<string, string[]> = {
 
 /** Each `error:` written as a literal, with its line: the prose a route answers with. */
 function refusalsIn(text: string): { line: number; said: string }[] {
-  return [...text.matchAll(/\berror: ("(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)/g)]
+  return [...text.matchAll(/\berror\s*:\s*("(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)/g)]
     .map(match => ({ line: text.slice(0, match.index).split("\n").length, said: match[1]!.slice(1, -1) }))
     .filter(({ said }) => /[A-Za-z一-鿿]{2}/.test(said));
 }
@@ -98,7 +96,7 @@ function refusalsIn(text: string): { line: number; said: string }[] {
 function routeSources(): { path: string; text: string }[] {
   const dir = import.meta.dirname;
   return readdirSync(dir)
-    .filter(name => /^(server|mcp-server|agent-facts|jev-settings)\.ts$|-routes\.ts$/.test(name))
+    .filter(name => /^(server|mcp-server|agent-facts|jev-settings|routine-model)\.ts$|-routes?\.ts$/.test(name))
     .map(name => ({ path: `src/web/${name}`, text: readFileSync(join(dir, name), "utf8") }));
 }
 
@@ -114,6 +112,6 @@ test("no route answers a refusal in prose outside the bundle", () => {
 });
 
 test("the guard finds a refusal written in prose, in either language, and not one built from the bundle", () => {
-  const planted = 'send(res, 404, { error: "No such thing." }); send(res, 409, { error: `没有 ${who}` }); send(res, 400, apiError("agent-none")); send(res, 400, { error: reason });';
+  const planted = 'send(res, 404, { error:"No such thing." }); send(res, 409, { error: `没有 ${who}` }); send(res, 400, apiError("agent-none")); send(res, 400, { error: reason });';
   assert.deepEqual(refusalsIn(planted).map(hit => hit.said), ["No such thing.", "没有 ${who}"]);
 });

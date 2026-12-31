@@ -54,10 +54,10 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.bootstrap.vendor-pick-feishu": ["用飞书", "Use Feishu"],
   "page.bootstrap.cred-do": ["填写这一家的两边凭据，一起保存。只填一边不会保存。", "Enter both of this vendor's credentials and save them together. One side alone is not saved."],
   "page.bootstrap.cred-callback": ["在该应用的后台登记这个回调地址：", "Register this callback address in that app's console:"],
-  "page.bootstrap.field-client-id": ["Client ID", "Client ID"],
-  "page.bootstrap.field-client-secret": ["Client Secret", "Client Secret"],
-  "page.bootstrap.field-app-id": ["App ID", "App ID"],
-  "page.bootstrap.field-app-secret": ["App Secret", "App Secret"],
+  "page.bootstrap.field-client-id": ["客户端 ID（Client ID）", "Client ID"],
+  "page.bootstrap.field-client-secret": ["客户端密钥（Client Secret）", "Client Secret"],
+  "page.bootstrap.field-app-id": ["应用 ID（App ID）", "App ID"],
+  "page.bootstrap.field-app-secret": ["应用密钥（App Secret）", "App Secret"],
   "page.bootstrap.cred-save": ["填写凭据", "Set credentials"],
   "page.bootstrap.review-do": ["核对下面几项。确认后才会进入验证码和登录。这一屏不会提交。", "Check the items below. Confirming continues to the one-use code and sign-in. This screen does not submit."],
   "page.bootstrap.review-url": ["回调地址", "Callback address"],
@@ -69,6 +69,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.bootstrap.code": ["验证码", "Code"],
   // One button per channel that can sign in now, named by its type (INV-2227).
   "page.bootstrap.with-feishu": ["用飞书登录", "Sign in with Feishu"],
+  "page.public.dingtalk": ["使用钉钉登录", "Sign in with DingTalk"],
   "page.bootstrap.with-dingtalk": ["用钉钉登录", "Sign in with DingTalk"],
   "page.bootstrap.expires": ["验证码 24 小时后过期，只能用一次。", "The code expires after 24 hours and works once."],
   // Off the local level: the channels' apps come from the server's environment, never a page opened with a token (INV-2227).

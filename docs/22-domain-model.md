@@ -98,20 +98,27 @@ second person and never converts.
   Admin may do the same things, so a role would have meant editing every `role === "admin"` site
   in the access-control path, and a person left holding `owner` after a second person joined is
   exactly the "Owner beside an Admin" state this must make impossible. One field per
-  installation makes "Owner or Admin, never both" a property of the data. No field, or one the
-  code cannot read, is `organisation`: the shape of every installation before INV-1685 — until
-  the desktop app's start records a personal one (the next bullet but one).
-- **Who creates the Owner.** `ensureOwner` (`src/host/installation.ts`), under the roster lock
-  that bootstrap redemption and every save share, and only when all of these hold: the process
-  is the desktop app (the Electron shell starts `agentbox web --desktop`; nothing infers it),
-  the roster is empty, and bootstrap was neither redeemed nor closed. The same atomic write
-  closes bootstrap; the code file is deleted after it. Two concurrent starts create one Owner.
-  A server deployment never passes `--desktop`, so it keeps the bootstrap code that produces its
-  first Admin (docs/36 §2).
-- **Desktop ownership and channel contacts (INV-3246).** An explicit installation mode wins.
-  A new desktop creates one Owner. A server defaults to organisation. An existing roster
-  without an explicit edition retains organisation rules. Startup never reclassifies people,
-  imports old allow lists or grants access based on channel history.
+  installation makes "Owner or Admin, never both" a property of the data. Legacy
+  permission checks retain the pre-INV-1685 rules until ownership is resolved. The desktop
+  reports an unresolved edition when it cannot safely migrate and has no positive evidence
+  of organisation setup. Missing metadata alone establishes no edition.
+- **Who creates the Owner (INV-1685, INV-3985).** Only the personal desktop launch
+  (`--desktop`) creates a local Owner. It writes the edition, Owner and closed bootstrap
+  together under the roster lock. A server keeps its first-admin setup. Recorded editions
+  take precedence, including organisations with no remaining members.
+- **Upgrading a pre-edition desktop (INV-3985, INV-3246).** A channel connection, a roster
+  count and an empty ledger establish no organisation. Respect an explicit organisation
+  deployment or evidence of its operations, including a redeemed first-admin setup,
+  organisation database selection, new-member invitations, node enrolment, directory
+  sync or activation, or a guest service. Leave a pending ownership decision intact.
+  A desktop holding only legacy sender records can establish its own local Owner.
+  Each record must carry just its own channel address on the matching incarnation, without
+  independent membership, administrative authority or links to another identity. Keep
+  these addresses as inactive contacts. They gain no login, alias, credentials, box
+  access or standing consent. Authorise a contact or link a sign-in separately.
+  Existing member records that cannot be reduced safely retain the prior access rules
+  and ownership review. Incomplete reads do not authorise a partial rewrite. A restart
+  retries after repair. Never import an old allow list to grant access.
 - A channel grant names the connection, incarnation and sender. It permits plain messages
   to that connection’s configured default in its shared box. It does not enter member
   command handling, accept approvals or authorize another agent. A current member link

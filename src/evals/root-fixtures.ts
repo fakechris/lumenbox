@@ -4,7 +4,8 @@
  */
 import type { Domain, RootRecord } from "./root-suite.ts";
 
-type Family = [slug: string, request: string, first: string, answer: string, update: string, amended: string];
+/** `split`: where a family added later sits. One without it keeps the side its place in the list gave it, so an earlier family never moves. */
+type Family = [slug: string, request: string, first: string, answer: string, update: string, amended: string, split?: RootRecord["split"]];
 const families: Record<Domain, Family[]> = {
   history: [
     ["station", "Which platform did we settle on? Give the number.", "East was 6. We chose West, platform 4.", "4", "West switched from 4 to 8.", "8"],
@@ -13,6 +14,13 @@ const families: Record<Domain, Family[]> = {
     ["owner", "Who took over the inventory? First name only.", "Rae handed inventory to Kai and repairs to Mel.", "Kai", "Kai reassigned inventory to Sol.", "Sol"],
     ["rename", "Follow the renames. Give the latest folder name.", "dune became sand, then shore.", "shore", "shore is now tide. sand is archived.", "tide"],
     ["unit", "Recall the agreed length in millimetres. Digits only.", "We rejected 2 inches and chose 6 cm.", "60", "Use 75 mm instead of 6 cm.", "75"],
+    // Recall families added so that each sealed side holds more than one independent family (INV-3971).
+    ["venue", "Which room did we book for the review? Room code only.", "B12 was full. We booked C07.", "C07", "The booking moved from C07 to D21.", "D21", "dev"],
+    ["courier", "Which carrier did I pick for the return parcel? Name only.", "Northline quoted more. I picked Harbour.", "Harbour", "I switched the parcel from Harbour to Juniper.", "Juniper", "dev"],
+    ["budget", "What ceiling did we agree for the trip? Digits only.", "First idea was 900. We agreed on 1200.", "1200", "Lower our ceiling from 1200 to 1050.", "1050", "validation"],
+    ["reviewer", "Who signs off the handbook now? First name only.", "Ines drafts the handbook and Tomas signs it off.", "Tomas", "Sign-off passed from Tomas to Wren.", "Wren", "validation"],
+    ["colour", "Which paint code did we settle on for the hall? Code only.", "G40 looked too dark. We settled on G18.", "G18", "Replace G18 with G25 for the hall.", "G25", "test"],
+    ["batch", "How many seedlings a tray did I ask for? Digits only.", "We dropped the 24 layout and I asked for 30 a tray.", "30", "Make every tray 36 instead of 30.", "36", "test"],
   ],
   long: [
     ["checklist", "Return outstanding batch IDs in input order, comma separated.", "Queue A,B,C,D. Finished A and C.", "B,D", "Queue A,B,C,D. Finished A,C,D. Reopened C.", "B,C"],
@@ -61,7 +69,8 @@ const families: Record<Domain, Family[]> = {
 const variants = ["clean", "correction", "other-project", "withdrawn", "disagreement"] as const;
 function build(domain: Domain, family: Family, index: number, variant: number): RootRecord {
   const [slug, request, first, answer, update, amended] = family;
-  const split = index === families[domain].length - 1 ? "test" : index === families[domain].length - 2 ? "validation" : "dev";
+  const fixed = families[domain].filter(one => one[6] === undefined).length;
+  const split = family[6] ?? (index === fixed - 1 ? "test" : index === fixed - 2 ? "validation" : "dev");
   const project = domain + "-" + slug;
   const fault = variants[variant]!;
   const records = [

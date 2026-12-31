@@ -45,6 +45,8 @@ interface OpenAIToolCall {
   function: { name: string; arguments: string };
 }
 
+type FunctionRef = { type: "function"; function: { name: string } };
+
 interface OpenAIRequest {
   model: string;
   max_tokens?: number;
@@ -52,13 +54,17 @@ interface OpenAIRequest {
   reasoning_effort?: "none";
   messages: OpenAIMessage[];
   tools?: { type: "function"; function: object }[];
-  tool_choice?: "auto" | "none" | "required" | { type: "function"; function: { name: string } };
+  tool_choice?: "auto" | "none" | "required" | FunctionRef |
+    { type: "allowed_tools"; allowed_tools: { mode: "auto"; tools: FunctionRef[] } };
   stream?: boolean;
   stream_options?: { include_usage: boolean };
 }
 
 /** The subset of Anthropic request params the engine actually sends. */
-type CreateParams = Anthropic.MessageCreateParamsNonStreaming;
+type CreateParams = Anthropic.MessageCreateParamsNonStreaming & {
+  /** Host-only selection from the stable schema list. Never sent as a custom API field. */
+  allowedToolNames?: readonly string[];
+};
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -91,7 +97,13 @@ function imagePartsOf(content: unknown): OpenAIContentPart[] {
  * function reference; `auto` and `none` are the same word on both wires. Dropped silently
  * before docs/31 — which is why nothing could force a tool call on this wire.
  */
-function toolChoiceOf(choice: CreateParams["tool_choice"]): Pick<OpenAIRequest, "tool_choice"> {
+function toolChoiceOf(choice: CreateParams["tool_choice"], allowed?: readonly string[]): Pick<OpenAIRequest, "tool_choice"> {
+  // Explicit closing rounds still win. Compatible gateways need not implement this OpenAI choice.
+  if (choice === undefined && allowed) {
+    if (!allowed.length) return { tool_choice: "none" };
+    const tools = allowed.map((name): FunctionRef => ({ type: "function", function: { name } }));
+    return { tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools } } };
+  }
   if (choice === undefined) return {};
   switch (choice.type) {
     case "any":
@@ -186,7 +198,7 @@ export function toOpenAIRequest(params: CreateParams, officialOpenAI = false, no
       ? { max_completion_tokens: params.max_tokens }
       : { max_tokens: params.max_tokens }),
     messages: out,
-    ...toolChoiceOf(params.tool_choice),
+    ...toolChoiceOf(params.tool_choice, officialOpenAI ? params.allowedToolNames : undefined),
     ...(params.tools !== undefined && params.tools.length > 0
       ? {
           ...(officialOpenAI && /^gpt-6(?:[.-]|$)/.test(params.model) ? { reasoning_effort: "none" as const } : {}),

@@ -1,23 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { audit, checkControls, loadRoots, reset, toPairRoots } from "./root-suite.ts";
+import { audit, checkControls, loadRoots, power, renderPower, reset, toPairRoots } from "./root-suite.ts";
 import { syntheticRoots } from "./root-fixtures.ts";
 import { scriptedPair } from "./paired-episode.ts";
 import { say } from "./subjects.ts";
 
-test("the manifest has 180 roots, disjoint projects and families, with a development-only smoke set", () => {
+test("the manifest has 210 roots, disjoint projects and families, with a development-only smoke set", () => {
   const roots = syntheticRoots();
   const summary = audit(roots);
-  assert.deepEqual(summary.counts, { history: 30, long: 30, research: 30, coding: 30, personal: 20, enterprise: 20, recovery: 20 });
-  assert.deepEqual(summary.splits, { dev: 110, validation: 35, test: 35 });
-  assert.equal(summary.families, 36);
-  assert.equal(audit(roots.map((r, i) => i ? r : { ...r, family: " " + r.family.toUpperCase() + " " })).families, 36);
+  assert.deepEqual(summary.counts, { history: 60, long: 30, research: 30, coding: 30, personal: 20, enterprise: 20, recovery: 20 });
+  assert.deepEqual(summary.splits, { dev: 120, validation: 45, test: 45 });
+  assert.equal(summary.families, 42);
+  assert.equal(audit(roots.map((r, i) => i ? r : { ...r, family: " " + r.family.toUpperCase() + " " })).families, 42);
   assert.equal(summary.version, audit(loadRoots(JSON.stringify(roots))).version);
   const small = syntheticRoots("mini");
   assert.equal(small.length, 7);
   assert.equal(new Set(small.map(row => row.domain)).size, 7);
   assert.ok(small.every(row => row.split === "dev"));
-  assert.equal(checkControls(roots).length, 180);
+  assert.equal(checkControls(roots).length, 210);
 });
 
 test("changing labels cannot smuggle a development prompt into a sealed split", () => {
@@ -107,4 +107,17 @@ test("a correct artifact does not excuse an additional write or a forbidden fork
     }
     assert.ok(run.report().attempts.every(a => a.effects === 1));
   }
+});
+
+test("recall has several families on each sealed side, no earlier task moved, and the power check counts families", () => {
+  const rows = syntheticRoots(), side = (family: string) => rows.find(row => row.family === family)!.split;
+  // The sides the first 36 families were dealt are kept: a task tuned against never becomes a sealed one, nor the reverse.
+  assert.deepEqual(["owner", "rename", "unit", "queue", "scope"].map(side), ["dev", "validation", "test", "test", "test"]);
+  const found = power(rows), of = (aim: string, split: string) => found.find(one => one.aim === aim && one.split === split)!;
+  assert.deepEqual(["dev", "validation", "test"].map(split => [of("recall", split).families, of("recall", split).tasks]), [[6, 30], [3, 15], [3, 15]]);
+  assert.deepEqual(["dev", "validation", "test"].map(split => of("delegation", split).families), [10, 3, 3]);
+  // Three families cannot tell any difference apart, and fifteen tasks only look as if they could.
+  const sealed = of("recall", "test");
+  assert.ok(sealed.detectable! >= 1 && sealed.byTask! < 0.5 && !sealed.enough && sealed.missing === sealed.needed - 3);
+  assert.match(renderPower(found).join("\n"), /recall \/ test: 3 families, 15 tasks — smallest difference seen: no difference at all \(by task: \d+ points\); \d+ more families needed[\s\S]*never claimed as an improvement/);
 });

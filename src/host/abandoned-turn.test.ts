@@ -190,3 +190,20 @@ test("a person stopped the whole request: the delegation is closed and nothing i
     assert.equal(seen.toBo, 0);
   } finally { kit.cleanup(); }
 });
+
+test("a failed delegation notice cannot displace another wait belonging to the owner", () => {
+  const kit = cut(MAX_RESUMES);
+  try {
+    const failed = kit.restart(undefined, (orch, inbox) => {
+      const attention = orch.bus.workAttention!;
+      attention.settle(attention.get(kit.ada.id, "main")!, "waiting", "Approve the invoice", "confirmation");
+      inbox.admit = () => { throw new Error("disk full"); };
+    });
+    assert.deepEqual(failed.delegations, ["interrupted"]);
+    assert.deepEqual(failed.awaiting, []);
+    assert.deepEqual([failed.wait, failed.reason], ["confirmation", "Approve the invoice"]);
+    const again = kit.restart();
+    assert.equal(again.wait, "confirmation");
+    assert.deepEqual(again.did, { resumed: 0, abandoned: 0 });
+  } finally { kit.cleanup(); }
+});

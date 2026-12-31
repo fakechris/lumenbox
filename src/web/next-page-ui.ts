@@ -1,3 +1,4 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
 import { SETTING_EDITOR_JS, SETTING_EDITOR_CSS } from "./org-workspace-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
@@ -690,8 +691,8 @@ export const NEXT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{@brand.title}}</title>
-<link rel="icon" href="data:,">
+<title>{{@brand.title}}</title>{{@brand.meta}}
+
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
@@ -850,17 +851,18 @@ function el(tag, className, text) {
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
+${REQUEST_FAILURE_JS}
 function getJson(path, signal) {
-  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
-    return res.json().then(function (body) {
+  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).catch(requestFailed).then(function (res) {
+    return res.json().catch(unreadableResponse).then(function (body) {
       if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
       return body;
     });
   });
 }
 function postJson(path, body, signal, options) {
-  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
-    return res.json().catch(function () { return {}; }).then(function (data) {
+  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).catch(requestFailed).then(function (res) {
+    return (res.status === 204 ? Promise.resolve({}) : res.json().catch(unreadableResponse)).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;

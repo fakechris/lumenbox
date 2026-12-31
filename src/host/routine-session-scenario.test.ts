@@ -527,3 +527,40 @@ for (const [outcome, matches] of [["blocked", true], ["failed", true], ["blocked
     rmSync(dir, { recursive: true, force: true });
   });
 }
+
+test("a scheduled noop with an empty final response is silent in the ledger, transcript and delivery", async () => {
+  const { parseSchedule } = await import("./schedule.ts");
+  const { routineConversation } = await import("./routine-session.ts");
+  const { UsageLog } = await import("./usage.ts");
+  const { TurnLedger } = await import("./resume.ts");
+  const { readFileSync } = await import("node:fs");
+  const parsed = parseSchedule("@every 1d");
+  assert.ok("schedule" in parsed);
+  const dir = tempDir("quiet-routine-"), path = join(dir, "turns.jsonl");
+  const usage = new UsageLog(join(dir, "usage.jsonl"));
+  const episode = await runEpisode({
+    turns: new TurnLedger(path, () => {}), usage, team: [{ name: "Nova" }], says: [],
+    script: ({ messages }) => JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")
+      ? { say: "" } : { call: "ReportRoutineOutcome", input: { outcome: "noop", reason: "No changes" } },
+    drive: async ({ bus, registry, frontId }) => {
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [
+        { slug: "check", name: "Check", path: "/home/box/work/skills/check/SKILL.md", schedule: parsed.schedule, whenIdle: "run" },
+      ]);
+      const scheduler = world.start();
+      assert.deepEqual(await scheduler.runNow("check"), { ok: true });
+      await world.settled();
+      assert.equal(scheduler.runs("check")[0]?.outcome, "noop");
+      const restarted = world.start();
+      assert.deepEqual(restarted.runs("check").map(run => run.outcome), ["noop"]);
+      await world.settled();
+      assert.deepEqual(world.pushed, []);
+      const entries = registry.readTranscript(frontId, routineConversation("check")) as { role: string; host?: boolean; text?: string }[];
+      assert.ok(!entries.some(e => e.role === "assistant" && e.host && e.text));
+    },
+  });
+  try {
+    assert.ok(!usage.anomaliesSince().some(a => a.anomaly === "empty_output"));
+    const ends = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(e => e.event === "end");
+    assert.deepEqual(ends.map(e => e.how), ["silent"]);
+  } finally { episode.cleanup(); }
+});

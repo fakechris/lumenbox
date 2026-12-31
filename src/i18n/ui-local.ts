@@ -29,7 +29,7 @@ export const UI_LOCAL: Record<string, readonly [string, string]> = {
   "ui.local.connect": ["连接本机文件夹…", "Connect a folder on this computer…"],
   "ui.local.firstTime": ["{agent}只能读你选的文件夹；要改动时会先问你。", "{agent} can read only the folder you choose, and asks before changing anything."],
   "ui.local.connectElsewhere": ["只能在{name}上的LumenBox应用里连接。", "Only in the LumenBox app on {name}."],
-  "ui.local.switchOff": ["先在设置 → 本机打开“让智能体使用本机”。", "First turn on \"Let agents use this computer\" in Settings → 本机."],
+  "ui.local.switchOff": ["先在设置 → 本机打开“让智能体使用本机”。", "First turn on \"Let agents use this computer\" in Settings → This computer."],
   "ui.local.connectedFor": ["{agent}已连接", "Connected for {agent}"],
   "ui.local.card.run": ["{agent}想在本机上运行一条命令", "{agent} wants to run a command on this computer"],
   "ui.local.card.runIn": ["在哪里运行", "Runs in"],

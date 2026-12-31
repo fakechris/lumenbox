@@ -421,7 +421,18 @@ export const STEPS = [
     name: "a message sent: the agent works and the working line says what it is doing",
     // Read while it works: the first step starts within a second, and the line must name it, whatever it says.
     act: async c => { await c.send(c.w.report); await until(c.page, async () => (await c.seen()).live.length > 0, 10000); await c.page.waitForTimeout(900); },
-    expect: async (_c, seen) => want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+    expect: async (c, seen) => {
+      const order = await c.page.locator(".thread").evaluate((thread, title) => {
+        const question = [...thread.querySelectorAll(".msg-me")].find(node => node.textContent.includes(title));
+        const pin = [...thread.querySelectorAll("button.pin")].find(node => node.textContent.includes(title));
+        const live = thread.querySelector(".livebar");
+        return [question, pin, live].map(node => node?.getBoundingClientRect().top ?? null);
+      }, c.w.report);
+      return [
+        ...want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+        ...want(order.every(y => y !== null) && order[0] < order[1] && order[1] < order[2], "request, task and progress out of order: " + JSON.stringify(order)),
+      ];
+    },
     needs: 0,
     reload: "mid-turn",
   },
@@ -520,6 +531,22 @@ export const STEPS = [
       ...want(inc(c.interrupted.detail, c.interrupted.said), `the recorded reason is not shown under it: "${c.interrupted.detail}"`),
       ...want(c.interrupted.after === 0, "the line stayed after the request was no longer interrupted"),
     ],
+    needs: 0,
+  },
+  {
+    name: "a historical unopened turn explains what to check without claiming the previous reply failed",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "the turn returned before it opened";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", reason: said, said } } });
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        const line = c.page.locator(".thread [data-interrupted]");
+        await line.waitFor({ state: "visible", timeout: 8000 });
+        c.unopened = await line.innerText();
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+    },
+    expect: async c => want(c.unopened === c.t("ui.work.noStart"), "an unopened attempt leaked its internal reason or claimed interruption"),
     needs: 0,
   },
   {
@@ -1113,6 +1140,16 @@ export const STEPS = [
       ...want(!inc(seen.visible, c.s.essay), "the stopped answer was still written")],
     needs: 0,
     note: c => `ended ${c.endedIn} ms after the press; turn/execution IDs ${JSON.stringify(c.stopIds)}`,
+  },
+  {
+    name: "a missing reply stays a localized host notice after reload",
+    act: async c => { await c.send(c.w.modelEmpty); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.empty")), "missing localized empty reply notice"),
+      ...want(!seen.bubbles.some(b => inc(b.text, c.t("ui.next.chat.ended.empty"))), "host notice appeared as an answer"),
+    ],
+    needs: 0,
+    reload: "stays",
   },
   {
     name: "model authentication failure keeps recovery advice after reload",
@@ -2546,12 +2583,21 @@ export const STEPS = [
     act: async c => {
       const chip = c.page.locator(".thread .fork-chip").filter({ hasText: "Verify report figures" });
       await chip.waitFor();
-      c.noticeHidden = !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      const preserved = async () => {
+        const progress = await c.get(`/api/progress?agent=${c.meta.agent}&conversation=main`);
+        return progress.attention?.wait === "confirmation" && await c.page.locator(".thread [data-interrupted]").count() === 0 &&
+          !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      };
+      c.beforeReload = await preserved();
+      await c.page.reload();
+      await c.idle();
+      await chip.waitFor();
+      c.afterReload = await preserved();
       await chip.click();
       await c.page.locator("#screen-body .thread").getByText("All 120 items were counted.", { exact: true }).waitFor();
       await c.page.locator("#screen-close").click();
     },
-    expect: async c => want(c.noticeHidden, "the raw report notice is visible in the parent"),
+    expect: async c => want(c.beforeReload && c.afterReload, "replay lost the approval wait, interrupted the request or exposed the internal reminder"),
   },
   {
     name: "a historical report link previews and downloads its own delivered version",
