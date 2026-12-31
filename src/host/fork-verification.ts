@@ -7,8 +7,7 @@
  * with the tree the child started from, and, only when a deployment installed an independent
  * read-only verifier, asks it. With no verifier installed a changed candidate is reported as
  * "changed, not independently verified": the host saw a change, nobody checked it. The receipt
- * binds the tree digest and the fork's run generation. It is read once, by the states line the
- * parent receives at settlement, and is not kept afterwards. It fails closed: no change, an empty
+ * binds the tree digest and the fork's run generation. Explicit verdicts persist on the report without their reasons. It fails closed: no change, an empty
  * or unparsable answer, an error or a timeout is never "verified". Verification is not the
  * person's acceptance, which stays theirs.
  *
@@ -44,6 +43,7 @@ export interface ForkVerificationReceipt {
   treeDigest: string;
   generation: number;
   /** True only when an installed independent verifier passed this candidate. */
+  checked?: true;
   passed: boolean;
   status: Exclude<ForkVerificationStatus, "not_independently_verified">;
   reason?: string;
@@ -219,8 +219,9 @@ export async function verifyForkCandidate(
   // Bind the verdict to the tree it looked at: a tree that changed while it checked voids it.
   const after = await forkTreeDigest(box, worktree.path, timeoutMs);
   if (after !== treeDigest) return receipt("not_verified", "candidate branch changed during verification");
-  if (!verdict.passed) return receipt("not_verified", verdict.reason ?? "verifier did not pass the candidate");
-  return receipt("verified", verdict.reason);
+  if (readBaseline(worktree) !== baseline) return receipt("not_verified", "candidate run changed during verification");
+  const result = verdict.passed ? receipt("verified", verdict.reason) : receipt("not_verified", verdict.reason ?? "verifier did not pass the candidate");
+  return { ...result, checked: true };
 }
 
 /** The line the parent reads: execution as the child reported it, verification by the host, delivery. */
@@ -252,13 +253,14 @@ export function forkStatesLine(
  * it). A fork with a managed worktree is checked independently; any other fork keeps its handoff
  * and is marked not independently verified.
  */
+interface ForkStates { text: string; check?: import("./fork-check.ts").ForkCheck }
 export function forkStatesFor(
   box: Pick<BoxClient, "exec"> | undefined,
   forkId: string | undefined,
   worktree: Pick<ManagedWorktree, "path" | "branch"> | undefined,
   execution: string,
   opts: { doneWhen?: string; brief?: string } = {}
-): Promise<string> | string {
+): Promise<ForkStates> | string {
   if (forkId === undefined) return "";
   // Synchronous when there is nothing to check, so delivery timing of such forks is unchanged.
   if (box === undefined || worktree === undefined) {
@@ -273,7 +275,9 @@ async function checkedForkStates(
   worktree: Pick<ManagedWorktree, "path" | "branch">,
   execution: string,
   opts: { doneWhen?: string; brief?: string }
-): Promise<string> {
+): Promise<ForkStates> {
   const receipt = await verifyForkCandidate(box, forkId, worktree, opts);
-  return `\n${forkStatesLine(execution, { status: receipt.status, receipt }, true)}`;
+  const text = `\n${forkStatesLine(execution, { status: receipt.status, receipt }, true)}`;
+  const { treeDigest, generation, passed, at } = receipt;
+  return receipt.checked ? { text, check: { source: "fork-verifier", treeDigest, generation, passed, at } } : { text };
 }

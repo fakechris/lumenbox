@@ -6,6 +6,7 @@
  * times and counts and stays on this machine.
  */
 
+import { currentForkChecks } from "./fork-check.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { auditRecords, ledgerLines } from "./ledger-store.ts";
@@ -66,6 +67,9 @@ function usageWindow(path: string): Pick<OutcomeInput, "usage" | "usageFromStart
 
 /** Everything the report reads, from the files under `home`. Read only. */
 export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "toMs"> {
+  // A torn event could have superseded an otherwise valid fork report.
+  let damaged = false;
+  const events = rowsOf<import("./fork-events.ts").ForkEvent>(join(home, "fork-events.jsonl"), () => { damaged = true; });
   // The board: one snapshot a line, the newest of each task standing.
   const tasks = new Map<string, Task>();
   for (const line of rowsOf<{ kind?: string; task?: Task }>(join(home, "tasks.jsonl"))) if (line.kind === "task" && typeof line.task?.id === "string") tasks.set(line.task.id, line.task);
@@ -75,6 +79,7 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
     tasks: [...tasks.values()], ...usageWindow(join(home, "usage.jsonl")), ...(rates !== undefined ? { rates } : {}),
     turns: auditRecords(join(home, "turns.jsonl"), "monthly", () => {}),
     verdicts: rowsOf<VerificationRecord>(join(home, "verifications.jsonl")),
+    forkChecks: damaged ? [] : currentForkChecks(events),
     policy: rowsOf<PolicyEvent>(join(home, "policy.jsonl")),
   };
 }

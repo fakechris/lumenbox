@@ -43,6 +43,7 @@ export type ForkEventKind =
 export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
+  check?: import("./fork-check.ts").ForkCheck;
   /** On `fork.spawned`, the parent's turn and its tool call that forked (INV-3586). A record only. */
   by?: import("../agents/admitted-message.ts").SpawnPoint;
   causes?: readonly { id: string; forkReceipt?: string }[];
@@ -120,7 +121,7 @@ export interface ForkChild {
   /** Its latest report as its starter is to read it (`fork.handed`): the fact a turn reads from, whatever became of the message that announced it. */
   handed?: { id: string; at: string; text: string; work?: string };
   /** The chain, oldest first. */
-  steps: { event: ForkEventKind; at: string; status?: string; detail?: string; fence?: string }[];
+  steps: { event: ForkEventKind; check?: ForkEvent["check"]; at: string; status?: string; detail?: string; fence?: string }[];
 }
 
 /** A window on the forks: the newest are kept whole and the oldest fall off; the ledger, not this, is owed every fork. */
@@ -365,9 +366,9 @@ export class ForkEvents {
     this.record({ event: "fork.retained", id, worktreeStatus: boundWorktreeStatus(worktreeStatus), at: now.toISOString() });
   }
 
-  reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string, report?: string): void {
+  reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string, report?: string, check?: ForkEvent["check"]): void {
     this.record({
-      event: "fork.reported",
+      event: "fork.reported", ...(check ? { check } : {}),
       ...(report && this.get(id)?.routineRunId ? { report: report.slice(0, 1200) } : {}),
       id,
       status,
@@ -463,6 +464,7 @@ export class ForkEvents {
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
     if (event.event === "fork.handed" && event.told !== undefined && event.reportId !== undefined) fork.handed = { id: event.reportId, at: event.at, text: event.told, ...(event.workId !== undefined ? { work: event.workId } : {}) };
     fork.steps.push({
+      ...(event.check ? { check: event.check } : {}),
       event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}),
       ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
     });
@@ -549,6 +551,7 @@ export class ForkEvents {
             ...(fork.taskId !== undefined ? { taskId: fork.taskId } : {}),
           }
         : {}),
+      ...(step.check ? { check: step.check } : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
       ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.fence !== undefined ? { fence: step.fence } : {}),
       ...(step.event === "fork.handed" && fork.handed?.at === step.at ? { told: fork.handed.text, reportId: fork.handed.id, ...(fork.handed.work !== undefined ? { workId: fork.handed.work } : {}) } : {}),

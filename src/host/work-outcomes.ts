@@ -17,8 +17,7 @@
  * message, no file content. Two versions side by side are an observation, never a cause: the people, the days and the
  * tasks differ too, and the page says so.
  *
- * What no record holds is said, not filled in: the box image a turn ran on, and a fork's independent verification, whose
- * receipt is read once at settlement and not kept (fork-verification.ts).
+ * What no record holds is said, not filled in: the box image a turn ran on.
  */
 
 import { wilsonInterval, type Interval } from "../evals/stats.ts";
@@ -73,6 +72,7 @@ export interface WorkOutcome {
 }
 
 export interface OutcomeInput {
+  forkChecks?: readonly import("./fork-check.ts").ForkCheck[];
   tasks: readonly Task[];
   /** Lines of turns.jsonl, archives first. */
   turns: Iterable<string>;
@@ -127,7 +127,7 @@ function executionOf(task: Task, turns: readonly { begin: TurnBegin; end?: TurnE
   return { is: "running", from: `the request is ${state.status}` };
 }
 
-function verificationOf(task: Task, verdicts: readonly VerificationRecord[]): Read<Verification> {
+function verificationOf(task: Task, verdicts: readonly VerificationRecord[], checks: OutcomeInput["forkChecks"]): Read<Verification> {
   const passed: string[] = [], failed: string[] = [];
   const files = comparisonState(task);
   if (files === "equal") passed.push("the delivered file compared equal"); else if (files === "different" || files === "failed") failed.push(`the delivered file's comparison is ${files}`);
@@ -135,6 +135,11 @@ function verificationOf(task: Task, verdicts: readonly VerificationRecord[]): Re
   if (goal !== undefined) (goal.passed ? passed : failed).push(`the goal's verifier ${goal.passed ? "passed it" : "did not pass it"}`);
   // A verdict is on the evidence as it stood: one given on an earlier version of the result says nothing of this one.
   const digest = evidenceDigest(task), mine = verdicts.filter(row => row.taskId === task.id && row.digest === digest);
+  const state = task.workRoot!.state;
+  for (const { root, passed: ok } of checks ?? []) {
+    if (root && root.workId === state.id && root.digest === digest && root.generation === state.generation && root.epoch === state.epoch &&
+        !task.workRoot!.cancellation && state.status !== "cancelled") (ok ? passed : failed).push("independent fork check " + (ok ? "passed" : "failed"));
+  }
   if (mine.some(row => row.verdict === "fail")) failed.push("a reviewer failed it");
   else if (mine.some(row => row.verdict === "pass")) passed.push("a reviewer passed it");
   if (failed.length > 0) return { is: "failed", from: failed.join("; ") };
@@ -271,7 +276,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
     rows.push({
       id: state.id, taskId: task.id, startedAt: new Date(started).toISOString(),
       kind: task.pursuit !== undefined && task.workRoot?.automatic !== true ? "goal" : task.brief?.fileDelivery || (task.deliverables ?? []).length > 0 ? "file" : task.brief?.adviceOnly ? "advice" : "request",
-      execution: executionOf(task, mine), verification: verificationOf(task, input.verdicts), delivery: deliveryOf(task), acceptance: acceptanceOf(task, isAgent),
+      execution: executionOf(task, mine), verification: verificationOf(task, input.verdicts, input.forkChecks), delivery: deliveryOf(task), acceptance: acceptanceOf(task, isAgent),
       ...(asked ? { asks: asked.length } : {}), approvals: approved.length, ...(waitedMs !== undefined ? { waitedMs } : {}),
       laterRequests: Math.max(0, (task.workRoot?.requests?.length ?? 1) - 1),
       // A turn with no end on record that another followed was lost with the process; the newest may simply be running.
@@ -397,7 +402,7 @@ export function renderOutcomes(report: OutcomeReport): string[] {
     `  ${skipped.notAPersons} not asked for by a person · ${skipped.unknownSource} with no record of who asked · ${skipped.proposals} proposal(s)`,
     `  ${skipped.unverifiedHistory} restored from history and unverified · ${skipped.outsideWindow} outside the range`,
     `  ${report.unattributedApprovals} approval request(s) that name no piece of work counted here`,
-    "  No record holds the box image a turn ran on, or a fork's independent verification: neither is in any row.",
+    "  Box image is unknown. Fork checks cover only retained reports linked to the current result.",
     "  A person who did nothing accepted nothing. Versions side by side are an observation: the people, the days and the tasks differ too.",
   ];
 }
