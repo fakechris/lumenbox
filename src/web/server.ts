@@ -3081,7 +3081,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       ) {
         return;
       }
-      if (await v1.handle(req, res, url)) return; // the client API (docs/106 §4): its own tokens and route table, before the page's gate
+      if (await v1.handle(req, res, url)) return; // client API: its own credential gate before the page
       // The MCP face (docs/33): a delegated engine in the box calling the host's MCP tools
       // through its per-job route. Before the UI gate, like the side door, and with one 401 for
       // every way to be wrong — unknown key, lapsed lease, wrong bearer.
@@ -6441,7 +6441,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
     await recover();
     stopPilot = await startPilot(options.pilot ?? { channel: process.env.AGENTBOX_PILOT_DINGTALK_CHANNEL, port: 7780 },
-      { server, host, exposure, organisation, doors, admit, signIns, attemptFrom, proxyAddresses: process.env.AGENTBOX_TRUSTED_PROXIES,
+      { server, host, exposure, organisation, doors, admit, signIns, attemptFrom, pilot: v1.pilot, proxyAddresses: process.env.AGENTBOX_TRUSTED_PROXIES,
         clientAddresses: process.env.AGENTBOX_PILOT_CLIENTS });
     phones = await phoneAccess(mobileRelayAddress(), { installation: () => principals.installation(), desktopLocal: options.desktop === true && isLoopbackHost(host), publicUrl: configuredPublicUrl,
       relayConfig: {

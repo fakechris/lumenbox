@@ -13,7 +13,7 @@ import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import { exportMessages } from "../message-export.ts";
-import { refuse, type Handlers } from "./frame.ts";
+import { refuse, type Call, type Handlers } from "./frame.ts";
 import { allowInboxItems, answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
 import { authorizeInboxReply, getInboxReply, recoverInboxReply } from "./inbox-replies.ts";
 import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
@@ -24,7 +24,7 @@ import { listSkills, listTemplates, startConversation, startTarget } from "./sta
 import { meOf } from "./me.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
 import { getChanges, streamEvents } from "./sync.ts";
-import { API_VERSION, OPERATIONS } from "./schema.ts";
+import { API_VERSION, OPERATIONS, type Operation } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
   listAgents, getAgent, pauseAgent, resumeAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
@@ -51,17 +51,18 @@ export const HANDLERS: Handlers = {
   startConversation: Object.assign(startConversation, { traceAccess: startTarget }), listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 
-  getMeta: ({ deps }) => {
-    const which = deps.installation?.();
-    return {
-      api: API_VERSION,
-      server: deps.version,
-      build: { version: deps.version, commit: deps.buildCommit || "unknown" },
-      installation: { mode: deps.installationMode(), ...(which !== undefined ? { id: which.id, name: which.name } : {}) },
-      capabilities: OPERATIONS.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
-      preview: OPERATIONS.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),
-    };
-  },
-
+  getMeta: call => metaOf(call, OPERATIONS),
   getMe: meOf,
 };
+
+export function metaOf({ deps }: Call, operations: readonly Operation[]) {
+  const which = deps.installation?.();
+  return {
+    api: API_VERSION,
+    server: deps.version,
+    build: { version: deps.version, commit: deps.buildCommit || "unknown" },
+    installation: { mode: deps.installationMode(), ...(which !== undefined ? { id: which.id, name: which.name } : {}) },
+    capabilities: operations.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
+    preview: operations.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),
+  };
+}
