@@ -210,7 +210,7 @@ for (const recovers of [true, false]) {
       if (recovers) {
         assert.equal(last.text, greeting);
       } else {
-        assert.match(last.text, /model returned no text.*Ask again/);
+        assert.match(last.text, /No reply.*try again/i);
         assert.equal(last.host, true);
         assert.ok(events.includes(last.text), "the watcher receives the actionable reason");
         const task = tasks.list().find(row => row.workRoot?.automatic);

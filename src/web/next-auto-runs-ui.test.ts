@@ -131,6 +131,8 @@ test("a run says what it sent: a receipt on its row, or plainly that the system 
   const words = vm.runInContext("runDeliveryWords", context) as (result: unknown) => string;
   assert.equal(words(results[0]), "已送达 dingtalk:ops");
   assert.equal(words(results[1]), "发到 dingtalk:ops 失败：群不存在");
+  assert.match(words({ deliver: "room", verdict: "silent", result: "noop", reason: "the turn produced no text" }), /没有新情况/);
+  assert.match(words({ deliver: "room", verdict: "silent", reason: "the same result as the previous run (2026-01-01)" }), /结果与上次相同/);
   assert.match(words({ text: "x" }), /没有设置发送目的地/);
   assert.match(words({ deliver: "dingtalk:ops", silent: { reason: "和上次相同" } }), /这次没有发送：和上次相同/);
 });

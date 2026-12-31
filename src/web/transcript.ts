@@ -173,7 +173,7 @@ export type DisplayEntry = (
   | { kind: "trigger"; internal?: true; provenance?: "host" | "unknown"; label: string; text: string; at?: string; /** On the line that leads a shortened thread: how many entries came before it (INV-1624). */ skipped?: number }
   | { kind: "tools"; tools: DisplayTool[]; at?: string }
   /** Something the host wrote in the agent's place when a turn ended early: a state of the turn, not something the agent said. */
-  | { kind: "status"; what: "stopped" | "budget" | "budget-check" | "connection" | "failed"; text: string; at?: string }
+  | { kind: "status"; what: "stopped" | "budget" | "budget-check" | "connection" | "failed" | "empty"; text: string; at?: string }
   /** Turns nobody asked for in this conversation, folded to a count (request-thread.ts). `first`/`last` index the unfolded entries. */
   | { kind: "background"; turns: number; steps: number; first: number; last: number; from?: string; to?: string }
 ) & {
@@ -531,7 +531,9 @@ export function toDisplayEntries(
     // The period stays on the lead (transient.ts TURN_FAILED_LEAD); a category sits in the parenthesis before its own period.
     const failedTurn = /^This turn did not finish(?:\.| \([^)\n]+\)\.)/.test(text);
     const connection = failedTurn && text.includes("The model connection failed and no reply was written");
-    const ended = /^A person stopped this turn\./.test(text) ? "stopped" as const
+    const empty = entry.host === true && (entry.hostNotice === "empty_output" ||
+      text === "The turn ended without anything to report. The model returned no text on its last round, so there is no answer here — not an empty one. Ask again, or ask for what is missing.");
+    const ended = empty ? "empty" as const : /^A person stopped this turn\./.test(text) ? "stopped" as const
       : BUDGET_SLICE_REPORT.test(text) ? "budget-check" as const
       : BUDGET_REPORT.test(text) ? "budget" as const
       : connection ? "connection" as const

@@ -248,6 +248,7 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes(WORDS[lang].modelEmpty)) return [];
   if (said.includes("SC-SLOW")) return [{ type:"text", text:"SC-LATE", wait:15000 }];
   if (said.includes("SC-ALPHA") && !said.includes("SC-ASK")) return [{ type: "text", text: "SC-ANSWER-A" }];
   if (said.includes("SC-ASK")) {

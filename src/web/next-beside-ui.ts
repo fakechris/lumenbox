@@ -263,7 +263,7 @@ function besideApply(layer, event, cursor) {
   } else if (kind === "text" && typeof event.delta === "string") {
     if (!live) live = layer.live = { text: "", doing: "" };
     if (!live.at) live.at = event.at;
-    live.text = (live.text || "") + event.delta; besideSoon(); return;
+    live.text = (live.text || "") + (event.hostNotice === "empty_output" ? t("ui.next.chat.ended.empty") : event.delta); besideSoon(); return;
   } else if (kind === "retrying" && live && event.discardPartial) {
     live.text = ""; delete live.at;
   } else if (kind === "tool_start") {

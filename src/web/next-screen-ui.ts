@@ -223,7 +223,7 @@ function previewBlock() {
     });
     picture.addEventListener("error", function () {
       if (!currentImage()) return;
-      fetch(href).then(function (response) {
+      fetch(href, { headers: { "accept-language": "{{@locale}}" } }).then(function (response) {
         if (response.ok) return response.blob().then(function () {
           if (!currentImage()) return;
           screen2.previewFailure = "file-render-failed"; screen2.previewError = t("ui.next.screen.imagePreviewFailed"); renderScreen();

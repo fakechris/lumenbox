@@ -1,3 +1,4 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
 import { SETTING_EDITOR_JS, SETTING_EDITOR_CSS } from "./org-workspace-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
@@ -850,17 +851,18 @@ function el(tag, className, text) {
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
+${REQUEST_FAILURE_JS}
 function getJson(path, signal) {
-  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
-    return res.json().then(function (body) {
+  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).catch(requestFailed).then(function (res) {
+    return res.json().catch(unreadableResponse).then(function (body) {
       if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
       return body;
     });
   });
 }
 function postJson(path, body, signal, options) {
-  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
-    return res.json().catch(function () { return {}; }).then(function (data) {
+  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).catch(requestFailed).then(function (res) {
+    return (res.status === 204 ? Promise.resolve({}) : res.json().catch(unreadableResponse)).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;

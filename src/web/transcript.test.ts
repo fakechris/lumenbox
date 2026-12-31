@@ -801,3 +801,14 @@ test("what a model call said and asked for keeps the call's id on the way to the
   assert.deepEqual(shown.map(entry => entry.kind === "tools" ? entry.tools!.map(tool => [tool.toolUseId, tool.callId]) : [entry.text, entry.callId]),
     [["Looking.", "c1"], [["u1", "c1"]], ["Done.", "c2"], ["From before.", undefined]]);
 });
+
+test("empty output is a localized status only for tagged or legacy host notes", () => {
+  const legacy = "The turn ended without anything to report. The model returned no text on its last round, so there is no answer here — not an empty one. Ask again, or ask for what is missing.";
+  for (const note of [{ text: legacy }, { text: "未能生成回复。", hostNotice: "empty_output" }]) {
+    const entries = toDisplayEntries([{ role: "user", text: "help", fromPerson: true }, { role: "assistant", host: true, ...note }], []);
+    assert.equal(entries.at(-1)?.kind, "status");
+    assert.ok(entries.some(e => e.kind === "status" && e.what === "empty"));
+  }
+  const quote = toDisplayEntries([{ role: "assistant", text: legacy }], []);
+  assert.equal(quote[0]?.kind, "text");
+});

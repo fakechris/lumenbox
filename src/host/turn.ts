@@ -1,4 +1,5 @@
 import { historyRequest } from "./history-request.ts";
+import { tr } from "../i18n/messages.ts";
 import type { TranscriptEntry } from "./transcript-entry.ts";
 export type { TranscriptEntry } from "./transcript-entry.ts";
 import { branchMessages, isSidechat } from "../web/sidechat.ts";
@@ -165,7 +166,7 @@ import {
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { forwardedFor } from "./fork-handoff.ts";
 import { turnSource } from "./usage-source.ts";
-import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
+import { applyRoutineOutcomeRoster, resolveTurnWorkId, quietRoutineEnd, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-policy.ts";
 import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
@@ -2853,24 +2854,17 @@ ${outcome.text}`;
         return;
       }
       if (confirmationPending) { finish("waiting_confirmation"); return; }
-      // A turn that ends with nothing to say used to end silently: nothing appended, nothing
-      // emitted. From the person's side that is "I asked and nothing happened", which is the
-      // worst-feeling failure there is — indistinguishable from a hang, a crash, or being ignored.
-      //
-      // It happens when a final message carries no text: thinking blocks only, an empty content
-      // array, a model that stopped for a reason it did not narrate. Rare, and rare is exactly why
-      // it is worth a line rather than a shrug.
-      //
-      // Since INV-775 this is an anomaly with a name, `empty_output`: a model that had nothing
-      // to say had `NothingToSay` to say so (where nobody was waiting) or a person to answer
-      // (where somebody was). The note stays, marked as the host's so no door delivers it as
-      // the agent's reply, and the ledger counts it so a model that does this often is visible.
-      const silent =
-        `The turn ended without anything to report. The model returned no text on its last round, ` +
-        `so there is no answer here — not an empty one. Ask again, or ask for what is missing.`;
+      // A scheduled check can close explicitly without prose. Never silence a person
+      // joining the run, an unrelated run, or an undeclared empty response.
+      if (routineOutcomeOffered && silenceOffered && !personOpened && response.stop_reason === "end_turn" &&
+          quietRoutineEnd(routineRun)) {
+        finish("silent");
+        return;
+      }
+      const silent = tr("ui.next.chat.ended.empty", chinese ? "zh" : "en");
       registry.appendTranscript(agent.id, {
         role: "assistant",
-        text: silent,
+        text: silent, hostNotice: "empty_output",
         at: new Date().toISOString(),
         turnId, executionId, attempt, textThrough,
         host: true,
@@ -2886,7 +2880,7 @@ ${outcome.text}`;
         turnId,
         conversation,
       });
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: silent });
+      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: silent, hostNotice: "empty_output" });
       console.error(`[turn] ${agent.profile.name}: empty_output — ended with no text on round ${round}`);
       finish("empty_output");
       return;

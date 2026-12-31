@@ -60,7 +60,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.blocker.scheduled": ["已登记任务复查时间", "Waiting for the registered task date"],
   "ui.next.line.blocker.plan": ["计划里还有步骤没做完", "Steps of its plan are still left"],
   "ui.next.line.blocker.execution": ["这一轮未完成", "This turn did not finish the work"],
-  "ui.next.line.blocker.empty_output": ["本轮已结束。请再问一次。", "This turn ended. Ask again."],
+  "ui.next.line.blocker.empty_output": ["未能生成回复。请重试。", "No reply was generated. Please try again."],
   "ui.next.line.blocker.failed": ["出错停下了，打开看是哪一步", "Stopped on an error; open it to see where"],
   "ui.next.line.blocker.model_auth_rejected": ["模型供应商拒绝了凭据", "The model provider rejected the credentials"],
   // The starter team's roles (orchestrator.ts STARTER_TEAM), as a person reads them; a role a person wrote is shown as written.

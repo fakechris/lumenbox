@@ -177,7 +177,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     if (ticket && (principals.installation().mode !== "organisation" || principals.signedIn(deps.callerId() ?? "")?.id === person.id ||
       body.previousRole !== person.role || JSON.stringify(body.previousIdentities) !== JSON.stringify(person.identities) ||
       person.id !== body.principalId || !Array.isArray(plan?.boxIds) || !["transfer","keep"].includes(String(plan.action))))
-      return { status:409, body:{ error:"Review the member and handover again." } };
+      return { status:409, body:apiError("member-handover-review") };
     const kept = roster.filter(entry => entry.id !== person.id);
     if (leavesNoAdmin(roster, kept)) return { status: 409, body: apiError("last-admin") };
     // The removal is written first; what becomes of their computers is written by the plan, before anything moves.
@@ -194,7 +194,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     // End credentials bound to the roster id too. Re-activating that id must not revive an old integration.
     if (principals.installation().mode === "organisation") {
       try { deps.mcpTokens?.revokeHolder(person, deps.callerId() ?? "operator"); }
-      catch { return { status:503, body:{ error:"Credential revocation failed. Check the credential store and review access." } }; }
+      catch { return { status:503, body:apiError("member-revoke-failed") }; }
     }
     principals.save(kept, undefined, deps.callerId() ?? "operator");
     const ended = [person.id,...(person.aliases ?? [])];
