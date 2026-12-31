@@ -142,3 +142,79 @@ test("the command reads an installation's files and leaves every one of them as 
     assert.equal(await cmdOutcomes(["--since", "x"], { home, out: () => {}, err: () => {} }), 2);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("only checks against the current delivery contribute to coverage", () => {
+  const check = (sha256: string, status: string) => ({ artifact: { path: "report", sha256 }, by: ADA, generation: 1, epoch: 0, status, turn: "a", call: sha256 });
+  const file = (sha256: string, status?: string) => ({ id: sha256, path: "report", sha256, comparisons: status ? [check(sha256, status)] : [] });
+  for (const [status, expected] of [[undefined, "unverified"], ["different", "failed"], ["equal", "passed"]] as const) {
+    const task = work(1, "answered", [], { brief: { independent: true, requests: [] } as never, deliverables: [file("A", "equal"), file("B", status)] as never });
+    const found = workOutcomes({ ...empty, tasks: [task] });
+    assert.equal(found.rows[0]!.verification.is, expected);
+    assert.equal(outcomeReport(found).coverage.verified.count, status ? 1 : 0);
+  }
+});
+
+test("parallel approvals count twice, shared wall time once, unresolved ends remain unknown", () => {
+  const tasks = [work(1, "running", [{ status: "blocked", at: at(2) }, { status: "doing", at: at(5) }])];
+  const policy: OutcomeInput["policy"] = ["a", "b"].flatMap(id => [
+    { kind: "approval-requested", at: at(0), id, returnTo: { work: { id: "w1" } } } as never,
+    { kind: "approval-granted" as const, at: at(10), id, by: ME },
+  ]);
+  const row = workOutcomes({ ...empty, tasks, policy }).rows[0]!;
+  assert.deepEqual([row.asks, row.approvals, row.waitedMs], [1, 2, 600_000]);
+  assert.equal(workOutcomes({ ...empty, tasks, policy: policy.slice(0, -1) }).rows[0]!.waitedMs, undefined);
+});
+
+test("a durable decision survives the card window, missing history and first build remain unknown", () => {
+  const task = work(1, "answered", Array.from({ length: 35 }, (_, i) => ({ at: at(i + 9), note: "progress" })).slice(-30));
+  task.kept = 1;
+  task.wait = { id: "q", by: ADA, at: at(3), for: "review", left: at(8), answer: { id: "a", by: ME, at: at(8), what: "accepted" } };
+  const turns = [...turn("a", "w1", 0, "completed", { build: undefined }), ...turn("b", "w1", 5, "completed")];
+  const found = workOutcomes({ ...empty, tasks: [task], turns }), row = found.rows[0]!;
+  assert.equal(row.acceptance.is, "accepted");
+  assert.equal(row.asks, undefined);
+  assert.equal(row.waitedMs, undefined);
+  assert.equal(row.version, undefined);
+  assert.deepEqual(row.versions, ["0.5.29"]);
+  assert.equal(outcomeReport(found).coverage.version.count, 0);
+  task.wait.for = "blocked";
+  task.history[0] = { by: ME, origin: "person", at: at(9), status: "doing" };
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.acceptance.is, "changes_requested");
+  task.wait.answer!.by = ADA;
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.acceptance.is, "unknown");
+  task.wait = { id: "q", by: ADA, at: at(3), for: "blocked", left: at(8) };
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, undefined);
+  task.history = [{ id: "q", by: ADA, at: at(3), status: "blocked" }];
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, 300_000);
+  task.wait.on = ME;
+  task.wait.answer = { id: "later", by: ME, at: at(7), what: "answered" };
+  task.history.push({ by: "another", origin: "person", at: at(4), note: "aside" },
+    { by: ME, origin: "person", at: at(5), note: "answer" }, { id: "later", by: ME, origin: "person", at: at(7), note: "detail" },
+    { by: ADA, at: at(8), status: "doing" });
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, 120_000);
+});
+
+test("usage must cover the whole work across archive and live boundaries", async () => {
+  const home = mkdtempSync(join(tmpdir(), "usage-outcomes-"));
+  try {
+    writeFileSync(join(home, "tasks.jsonl"), JSON.stringify({ kind: "task", task: work(1, "answered", []) }));
+    const batch = (seq: number, root = "w1") => ({ from: seq, to: seq, rows: [{ ...spend(root, 0, 10), calls: 1 }] });
+    const read = async (history: unknown[], live: unknown[], start = 1) => {
+      writeFileSync(join(home, "turns.jsonl"), turn("a", "w1", start, "completed").join("\n"));
+      for (const [name, rows] of [["usage.jsonl", live], ["usage.jsonl.history.jsonl", history]] as const)
+        writeFileSync(join(home, name), rows.map(row => typeof row === "string" ? row : JSON.stringify(row)).join("\n"));
+      const out: string[] = [];
+      assert.equal(await cmdOutcomes(["--json"], { home, out: s => out.push(s), err: assert.fail }), 0);
+      return JSON.parse(out[0]!).rows[0].tokens;
+    };
+    const a = spend("w1", 1, 10), b = spend("w1", 2, 10), c = spend("w1", 3, 10);
+    assert.equal(await read([], [a, "{torn", c]), undefined);
+    assert.equal(await read([batch(1)], [c]), undefined);
+    assert.equal(await read([batch(1), batch(3)], []), undefined);
+    assert.equal(await read([batch(2)], [c]), undefined);
+    assert.equal(await read([batch(1), batch(2)], [b, c]), 30);
+    assert.equal(await read([], [a, b, c]), 30);
+    assert.equal(await read([batch(1), "{torn"], []), undefined);
+    assert.equal(await read([batch(2, "other")], [{ ...c, at: at(16), source: { role: "child", root: "w1" } }], 15), 10);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
