@@ -136,6 +136,7 @@ function personActs(person) {
     postJson("/api/principals/logout", { principalId: person.id }).then(function () { toast(t("ui.next.team.signedOut", { name: person.name })); }, failed);
   });
   if (team.invitesEnabled) acts.appendChild(code);
+  if (typeof orgEditor !== "undefined" && orgEditor) return acts;
   // Signing the only admin out everywhere can leave nobody able to sign back in to the settings.
   if (person.lastAdmin) { acts.appendChild(el("span", "why", t("ui.next.team.lastAdmin"))); return acts; }
   acts.appendChild(out);
@@ -175,6 +176,7 @@ function personLine(person, personal) {
   if (person.self) nameGroup.appendChild(el("span", "chip", t("ui.next.team.you")));
   head.appendChild(nameGroup);
   if (owner) head.appendChild(el("span", "chip", t("ui.next.team.owner")));
+  else if (typeof orgEditor !== "undefined" && orgEditor) head.appendChild(el("span","chip",t("ui.next.team.role."+person.role)));
   else {
     var role = selectOf(ROLES.map(function (name) { return [name, t("ui.next.team.role." + name)]; }), person.role);
     role.addEventListener("change", function () {
@@ -533,11 +535,8 @@ function teamErrorNote(partLabel, error) {
 
 function teamAutoTab() {
   if (typeof organisationPendingTarget !== "undefined" && organisationPendingTarget) {
-    if (organisationPendingTarget === "org-admin-skills" || organisationPendingTarget === "org-skill-review") team.tab = "integrations";
-    else if (organisationPendingTarget === "org-admin-tokens") team.tab = "access";
+    if (organisationPendingTarget === "org-admin-tokens") team.tab = "access";
     else if (organisationPendingTarget === "org-admin-people") team.tab = "people";
-  } else if (typeof location !== "undefined" && new URLSearchParams(location.search).has("orgOffer")) {
-    team.tab = "integrations";
   }
 }
 
@@ -549,7 +548,6 @@ function renderTeamPane(view) {
   watchTeamInvite();
   teamAutoTab();
   var active = team.tab || "people";
-  var pendingOffers = typeof orgSkills !== "undefined" && Array.isArray(orgSkills.offers) ? orgSkills.offers.length : 0;
   var pendingMem = typeof limits !== "undefined" && limits.review && Array.isArray(limits.review.pending) ? limits.review.pending.length : 0;
   [diskBlock(), ledgerBlock(), mergeBlock()].forEach(function (block) { if (block) view.appendChild(block); });
   var tabs = el("div", "settings-subtabs");
@@ -557,7 +555,7 @@ function renderTeamPane(view) {
     ["people", t("ui.next.team.tab.people"), 0],
     ["access", t("ui.next.team.tab.access"), 0],
     ["limits", t("ui.next.team.tab.limits"), pendingMem],
-    ["integrations", t("ui.next.team.tab.integrations"), pendingOffers],
+    ["integrations", t("ui.next.team.tab.integrations"), 0],
   ].forEach(function (entry) {
     var btn = el("button", "seg", entry[1]);
     btn.dataset.teamTab = entry[0];
@@ -585,11 +583,10 @@ function renderTeamPane(view) {
     blocks = [
       teamErrorNote(t("ui.next.team.part.limits"), typeof limits !== "undefined" ? limits.error : ""),
       limitsBlock(),
-      memoryReviewBlock(),
+      typeof orgEditor !== "undefined" && orgEditor ? null : memoryReviewBlock(),
     ];
   } else {
     blocks = [
-      orgSkillsBlock(),
       teamErrorNote(t("ui.next.team.part.mcp"), team.readErrors.mcp),
       toolServersBlock(),
       helpHookBlock(),

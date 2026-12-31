@@ -116,4 +116,9 @@ test("an early recovery turn withdraws a result from the default conversation be
   assert.equal(bus.recover(), 2);
   await bus.idle();
   assert.deepEqual(restored.sort(), ["Another request", "Verification failed"]);
+  const again = new TestBus(registry, async () => assert.fail("an acknowledged batch ran again"), undefined, new Inbox<InboundMessage>(path));
+  again.withdrawJobReceipt(agent.id, "main", "export");
+  assert.equal(again.recover(), 0);
+  await again.idle();
+  assert.deepEqual(new Inbox(path).pending(), []);
 });

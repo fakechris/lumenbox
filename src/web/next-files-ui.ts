@@ -65,7 +65,8 @@ function workFileType(entry) {
 function renderFiles(view) {
   var available = boxes.list, active = boxById(workFiles.box);
   if (!active) {
-    active = boxById(chat.box) || boxById(boxes.own) || (available.length === 1 && available[0]);
+    var linked = typeof location !== "undefined" && new URLSearchParams(location.search).get("fileBox");
+    active = linked ? boxById(linked) : boxById(chat.box) || boxById(boxes.own) || (available.length === 1 && available[0]);
     if (!active) {
       if (workFiles.box) { workFiles.request++; workFiles.box = ""; workFiles.entries = []; }
       if (!available.length) view.appendChild(el("p", "empty", t("ui.next.files.noBoxes")));

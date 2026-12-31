@@ -1,11 +1,12 @@
-export const LUMEN_BASE = `:root {
+const light = `:root {
   --reading-measure: 40em; --sidebar: var(--rail); --radius-input: 8px;
   --bg: #fdfdfc; --rail: #f5f5f4; --surface: #ffffff; --border: #e6e6e4; --border-strong: #d4d4d2;
   --text: #222326; --soft: #46484e; --muted: #676971;
   --accent: #373855; --accent-soft: #e9e9f3; --blue: #2563bb; --blue-soft: #dbe7f7;
   --ok: #2f7d52; --ok-soft: #e4f0e8; --warn: #88510b; --warn-soft: #fff4e1; --bad: #b04545; --bad-soft: #fbe9e7;
 }
-html[data-theme="dark"] {
+`;
+const dark = `html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #17181b; --rail: #131417; --surface: #202125; --border: #303136; --border-strong: #45474e;
   --text: #e6edf5; --soft: #c2cfde; --muted: #aaadb7;
@@ -15,6 +16,11 @@ html[data-theme="dark"] {
 html[data-theme="dark"] .brand .logo { background: #e6edf5; color: #17181b; border-color: #e6edf5; }
 html[data-theme="dark"] .act-primary { color: #17181b; } html[data-theme="dark"] .act { --btn-border: #56657a; }
 `;
+
+export const LUMEN_BASE = light + dark;
+// The sign-in page runs without scripts or browser storage.
+export const SYSTEM_BASE = light + "@media (prefers-color-scheme: dark) {\n" +
+  dark.replaceAll('html[data-theme="dark"]', ":root") + "}\n";
 
 export const LUMEN_TYPE = `* { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

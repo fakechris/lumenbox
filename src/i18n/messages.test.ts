@@ -72,3 +72,15 @@ test("every word the page names is in both languages, and a word inside a script
     }
   }
 });
+
+test("page notices do not fall back to untranslated sentences in either language", () => {
+  const literal = new Set([
+    "ui.next.lang.zh", "ui.setup.agentWhy", // language and template names
+    "ui.settings.bind-code", "ui.settings.involute-actor-id", "ui.next.card.actionLine", // commands and wire syntax
+    "ui.next.model.wire.anthropic", "ui.next.model.wire.openai", // protocol names
+  ]);
+  const leaks = Object.keys(MESSAGES.zh).filter(key => !literal.has(key) &&
+    ((!/\p{Script=Han}/u.test(MESSAGES.zh[key]!) && /\b[a-z]{2,} [a-z]{2,}\b/i.test(MESSAGES.zh[key]!)) ||
+      /\p{Script=Han}/u.test(MESSAGES.en[key]!)));
+  assert.deepEqual(leaks, [], "translate page copy and keep exceptions limited to literal names or syntax");
+});

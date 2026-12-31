@@ -30,6 +30,12 @@ const offers = (offered: readonly string[] | undefined, tool: string) => offered
  * The prompt's words for the tools a routine may or may not have (INV-2974): a prompt names only what this run is
  * offered, so a routine is never told to call a tool it does not have.
  */
+export function skillDirection(path: string, offered?: readonly string[]): string {
+  return offers(offered, "read_file")
+    ? `If file reading is available, read \`${path}\` and follow it. Otherwise follow the supplied routine instructions.`
+    : "Follow the routine instructions supplied with this turn. No file read is required.";
+}
+
 export function routinePromptLines(offered: readonly string[] | undefined): { send: string; quiet: (what: string) => string } {
   return {
     send: (offers(offered, "bash") ? "Use $LUMENBOX_ROUTINE_STATE for logs and cursors outside the skill. Create it as needed. Set network=true for commands requiring network. " : "") +
@@ -71,7 +77,7 @@ export function triggerPrompt(
       "is a recommendation in your result, not an action. " + lines.send +
       (deliver && deliverWhen === "always" ? "Report every run, including a brief all-clear when nothing changed." : lines.quiet("there is nothing to do this time")),
     "",
-    `You are running the **${skillName}** skill, scheduled ${described}. Read \`${path}\` and follow it.`,
+    `You are running the **${skillName}** skill, scheduled ${described}. ${skillDirection(path, offered)}`,
     "",
     deliver === "main" && deliverWhen === "always"
       ? "The host saves your final report in the owner's main conversation. Write it once, without interim narration. " +
@@ -100,7 +106,7 @@ export function listenerPrompt(
       "system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step " +
       "is a recommendation in your result, not an action.",
     "",
-    `Read \`${path}\` and follow it for this message from ${said.sender} in ${said.chatKey}:`,
+    `${skillDirection(path, offered)} Message from ${said.sender} in ${said.chatKey}:`,
     "",
     said.text.slice(0, 4_000),
     "",

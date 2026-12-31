@@ -1,3 +1,4 @@
+import { apiError } from "./api-error.ts";
 import { validRule } from "../host/org-budgets.ts";
 import { unrecorded } from "./admin-act.ts";
 import { agentboxHome, configCredentialSource, loadConfig } from "../config.ts";
@@ -87,10 +88,10 @@ export async function consoleRoute(route: string, deps: ConsoleDeps): Promise<{s
     const { scope, rule, previous } = body;
     if (typeof scope !== "string" || !budgets.directory?.enabled() ||
       !(budgets.targets().has(scope) || (budgets.rules.has(scope) && rule === null)) || (rule !== null && !validRule(rule)))
-      return { status:400, body:{error:"Invalid budget"} };
+      return { status:400, body:apiError("org-budget-invalid") };
     const current = budgets.rules.get(scope);
     if (current ? !validRule(previous) || current.mode !== previous.mode || current.tokens !== previous.tokens : previous !== null)
-      return { status:409, body:{error:"Budget changed. Refresh and review."} };
+      return { status:409, body:apiError("org-budget-changed") };
     const next = rule && { tokens:rule.tokens, mode:rule.mode };
     const refused = unrecorded(record, { act:"spend.organisation", subject:scope, before:JSON.stringify(current ?? null), after:JSON.stringify(next) });
     if (refused) return refused;
@@ -101,7 +102,7 @@ export async function consoleRoute(route: string, deps: ConsoleDeps): Promise<{s
     const { bus, registry } = deps.host;
     const turn = bus.flight.all().find(t => t.agentId === body.agent && t.turnId === body.turnId && t.executionId === body.executionId);
     if (!turn || !registry.has(turn.agentId) || !deps.mayReadBox(registry.boxOf(turn.agentId).id) || deps.driveRefusal(turn.agentId))
-      return { status:409, body:{ error:"Turn changed or unavailable" } };
+      return { status:409, body:apiError("org-turn-changed") };
     const refused = unrecorded(record, { act:"work.stop", agentId:turn.agentId, subject:turn.turnId });
     if (refused) return refused;
     const stopped = bus.flight.stopTurn(turn.agentId,turn.conversation,turn.turnId,turn.executionId);

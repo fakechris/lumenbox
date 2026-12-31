@@ -184,6 +184,9 @@ function supervisionRuns() {
 }
 
 function renderSupervisionPane(view) {
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) {
+    adminShortcut(view,"supervision"); renderPermissionsLedger(view); return;
+  }
   if (!canOperateInstallation()) {
     closeSupervisionRuns();
     if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);

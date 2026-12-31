@@ -589,7 +589,7 @@ async function questioned() {
     } },
   });
   const fromPage = (name: string) => source(script, name);
-  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"].map(fromPage).join("\n") + fromPage("postJson"), p.context);
+  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits", "requestFailed", "unreadableResponse"].map(fromPage).join("\n") + fromPage("postJson"), p.context);
   p.run("editsStart()"); p.run(OPEN);
   await p.answer({ entries: [{ kind: "text", role: "assistant", text: "Which region?" }], cursor: "e:1" });
   const box = () => p.body.querySelector("textarea")!, send = () => p.body.of("act-primary")[0]!;

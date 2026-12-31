@@ -1,0 +1,2 @@
+section: Security
+Organisation operators can set `AGENTBOX_PILOT_CLIENTS=any` so employees can sign in through DingTalk from changing networks. Existing network restrictions stay in effect unless explicitly changed. The public DingTalk sign-in page now displays the installation name before sign-in. Operators can set the logo, favicon, title and description in the existing brand file. Choose values suitable for public display.

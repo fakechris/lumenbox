@@ -84,7 +84,7 @@ a.settings-item::after { content: "↗"; }
 .settings-stage .setting .settings-grid-2 input:not([type="checkbox"]), .settings-stage .setting .settings-grid-2 select { width: 100%; min-width: 0; }
 .settings-stage .setting .model-picker { align-items: flex-end; gap: 8px; }
 .settings-stage .setting .model-picker > label { flex: 1 1 auto; min-width: 0; }
-.settings-stage .setting .model-picker > select { width: auto; flex: none; max-width: 150px; }
+.settings-stage .setting .model-picker > select { width: auto; flex: none; max-width: min(42%, 150px); }
 .settings-stage > .setting > .group { font-size: var(--set-fs-group); color: var(--text); letter-spacing: 0; }
 .settings-stage > .setting > .list > button.row { margin: 0; padding: 11px 8px; border: 0; border-radius: var(--set-radius-control); background: transparent; }
 .settings-stage > .setting > .list > button.row::after { content: "›"; color: var(--muted); font-size: 18px; }
@@ -199,7 +199,15 @@ a.settings-item::after { content: "↗"; }
   padding: var(--set-card-pad); border: var(--set-border-card); border-radius: var(--set-radius-card);
   background: var(--set-surface-card); box-shadow: var(--set-shadow-card); display: flex; flex-direction: column; gap: 8px;
 }
-.model-key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.model-action { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.model-action > .model-picker { flex: 1 1 320px; min-width: 0; }
+.model-action > button { flex: none; }
+.settings-stage .model-directory-note { margin: 6px 0 0; }
+.settings-stage .model-options { margin-bottom: 12px; }
+.settings-stage .model-options > label, .settings-stage .fold > .model-action { margin-top: 10px; }
+.settings-stage .model-options input[type="number"], .settings-stage .fold:has(> .model-action) > label > select { width: 100%; max-width: 420px; }
+.settings-stage .model-defaults > button { align-self: flex-start; }
+.model-key-row { max-width: 420px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .model-key-row input { flex: 1 1 220px; width: auto; }
 .settings-stage .tc-connect input { min-width: min(320px, 100%); }
 body[data-view="boxes"] .row { align-items: flex-start; }

@@ -11,9 +11,9 @@ import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { credentialFor, credentialSet, providerNames, resolveProvider } from "../host/provider.ts";
-import { applyConfigEnv, loadConfig, saveConfig } from "../config.ts";
+import { agentboxHome, applyConfigEnv, loadConfig, saveConfig } from "../config.ts";
 import { readSupervisionConfig, supervisionFromBody } from "../supervision/config.ts";
 import { newRunId } from "../supervision/main.ts";
 import { enqueue, listRuns, readStatus, requestStop, runDir } from "../supervision/queue.ts";
@@ -43,7 +43,7 @@ export async function testModel(choice: { provider: string; model: string }, cho
   try {
     const turn = await chosen.ask({ instructions: "You are being tested. Call the ping tool once, with no arguments.", input: [{ role: "user", content: "ping" }], tools: [{ name: "ping", description: "Answers pong.", parameters: { type: "object", properties: {} } }] });
     const tools = turn.calls.some(call => call.name === "ping");
-    return { ok: tools, ms: Date.now() - started, tools, ...(tools ? {} : { error: "the model answered but did not call a tool; a supervisor needs tool calls" }) };
+    return { ok: tools, ms: Date.now() - started, tools, ...(tools ? {} : apiError("supervision-no-tool")) };
   } catch (error) {
     return { ok: false, ms: Date.now() - started, error: redact(error instanceof Error ? error.message : String(error)).slice(0, 300) };
   }
@@ -62,7 +62,13 @@ function lastFlag(logFile: string | undefined): string | undefined {
   return [...lines].reverse().find(line => /watchdog: (stalled|stopped-unattended|verification-failing) /.test(line));
 }
 
-export const defaultSupervisionLog = () => join(homedir(), "Library", "Logs", "LumenBox", "supervision.log");
+/** The desktop log belongs only to the default personal installation. Never fall back
+ * to it when a separate organisation or a custom home has no watchdog log. */
+export function flagLog(organisation: boolean, home = agentboxHome(), userHome = homedir()): string {
+  return organisation || resolve(home) !== join(userHome, ".agentbox")
+    ? join(home, "watchdog", "watchdog.log")
+    : join(userHome, "Library", "Logs", "LumenBox", "supervision.log");
+}
 
 export async function supervisionRoute(route: string, deps: SupervisionRouteDeps): Promise<RouteAnswer> {
   if (!route.includes(" /api/supervision")) return undefined;

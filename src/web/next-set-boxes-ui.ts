@@ -13,7 +13,7 @@ function loadBoxImage() {
   request.then(function (image) {
     if (request !== boxSet.request) return;
     boxSet.image = image;
-    if (next.view === "boxes") {
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) {
       render();
       if (image.running) boxSet.timer = setTimeout(loadBoxImage, 3000);
       else if (boxSet.updating) { boxSet.updating = false; refresh(); }
@@ -21,14 +21,14 @@ function loadBoxImage() {
   }, function (error) {
     if (request !== boxSet.request) return;
     boxSet.image = null;
-    if (next.view === "boxes") failed(error);
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) failed(error);
   });
 }
 /** The sandbox's limits, read whole through their slot (page-read.ts): what a save left is not replaced by a read asked before it. */
 function readBoxLimits() {
   readLatest(slotIn(boxSet, "limitsRead"), "/api/box/limits", function (got) {
     boxSet.limits = got;
-    if (next.view === "boxes") render();
+    if (next.view === "boxes" || (typeof orgEditor !== "undefined" && orgEditor === "resources")) render();
   }, failed);
 }
 function loadBoxManagement() {
@@ -67,7 +67,16 @@ function imageBlock() {
   else if (state.available && !image.running) box.appendChild(el("p", "why", t("ui.next.boxset.available")));
   box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
   if (!upgradeApp) box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedVersion || state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
-  if (image.last) box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: image.last.outcome, when: new Date(image.last.at).toLocaleString() }) + (image.last.detail ? " · " + image.last.detail : "")));
+  if (image.last) {
+    var last = image.last, outcome = t("ui.next.boxset.result." + last.outcome);
+    box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: outcome, when: new Date(last.at).toLocaleString("{{@locale}}") })));
+    if (last.detail) {
+      var details = el("details", "fold");
+      details.appendChild(el("summary", "", t("ui.next.boxset.result.details")));
+      details.appendChild(el("pre", "raw", last.detail));
+      box.appendChild(details);
+    }
+  }
   if (image.running) {
     box.appendChild(el("div", "needbox", t("ui.next.boxset.updating")));
     // Every line the server kept, in a box that scrolls. It stays at the newest line until the person scrolls up to read,
@@ -261,6 +270,9 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) {
+    adminShortcut(view,"resources"); renderDevicesLayeredWorkspace(view); return;
+  }
   if (!canOperateInstallation()) {
     if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
     return;
@@ -304,7 +316,9 @@ function renderBoxesPane(view) {
   var anchor = el("div");
   anchor.id = "org-admin-boxes"; anchor.setAttribute("tabindex", "-1");
   if (active === "overview") {
-    if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
+    if (typeof orgEditor !== "undefined" && orgEditor) {
+      renderBoxes(anchor);
+    } else if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(anchor);
     if (backend === "kubernetes") {
       [strandedBlock(), clusterBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
     }
@@ -312,7 +326,7 @@ function renderBoxesPane(view) {
     (backend === "kubernetes" ? [browserSitesBlock()] : [regionBlock(), browserSitesBlock(), hostBlock()])
       .forEach(function (block) { if (block) anchor.appendChild(block); });
   } else {
-    [isOrganisation() ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
+    [isOrganisation() && !(typeof orgEditor !== "undefined" && orgEditor) ? quotaBlock() : null, nodesBlock()].forEach(function (block) { if (block) anchor.appendChild(block); });
   }
   view.appendChild(anchor);
 }

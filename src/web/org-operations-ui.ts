@@ -1,4 +1,7 @@
 export const ORG_OPERATIONS_JS = `
+function routineKindLabel(kind){
+  return ({once:"{{ui.org.console.once}}",schedule:"{{ui.next.auto.kind.schedule}}",message:"{{ui.next.auto.kind.message}}",webhook:"{{ui.next.auto.kind.webhook}}"})[kind]||kind;
+}
 function agentNames(boxes,agents=[]){
   const names=new Map(),counts=new Map();
   for(const b of boxes)for(const [i,id] of (b.agentIds||[]).entries()){
@@ -27,7 +30,7 @@ async function offboard(button,p,owned,people){
       ["{{ui.org.console.in-flight}}",agents.flatMap(a=>a.turns).length]));
     const name=agentNames(owned);
     for(const a of agents)add(more,"p",name(a.id)+" · {{ui.org.console.in-flight}} "+a.turns.length);
-    for(const x of routines)add(more,"p",[x.slug,x.kind,name(x.runner),x.paused?"{{ui.org.console.paused}}":""].filter(Boolean).join(" · "));
+    for(const x of routines)add(more,"p",[x.slug,routineKindLabel(x.kind),name(x.runner),x.paused?"{{ui.org.console.paused}}":""].filter(Boolean).join(" · "));
   }else add(info,"p","{{ui.org.console.unknown-work}}");
   add(info,"p","{{ui.org.console.review-access}}");
   const options=people.filter(x=>x.eligible&&!x.self&&x.id!==p.id).map(x=>[x.id,x.name+" · "+x.id]);
@@ -100,24 +103,26 @@ async function workView(id){
   const place=box=>[boxes.get(box)?.ownerName,boxes.get(box)?.name||box].filter(Boolean).join(" · ");
   const pause="{{ui.org.console.pause}}",resume="{{ui.org.console.resume}}";
   const turns=data.agents.flatMap(a=>a.turns.map(t=>({...t,agent:a.id,box:a.box}))).sort((a,b)=>a.at.localeCompare(b.at));
+  const turnsByKind={routine:"{{ui.org.console.routines}}",user:"{{ui.org.console.user-turn}}",background:"{{ui.org.console.background-turn}}"};
+  const delivery={silent:"{{ui.org.console.quiet}}",attach_next:"{{ui.org.console.attach-next}}",push_now:"{{ui.org.console.push-now}}",pending:"{{ui.org.console.evaluating}}"};
   const review=t=>t.overlap||Date.now()-Date.parse(t.at)>=30*60000;
   const summary=row(turns.length+" {{ui.org.console.in-flight}}",turns.filter(review).length+" {{ui.org.console.review}} · {{ui.org.console.duration}}");
   link(summary,pages.boxes,"#boxes");
   const filterWork=filterRows();
   for(const t of turns){
     const mins=Math.floor((Date.now()-Date.parse(t.at))/60000);
-    const r=row(name(t.agent)+" · "+t.kind+" · "+mins+" {{ui.org.console.minutes}} · "+t.tokens.toLocaleString()+" {{ui.org.console.tokens}}",place(t.box));
+    const r=row(name(t.agent)+" · "+(turnsByKind[t.kind]||t.kind)+" · "+mins+" {{ui.org.console.minutes}} · "+t.tokens.toLocaleString()+" {{ui.org.console.tokens}}",place(t.box));
     if(review(t))add(r.firstChild,"p",t.overlap?"{{ui.org.console.overlap}}":"{{ui.org.console.review}}");
     r.dataset.search=r.textContent+" "+t.agent;
     if(t.stop)action(r,"{{ui.org.console.stop}}",b=>change(b,"admin/stop",t.stop,name(t.agent)+" · "+new Date(t.at).toLocaleString()+" · {{ui.org.console.stop-check}}"),"act-danger");
   }
   add(panel,"h2","{{ui.org.console.routines}} · "+data.routines.length);
   for(const x of data.routines){
-    const detail=[place(x.box),name(x.runner),x.kind,x.running?"{{ui.org.console.in-flight}}":"",x.paused?"{{ui.org.console.paused}}":"",
+    const detail=[place(x.box),name(x.runner),routineKindLabel(x.kind),x.running?"{{ui.org.console.in-flight}}":"",x.paused?"{{ui.org.console.paused}}":"",
       x.last?"{{ui.org.console.last-run}} "+new Date(x.last).toLocaleString():"",x.next?"{{ui.org.console.next-run}} "+new Date(x.next).toLocaleString():"",
-      x.verdict,x.delivered===false?"{{ui.org.console.failed-send}}":x.delivered?"{{ui.org.console.sent}}":"",
+      delivery[x.verdict]||x.verdict,x.delivered===false?"{{ui.org.console.failed-send}}":x.delivered?"{{ui.org.console.sent}}":"",
       x.pending?"{{ui.org.console.queued}} "+x.pending:"",x.failures?"{{ui.org.console.failed}} "+x.failures:"",x.unavailable?"{{ui.org.console.review}}":""];
-    const r=row(x.slug||x.kind,detail.filter(Boolean).join(" · "));
+    const r=row(x.slug||routineKindLabel(x.kind),detail.filter(Boolean).join(" · "));
     r.dataset.search=r.textContent+" "+(x.runner||"");
     if(!x.slug)continue;
     const body={slug:x.slug,boxId:x.box},label=x.paused?resume:pause;
@@ -208,8 +213,24 @@ async function assetView(id){
   if(id!==generation)return;
   const sync=row("{{ui.org.console.library}} · "+library.skills.length,
     "{{ui.org.console.behind}} "+library.boxes.behind+" · {{ui.org.console.offline}} "+library.boxes.offline+" · {{ui.org.console.waiting}} "+library.waiting);
-  action(sync,"{{ui.org.console.sync-skills}}",b=>change(b,"/api/org-skills/sync",{},"{{ui.org.console.sync-check}}"));
+  link(sync,pages.skills+" →","#skills");
   for(const s of library.skills)row(s.name||s.slug,[s.slug,s.version,s.byName].filter(Boolean).join(" · "));
+  link(row(pages.knowledge,knowledge.pending.length),pages.knowledge+" →","#knowledge");
+  add(panel,"h2","{{ui.org.console.nodes}} · "+nodes.nodes.length);
+  const nodeState={connected:"{{ui.nodes.connected}}",offline:"{{ui.nodes.offline}}",revoked:"{{ui.nodes.revoked}}",failed:"{{ui.nodes.failed}}"};
+  for(const n of nodes.nodes)row(n.name,n.boxes.map(b=>b.name+" · "+(nodeState[b.state]||b.state)).join(" / "));
+  add(panel,"h2","{{ui.org.console.connectors}} · "+links.items.length);
+  for(const x of links.items)row(x.name,[x.provider,x.mode,x.secretNeeded?"{{ui.org.console.review}}":""].filter(Boolean).join(" · "));
+  add(panel,"h2","{{ui.org.console.clients}} · "+clients.tokens.length);
+  for(const t of clients.tokens){
+    const r=row(t.label,[t.kind,t.principalId,t.expiresAt].join(" · "));
+    action(r,"{{ui.org.console.revoke-credential}}",b=>change(b,"/api/client-tokens/revoke",{id:t.id},t.principalId+" · "+t.label+" · {{ui.org.console.revoke-credential}}?"),"act-danger");
+  }
+}
+async function knowledgeView(id){
+  const knowledge=await api("org-knowledge/review");
+  if(id!==generation)return;
+  link(panel,pages.knowledgeItems+" →","#knowledgeItems");
   add(panel,"h2","{{ui.org.console.knowledge}} · "+knowledge.pending.length);
   for(const item of knowledge.pending){
     const audience=item.readers;
@@ -221,15 +242,6 @@ async function assetView(id){
       if(decision==="approved"&&audience.kind==="nobody")continue;
       action(r,label,b=>change(b,"/api/org-knowledge/review/decide",{version:item.version,decision},label+" · "+scope+"?"));
     }
-  }
-  add(panel,"h2","{{ui.org.console.nodes}} · "+nodes.nodes.length);
-  for(const n of nodes.nodes)row(n.name,n.boxes.map(b=>b.name+" · "+b.state).join(" / "));
-  add(panel,"h2","{{ui.org.console.connectors}} · "+links.items.length);
-  for(const x of links.items)row(x.name,[x.provider,x.mode,x.secretNeeded?"{{ui.org.console.review}}":""].filter(Boolean).join(" · "));
-  add(panel,"h2","{{ui.org.console.clients}} · "+clients.tokens.length);
-  for(const t of clients.tokens){
-    const r=row(t.label,[t.kind,t.principalId,t.expiresAt].join(" · "));
-    action(r,"{{ui.org.console.revoke-credential}}",b=>change(b,"/api/client-tokens/revoke",{id:t.id},t.principalId+" · "+t.label+" · {{ui.org.console.revoke-credential}}?"),"act-danger");
   }
 }
 `;

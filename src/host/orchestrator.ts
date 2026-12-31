@@ -32,6 +32,7 @@ import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, ty
 import { RoutineGrantLedger } from "./routine-grants.ts";
 import { type RoutineDelivery, routineOutboundForHost, reviewSources } from "./routine-outbound.ts";
 import { owedWorldOf, owesOf } from "./work-owed.ts";
+import { spentReports } from "./fork-report.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
@@ -1025,6 +1026,7 @@ export class Orchestrator {
       inbox,
       true, (agentId, message) => admitProgressMessage(this.tasks, agentId, message), workFocus, this.tasks?.workRoots.admission(workFocus)
     );
+    this.bus.spentReports = spentReports(this);
     this.bus.recoveryStopped = recoveryReporter(this.exceptions);
     if (this.pendingWork) this.pendingWork.recoveryStopped = this.bus.recoveryStopped;
     this.bus.resourcePause = id => this.governance.pendingPause(id); this.bus.heard = new HeardRecord(join(agentboxHome(), "heard"));

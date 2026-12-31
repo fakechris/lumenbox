@@ -279,7 +279,7 @@ try {
     // reviewed pair of images, never a stop or a delete (INV-3120).
     const upgrade = { id: "kube-watch", owner: "operator", from: "registry.example/sandbox:1.2.3", target: "registry.example/sandbox:1.2.4" };
     const sent = [];
-    const panel = async r => r.fulfill({ json: { inventory: { people: [], boxes: [
+    const panel = async r => r.fulfill({ json: { mine: { canCreate: true, held: 2, quota: 4, boxes: [
       { id: upgrade.id, owner: upgrade.owner, name: "Watch", status: "ready", image: upgrade.from, updateImage: upgrade.target, agents: [], createdAt: "2026-01-02" },
       { id: "same", owner: "two", name: "Current", status: "ready", image: upgrade.target, agents: [], createdAt: "2026-01-02" },
     ] } } });
@@ -327,18 +327,20 @@ try {
       settings.setup = { ...settings.setup, edition: "organisation" };
       openSettingsPane("topology");
     });
+    await page.waitForURL("**/admin*#topology");
+    const topology = page.frameLocator("iframe");
     for (const size of width === 480 ? [480, 320] : [width]) {
       await page.setViewportSize({ width: size, height: 900 });
       for (const pivot of ["members", "sandboxes", "machines"]) {
-        await page.locator(`[data-topo-pivot="${pivot}"]`).click();
-        const card = page.locator(".topo-card").first();
+        await topology.locator(`[data-topo-pivot="${pivot}"]`).click();
+        const card = topology.locator(".topo-card").first();
         await card.waitFor();
         if (pivot === "members") assert.deepEqual(await card.locator(".topo-chips .chip").allTextContents(), [name, "Shared · kubernetes"]);
         if (pivot === "sandboxes") {
           assert.equal(await card.locator(".topo-card-title").innerText(), name);
           assert.ok(!(await card.locator(".why").allTextContents()).some(text => text.includes(name)));
           assert.match(await card.locator(".why").last().innerText(), /Alex/);
-          const teamNotes = page.locator('[data-topo-sandbox="team"] .why');
+          const teamNotes = topology.locator('[data-topo-sandbox="team"] .why');
           assert.match(await teamNotes.first().innerText(), /^kubernetes · /);
           assert.ok((await teamNotes.last().innerText()).includes(longName));
         }
@@ -349,16 +351,19 @@ try {
           assert.match(await card.locator(".why").innerText(), lang === "zh" ? /外接机器/ : /Attached machine/);
         }
         await fits("topology " + pivot);
-        assert.ok(await page.locator(".topo-grid, .topo-card, .topo-card *").evaluateAll(nodes =>
+        assert.ok(await topology.locator(".topo-grid, .topo-card, .topo-card *").evaluateAll(nodes =>
           nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), where + ": overflowing topology " + pivot);
       }
     }
     await page.setViewportSize({ width, height: 900 });
-    await page.evaluate(() => {
+    await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=mine");
+    await page.locator(".settings-stage").waitFor();
+    // Measure before an asynchronous settings refresh replaces this temporary layout fixture.
+    const heights = await page.evaluate(() => {
       mine.policy = { standing: [1, 12].map(n => ({ agentId: "example", description: "Long approval description ".repeat(n) })) };
       document.querySelector(".settings-stage").replaceChildren(standingBlock());
+      return Array.from(document.querySelectorAll(".standing-grant button"), node => node.clientHeight);
     });
-    const heights = await page.locator(".standing-grant button").evaluateAll(nodes => nodes.map(node => node.clientHeight));
     assert.equal(heights.length, 2);
     assert.equal(heights[0], heights[1], where + ": revoke buttons stretch with their rows");
     await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
@@ -405,10 +410,13 @@ try {
     const page = await context.newPage();
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=settings&pane=doors`);
     await page.locator('[data-doors-tab="chat"]').click(); // waited for: asked for before the page is drawn, it is not there yet
-    const set = page.getByRole("button", { name: lang === "en" ? "Set credentials" : "填写凭据", exact: true });
+    await page.locator('#view a[href="/admin#channels"]').waitFor();
+    await page.goto(meta.base + "/admin?lang=" + lang + "#channels");
+    const channels = page.frameLocator("iframe");
+    const set = channels.getByRole("button", { name: lang === "en" ? "Set credentials" : "填写凭据", exact: true });
     await set.first().waitFor();
     assert.equal(await set.count(), 2, `${where}: Feishu and DingTalk each offer Set credentials`);
-    const rows = await page.locator(".setting .fact:has(.acts select)").evaluateAll(nodes => nodes.map(row => {
+    const rows = await channels.locator(".setting .fact:has(.acts select)").evaluateAll(nodes => nodes.map(row => {
       const card = row.closest(".setting").getBoundingClientRect();
       const controls = [...row.querySelectorAll(".acts > *")].map(node => {
         const r = node.getBoundingClientRect();
@@ -421,7 +429,7 @@ try {
       assert.ok(control.left >= row.card.left - 1 && control.right <= row.card.right + 1, `${where}: "${control.what}" leaves its card (${Math.round(control.right)} > ${Math.round(row.card.right)})`);
       assert.ok(control.right <= width + 1, `${where}: "${control.what}" is past the window's edge (${Math.round(control.right)} > ${width})`);
     }
-    assert.equal(await page.locator("#view").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${where}: Settings → Channels scrolls sideways`);
+    assert.equal(await channels.locator("#view").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${where}: Settings → Channels scrolls sideways`);
     await context.close(); cases++;
   }
   const admin = await browser.newContext({
@@ -491,8 +499,9 @@ try {
     assert.equal(query.get("conversation"), item.conversation);
     assert.equal(await page.locator("dialog.admin-alert .alert-text").innerText(), item[lang]);
     await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=team");
-    await page.locator('[data-team-tab="limits"]').first().click();
-    await page.locator("select").filter({ has: page.locator("option[value=limits]") }).first().waitFor();
+    const access = page.frameLocator("iframe");
+    await access.locator('[data-team-tab="limits"]').first().click();
+    await access.locator("select").filter({ has: access.locator("option[value=limits]") }).first().waitFor();
     await page.unrouteAll({ behavior: "wait" });
     await page.close();
   }
@@ -575,15 +584,16 @@ try {
     }
     await inbox.close(); cases++;
   }
-  const people = settings.getByRole("heading", { name: "People", exact: true });
+  const people = settings.frameLocator("iframe").getByRole("heading", { name: "People", exact: true });
   const nav = settings.locator(".settings-shell .settings-nav");
   await settings.goto(`${meta.base}/?ui=next&lang=en`);
   await settings.locator('[data-nav="settings"]').click();
   await nav.waitFor();
-  await settings.getByRole("button", { name: /^Team\b/ }).click();
+  await nav.locator('a[href="/admin#home"]').waitFor();
+  await settings.goto(meta.base + "/?lang=en&view=settings&pane=team");
   await people.waitFor();
   const teamUrl = settings.url();
-  assert.equal(new URL(teamUrl).searchParams.get("pane"), "team");
+  assert.equal(new URL(teamUrl).hash, "#access");
   await settings.reload();
   await people.waitFor();
   await settings.goBack();
@@ -591,11 +601,12 @@ try {
   assert.equal(new URL(settings.url()).searchParams.has("pane"), false);
   await settings.goForward();
   await people.waitFor();
-  await settings.locator('[data-nav="work"]').click();
+  await settings.locator('a[href="/"]').click();
+  await settings.locator('#composer-text').waitFor();
   await settings.goBack();
   await people.waitFor();
   assert.equal(settings.url(), teamUrl);
-  await settings.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await settings.locator('a[href="/"]').click();
   await settings.locator("#composer-text").waitFor();
 
   // An agent opened from the sidebar while in Settings: the address is the conversation's, so a reload stays in it (INV-2324).
@@ -667,7 +678,8 @@ try {
     assert.equal(await notice.locator("button").count(), 2, `${where}: the way to Settings, and the conversation`);
     if (process.env.UI_LAYOUT_SHOTS) await making.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `made-notice-${lang}-${width}.png`) });
     await notice.locator("button.act-primary").click();
-    await making.getByRole("heading", { name: lang === "en" ? "Connected services" : "连接的外部服务", exact: true }).waitFor();
+    await making.waitForURL("**/admin?lang=" + lang + "#apps");
+    await making.frameLocator("iframe").getByRole("heading", { name: lang === "en" ? "Connected services" : "连接的外部服务", exact: true }).waitFor();
     assert.equal(await making.locator("#member").isHidden(), true, `${where}: the panel stays over Settings`);
     await making.close(); cases++;
   }
@@ -943,16 +955,17 @@ try {
   console.log("a drawing in a reply: read, themed, inside the conversation and inert");
 
   const deepLink = await admin.newPage();
-  await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
+  await deepLink.goto(meta.base + "/?lang=en&view=settings&pane=constructor");
   await deepLink.locator(".settings-shell .settings-nav").waitFor();
   await deepLink.goto(teamUrl);
-  await deepLink.getByRole("heading", { name: "People", exact: true }).waitFor();
-  const enableCodes = deepLink.getByRole("button", { name: "Allow invite code sign-in" });
+  const invitations = deepLink.frameLocator("iframe");
+  await invitations.getByRole("heading", { name: "People", exact: true }).waitFor();
+  const enableCodes = invitations.getByRole("button", { name: "Allow invite code sign-in" });
   await enableCodes.waitFor();
-  assert.equal(await deepLink.getByRole("button", { name: "Make an invitation" }).count(), 0);
+  assert.equal(await invitations.getByRole("button", { name: "Make an invitation" }).count(), 0);
   await enableCodes.click();
-  await deepLink.getByRole("button", { name: "Make an invitation" }).click();
-  const invite = deepLink.locator("#view .card-code");
+  await invitations.getByRole("button", { name: "Make an invitation" }).click();
+  const invite = invitations.locator("#view .card-code");
   await invite.waitFor();
   const guest = await browser.newContext();
   const redeemed = await guest.request.post(`${meta.base}/api/login`, {
@@ -960,12 +973,12 @@ try {
   });
   assert.ok(redeemed.ok(), "the other browser can redeem the invite");
   await invite.waitFor({ state: "hidden", timeout: 8000 });
-  await deepLink.locator(".person-row strong", { hasText: "Invited colleague" }).waitFor();
+  await invitations.locator(".person-row strong", { hasText: "Invited colleague" }).waitFor();
   assert.equal(deepLink.url(), teamUrl, "the invite updates without navigating away");
-  await deepLink.getByRole("button", { name: "Make an invitation" }).click();
+  await invitations.getByRole("button", { name: "Make an invitation" }).click();
   await invite.waitFor();
   const cancelled = await invite.textContent();
-  await deepLink.getByRole("button", { name: "Turn off and cancel pending codes" }).click();
+  await invitations.getByRole("button", { name: "Turn off and cancel pending codes" }).click();
   await enableCodes.waitFor();
   assert.equal((await guest.request.post(`${meta.base}/api/login`, { data: { code: cancelled, name: "Other" } })).status(), 403);
   assert.equal((await guest.request.get(`${meta.base}/api/me`)).status(), 200, "existing signed-in accounts are preserved");

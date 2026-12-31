@@ -1,3 +1,4 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
 /**
  * The sign-in page (`/login`), in its own module (INV-2352).
  *
@@ -17,7 +18,7 @@ export const LOGIN_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{@brand.loginTitle}}</title>
+<title>{{@brand.loginTitle}}</title>{{@brand.meta}}
 <style>
   :root { color-scheme:light dark; --bg:#f7f6f2; --surface:#fffdfa; --text:#1f1a17; --soft:#443a32; --muted:#71675d;
           --border:#e7e1d8; --strong:#cdc4b6; --accent:#9f4f24; --accent-soft:#f4dfd2; --accent-fg:#fff; --bad:#b04545; }
@@ -90,6 +91,7 @@ export const LOGIN_HTML = `<!doctype html>
   <div class="err" id="err" data-next=""></div>
 </div>
 <script>
+${REQUEST_FAILURE_JS}
 
 var qs = new URLSearchParams(location.search);
 var lang = qs.get("lang");
@@ -131,9 +133,9 @@ function loadSaved() {
       pick.onclick = function () {
         document.getElementById("err").textContent = "";
         fetch("/api/accounts/switch", {
-          method: "POST", headers: { "content-type": "application/json" },
+          method: "POST", headers: { "content-type": "application/json", "accept-language": "{{@locale}}" },
           body: JSON.stringify({ principalId: a.principalId })
-        }).then(function (r) {
+        }).catch(requestFailed).then(function (r) {
           if (!r.ok) throw new Error("{{ui.login.sign-in-failed}}");
           try { localStorage.setItem("lumenbox_acct_change", String(Date.now())); } catch {}
           location.href = homeUrl;
@@ -146,7 +148,7 @@ function loadSaved() {
       rm.textContent = "×";
       rm.onclick = function () {
         fetch("/api/logout", {
-          method: "POST", headers: { "content-type": "application/json" },
+          method: "POST", headers: { "content-type": "application/json", "accept-language": "{{@locale}}" },
           body: JSON.stringify({ principalId: a.principalId })
         }).then(function (r) { if (r.ok) draftsForget(a.principalId); loadSaved(); });
       };
@@ -157,7 +159,7 @@ function loadSaved() {
 }
 document.getElementById("clear-all").onclick = function () {
   fetch("/api/logout", {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", "accept-language": "{{@locale}}" },
     body: JSON.stringify({ scope: "all" })
   }).then(function (r) { if (r.ok) draftsForget(""); loadSaved(); });
 };
@@ -172,10 +174,10 @@ function submit() {
   document.getElementById("err").textContent = "";
   fetch("/api/login", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "accept-language": "{{@locale}}" },
     body: JSON.stringify({ code: code, name: name })
   })
-    .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.login.sign-in-failed}}"); return d; }); })
+    .catch(requestFailed).then(function (r) { return r.json().catch(unreadableResponse).then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.login.sign-in-failed}}"); return d; }); })
     .then(function () {
       try { localStorage.setItem("lumenbox_acct_change", String(Date.now())); } catch {}
       location.href = homeUrl;

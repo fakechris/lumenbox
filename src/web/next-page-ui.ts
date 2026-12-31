@@ -1,3 +1,5 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
+import { SETTING_EDITOR_JS, SETTING_EDITOR_CSS } from "./org-workspace-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
 import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 /**
@@ -689,8 +691,8 @@ export const NEXT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{@brand.title}}</title>
-<link rel="icon" href="data:,">
+<title>{{@brand.title}}</title>{{@brand.meta}}
+
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
@@ -698,6 +700,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_
 ${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}${NEXT_SET_CONNECTORS_CSS}
 ${NEXT_SET_VAULT_CSS}${NEXT_SET_PERMISSIONS_CSS}${NEXT_SET_DEVICES_CSS}${NEXT_SET_CHAT_CHANNELS_CSS}
 ${NEXT_COMMENTS_CSS}${NEXT_DIAGRAM_CSS}${NEXT_MATH_CSS}${NEXT_RECAP_CSS}
+${SETTING_EDITOR_CSS}
 ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}${NEXT_ACCOUNT_CSS}${ROUTINE_CHAT_CSS}</style>
 </head>
 <body>
@@ -848,17 +851,18 @@ function el(tag, className, text) {
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
+${REQUEST_FAILURE_JS}
 function getJson(path, signal) {
-  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
-    return res.json().then(function (body) {
+  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).catch(requestFailed).then(function (res) {
+    return res.json().catch(unreadableResponse).then(function (body) {
       if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
       return body;
     });
   });
 }
 function postJson(path, body, signal, options) {
-  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
-    return res.json().catch(function () { return {}; }).then(function (data) {
+  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).catch(requestFailed).then(function (res) {
+    return (res.status === 204 ? Promise.resolve({}) : res.json().catch(unreadableResponse)).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;
@@ -980,7 +984,8 @@ ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
 ${NEXT_EVENTS_JS}
 ${NEXT_ACCOUNT_JS}
-nextStart();
+${SETTING_EDITOR_JS}
+if (!startOrgEditor()) nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>
 </body>

@@ -1,13 +1,13 @@
 /** Settings → Supervision routes (INV-1528): settings saved without touching the rest of config.json, runs queued, read and stopped, nothing secret returned. */
 
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SUPERVISION, supervisionFromBody } from "../supervision/config.ts";
 import { appendLine } from "../host/jsonl.ts";
 import { runDir } from "../supervision/queue.ts";
-import { redact, supervisionRoute } from "./supervision-routes.ts";
+import { flagLog, redact, supervisionRoute } from "./supervision-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -22,6 +22,26 @@ function setup() {
   const deps = { home, configPath, agents: () => ["Ada", "Ops"], readJson: async () => body, record: () => {}, refused: (role: "driver" | "admin") => role === refusedRole, logFile: join(home, "supervision.log") };
   return { home, configPath, deps, setBody: (next: Record<string, unknown>) => { body = next; }, refuse: (role?: string) => { refusedRole = role; }, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
+
+test("an organisation reads only its own watchdog flags, even beside a personal desktop", async () => {
+  const { home, deps } = setup();
+  const desktop = join(home, ".agentbox");
+  const log = flagLog(false, desktop, home);
+  mkdirSync(join(home, "Library", "Logs", "LumenBox"), { recursive: true });
+  writeFileSync(log, "watchdog: stalled desktop-only");
+  async function last(organisation: boolean, instance: string) {
+    const result = await supervisionRoute("GET /api/supervision", { ...deps, home: instance, logFile: flagLog(organisation, instance, home) });
+    return (result!.body as { lastFlag: string | null }).lastFlag;
+  }
+  assert.equal(await last(false, desktop), "watchdog: stalled desktop-only");
+  assert.equal(await last(true, desktop), null);
+  assert.equal(await last(false, home), null);
+  assert.equal(await last(true, home), null);
+  mkdirSync(join(home, "watchdog"));
+  writeFileSync(join(home, "watchdog", "watchdog.log"), "watchdog: stalled organisation-only");
+  assert.equal(await last(true, home), "watchdog: stalled organisation-only");
+  assert.equal(await last(false, desktop), "watchdog: stalled desktop-only");
+});
 
 test("settings: read with defaults, saved validated and whole, the rest of the file untouched, admins only", async () => {
   const h = setup();
