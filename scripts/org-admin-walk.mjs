@@ -57,13 +57,13 @@ async function boot(server=startWebServer) {
     },
   });
 }
-async function login(name, bootstrapCode) {
+async function login(name, bootstrapCode, expected=302) {
   const ctx = await browser.newContext({ locale:"en-US" });
   const start = !bootstrapCode ? await ctx.request.get(base+"/auth/fixture",{maxRedirects:0}) : await ctx.request.post(base+"/auth/fixture",{data:{bootstrapCode}});
   assert.equal(start.status(),bootstrapCode ? 200 : 302);
   const state = new URL(bootstrapCode ? (await start.json()).url : start.headers().location).searchParams.get("state");
   const res = await ctx.request.get(base+"/auth/fixture/callback?state="+state+"&code="+name,{maxRedirects:0});
-  assert.equal(res.status(),302);
+  assert.equal(res.status(),expected);
   return ctx;
 }
 try {
@@ -103,6 +103,30 @@ try {
   page.on("pageerror",e=>console.log(e.name));
   page.on("response",r=>{if(r.status()>=400)console.log(r.status(),new URL(r.url()).pathname)});
   const open = async key => { await page.goto(base+"/admin?lang=en#"+key); await page.locator(".row").first().waitFor(); };
+  await open("approvals");
+  await page.locator('section a[href="#skills"]').waitFor();
+  await page.goto(base+"/admin?lang=en#skills");
+  await page.frameLocator("iframe").locator("[data-org-skills=library]").waitFor();
+  const editorErrors=[];
+  page.on("pageerror",error=>editorErrors.push(error.message));
+  for(const key of ['apps', 'enrol', 'access', 'credentials', 'channels', 'connections', 'advanced', 'resources', 'topology', 'supervision', 'guests', 'extensions', 'diagnostics', 'events', 'catalog', 'knowledgeItems', 'memory']){
+    await page.goto(base+"/admin?lang=en#"+key);
+    const editor=page.frameLocator("iframe");
+    await editor.locator('body[data-admin-editor="'+key+'"] #view').waitFor();
+    await editor.locator('#view :is(section,button,input,details,.setting,.settings-subtabs,h2)').first().waitFor();
+    assert.deepEqual(editorErrors,[],key);
+  }
+  const oldLink=await admin.newPage();
+  await oldLink.goto(base+"/?lang=en&view=settings&pane=team&orgOffer=missing&digest=stale");
+  await oldLink.waitForURL("**/admin?*#skills");
+  assert.equal(new URL(oldLink.url()).searchParams.get("digest"),"stale");
+  await oldLink.frameLocator("iframe").getByText(/This submission was decided/).waitFor();
+  await oldLink.goto(base+"/?lang=en&view=settings&pane=model");
+  await oldLink.waitForURL("**/admin?*#advanced");
+  await oldLink.goto(base+"/?lang=en&view=settings&pane=skills");
+  await oldLink.locator('[data-skills-tab="offer"]').waitFor();
+  assert.equal(await oldLink.locator('[data-skills-tab="org"]').count(),0);
+  await oldLink.close();
   const row = name => page.locator(".row").filter({hasText:name}).first();
   async function click(r,name,path) {
     const res = page.waitForResponse(x=>new URL(x.url()).pathname==="/api/"+path&&x.request().method()==="POST",{timeout:90000});
@@ -111,7 +135,18 @@ try {
     assert.equal((await res).status(),200);
     await page.getByText(name==="Offboard"?"Access revoked.":"Submitted.",{exact:false}).waitFor();
   }
+  const applicant = await login("Ada",undefined,403);
+  assert.equal((await applicant.request.get(base+"/api/state")).status(),401);
+  await applicant.close();
   await open("home");
+  const pending=page.locator("[data-join-request]");
+  await pending.getByText("Ada",{exact:true}).waitFor();
+  const workspace=await admin.newPage();
+  await workspace.goto(base+"/");
+  await workspace.locator("#join-requests").waitFor({state:"visible",timeout:12000});
+  assert.equal(await workspace.locator("#join-requests").getAttribute("href"),"/admin#join");
+  assert.match(await workspace.locator("#join-requests").innerText(),/Join requests.*1/);
+  await workspace.close();
   assert.equal(await page.locator(".grid a").count(),3);
   const checkLayout = async (lang,theme,width,key) => {
     await page.setViewportSize({width,height:800});
@@ -134,14 +169,25 @@ try {
   assert.equal(await compact.inputValue(),"home");
   await checkLayout("en","light",1280,"home");
   assert.ok(await page.locator("nav a").first().isVisible());
+  await open("people");
+  await pending.getByText("Ada",{exact:true}).waitFor();
   await open("join");
+  await pending.getByRole("button",{name:"Dismiss",exact:true}).click();
+  await pending.getByRole("button",{name:"Cancel",exact:true}).click();
+  await click(pending,"Approve","activations/person");
+  await pending.waitFor({state:"detached"});
+  assert.deepEqual(await (await admin.request.get(base+"/api/activations?view=count")).json(),{count:0});
   await page.getByLabel("Department").selectOption("10");
-  for(const name of ["Ada","Sam"]) {
-    await click(row(name),"Activate","activations/person");
-    await row(name).getByText("active",{exact:true}).waitFor();
-  }
+  await click(row("Sam"),"Activate","activations/person");
+  await row("Sam").getByText("active",{exact:true}).waitFor();
   const member = await login("Ada");
+  for (const view of ["requests","count"]) assert.equal((await member.request.get(base+"/api/activations?view="+view)).status(),403);
   assert.equal((await member.request.get(base+"/admin")).status(),403);
+  const denied=await member.newPage();
+  await denied.goto(base+"/?lang=en&view=settings&pane=team&orgOffer=missing&digest=stale");
+  await denied.getByText(/Only organisation admins can open/).waitFor();
+  assert.equal(await denied.locator("[data-org-offer]").count(),0);
+  await denied.close();
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);
   assert.equal((await member.request.post(base+"/api/quotas",{data:{personalBoxQuota:0}})).status(),403);
@@ -352,6 +398,11 @@ try {
     await click(row("Ada"),"Save role","admin/role");
     if(!legacy)assert.notEqual(databaseAt(home).accessRevision(),revision);
     assert.equal(new Principals().byId("fixture:Ada").role,role);
+    if(role==="viewer"){
+      assert.equal((await member.request.get(base+"/admin")).status(),403);
+      assert.equal((await member.request.get(base+"/api/org-skills/offers/mine")).status(),403);
+      assert.equal((await member.request.get(base+"/api/org-skills/offers")).status(),403);
+    }
   }
   assert.equal((await member.request.get(base+"/admin")).status(),403);
   const {DatabaseSync}=await import("node:sqlite");
@@ -369,6 +420,39 @@ try {
   assert.equal(box?.status,"ready");
   if(driver){
     assert.ok(disposable.has(box.name));
+    docker("exec","-u","box",box.name,"sh","-c","mkdir -p /home/box/work/skills/demo-meeting && printf '%s\\n' '---' 'name: demo-meeting' 'description: Format sample meeting notes.' '---' 'List decisions, owners, and due dates.' >/home/box/work/skills/demo-meeting/SKILL.md");
+
+    const staff=await member.newPage();
+    await staff.goto(base+"/?lang=en&view=settings&pane=skills");
+    await staff.locator('[data-skills-tab="offer"]').click();
+    const form=staff.locator('[data-org-skills="offer"]');
+    await form.locator("select").first().selectOption(box.id);
+    await form.getByRole("searchbox").fill("demo-meeting");
+    await form.locator('[data-offer-skill="demo-meeting"]').click();
+    await form.getByRole("button",{name:"Preview submission"}).click();
+    await form.locator("summary").filter({hasText:"SKILL.md"}).first().waitFor();
+    await form.getByRole("button",{name:"Submit for review",exact:true}).click();
+    await staff.locator('[data-my-offer="waiting"]').waitFor();
+    assert.equal((await member.request.get(base+"/api/org-skills/offers")).status(),403);
+    await open("approvals");
+    await page.locator('section a[href="#skills"]').click();
+    const offer=page.frameLocator("iframe").locator("[data-org-offer]").first();
+    await offer.locator("summary").first().click();
+    await offer.getByText("SKILL.md",{exact:true}).first().click();
+    const decided=page.waitForResponse(r=>r.url().includes("offers/decide"));
+    await offer.getByRole("button",{name:"Approve and publish",exact:true}).click();
+    assert.equal((await decided).status(),200);
+    assert.equal((await (await member.request.get(base+"/api/org-skills/offers/mine")).json()).offers[0].state,"approved");
+    await open("approvals");
+    await page.locator('section a[href="#skills"]').waitFor();
+    assert.doesNotMatch(await page.locator('nav a[href="#approvals"]').innerText(), /· 1/);
+    await staff.reload();
+    await staff.locator('[data-skills-tab="requests"]').click();
+    await staff.locator('[data-my-offer="approved"]').waitFor();
+    await staff.close();
+    await open("people");
+    console.log("Skill submitted, approved in Admin and visible to author");
+
     docker("exec","-u","box",box.name,"sh","-c","mkdir -p /home/box/.config && touch /home/box/.config/example-session /home/box/work/example-document");
   }
   const preview={principalId:"fixture:Ada",handover:true,previousRole:"driver",previousIdentities:[],disposition:{action:"keep",boxIds:[box.id]}};

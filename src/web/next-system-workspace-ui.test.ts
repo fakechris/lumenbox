@@ -255,17 +255,20 @@ test("Settings → Audit sub-tabs switch between Administration ledger and Sandb
   assert.equal(sections[1]!.dataset.skillsWorkspace, "1");
 
   ctx.team = { installation: { mode: "organisation" } };
-  ctx.orgSkillsBlock = () => null;
+  ctx.isOrganisation = () => true;
+  ctx.location = { search: "" }; ctx.URLSearchParams = URLSearchParams;
+  ctx.canDriveAgents = () => true;
+  ctx.inOrganisationApp = () => true;
+  ctx.adminShortcut = (parent: typeof view) => parent.appendChild(el("a","act","Open admin"));
   ctx.render();
-  view.all().find(n => n.dataset.skillsTab === "org")!.handlers.get("click")!();
-  assert.ok(view.text().includes(t("ui.next.auto.reading")));
-  ctx.orgSkillsBlock = () => el("section", "setting", "Shared terminology");
-  ctx.render();
-  assert.ok(view.text().includes("Shared terminology"));
-  ctx.team.installation.mode = "single-machine";
-  ctx.render();
+  assert.ok(view.all().some(n => n.dataset.skillsTab === "offer"));
+  assert.ok(view.text().includes("Open admin"));
   assert.ok(!view.all().some(n => n.dataset.skillsTab === "org"));
-  assert.ok(!view.text().includes("Shared terminology"));
+  ctx.team.installation.mode = "single-machine";
+  ctx.inOrganisationApp = ctx.isOrganisation = () => false;
+  ctx.render();
+  assert.ok(!view.all().some(n => n.dataset.skillsTab === "offer"));
+  assert.ok(!view.text().includes("Open admin"));
 
   const dutyCard = vm.runInContext(`renderSkillHealthCard({
     slug: "stream", name: "Stream", health: "ready", enabled: true,

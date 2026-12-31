@@ -54,7 +54,7 @@ function questionCard(page: Record<string, (...args: any[]) => any>, questionId:
 
 test("what was typed for one question stays with that question when the list above it changes, and is dropped when its question is gone (04-F4)", () => {
   const forms: Record<string, boolean> = {};
-  const globals: Record<string, unknown> = { store: { ui: { forms } }, document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, holdAnswerPress: () => {} };
+  const globals: Record<string, unknown> = { store: { ui: { forms } }, document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {} };
   const page = pageFunctions([...EDITS, "questionAnswerForm"], globals);
   const draw = (...ids: string[]) => { const view = el("div"); for (const id of ids) view.appendChild(questionCard(page, id)); return view; };
   // Two questions with the same box; the person typed into the second.
@@ -83,12 +83,12 @@ test("what was typed for one question stays with that question when the list abo
 test("an answer being written outlasts what the page or the person sends about anything else, and is sent once; an empty one is said (INV-3536)", async () => {
   const view = el("div"), said: string[] = [], sent: string[] = [];
   const globals: Record<string, unknown> = {
-    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, toast: (words: string) => said.push(words), JSON,
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, toast: (words: string) => said.push(words), JSON,
     document: { activeElement: null, querySelectorAll: () => view.querySelectorAll("[data-edited]") },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
     sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
   };
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "postJson"], globals);
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "requestFailed", "unreadableResponse", "postJson"], globals);
   const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(questionCard(page, "q1")); page.restoreEdits!(view, kept); };
   const press = () => all(view).find(node => node.tagName === "BUTTON")!.press!();
   redraw(); press();
@@ -106,8 +106,8 @@ test("an answer being written outlasts what the page or the person sends about a
 test("in every part of the page that is drawn again, a field somebody typed in is theirs; telling the host what was looked at forgets none (INV-3536)", async () => {
   const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
   const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "postJson"], {
-    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "requestFailed", "unreadableResponse", "postJson"], {
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
     document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
   });
@@ -123,7 +123,7 @@ test("in every part of the page that is drawn again, a field somebody typed in i
 
 test("what is written about one thing is let go only by a request about it; a form named for nothing shows what the server holds after any (INV-3550)", async () => {
   const parts = ["view", "need-focus", "screen-body"], roots = Object.fromEntries(parts.map(id => [id, el("div")])), replies = [true];
-  const page = pageFunctions([...EDITS, "editSentBy", "postJson"], {
+  const page = pageFunctions([...EDITS, "editSentBy", "requestFailed", "unreadableResponse", "postJson"], {
     JSON, document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => { const ok = replies.shift() ?? true; return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve({}) }); },
   });
@@ -205,7 +205,7 @@ test("the work's \"…\" menu and the stop confirmation stay open when the panel
   const task = { id: "t1", title: "Quarterly report" };
   const foot = () => { const acts = el("div", "acts"); acts.appendChild(page.stopWorkMenu!(task, acts)); page.stopWorkHeld!(task, acts); return acts; };
   let acts = foot();
-  const menu = (root: Node) => all(root).find(node => node.cls === "split-menu")!;
+  const menu = (root: Node) => all(root).find(node => node.cls.split(" ")[0] === "split-menu")!;
   assert.equal(menu(acts).hidden, true);
   all(acts).find(node => node.text === "…")!.press!({ stopPropagation() {} });
   assert.equal(menu(foot()).hidden, false, "the menu pressed open is open in the panel drawn again");
@@ -532,4 +532,81 @@ test("somebody in the settings search stays in it, caret and all, when a read re
   // Its words are the settings' own: emptied elsewhere, a redraw does not put them back.
   settings.filter = ""; render();
   assert.deepEqual([search().value, document.activeElement === search()], ["", true]);
+});
+
+test("somebody typing in a form that keeps its own draft stays in it through a redraw; its words are the draft's, never put back over it (INV-3920)", () => {
+  const document = { activeElement: null as Node | null }, view = el("div");
+  const model: Record<string, any> = { config: { modelDefaults: {}, settings: {} } };
+  const page = pageFunctions([...EDITS, "modelDefaultsBlock", "selectOf", "labelled"], {
+    document, model, settings: { me: { role: "admin" } }, t: String,
+    el(tag: string, cls: string, text: string) {
+      const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+  });
+  const outside = () => { const box = el("input"); box.placeholder = "Name"; return box; };
+  const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(page.modelDefaultsBlock!(), outside()); document.activeElement = null; page.restoreEdits!(view, kept); };
+  redraw();
+  const agent = () => fields(view)[2]! as Node & { selectionEnd: number };
+  agent().focus(); type(agent(), "Bot/1"); Object.assign(agent(), { selectionStart: 3, selectionEnd: 3 }); agent().press!();
+  type(fields(view)[3]!, "Ada");
+  redraw();
+  assert.deepEqual([document.activeElement === agent(), agent().value, agent().selectionStart, agent().selectionEnd], [true, "Bot/1", 3, 3]);
+  assert.equal(fields(view)[3]!.value, "Ada", "a field that keeps no draft is carried over whole, as ever");
+  type(agent(), "Bot/2"); model.defaultsDraft = null; redraw();
+  assert.deepEqual([agent().value, document.activeElement === agent()], ["", true], "a draft that was dropped stays dropped");
+});
+
+test("a split menu taller than the room on its side keeps to it, and one drawn open by a redraw waits above, where it lengthens nothing (INV-3922)", async () => {
+  const box = (top: number, bottom: number) => ({ top, bottom });
+  const classes = new Set<string>();
+  const clip = { nodeType: 1, parentNode: null, overflowY: "auto", getBoundingClientRect: () => box(56, 379) };
+  let anchor = box(292, 326), height = 258;
+  const split = { nodeType: 1, parentNode: clip, overflowY: "visible", getBoundingClientRect: () => anchor };
+  const menu = {
+    hidden: false, style: {} as Record<string, string>, parentNode: split, setAttribute() {},
+    classList: { add: (name: string) => { classes.add(name); }, remove: (name: string) => { classes.delete(name); }, contains: (name: string) => classes.has(name) },
+    getBoundingClientRect: () => box(anchor.bottom + 4, anchor.bottom + 4 + height),
+  };
+  const page = pageFunctions(["wireSplitMenu", "placeSplitMenu"], { window: { innerHeight: 600 }, document: { body: null }, getComputedStyle: (node: { overflowY: string }) => node, closeSplitMenus() {} });
+  page.wireSplitMenu!({ setAttribute() {}, addEventListener() {} }, menu, true);
+  assert.equal(classes.has("up"), true, "above while the page is being drawn");
+  await Promise.resolve();
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [true, "228px"], "292 − 56, less the gap");
+  height = 200; page.placeSplitMenu!(menu);
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [true, ""], "it fits: as tall as it is");
+  anchor = box(80, 114); page.placeSplitMenu!(menu);
+  assert.deepEqual([classes.has("up"), menu.style.maxHeight], [false, ""], "room below: below");
+});
+
+test("a redraw waits for a control held down, and comes however the press ends; what the click draws itself is drawn at once (INV-3947)", () => {
+  const heard = new Map<string, Set<(event: any) => void>>(), timers: (() => void)[] = [], drawn: string[] = [], top = {};
+  const store = { ui: { press: null as unknown } }, next = { drawn: "chat" };
+  const page = pageFunctions(["holdPress", "pressHolds"], {
+    store, next, setTimeout: (run: () => void) => { timers.push(run); },
+    window: Object.assign(top, { addEventListener: (kind: string, run: () => void) => { if (!heard.has(kind)) heard.set(kind, new Set()); heard.get(kind)!.add(run); }, removeEventListener: (kind: string, run: () => void) => { heard.get(kind)?.delete(run); } }),
+  });
+  const say = (type: string, pointerId = 1, target: unknown = top) => { for (const run of [...heard.get(type) ?? []]) run({ type, pointerId, target }); };
+  const settle = () => { while (timers.length) timers.shift()!(); };
+  const button = {}, draw = () => { drawn.push("page"); }, side = () => { drawn.push("side"); };
+  const down = (more = {}, field = false) => page.holdPress!({ isPrimary: true, button: 0, pointerId: 1, target: { closest: (what: string) => what.startsWith("select") === field ? button : null }, ...more });
+  for (const end of ["pointerup", "pointercancel", "contextmenu", "blur"]) {
+    drawn.length = 0; down();
+    assert.deepEqual([page.pressHolds!(draw), page.pressHolds!(side, { contains: () => true }), page.pressHolds!(draw), page.pressHolds!(side, { contains: () => false })], [true, true, true, false]);
+    say("pointerup", 2); settle(); assert.deepEqual(drawn, [], "another finger's release is not this one's");
+    say("blur", 1, { tagName: "TEXTAREA" }); settle(); assert.deepEqual(drawn, [], "nor is leaving the field that was typed in for this button");
+    say(end); settle();
+    assert.deepEqual([drawn, store.ui.press], [["page", "side"], null], `${end}: each once`);
+    assert.equal([...heard.values()].every(runs => runs.size === 0), true, "and nothing is left listening");
+  }
+  drawn.length = 0; down(); page.pressHolds!(draw); say("pointerup"); say("click");
+  assert.equal(page.pressHolds!(draw), false, "the click is here: its own drawing is not put off");
+  settle(); assert.deepEqual(drawn, ["page"], "and what was owed is drawn after it");
+  // Pressed again before the first press is settled: what the first one owed is drawn when the second is over.
+  drawn.length = 0; down(); page.pressHolds!(draw); say("pointerup"); down();
+  timers.shift()!(); assert.notEqual(store.ui.press, null, "the second is still held");
+  say("pointerup"); settle(); assert.equal(store.ui.press, null); assert.ok(drawn.includes("page"));
+  // The other button, a menu asked for with Control, and a list the browser opens hold nothing.
+  for (const [more, field] of [[{ button: 2 }, false], [{ ctrlKey: true }, false], [{ isPrimary: false }, false], [{}, true]] as const) { down(more, field); assert.equal(store.ui.press, null); }
 });

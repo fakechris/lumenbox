@@ -43,6 +43,7 @@
  * the ends: a restart lands where the process left off.
  */
 
+import { CHECK_SAID_CHARS, observation, reviewNote } from "./service-review.ts";
 import { isHelpCode } from "./routine-help.ts";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
@@ -57,8 +58,6 @@ import { isRoutineSuccess } from "./run-result.ts";
 
 /** How long a check may take. It answers "is there anything new", and a window waits on it. */
 export const CHECK_TIMEOUT_MS = 30_000;
-/** How much of what a check said is kept and shown to the turn. */
-export const CHECK_SAID_CHARS = 300;
 /** A window skipped because its check had not been tried both ways: no longer done (INV-2874), kept for the stall an older ledger still holds. */
 export const CHECK_UNTRIED = "check_untried";
 /** Why a trial whose first run, with nothing seen, said skip cannot make the check relied on. */
@@ -72,7 +71,7 @@ export const CHECK_FAILING = "check_failing";
  * permissions withheld its network (INV-3117): the check ran offline, as the routine's own shell would, and could not answer
  * there. It runs the turn like a failure, says why and where the owner reviews it, and is not counted towards the pause.
  */
-export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string } | { verdict: "failed" | "waiting"; said: string };
+export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string; oversized?: true } | { verdict: "failed" | "waiting"; said: string };
 
 /** The line a check that could not answer without the network it is not yet granted is shown with. */
 export const CHECK_WAITING = "waiting for the owner to review this version's outbound permissions (Automations → Outbound permissions), so it ran without network";
@@ -84,6 +83,7 @@ export interface Checked {
   name: string;
   path: string;
   check?: string;
+  reviewEvery?: number;
   boxId?: string;
   allowedTools?: readonly string[];
   handling?: "read-only" | "act";
@@ -111,8 +111,10 @@ export function readVerdict(result: { stdout: string; stderr?: string; exit_code
   if (result.exit_code !== 0) return { verdict: "failed", said: oneLine(`it exited ${result.exit_code}${(result.stderr ?? "").trim() !== "" ? `: ${(result.stderr ?? "").trim().split(/\r?\n/).at(-1)}` : ""}`) };
   const answer = /^(run|skip)(?::\s*(.*))?$/.exec(lines.at(-1) ?? "");
   if (answer === null) return { verdict: "failed", said: oneLine(`its last line must be "run", "run: <what is new>", "skip" or "skip: <note>", and it ${lines.length === 0 ? "printed nothing" : `was "${lines.at(-1)}"`}`) };
-  const said = oneLine(answer[2] ?? "");
-  return { verdict: answer[1] === "run" ? "changed" : "unchanged", ...(said !== "" ? { said } : {}) };
+  const raw = answer[2] ?? "";
+  const said = oneLine(raw);
+  return { verdict: answer[1] === "run" ? "changed" : "unchanged", ...(said !== "" ? { said } : {}),
+    ...(raw.length > CHECK_SAID_CHARS ? { oversized: true as const } : {}) };
 }
 
 /** The line the box runs: the script from its skill's folder, its own directory as the first argument. An executable runs itself; anything else is `sh`. */
@@ -237,7 +239,7 @@ export interface CheckDoors {
   pauseAfter: (agent: string | undefined) => number;
   /** A routine's key in the ledger: two boxes' routines of one slug are two routines (routine-ledger.ts, INV-2756). */
   key: (routine: { slug: string; boxId?: string | undefined }) => string;
-  record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid" | "deferredWindow" | "bufferedFrom">) => void;
+  record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid" | "review" | "deferredWindow" | "bufferedFrom">) => void;
   skip: (skill: Checked, reason: RoutineReason, agent?: string) => void;
   hold: (skill: Checked, reason: RoutineReason) => void;
   log: (line: string) => void;
@@ -245,7 +247,7 @@ export interface CheckDoors {
 
 /** What a window does after its check: go ahead, with what the turn is told and what its start records; or stop, with how its stall stands. */
 export type Checkpointed =
-  | { stop?: undefined; note?: string; started: Pick<RunRecord, "check" | "checkSaid"> }
+  | { stop?: undefined; note?: string; started: Pick<RunRecord, "check" | "checkSaid" | "review"> }
   | { stop: [] | ["started", RoutineStall | undefined] };
 
 // The alert-loop check's counted ID list. Never infer identity from the model's reason.
@@ -256,6 +258,7 @@ export function checkedAlerts(said?: string): string[] {
 }
 
 interface Folded {
+  quiet?: { agent: string; count: number; pending?: string };
   active?: { run: string; ids: string[] };
   needsHelp?: Set<string>;
   alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string; waiting?: string }
@@ -288,6 +291,12 @@ export class RoutineChecks {
 
   /** One ledger line, keyed. */
   note(record: RunRecord): void {
+    if (record.review && record.agent) {
+      const state = this.of(record.slug);
+      const count = state.quiet?.agent === record.agent ? state.quiet.count : 0;
+      // Only a completed review resets the interval. A crash after admission cannot buy another quiet period.
+      state.quiet = { agent: record.agent, count: count + 1, pending: record.run };
+    }
     if (record.event === "tried") {
       if (record.check === "changed") this.of(record.slug).triedChanged = record.at;
       if (record.check === "unchanged") this.of(record.slug).triedUnchanged = record.at;
@@ -318,6 +327,7 @@ export class RoutineChecks {
         for (const id of ids) state.needsHelp.add(id);
       }
       if (!isRoutineSuccess(record.result)) return;
+      if (record.run && state.quiet?.pending === record.run) delete state.quiet;
       if (record.result === "done") for (const id of ids) state.needsHelp?.delete(id);
       if (state.alerts?.size) {
         for (const id of ids) {
@@ -381,6 +391,13 @@ export class RoutineChecks {
     }
     let answer: CheckVerdict = doors.run === undefined ? { verdict: "failed", said: "this host has no way to run a check in the box" }
       : await doors.run(skill, agent).catch((error: unknown) => ({ verdict: "failed" as const, said: oneLine(String(error)) }));
+    const review = skill.reviewEvery ? observation(answer, skill.reviewEvery, state.quiet?.agent === agent ? state.quiet.count : 0) : undefined;
+    const evidence = review ? { review } : {};
+    const intro = review ? reviewNote(skill.slug, review) : "";
+    // Keep the service report separate from the alert-specific text protocol.
+    if (review && (answer.verdict === "unchanged" || answer.verdict === "changed")) {
+      answer = { verdict: answer.verdict, said: "Service review: " + review.reason };
+    }
     // A webhook can finish the same occurrence before its first polling window.
     if (answer.verdict === "changed" && doors.handled) {
       const ids = checkedAlerts(answer.said);
@@ -390,15 +407,15 @@ export class RoutineChecks {
     const outstanding = this.assigned(doors.key(skill), { check: "owed" }).filter(id => !doors.handled?.(doors.key(skill), id));
     const owed = state.alerts?.size ? outstanding.length ? outstanding.map(id => "1 new alerts: " + id).join("; ") : undefined : state.owed;
     // A quiet sample cannot settle a previous catch-up that ended without a conclusion.
-    const settled = answer.verdict === "unchanged" && owed === undefined && quiet();
+    const settled = answer.verdict === "unchanged" && (!review || review.reason === "quiet") && owed === undefined && quiet();
     if (settled) {
       doors.log(`${skill.name}: its check found nothing new; no turn started`);
-      doors.record(doors.key(skill), "unchanged", { ...settled, agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
+      doors.record(doors.key(skill), "unchanged", { ...settled, ...evidence, agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
       return { stop: ["started", stalled] };
     }
     if (answer.verdict === "waiting") {
       doors.log(`${skill.name}: its check is waiting for an outbound review (${answer.said}); running anyway`);
-      return { note: owedNote(owed, new Set(outstanding)) + waitingNote(skill.check, answer.said), started: { check: "waiting", checkSaid: answer.said } };
+      return { note: intro + owedNote(owed, new Set(outstanding)) + waitingNote(skill.check, answer.said), started: { ...evidence, check: "waiting", checkSaid: answer.said } };
     }
     if (answer.verdict === "failed") {
       const pauseAfter = doors.pauseAfter(agent);
@@ -409,12 +426,15 @@ export class RoutineChecks {
         return { stop: [] };
       }
       doors.log(`${skill.name}: its check failed (${answer.said}); running anyway`);
-      return { note: owedNote(owed, new Set(outstanding)) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
+      return { note: intro + owedNote(owed, new Set(outstanding)) + failedNote(skill.check, answer.said), started: { ...evidence, check: "failed", checkSaid: answer.said } };
+    }
+    if (review && answer.verdict === "unchanged" && owed === undefined) {
+      return { note: intro, started: { review, check: "unchanged", checkSaid: "Service review: " + review.reason } };
     }
     // Owed from this moment, not from the run's first line on the ledger: the script's cursor is already past it.
     if (answer.verdict === "changed") owe(state, answer.said);
-    if (answer.verdict === "unchanged") return { note: owedNote(owed, new Set(outstanding)), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
-    return { note: owedNote(owed, new Set(outstanding)) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
+    if (answer.verdict === "unchanged") return { note: intro + owedNote(owed, new Set(outstanding)), started: { ...evidence, check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
+    return { note: intro + owedNote(owed, new Set(outstanding)) + changedNote(skill.check, answer.said), started: { ...evidence, check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
   }
 
   /**

@@ -140,7 +140,14 @@ function renderTopoSandboxes(data, admin) {
     var acts = el("div", "acts");
     if (sb.isMine) {
       var filesBtn = el("button", "act", t("ui.next.devices.browseFiles"));
-      filesBtn.addEventListener("click", function () { if (typeof files !== "undefined") files.boxId = sb.id; navigateView("files"); });
+      filesBtn.addEventListener("click", function () {
+        if (typeof orgEditor !== "undefined" && orgEditor) {
+          window.parent.location.assign("/?view=files&fileBox="+encodeURIComponent(sb.id));
+          return;
+        }
+        if (typeof workFiles !== "undefined") { workFiles.box=sb.id; workFiles.dir=""; }
+        navigateView("files");
+      });
       acts.appendChild(filesBtn);
     }
     if (admin) {

@@ -60,6 +60,9 @@ test("an old approval whose turn ended neither blocks the agent nor survives the
     // After a restart the expired one is still gone and the parked one still pending.
     const again = new PolicyGate({ path: join(root, "policy.jsonl"), now: () => now, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["bash"], approvalRequiredCommands: [] }, spentSince: () => 0 });
     assert.deepEqual(again.pending().map(a => a.id), [adaApproval]);
+    assert.equal(again.grant(vicApproval), false, "an expired decision cannot be revived by a restart");
+    assert.equal(again.grant(adaApproval), true);
+    assert.equal(again.grant(adaApproval), false, "a repeated click cannot grant the same call twice");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

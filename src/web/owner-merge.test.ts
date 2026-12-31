@@ -78,8 +78,8 @@ test("six identities of one person: previewed, confirmed, merged at the restart 
     const preview = await call("/api/installation/merge");
     assert.equal(preview.status, 200);
     assert.equal(preview.body.offered, true);
-    assert.deepEqual(preview.body.edition, { mode: "organisation", why: "people" }, "six people are not decided at the start: People says why it stays an organisation (INV-2423)");
-    assert.ok(logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "and the start said so");
+    assert.deepEqual(preview.body.edition, { mode: "organisation", why: "setup", evidence: "first-admin redemption" }, "the redeemed setup establishes the edition independently of the number of identities");
+    assert.ok(logs.some(line => line.startsWith("edition:") && line.includes("first-admin redemption")), "and the start said so");
     assert.equal((preview.body.people as unknown[]).length, 6);
     const changes = Object.fromEntries((preview.body.changes as { store: string; records: number }[]).map(change => [change.store, change.records]));
     assert.equal(changes["mcp-tokens"], 2);

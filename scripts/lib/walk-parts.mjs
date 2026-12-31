@@ -11,7 +11,7 @@
  */
 export const PARTS = 2;
 export const LANGS = ["zh", "en"];
-const own = step => step.sidechatFixture || step.budgetFixture || step.replyFixture || step.memberFixture || step.closeWaitFixture;
+const own = step => step.sidechatFixture || step.budgetFixture || step.replyFixture || step.memberFixture || step.closeWaitFixture || step.reportFixture;
 
 /** The groups to walk, in order: [steps, the fixture's environment]. No part: all of them. */
 export function walkGroups(steps, part) {
@@ -20,6 +20,7 @@ export function walkGroups(steps, part) {
     [steps.filter(step => step.sidechatFixture)],
     [steps.filter(step => step.budgetFixture)], [steps.filter(step => step.replyFixture), { WALK_REPLY_FIXTURE: "1" }],
     [steps.filter(step => step.memberFixture)], [steps.filter(step => step.closeWaitFixture), { WALK_CLOSE_WAIT_FIXTURE: "1" }],
+    [steps.filter(step => step.reportFixture), { WALK_REPORT_FIXTURE: "1" }],
   ];
   if (!part) return [[main], ...others];
   if (part.total !== PARTS) throw new Error(`the walk has ${PARTS} parts, not ${part.total}`);

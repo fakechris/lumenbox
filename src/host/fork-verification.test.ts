@@ -14,6 +14,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 import type { BoxClient } from "../box/client.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { readOutcomeInput } from "./work-outcomes-cli.ts";
 import { ForkEvents } from "./fork-events.ts";
 import {
   advanceForkGeneration,
@@ -220,8 +221,16 @@ test("INV-3583: a fork that reports done with a verified change is reported as v
   const repo = await initRepo(root);
   setForkVerifier(passAll);
   const { context } = harness(root, localBox(root), true);
+  const work = { id: "w1", owner: context.agent.id, conversation: "main", taskId: "t1", generation: 1, epoch: 0 };
+  const task = { id: work.taskId, title: "Edit", history: [], workRoot: { state: work } };
+  Object.assign(context, { work, workId: work.id, tasks: { get: () => task } });
   const result = await dispatchTool("Fork", { briefs: [{ title: "Edit", scope: "Add child.txt", mode: "execute", cwd: repo }] }, context);
   assert.match(result.text, /\[fork states: execution=done; verification=verified; tree [0-9a-f]{16}, generation 1; delivery=delivered to parent\]/);
+  const checks = readOutcomeInput(root).forkChecks!;
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0]?.passed, true);
+  assert.equal(checks[0]?.root?.workId, work.id);
+  assert.ok(result.text.includes(checks[0]!.treeDigest));
 });
 
 test("INV-3583: a fork that reports done but whose verifier fails is not verified", async () => {
@@ -231,6 +240,10 @@ test("INV-3583: a fork that reports done but whose verifier fails is not verifie
   const { context } = harness(root, localBox(root), true);
   const result = await dispatchTool("Fork", { briefs: [{ title: "Edit", scope: "Add child.txt", mode: "execute", cwd: repo }] }, context);
   assert.match(result.text, /verification=not verified \(done_when not met\)/);
+  const check = new ForkEvents(join(root, "fork-events.jsonl")).children(context.agent.id)[0]?.steps.find(step => step.event === "fork.reported")?.check;
+  assert.equal(check?.passed, false);
+  assert.ok(!JSON.stringify(check).includes("done_when"));
+  assert.deepEqual(readOutcomeInput(root).forkChecks, [], "an orphan verdict cannot verify a request");
 });
 
 test("INV-3583: forks without a worktree keep their handoff and are marked not independently verified", async () => {

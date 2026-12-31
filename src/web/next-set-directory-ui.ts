@@ -120,6 +120,7 @@ function loadDepartmentPeople(id, offset) {
 /** A role for one person: any. For a department (bulk): never Admin, which is given one person at a time. */
 function directoryRolePick(key, bulk) {
   var pick = selectOf(ROLES.filter(function (name) { return !bulk || name !== "admin"; }).map(function (name) { return [name, t("ui.next.team.role." + name)]; }), directory.role[key] || "driver");
+  pick.dataset.editKey = "role:" + key;
   pick.addEventListener("change", function () { directory.role[key] = pick.value; });
   return pick;
 }
@@ -170,7 +171,7 @@ function directoryPersonRow(person) {
 function departmentActs(node) {
   var line = el("div", "dept-row"), key = "d:" + node.vendorId, sub = el("input"), subLabel = el("label", ""), go = el("button", "act", t("ui.next.directory.activateDept", { n: node.direct }));
   var count = function () { return directory.sub[node.vendorId] ? node.total : node.direct; };
-  sub.type = "checkbox"; sub.checked = !!directory.sub[node.vendorId];
+  sub.type = "checkbox"; sub.checked = !!directory.sub[node.vendorId]; sub.dataset.editKey = "sub:" + key;
   sub.addEventListener("change", function () { directory.sub[node.vendorId] = sub.checked; go.textContent = t("ui.next.directory.activateDept", { n: count() }); });
   go.textContent = t("ui.next.directory.activateDept", { n: count() });
   subLabel.appendChild(sub); subLabel.appendChild(document.createTextNode(" " + t("ui.next.directory.withSub")));

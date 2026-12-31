@@ -1,3 +1,5 @@
+import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
+import { ADMIN_WORKSPACE_JS, WORKSPACES } from "./org-workspace-ui.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
@@ -50,11 +52,14 @@ export function orgAdminPage(locale: Locale, scopes?: AdminScope[]): string {
   const zh = locale === "zh";
   const title = "{{ui.org.console.title}}";
   return localizePage(`<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
-<title>${title} · {{@brand.title}}</title>
+
+<title>${title} · {{@brand.title}}</title>{{@brand.meta}}
 <script>${LUMEN_THEME}</script>
 <style>
 ${LUMEN_BASE}${LUMEN_TYPE}${LUMEN_BRAND}${LUMEN_ACTIONS}${NEXT_SETTINGS_WORKSPACE_CSS}
+.settings-nav{max-height:calc(100dvh - 90px);overflow:auto}
+.nav-label{font-size:var(--set-fs-meta);color:var(--muted);margin:12px 10px 3px;font-weight:500}
+iframe{display:block;width:100%;border:0;min-height:320px}
 html[data-theme="dark"]{color-scheme:dark}
 body{display:block;height:auto;padding:var(--set-shell-gap);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .settings-shell,.mast{margin:auto;max-width:var(--set-shell-max)}
@@ -100,7 +105,9 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
-const labels = {home:"{{ui.org.console.overview}}",join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",tickets:"{{ui.org.console.tickets}}",
+const labels = {home:"{{ui.org.console.overview}}",approvals:"{{ui.org.console.approvals}}",knowledge:"{{ui.org.console.knowledge}}",
+  ${Object.entries(WORKSPACES).map(([key,[,label]])=>key+':"{{'+label+'}}"').join(",")},
+  join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",tickets:"{{ui.org.console.tickets}}",
   delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
   sessions:"{{ui.org.console.sessions}}",directory:"{{ui.org.console.directory-duty}}",selection:"{{ui.org.console.selection}}",
   assets:"{{ui.org.console.assets}}",work:"{{ui.org.console.work}}",budget:"{{ui.org.console.budget}}",
@@ -113,9 +120,24 @@ function add(parent,tag,text,style){
 }
 function link(parent,text,href){const a=add(parent,"a",text); a.href=href;return a}
 const compact=document.querySelector(".settings-compact");
-for(const [key,label] of Object.entries(pages)){
-  link(document.querySelector("nav"),label,"#"+key).className="settings-item";
-  add(compact,"option",label).value=key;
+const groups=[
+  ["{{ui.org.console.group.start}}",["home", "approvals"]],
+  ["{{ui.org.console.group.team}}",["join", "people", "sessions", "delegations", "identity", "enrol", "access", "directory", "guests"]],
+  ["{{ui.org.console.group.library}}",["skills", "catalog", "knowledge", "knowledgeItems", "memory"]],
+  ["{{ui.org.console.group.tools}}",["models", "advanced", "selection", "channels", "apps", "extensions", "connections", "credentials"]],
+  ["{{ui.org.console.group.infra}}",["boxes", "tickets", "topology", "resources", "quotas", "work", "supervision", "budget"]],
+  ["{{ui.org.console.group.ops}}",["assets", "audit", "events", "storage", "diagnostics"]],
+];
+const nav=document.querySelector("nav");
+for(const [name,items] of groups){
+  const keys=items.filter(k=>Object.hasOwn(pages,k));
+  if(!keys.length)continue;
+  const options=add(compact,"optgroup");options.label=name;
+  if(!allowed)add(nav,"h2",name,"nav-label");
+  for(const key of keys){
+    link(nav,pages[key],"#"+key).className="settings-item";
+    add(options,"option",pages[key]).value=key;
+  }
 }
 compact.onchange=()=>location.hash=compact.value;
 function row(text,detail){const r=add(panel,"div",null,"row");const s=add(r,"span");add(s,"b",text);if(detail)add(s,"p",detail);return r}
@@ -131,13 +153,15 @@ function action(r,label,run,style){
 // A change on its way holds the pane (INV-3846): nothing else on it can be started until it is answered, so two
 // answers never race for the notice and a field cannot offer a second save of what the first already changed.
 let writing=0;
+${REQUEST_FAILURE_JS}
 async function api(path,body){
   if(body){writing++;panel.inert=true}
   try{
-    const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});
+    const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},
+      method:body?"POST":"GET",body:body?JSON.stringify(body):undefined}).catch(requestFailed);
     const data=await res.json().catch(()=>null);
     if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
-    if(!res.ok||!data){if([401,403].includes(res.status))panel.replaceChildren();throw Error(data?.error||String(res.status))}
+    if(!res.ok||!data){if([401,403].includes(res.status)){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}throw Error(data?.error||"{{ui.request.unreadable}}")}
     return data
   }finally{if(body&&--writing===0)panel.inert=false}
 }
@@ -208,6 +232,35 @@ function boxesView({boxes,people}){
     transfer.disabled=true;select.onchange=()=>{transfer.disabled=!select.value};
   }
 }
+function joinCount(count){
+  const text=pages.join+(count?" ("+count+")":"");
+  document.querySelector('nav a[href="#join"]').textContent=text;
+  compact.querySelector('option[value="join"]').textContent=text;
+}
+async function refreshJoinCount(){
+  if(document.hidden||writing)return;
+  const id=generation;
+  try{
+    const data=await api("activations?view=count");
+    if(id===generation&&!writing)joinCount(data.count);
+  }catch{if(id===generation)joinCount(0)}
+}
+function joinRequests(requests){
+  const label="{{ui.org.console.joinRequests}}";
+  joinCount(requests.length);
+  if(!requests.length)return;
+  add(panel,"h2",label+" · "+requests.length);
+  for(const p of requests){
+    const name=p.name||p.subject;
+    const detail=[p.channel,p.subject,new Date(p.at).toLocaleString(),p.listed?"":"{{ui.next.directory.notListed}}"].filter(Boolean).join(" · ");
+    const item=row(name,detail),level=pick(item,roles.slice(0,2),name);
+    item.dataset.joinRequest="1";
+    const target={channelId:p.channelId,subject:p.subject,requestedAt:p.at};
+    action(item,"{{ui.org.console.approve}}",b=>change(b,"activations/person",{...target,role:level.value},
+      p.channel+" · "+name+" → "+level.selectedOptions[0].text+"?"),"act-primary");
+    action(item,"{{ui.next.card.dismiss}}",b=>change(b,"activations/dismiss",target,"{{ui.next.card.dismiss}} · "+p.channel+" · "+name+"?"));
+  }
+}
 function onboard(d,list){
   const r=row("{{ui.org.console.invite-a-member}}","{{ui.org.console.one-time-code-valid-for-minutes}}");
   const role=pick(r,roles.slice(0,2),"{{ui.org.console.role}}");
@@ -231,7 +284,8 @@ function onboard(d,list){
   }
   const branch=pick(dir,[["","{{ui.org.console.department}}"],...d.departments.map(x=>[x.vendorId,x.name])],"{{ui.org.console.department-label}}");branch.value=dept;
   branch.onchange=()=>{dept=branch.value;draw()};
-  for(const p of list||d.requests){
+  for(const p of list||[]){
+    if(p.state==="asked")continue;
     const item=row(p.name||p.subject,p.state||"{{ui.org.console.requested}}");
     if(p.state==="active")continue;
     const level=pick(item,roles.slice(0,2),p.name);
@@ -311,18 +365,32 @@ function quotasView(data){
 }
 ${ORG_SETTINGS_JS}
 ${ORG_OPERATIONS_JS}
+${ADMIN_WORKSPACE_JS}
 async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   compact.value=key;
+  if(pages.approvals){
+    document.querySelector('nav a[href="#approvals"]').textContent=pages.approvals;
+    compact.querySelector('option[value="approvals"]').textContent=pages.approvals;
+  }
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
+    if(workspaces.includes(key))return openEditor(key);
+    if(key==="approvals")return await approvalCenter(id);
+    if(key==="knowledge")return await knowledgeView(id);
+    if(key==="home"){add(panel,"h2",pages.approvals);await approvalCenter(id);}
+    if(id!==generation)return;
     const settings={tickets:["admin/handovers",ticketsView],sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
       delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
     if(settings[key]){
       const [path,show]=settings[key],data=await api(path);
-      if(id===generation)show(data);
+      if(id===generation){
+        if(key==="identity"&&pages.channels)link(panel,pages.channels+" →","#channels");
+        if(key==="models"&&pages.advanced)link(panel,pages.advanced+" →","#advanced");
+        show(data);
+      }
       return;
     }
     if(key==="quotas"||key==="storage"){
@@ -330,10 +398,23 @@ async function draw(message=""){
       if(id===generation)(key==="storage"?storageView:quotasView)(data);
       return;
     }
+    const related={people:"access",join:"enrol",assets:"skills",boxes:"resources",audit:"events",budget:"access"};
+    if(pages[related[key]])link(panel,pages[related[key]]+" →","#"+related[key]);
     if(key==="budget")return await budgetView(id);
     if(key==="assets")return await assetView(id);
     if(key==="work")return await workView(id);
     if(key==="audit")return await auditView();
+    if(pages.join && ["home","join","people"].includes(key)){
+      try{
+        const data=await api("activations?view=requests");
+        if(id!==generation)return;
+        joinRequests(data.requests);
+      }catch(e){
+        if(id!==generation)return;
+        say(e.message,true);
+        if(key==="join")return;
+      }
+    }
     if(key==="join"){
       const d=await api("activations?channelId="+encodeURIComponent(door));
       const list=[];
@@ -369,6 +450,11 @@ async function draw(message=""){
     link(row("{{ui.org.console.enrol-your-team}}"),pages.join,"#join");
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
   }catch(e){if(id===generation)say(e.message,true)}
+}
+if(pages.join){
+  window.addEventListener("focus",refreshJoinCount);
+  setInterval(refreshJoinCount,30000);
+  document.querySelector('nav a[href="#join"]').onclick=()=>{if(location.hash==="#join"&&!writing)draw()};
 }
 document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";auditFilters={};draw()};draw();
 </script></html>`, locale);

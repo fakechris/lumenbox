@@ -376,7 +376,16 @@ function runDeliveryWords(result) {
   if (result.ownerStatus) return t(result.delivered ? "ui.next.auto.notice.saved" : "ui.next.auto.notice.unconfirmed");
   if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
   if (!result.deliver) return t("ui.next.auto.sent.nowhere");
-  if (result.verdict === "silent") return t("ui.next.auto.sent.silent", { reason: result.reason || "" });
+  if (result.verdict === "silent") {
+    if (result.result === "noop") return t("ui.next.auto.sent.noChange");
+    var reason = result.reason || "";
+    if (reason === "the turn produced no text") return t("ui.next.auto.sent.noReport");
+    if (reason.startsWith("the same result as the previous run (")) return t("ui.next.auto.sent.same");
+    if (reason.startsWith("business delivery suppressed: routine run ended ") && result.result && MSG["ui.next.auto.outcome." + result.result]) {
+      reason = t("ui.next.auto.outcome." + result.result);
+    }
+    return t("ui.next.auto.sent.silent", { reason: reason });
+  }
   if (result.delivered === true) return t("ui.next.auto.sent.delivered", { to: result.deliver });
   if (result.deliveryError) return t("ui.next.auto.sent.failed", { to: result.deliver, why: result.deliveryError || "" });
   return t(result.queued ? "ui.next.auto.sent.queued" : "ui.next.auto.sent.pending", { to: result.deliver });

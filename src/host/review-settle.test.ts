@@ -252,3 +252,34 @@ test("a plain submission is a fact on the record: no review, and the task ends w
   settleDeliveredBy(board, "turn-4", world);
   assert.ok(board.list().filter(task => task.title.startsWith("Held")).every(task => task.status === "review"), "and its turn ending does not end it");
 });
+
+for (const route of ["submit", "turn end", "review", "sweep"] as const) {
+  test(`automatic delivery through ${route} preserves the owner until its request drains`, () => {
+    const board = new TaskStore(null);
+    const world = { board, isAgent, checking: () => false };
+    const task = board.create({ title: "Compare two samples", requester: "person", assigneeId: "ada",
+      workRoot: { automatic: true, state: { id: "compare", owner: "ada", conversation: "main", generation: 1, epoch: 0,
+        status: "waiting", wait: "dependency", messages: ["m"], peers: [], awaiting: [] } } })!;
+    let pending = true;
+    board.owes = work => work.id === "compare" && pending;
+    const status = () => board.get(task.id)!.status;
+    const submit = () => board.deliveryCommand(task.id, "submit", "ada", { note: "sample ready" }, route === "submit" ? undefined : "turn");
+    assert.equal(submit()?.outcome, "applied");
+    if (route === "review" || route === "sweep") {
+      board.update(task.id, { status: "review" }, "channel");
+      assert.equal(status(), "review");
+    }
+    const settle = () => {
+      if (route === "turn end") settleDeliveredBy(board, "turn", world);
+      if (route === "review") settleDelivered(board, task.id, world);
+      if (route === "sweep") settleReviews(board, world, new Date(Date.now() + 2 * REVIEW_LAPSE_MS));
+    };
+    settle();
+    board.turnFinished(task.id); // a separate automatic close must observe the same debt
+    assert.notEqual(status(), "done");
+    pending = false;
+    if (route === "submit" || route === "turn end") board.turnFinished(task.id);
+    else settle();
+    assert.equal(status(), "done");
+  });
+}

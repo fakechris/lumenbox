@@ -446,3 +446,98 @@ test("when the change budget recovers both wires have the same latest facts as a
   const baseline = await measure(false), candidate = await measure(true);
   console.log("context-delta", JSON.stringify({ baseline, candidate, recoveryTurns: 1 }));
 });
+
+test("a large directory update delays descriptions once but never the current roster or corrections", () => {
+  const {registry, cleanup} = fixture();
+  try {
+    const transcript = registry.transcriptPathFor(registry.create({name:"Lead"}).id);
+    const history: TranscriptEntry[] = [];
+    function send(version: string, ok = true, canKeep = true) {
+      const c = new HostContext({transcript, audience:["reader"], kept:[], shown:[], limit:400, triggerTokens:60_000,
+        deltaBudget: { bytes: 40, deferrable: ["team"], descriptionsOnly: true }});
+      c.place(history);
+      const sections = [{name:"team", brief:() => "# Team\n- " + version + " (id: abc)", text:"# Team\n- " + version + " (id: abc) — " + "detail".repeat(20)},
+        {name:"person",text:"# Correction\n" + version}];
+      const tail = c.tail(sections, sections.map(s=>s.text).join("\n"), canKeep);
+      const row = {role:"user" as const, at:"now", turnId:String(history.length), text:"ask"};
+      history.push(row);
+      if (ok) c.keep(row,tail);
+      return tail;
+    }
+    assert.match(send("first"), /detail/);
+    assert.doesNotMatch(send("next", false), /detail/);
+    assert.match(send("next", false, false), /detail/);
+    const retry = send("next");
+    assert.match(retry, /next \(id: abc\)/);
+    assert.match(retry, /Correction\nnext/);
+    assert.match(retry, /detail/);
+    assert.doesNotMatch(send("updated"), /detail/);
+    assert.match(send("newest"), /newest \(id: abc\) — detail/);
+  } finally { cleanup(); }
+});
+
+test("the opted-in model receives the new directory before its optional bios, with no repeated deferral", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const agent = registry.create({ name: "Ada" }), chat = conversation(registry, agent);
+    const budget = {contextDeltaBudget: { bytes: 4096, deferrable: ["team"], descriptionsOnly: true }};
+    await chat.say("hello", undefined, budget);
+    for (let i=0; i<24; i++) registry.create({ beside: agent.id, name: "Helper"+i, description: "LONG-BIO-" + "q".repeat(108) });
+    const update = (await chat.say("new team", undefined, budget))[0]!;
+    const repair = (await chat.say("continue", undefined, budget))[0]!;
+    for (const wire of Object.values(WIRES)) {
+      assert.match(wire(update).at(-1)!, /Helper23/);
+      assert.doesNotMatch(wire(update).at(-1)!, /LONG-BIO/);
+      assert.match(wire(repair).at(-1)!, /LONG-BIO/);
+    }
+  } finally { cleanup(); }
+});
+
+for (const count of [1, 3, 5]) test(`GPT main chat preserves history across ${count} callback(s) without replaying private context`, async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const capture: Capture = { params: [] };
+    const updates = Array.from({ length: count }, (_, i) => answer(("artifact " + i + " ").repeat(1200)));
+    const client = fakeModelReplying([answer("research ".repeat(6000)), ...updates, answer("follow-up"), answer("next")], { capture, streamText: true });
+    const send = async (fromId: string, text: string) => {
+      await runTurn(ada, [{ id: text, fromId, admissionKind: fromId === "user" ? "person" : undefined, fromName: fromId, text, priority: false, receivedAt: "" }], new AbortController().signal,
+        { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
+          provider: { ...PROVIDER, wire: "openai", model: "gpt-6.1-terra" } });
+      return toOpenAIRequest(capture.params.at(-1) as Anthropic.MessageCreateParamsNonStreaming);
+    };
+    const first = await send("user", "Research it");
+    let notice = await send("system", "Work finished");
+    for (let i = 2; i <= count; i++) {
+      const previous = notice;
+      notice = await send("system", "Update " + i);
+      assert.deepEqual(notice.tools, previous.tools);
+      assert.deepEqual(notice.messages.slice(0, previous.messages.length - 1), previous.messages.slice(0, -1));
+      assert.doesNotMatch(JSON.stringify(notice.messages.slice(0, -1)), /<host_context>/);
+      assert.match(JSON.stringify(notice.messages.at(-1)), /<host_context>/);
+    }
+    const follow = await send("user", "What changed?");
+    const next = await send("user", "Go on");
+    const official = capture.params.map(p => toOpenAIRequest(p as Anthropic.MessageCreateParamsNonStreaming, true));
+    const names = (index: number) => {
+      const choice = official[index]!.tool_choice;
+      assert.ok(typeof choice === "object" && choice.type === "allowed_tools");
+      return choice.allowed_tools.tools.map(t => t.function.name);
+    };
+    assert.deepEqual(official[count]!.tools, official[count + 1]!.tools);
+    assert.ok(names(1).includes("NothingToSay") && !names(count + 1).includes("NothingToSay"));
+    assert.ok(names(count + 1).includes("Tell") && !names(1).includes("Tell"));
+    assert.equal(notice.tool_choice, undefined, "no unsupported choice for compatible endpoints");
+    for (let i = 0; i < count - 1; i++) {
+      assert.ok(notice.messages.some(m => typeof m.content === "string" && m.content.includes(("artifact " + i + " ").repeat(1200))));
+    }
+    assert.ok(notice.messages.some(m => typeof m.content === "string" && m.content.length >= 54000));
+    assert.deepEqual(follow.tools, notice.tools);
+    assert.deepEqual(first.tools, notice.tools);
+    assert.deepEqual(follow.messages.slice(0, notice.messages.length - 1), notice.messages.slice(0, -1));
+    assert.doesNotMatch(JSON.stringify(notice.messages.slice(0, -1)), /<host_context>/);
+    assert.doesNotMatch(JSON.stringify(follow.messages.slice(0, -1)), /<host_context>/);
+    assert.match(JSON.stringify(follow.messages.at(-1)), /<host_context>/);
+    assert.deepEqual(next.messages.slice(0, follow.messages.length), follow.messages);
+  } finally { cleanup(); }
+});

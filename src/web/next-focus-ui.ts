@@ -47,10 +47,11 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .side-needs-box[hidden] { display: none; }
 .side-needs-list { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
 .side-need-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; color: var(--soft); text-align: left; }
+#join-requests { color: var(--accent); text-decoration: none; }
+#join-requests[hidden] { display: none; }
 .side-need-item:hover { background: var(--surface); color: var(--text); }
 .side-need-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-needs-meta { display: flex; gap: 10px; padding: 2px 10px; font-size: 11.5px; color: var(--muted); }
-.side-to-read { color: inherit; font-size: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 .row .ignored { color: var(--soft); font-size: 12.5px; white-space: normal; } /* what happens if nobody acts (INV-2738) */
 .agent .role.role-warn { color: var(--warn); font-weight: 500; }
 .agent .deliver-mark { font-size: 11px; color: var(--muted); margin-left: 6px; flex: none; }
@@ -202,6 +203,10 @@ function markChecklistLine(li) {
 
 /** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */
 function renderSideNeeds() {
+  if (typeof refreshJoinRequests === "function") {
+    var viewer = isOrganisation() ? settings.me : null;
+    if (settings.joinViewer !== viewer) { settings.joinViewer = viewer; refreshJoinRequests(); }
+  }
   var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
   if (!needs) return;
   var groups = inboxGroups(next.mine), count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
@@ -213,8 +218,7 @@ function renderSideNeeds() {
   var snoozed = taskRows().filter(function (row) { return putOff(row); }).length;
   var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   var resolvedToday = taskRows().filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
-  var past = next.noticeHistory && next.noticeHistory.length;
-  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0 && !past;
+  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0;
   if (list) {
     list.replaceChildren();
     groups.slice(0, 3).forEach(function (rows) {
@@ -241,18 +245,26 @@ function renderSideNeeds() {
   }
   if (meta) {
     meta.replaceChildren();
-    if (past && !count && !toRead) {
-      var older = el("button", "side-to-read", t("ui.next.inbox.history", { n: past }));
-      older.type = "button"; older.addEventListener("click", function () { navigateView("inbox"); });
-      meta.appendChild(older);
-    }
     if (snoozed > 0) meta.appendChild(el("span", "", t("ui.next.side.snoozed", { n: snoozed })));
     if (resolvedToday > 0) meta.appendChild(el("span", "", t("ui.next.side.resolvedToday", { n: resolvedToday })));
     meta.hidden = meta.childNodes.length === 0;
   }
 }
 
+function refreshJoinRequests() {
+  var link = $("join-requests"), me = settings.me;
+  if (!link) return;
+  if (!me || me.role !== "admin" || !isOrganisation()) { link.hidden = true; link.textContent = ""; return; }
+  readLatest(slotIn(settings, "joinRequests"), "/api/activations?view=count", function (data) {
+    if (settings.me !== me || me.role !== "admin" || !isOrganisation()) return;
+    link.hidden = !(data.count > 0);
+    link.textContent = link.hidden ? "" : t("ui.org.console.joinRequests") + " · " + data.count;
+  }, function () { link.hidden = true; });
+}
+
 function focusStart() {
+  window.addEventListener("focus", refreshJoinRequests);
+  setInterval(function () { if (!document.hidden) refreshJoinRequests(); }, 30000);
   var scrim = $("need-scrim");
   if (scrim) scrim.addEventListener("click", function () { closeFocusNeed(false); });
   document.addEventListener("keydown", function (event) {

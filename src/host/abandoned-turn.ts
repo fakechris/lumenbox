@@ -17,7 +17,7 @@
  * archived. One already settled is left as it is.
  *
  * Giving up is decided once. If the note cannot be kept, the turn still ends and the delegation is still closed, so the
- * request stops waiting and the turn is never run again for want of a note; the request is marked interrupted with the
+ * request stops waiting and the turn is never run again for want of a note; a request waiting on it is marked interrupted with the
  * reason, where a person sees it. That whoever asked hears of it is best effort; that nothing waits for ever, nothing
  * else is ended and nothing given up runs again is not.
  */
@@ -56,5 +56,5 @@ export function closeAbandoned(host: AbandonHost, id: string, why: string): void
   }
   // The note settles what it names once it is kept. What it did not — nobody to tell, a request that must not be woken, a note that could not be kept — is closed here, by this turn.
   attention.settled({ request: request.id, delegations: ended.map(item => item.id), why: "interrupted" }, `turn:${id}`);
-  if (unsaid !== undefined && request.status === "waiting") attention.settle(work, "waiting", `${name} did not finish what it was asked: ${reason}. Whoever asked could not be told (${unsaid}).`.slice(0, 300), "interrupted");
+  if (unsaid !== undefined) attention.lostNotice(work, `${name} did not finish what it was asked: ${reason}. Whoever asked could not be told (${unsaid}).`.slice(0, 300));
 }

@@ -31,7 +31,7 @@ const t = (key: string, values?: { n?: number }) => key + (values?.n !== undefin
 
 const DRAWN = ["handedFilesIn", "panelRequest", "documentLabel",
   "deliveredWhere", "deliveredFiles", "deliverableAddress", "deliverablePreview", "toggleDelivered", "deliveredWhen",
-  "deliveredEntry", "deliveredInto", "fileRow", "embedInto", "openDeliveredPath", "resultBlock", "section"];
+  "deliveredEntry", "deliveredInto", "fileRow", "embedInto", "openDeliveredPath", "openDeliveredFile", "resultBlock", "section"];
 
 function page(rows: unknown[] = []) {
   const fetched: string[] = [], opened: string[] = [];

@@ -54,10 +54,10 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.bootstrap.vendor-pick-feishu": ["用飞书", "Use Feishu"],
   "page.bootstrap.cred-do": ["填写这一家的两边凭据，一起保存。只填一边不会保存。", "Enter both of this vendor's credentials and save them together. One side alone is not saved."],
   "page.bootstrap.cred-callback": ["在该应用的后台登记这个回调地址：", "Register this callback address in that app's console:"],
-  "page.bootstrap.field-client-id": ["Client ID", "Client ID"],
-  "page.bootstrap.field-client-secret": ["Client Secret", "Client Secret"],
-  "page.bootstrap.field-app-id": ["App ID", "App ID"],
-  "page.bootstrap.field-app-secret": ["App Secret", "App Secret"],
+  "page.bootstrap.field-client-id": ["客户端 ID（Client ID）", "Client ID"],
+  "page.bootstrap.field-client-secret": ["客户端密钥（Client Secret）", "Client Secret"],
+  "page.bootstrap.field-app-id": ["应用 ID（App ID）", "App ID"],
+  "page.bootstrap.field-app-secret": ["应用密钥（App Secret）", "App Secret"],
   "page.bootstrap.cred-save": ["填写凭据", "Set credentials"],
   "page.bootstrap.review-do": ["核对下面几项。确认后才会进入验证码和登录。这一屏不会提交。", "Check the items below. Confirming continues to the one-use code and sign-in. This screen does not submit."],
   "page.bootstrap.review-url": ["回调地址", "Callback address"],
@@ -69,6 +69,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.bootstrap.code": ["验证码", "Code"],
   // One button per channel that can sign in now, named by its type (INV-2227).
   "page.bootstrap.with-feishu": ["用飞书登录", "Sign in with Feishu"],
+  "page.public.dingtalk": ["使用钉钉登录", "Sign in with DingTalk"],
   "page.bootstrap.with-dingtalk": ["用钉钉登录", "Sign in with DingTalk"],
   "page.bootstrap.expires": ["验证码 24 小时后过期，只能用一次。", "The code expires after 24 hours and works once."],
   // Off the local level: the channels' apps come from the server's environment, never a page opened with a token (INV-2227).
@@ -104,7 +105,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // Signed in with the vendor, but not as a member of the organisation the channel's app belongs to (INV-729).
   "page.asked.title": ["你的加入申请已交给管理员", "Your request to join is with the Admins"],
   "page.asked.who": ["你已用{channel}登录，身份是{name}。登录只证明你是谁，是否加入由管理员决定。", "You signed in with {channel} as {name}. Signing in proves who you are; an Admin decides whether you join."],
-  "page.asked.how": ["管理员在 设置 → 团队 → 人 里激活你之后，回到这里重新登录即可。再次扫码不会产生新的申请。", "Once an Admin activates you in Settings → Team → People, come back and sign in again. Scanning again does not make another request."],
+  "page.asked.how": ["管理员批准后，请回到这里重新登录。重复扫码不会重复提交申请。", "Once an Admin activates you, return here and sign in again. Scanning again won’t create another request."],
   "page.asked.again": ["重新登录", "Sign in again"],
   "page.not-member.title": ["这个{channel}账号不在这个渠道所属的组织里", "This {channel} account is not on the organisation’s staff list"],
   "page.not-member.how": ["只有该组织的成员能从这里登录。请用组织里的账号重新扫码，或向管理员要一个邀请码。", "Only staff of that organisation can sign in here. Scan again with your account in the organisation, or ask an admin for an invite code."],

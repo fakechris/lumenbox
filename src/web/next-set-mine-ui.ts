@@ -137,6 +137,35 @@ function standingBlock() {
   return box;
 }
 
+function labSetting(name) {
+  var key = name + "Lab";
+  var me = settings.me || {}, box = el("section", "setting"), label = el("label", "fact"), tick = el("input");
+  var canStart = me.principalId && (me.role === "driver" || me.role === "admin");
+  tick.type = "checkbox"; tick.dataset[key] = "1"; tick.checked = me[key] === true;
+  tick.indeterminate = !!me.principalId && me[key] === null;
+  tick.disabled = tick.indeterminate || !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
+  tick.addEventListener("change", function () {
+    if (mine.savingLab || settings.me !== me) { render(); return; }
+    mine.savingLab = true; tick.disabled = true;
+    function finish() { mine.savingLab = false; if (next.view === "settings") render(); }
+    function take(got) {
+      if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = got[key] === true;
+    }
+    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { [key]: tick.checked, person: me.principalId }), {
+      // Other homeSlot writers update different fields. Only one Labs write can be in flight.
+      again: rereadRole, done: function (got) { take(got); finish(); },
+      failed: function (error) {
+        if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = null;
+        finish(); rereadRole(); failed(error);
+      }
+    });
+  });
+  label.appendChild(tick); label.appendChild(el("span", "", t("ui.next.mine." + name)));
+  box.appendChild(label);
+  box.appendChild(el("p", "why", t(canStart ? "ui.next.mine." + name + "Note" : "ui.next.mine.historySignIn")));
+  return box;
+}
+
 function renderMinePane(view) {
   if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(mine, "slot"), "mine")) loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
@@ -155,6 +184,7 @@ function renderMinePane(view) {
     ["devices", t("ui.next.mine.tab.devices"), 0],
     ["tokens", t("ui.next.mine.tab.tokens"), 0],
     ["approvals", t("ui.next.mine.tab.approvals"), waitingConsent],
+    ["labs", t("ui.next.mine.tab.labs"), 0],
   ].forEach(function (entry) {
     var btn = el("button", "seg", entry[1]);
     btn.dataset.mineTab = entry[0];
@@ -166,9 +196,17 @@ function renderMinePane(view) {
   view.appendChild(tabs);
   var blocks = [];
   if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
+  else if (active === "labs") blocks = ["history", "context", "dispatch", "recall", "advice"].map(labSetting);
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
-  else blocks = [standingBlock(), consentBlock(), offerSkillBlock()];
+  else {
+    blocks = [consentBlock(), standingBlock()];
+    if (typeof isOrganisation === "function" && isOrganisation()) {
+      var submit = el("button","act",t("ui.next.orgSkills.shareTab"));
+      submit.addEventListener("click", function () { skillsUi.tab = "offer"; openSettingsPane("skills"); });
+      blocks.unshift(submit);
+    }
+  }
   blocks.forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

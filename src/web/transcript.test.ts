@@ -571,7 +571,7 @@ test("a handoff that opened the context is shown as a quiet host row, never as t
     ["trigger", "continued from a handoff the host wrote"],
     ["trigger", "continued from a handoff the host wrote"],
   ]);
-  assert.match((display[3] as { text: string }).text, /## Goals/, "the row opens to the handoff itself");
+  assert.deepEqual(display.flatMap(entry => entry.kind === "trigger" ? [entry.internal === true] : []), [false, false, true, true]);
   assert.ok(!display.some(entry => entry.kind === "text"), "not a user bubble");
 });
 
@@ -721,8 +721,9 @@ test("where the host recorded who said a message, that decides; the text's openi
     assert.deepEqual(notes.map(entry => [entry.kind, (entry as { provenance?: string }).provenance, entry.background === true]),
       [["trigger", "host", false], ["text", undefined, false], ["trigger", "host", false], ["text", undefined, false]],
       "the host's note is a quiet row of the host's, never a bubble, and what the agent says after it is still said to the person");
-    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [["notice", undefined], ["agent", "Back on it."], ["notice", undefined], ["agent", "Continuing."]],
-      "and a phone reads it as a notice with no text, not as something the person sent");
+    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [
+      ["notice", "System context"], ["agent", "Back on it."], ["notice", "System context"], ["agent", "Continuing."],
+    ], "a phone reads the safe notice label, not what the host told the model");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -799,4 +800,15 @@ test("what a model call said and asked for keeps the call's id on the way to the
   ], []) as { kind: string; text?: string; callId?: string; tools?: { toolUseId?: string; callId?: string }[] }[];
   assert.deepEqual(shown.map(entry => entry.kind === "tools" ? entry.tools!.map(tool => [tool.toolUseId, tool.callId]) : [entry.text, entry.callId]),
     [["Looking.", "c1"], [["u1", "c1"]], ["Done.", "c2"], ["From before.", undefined]]);
+});
+
+test("empty output is a localized status only for tagged or legacy host notes", () => {
+  const legacy = "The turn ended without anything to report. The model returned no text on its last round, so there is no answer here — not an empty one. Ask again, or ask for what is missing.";
+  for (const note of [{ text: legacy }, { text: "未能生成回复。", hostNotice: "empty_output" }]) {
+    const entries = toDisplayEntries([{ role: "user", text: "help", fromPerson: true }, { role: "assistant", host: true, ...note }], []);
+    assert.equal(entries.at(-1)?.kind, "status");
+    assert.ok(entries.some(e => e.kind === "status" && e.what === "empty"));
+  }
+  const quote = toDisplayEntries([{ role: "assistant", text: legacy }], []);
+  assert.equal(quote[0]?.kind, "text");
 });

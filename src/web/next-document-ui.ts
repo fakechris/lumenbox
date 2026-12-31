@@ -77,12 +77,12 @@ function panelRequest(description, title) {
   return node;
 }
 
-/** CommonMark normally reads the stars between a full-width colon and a word as opening.
- * Only close a matching plain label here. Let the parser handle escapes, links, code and pairing. */
-function closeChineseLabel(state, silent) {
+/** CommonMark normally reads the stars between Chinese punctuation and a word as opening.
+ * Require an opening pair in this delimiter list. Inline code adds tokens, not delimiters. */
+function closeChineseStrong(state, silent) {
   var pos = state.pos, marks = state.delimiters, last = marks[marks.length - 1], first = marks[marks.length - 2];
-  if (silent || state.src.slice(pos - 1, pos + 2) !== "：**" || !/[\\p{L}\\p{N}]/u.test(state.src.charAt(pos + 2))) return false;
-  if (!first || !last.open || last.close || last.marker !== 42 || last.length !== 2 || first.token + 1 !== last.token || last.token !== state.tokens.length - 1) return false;
+  if (silent || state.src.slice(pos, pos + 2) !== "**" || !/[：。！？；，、]/.test(state.src.charAt(pos - 1)) || !/[\\p{L}\\p{N}]/u.test(state.src.charAt(pos + 2))) return false;
+  if (!first || !last.open || last.close || last.marker !== 42 || last.length !== 2 || first.token + 1 !== last.token) return false;
   if (!/[\\p{Script=Han}]/u.test(state.pending)) return false;
   for (var i = 0; i < 2; i++) {
     state.push("text", "", 0).content = "*";
@@ -91,5 +91,5 @@ function closeChineseLabel(state, silent) {
   state.pos += 2;
   return true;
 }
-if (markdown) markdown.inline.ruler.before("emphasis", "chinese_label", closeChineseLabel);
+if (markdown) markdown.inline.ruler.before("emphasis", "chinese_strong", closeChineseStrong);
 `;

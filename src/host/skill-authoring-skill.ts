@@ -91,6 +91,16 @@ const ROUTINE_CHECK_GUIDE = [
   "directory and it must say run there: keep what it has seen in the directory it is given (`$1`), never beside the",
   "script, and do not seed quietly on an empty one. The check only says whether to wake you: do the work in the turn,",
   "with your tools. A webhook, a message or Run now never waits on it.",
+  "",
+  "To supervise a long-lived service, use one scheduled review skill per service, with a stable slug, agent ID,",
+  "because (goal), check and optional `service-review: 6` (review by the sixth checked window even if quiet).",
+  "Use an interval appropriate to the task. Keep its verification and recovery instructions in the skill.",
+  'End the check with e.g. skip: {"window":"w1","version":"v2","expected":8,"processed":8,"artifact":"a1","receipt":"r1"}',
+  "Use run: with the same JSON for early review. Check independent source and destination records. An unusable",
+  "sample also triggers review. Keep JSON under 300 characters. Required window and version, optional artifact,",
+  "receipt and recovery are opaque references (1–80 letters, digits or _.:@/-). Optional expected, processed",
+  "and gaps are nonnegative integers. No secrets or raw output. A receipt reference alone does not verify delivery.",
+  "ReadHistory runs=:services lists your review responsibilities. Use :services/slug for previous samples.",
 ].join("\n");
 
 /** What the index says instead of the guide where the skill that carries it is listed. */

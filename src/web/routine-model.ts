@@ -117,7 +117,7 @@ export function setDefaultRunner({ registry }: Pick<Orchestrator, "registry">, a
   if (refused) return refused;
   publishBinding(path, { box: boxId, agent: agent.id, name: agent.profile.name, source: "admin", at: new Date().toISOString() }, true);
   const failed = unrecorded(record, { ...event, phase: "completed" });
-  return failed ? { status: failed.status, body: { error: "Runner saved, completion audit unavailable", saved: true } } : { status: 200, body: { ok: true, agentId, boxId } };
+  return failed ? { status: failed.status, body: { ...apiError("runner-audit"), saved: true } } : { status: 200, body: { ok: true, agentId, boxId } };
 }
 
 /**

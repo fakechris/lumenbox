@@ -90,7 +90,7 @@ function page(search = "") {
   const timers: (() => void)[] = [];
   const context = vm.createContext({
     next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
-    settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: { ui: { forms: {}, answerPress: null } }, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
+    settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: { ui: { forms: {}, press: null } }, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
     document: { activeElement: null, body: { dataset: { open: "1" } }, querySelector: () => nodes.main, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location, URL, URLSearchParams, Date, JSON,
     $: (id: string) => nodes[id], el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
@@ -589,7 +589,7 @@ async function questioned() {
     } },
   });
   const fromPage = (name: string) => source(script, name);
-  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"].map(fromPage).join("\n") + fromPage("postJson"), p.context);
+  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits", "requestFailed", "unreadableResponse"].map(fromPage).join("\n") + fromPage("postJson"), p.context);
   p.run("editsStart()"); p.run(OPEN);
   await p.answer({ entries: [{ kind: "text", role: "assistant", text: "Which region?" }], cursor: "e:1" });
   const box = () => p.body.querySelector("textarea")!, send = () => p.body.of("act-primary")[0]!;
@@ -619,10 +619,11 @@ test("an answer written on the right outlasts a redraw and what is sent about an
 test("Send held down on the right while the page is drawn again is still the button that is let go", async () => {
   const p = await questioned(); p.type("Europe");
   const held = p.send(), up = async () => { p.ups.pointerup!({ type: "pointerup", pointerId: 1 }); while (p.timers.length) p.timers.shift()!(); await p.settle(); };
-  held.fire("pointerdown", { isPrimary: true, button: 0, pointerId: 1 }); p.redraw();
+  const down = (on: unknown) => { (p.context.holdPress as (event: unknown) => void)({ type: "pointerdown", isPrimary: true, button: 0, pointerId: 1, target: { closest: (what: string) => what.startsWith("button") ? on : null } }); };
+  down(held); p.redraw();
   assert.equal(p.send(), held);
   await up(); assert.notEqual(p.send(), held, "what was held back is drawn then"); assert.equal(p.box().value, "Europe");
   // Gone elsewhere on the right meanwhile: nothing is held back.
-  p.send().fire("pointerdown", { isPrimary: true, button: 0, pointerId: 1 }); p.back();
+  down(p.send()); p.back();
   assert.equal(p.body.text(), LIST);
 });

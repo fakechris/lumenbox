@@ -229,3 +229,21 @@ test("whether a turn may begin: a clear account needs no call; a rest that is ov
   assert.equal(await ready(undefined, [], [own]), true);
   assert.deepEqual(asked, [own.label, own.label, own.label]);
 });
+
+test("a non-GPT fallback receives only the active tools after a GPT callback hits its limit", async () => {
+  const registry = new AgentRegistry(join(tempDir("agentbox-fallback-"), "agents"));
+  const ada = registry.create({ name: "Ada" });
+  const capture = { params: [] as Anthropic.MessageCreateParams[] };
+  const client = fakeModel(() => { throw TOKEN_PLAN_2056; }, { capture });
+  const fallback = fakeModel(() => reply("Received."), { capture });
+  await runTurn(ada, [{ ...ask("Work finished")[0]!, fromId: "system" }], new AbortController().signal, {
+    client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
+    provider: { ...resolveProvider("openai"), model: "gpt-6.1-terra" },
+    fallbacks: [{ client: fallback, provider: backup }],
+  });
+  const [first, retry] = capture.params;
+  assert.ok(first && retry && "allowedToolNames" in first);
+  assert.ok(first.tools?.some(t => "name" in t && t.name === "Tell"));
+  assert.deepEqual(retry.tools?.map(t => "name" in t ? t.name : undefined), first.allowedToolNames);
+  assert.ok(!("allowedToolNames" in retry));
+});

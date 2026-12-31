@@ -48,8 +48,8 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
     if (route==='POST /api/work-control/pause-members' && deps.refusedRole("admin")) return {status:0,body:null};
     const input = route.startsWith('GET ') ? Object.fromEntries(url.searchParams) : await deps.readJson() as Record<string,unknown>;
     if (route==='POST /api/work-control/pause-members') {
-      if(!Array.isArray(input.agents) || !input.agents.length || input.agents.length>100 || input.agents.some(id=>typeof id!=="string" || !deps.host.registry.has(id))) return {status:400,body:{error:"Choose the members to pause explicitly"}};
-      if((input.agents as string[]).some(id=>!deps.mayReadAgent(id)))return {status:403,body:{error:"Box access required for every selected member"}};
+      if(!Array.isArray(input.agents) || !input.agents.length || input.agents.length>100 || input.agents.some(id=>typeof id!=="string" || !deps.host.registry.has(id))) return {status:400,body:apiError("pause-members-select")};
+      if((input.agents as string[]).some(id=>!deps.mayReadAgent(id)))return {status:403,body:apiError("pause-members-access")};
       return {status:200,body:await pauseManagedMembers(deps.host,deps.pauses,input.agents as string[],deps.by(),String(input.reason??"User containment of an unlinked historical task").slice(0,500))};
     }
     const taskId=typeof input.taskId==='string' && input.taskId ? input.taskId : undefined;
@@ -63,15 +63,15 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
         ? { status: problem === "not-for-you" || problem === "not-authorized" ? 403 : 409, body: apiError(`goal-resume-${problem}`) }
         : { status: 202, body: { accepted: true } };
     }
-    if(taskId && !deps.mayReadTask(taskId))return {status:403,body:{error:"Task access required"}};
-    if(taskId&&!task) return {status:404,body:{error:"Task not found"}};
+    if(taskId && !deps.mayReadTask(taskId))return {status:403,body:apiError("control-task-access")};
+    if(taskId&&!task) return {status:404,body:apiError("control-task-missing")};
     const theirs=task!==undefined && task.requester!=="host" && [task.requester,task.reviewerId].includes(deps.by());
     if(theirs ? deps.refused(task.assigneeId) : deps.refusedRole("admin")) return {status:0,body:null};
     const target: WorkTarget={agentId:task?(task.assigneeId??""):String(input.agentId??""),conversation:task?.conversation??String(input.conversation??"main"),...(taskId?{taskId}: {})};
-    if(target.agentId && !deps.mayReadAgent(target.agentId))return {status:403,body:{error:"Box access required"}};
+    if(target.agentId && !deps.mayReadAgent(target.agentId))return {status:403,body:apiError("control-box-access")};
     const preview=control.preview(target);
-    if([...preview.participants.map(row=>row.id),...preview.resources.flatMap(row=>row.agentId?[row.agentId]:[])].some(id=>!deps.mayReadAgent(id)))return {status:403,body:{error:"Box access required for every participant"}};
-    if(preview.resources.some(row=>row.kind==="task" && !deps.mayReadTask(row.id)))return {status:403,body:{error:"Task access required for every linked task"}};
+    if([...preview.participants.map(row=>row.id),...preview.resources.flatMap(row=>row.agentId?[row.agentId]:[])].some(id=>!deps.mayReadAgent(id)))return {status:403,body:apiError("control-participants-access")};
+    if(preview.resources.some(row=>row.kind==="task" && !deps.mayReadTask(row.id)))return {status:403,body:apiError("control-linked-access")};
     if(route.startsWith('GET ')) return {status:200,body:task && holdsConversation(task) ? {...preview,resumes:await routinesIn(deps.host,task.conversation ?? "main")} : preview};
     // A record the host opened has no person who may drop it, so with no root to cancel nobody could end it (INV-2679).
     // Here the person is an admin, the only one who may stop it: the host drops it on their word, and its hold goes with it.

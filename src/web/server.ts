@@ -94,7 +94,7 @@ import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { gatewayTrust } from "./gateway-identity.ts";
 import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says a person is (S-4)
 import { jevSettings, jevSettingsChange } from "./jev-settings.ts";
-import { defaultSupervisionLog, supervisionRoute } from "./supervision-routes.ts";
+import { flagLog, supervisionRoute } from "./supervision-routes.ts";
 import { calibrationRoute } from "./calibration-routes.ts"; // Settings → Supervision → calibration (INV-1773)
 import { stopTurnRoute } from "./stop-turn-route.ts";
 import { desktopRunner } from "../host/operation-desktop.ts";
@@ -116,7 +116,8 @@ import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, n
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, requestLocaleOf } from "./page-locale.ts";
-import { apiError, localizedBody } from "./api-error.ts";
+import { apiError, responseSender } from "./api-error.ts";
+import { messageFiles } from "./message-files.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { installProductBrand, readProductBrand } from "./brand.ts";
 import { desktopRouteOf } from "./desktop-path.ts";
@@ -158,6 +159,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   sessionKey,
 } from "./session.ts";
+import { PersonalLabs, experiments } from "../host/personal-labs.ts";
 import { PreferenceStore } from "./preferences.ts";
 /**
  * The one directory a person may browse, and the one that survives a rebuild: the work directory of
@@ -489,6 +491,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     };
   };
   const channelRecordsPath = join(agentboxHome(), CHANNEL_RECORDS_FILENAME);
+  const labs = new PersonalLabs(agentboxHome());
   const preferences = new PreferenceStore(join(agentboxHome(), "preferences.json"));
   const channelRecords = ensureChannelRecords(channelRecordsPath, registry.box.id, (key, box) => {
     const target = channelTarget(registry, key, box);
@@ -534,7 +537,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** Asked once: the answer cannot change while this process runs. */
   const build = buildInfo();
   const backend = boxBackendFromEnvironment(), kubernetes = backend.backend === "kubernetes";
-  const events = new SseReplay<PageEvent>(undefined, log);
+  const events = new SseReplay<PageEvent>(undefined, log), send = responseSender(events);
 
   /**
    * Recent activity, so the feed is not blank on arrival.
@@ -709,7 +712,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   let probeKeeper: ProbeKeeper | undefined; // set on admin notification setup; a probe before that is only broadcast (INV-1553)
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
-  const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
+  const orchestrator = new Orchestrator({ labs, historyPin: person => labs.pin(person),
+    // Unlike resumption, recall needs a current local membership decision even for a gateway request.
+    mayRecall: (agent, id) => { principals.reload(); return personMayDrive(principals, id, registry.boxOf(agent)); },
+    observeHistory: row => log("[history] " + JSON.stringify(row)), local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     personWaits: (agentId, conversation) => [...questions.list().filter(item => item.expiresAt > Date.now()), ...pendingSecrets.list(), ...pendingHandovers.list()]
       .filter(item => item.agentId === agentId && (item.conversation ?? MAIN_CONVERSATION) === conversation).length,
@@ -894,7 +900,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     when: () => principals.installation().mode === "organisation" ? personalBoxAt(loadConfig(), kubernetes || options.personalBoxDriver !== undefined) : "never" });
 
   {
-    openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
+    openRoster({ desktop: options.desktop === true, channels: channelIncarnations, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
     // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
     try {
@@ -2733,17 +2739,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       ...(done ? { said: fired.said ?? "" } : fired.pending === true ? { waited: waitSeconds } : {}) });
   }
 
-  function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
-    const payload = type === "application/json" ? JSON.stringify(localizedBody(body, res.req)) : String(body); // a refusal in the asker's words (INV-1686)
-    res.writeHead(status, {
-      "content-type": type === "application/json" ? type : `${type}; charset=utf-8`,
-      "content-length": Buffer.byteLength(payload),
-      "x-lumen-event-cursor": events.cursor,
-      // The page is regenerated on every start; a cached copy would hide changes.
-      "cache-control": "no-store",
-    });
-    res.end(payload);
-  }
   function startingResponse(res: ServerResponse): void {
     res.setHeader("retry-after", "2");
     send(res, 503, apiError("host-starting"));
@@ -3172,10 +3167,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         // Off local the token is not how a person gets in, so the answer does not offer it (INV-2204).
         if (exposure !== undefined && exposure.level !== "local") { send(res, 401, apiError(decision.reason === "token-in-address" || decision.reason === "token-not-here" ? decision.reason : "sign-in-needed")); return; }
-        send(res, 401, {
-          error:
-            "This UI needs a token. Open it with ?token=… or send an Authorization: Bearer header.",
-        });
+        send(res, 401, apiError("local-ui-token"));
         return;
       }
       if ("setCookie" in decision && decision.setCookie) {
@@ -3411,7 +3403,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         // Settings → Supervision (INV-1528): its own script and routes, like the decision model's below.
-        const supervised = await supervisionRoute(route, { record: adminAct, home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: defaultSupervisionLog() }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
+        const supervised = await supervisionRoute(route, { record: adminAct, home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: flagLog(organisation()) }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
         if (supervised !== undefined) { if (supervised.status !== 0) send(res, supervised.status, supervised.body); return; }
         // Settings → Model → Decision model (INV-1412): its own script, its own two routes.
         if (route === "GET /api/jev" || route === "POST /api/jev") {
@@ -3660,7 +3652,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             role: callerRole,
             ...(duties().length ? { delegatedAdmin: true } : {}),
             // How this person arranges the list, wherever they open it from (INV-121).
-            preferences: preferences.get(caller.userId),
+            ...labs.flags(personOf()), historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
             authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
             accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
@@ -3679,6 +3671,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/me/preferences") {
           const body = await readJson(req);
+          const feature = "historyLab" in body ? "history" : experiments.find(name => Object.hasOwn(body, name + "Lab"));
+          if (feature) {
+            const key = feature + "Lab", enabled = body[key];
+            principals.reload();
+            const id = personOf();
+            if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
+            if (typeof enabled !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
+            if (enabled && refusedRole("driver", currentCallerRole())) return;
+            labs.set(id, enabled, feature);
+            send(res, 200, { [key]: !!labs.pin(id, feature) }); return;
+          }
           send(res, 200, { preferences: preferences.set(caller.userId, body) });
           return;
         }
@@ -4177,7 +4180,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           if (refused(agentId)) return;
           const scope = body.scope === "shared" ? "shared" : "own";
+          const editor = personOf();
           const result = memoryAdmin.change({
+            confirmedBy: labs.pin(editor, "recall") ? editor : undefined,
             agentId,
             scope,
             key: String(body.key ?? ""),
@@ -4617,11 +4622,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           // new tenant's access.
           if (knock.incarnation !== incarnationOf(identity) || principals.isKnown(identity)) {
             knocks.delete(identity);
-            send(res, 409, {
-              error:
-                "That knock went stale — the channel was replaced or the id is already " +
-                "linked. Ask them to send another message.",
-            });
+            send(res, 409, apiError("join-stale"));
             return;
           }
           const role: Role = body.role === "viewer" || body.role === "admin" ? body.role : "driver";
@@ -5482,7 +5483,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ? forksOnPage(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId, organisation() ? seesWait : undefined)),
-            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));
+            () => unreadIn(orchestrator.bus, id, conversation, owner), messageFiles(orchestrator.tasks?.list() ?? [], id, conversation, mayReadTask)),
+            events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));
           return;
         }
 
@@ -6425,7 +6427,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   if (exposure.level !== "local") desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log), idleMs: DESKTOP_IDLE_MS });
   signIns = signInGuard({
     enabled: organisation() || exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log,
-    ...(limitStore && { store: limitStore, alert: (door, seconds) => { adminAlerts.loginLimit(door, seconds); } }),
+    ...(limitStore && { store: limitStore, alert: adminAlerts.loginLimit.bind(adminAlerts) }),
   });
   try {
     await once(server.listen(options.port, host), "listening");

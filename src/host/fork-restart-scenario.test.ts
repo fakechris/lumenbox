@@ -1,3 +1,5 @@
+import type { TranscriptEntry } from "./transcript-entry.ts";
+import { evidenceDigest } from "./review-dispatch.ts";
 import { fixtureAdmission, fixturePrompt } from "../testing/admission.ts";
 /**
  * Background forks across a restart of the host, on the real stack (INV-2644, docs/43).
@@ -532,4 +534,53 @@ test("a fork picked up after a restart runs in its own conversation, and its rec
   } finally {
     f.cleanup();
   }
+});
+
+for (const order of ["plain", "before submit", "after turn"] as const)
+test(`two returns, second arrives ${order}: the owner reads both once before the automatic card ends`, async () => {
+  const f = home();
+  try {
+    let submitted = false, children = 0, releaseOne = false, releaseTwo = false, answering = false, finish = false;
+    const host = await f.start(async req => {
+      if (isFork(req)) {
+        const n = ++children;
+        await settled(() => n === 1 ? releaseOne : releaseTwo, "child ready");
+        return say('RESULT_' + n + '\nHANDOFF: {"status":"done","reason":"chosen"}');
+      }
+      if (f.parentSaw.length === 1) return call("Fork", { briefs: ["check east", "check west"], background: true });
+      if (seen(req).includes("RESULT_1") && !seen(req).includes("RESULT_2")) {
+        answering = true;
+        await settled(() => finish, "second report handed in");
+        if (order !== "plain" && !submitted) {
+          submitted = true;
+          const task = host.tasks!.get(host.bus.workAttention!.get(f.ada.id, "main")!.taskId!)!;
+          return call("Tasks", { action: "submit", id: task.id, expected_version: evidenceDigest(task), note: "East is clear." });
+        }
+      }
+      return say("Here is the result.");
+    });
+    await host.prompt(f.ada.id, "Check both locations.", undefined, fixturePrompt(undefined, {}));
+    await settled(() => children === 2, "both forks running");
+    releaseOne = true;
+    await settled(() => answering, "owner answering");
+    const ownerId = host.bus.workAttention!.get(f.ada.id, "main")!.taskId!;
+    const task = () => host.tasks!.get(ownerId)!;
+    if (order === "after turn") {
+      finish = true;
+      await settled(() => submitted && host.bus.activeTurnsOf(f.ada.id) === 1, "owner finished, child still working");
+      assert.notEqual(task().status, "done");
+    }
+    releaseTwo = true;
+    await settled(() => forksOf(host, f.ada.id).filter(x => x.handed).length === 2, "both returns");
+    finish = true;
+    await host.settle(5000);
+    const entries = host.registry.readTranscript(f.ada.id, "main") as TranscriptEntry[];
+    const receipts = entries.flatMap(e => e.role === "user" && "forkReceipts" in e ? e.forkReceipts ?? [] : []);
+    for (const child of forksOf(host, f.ada.id)) {
+      assert.equal(receipts.filter(r => r.message === child.handed!.id).length, 1);
+    }
+    assert.ok(f.parentSaw.at(-1)?.includes("RESULT_2"));
+    assert.deepEqual([task().status, task().workRoot?.state.status], ["done", "answered"]);
+    if (order !== "plain") assert.ok(task().delivery?.submitted);
+  } finally { f.cleanup(); }
 });

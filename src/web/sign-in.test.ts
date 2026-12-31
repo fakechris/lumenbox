@@ -212,12 +212,13 @@ test("only the selected web login can precede admission and only desktop request
   assert.equal(route("/api/v1/meta"), "browser");
 });
 
-test("pilot network requires both a specific proxy and a specific source range", () => {
+test("pilot network requires a trusted proxy and explicit client policy", () => {
   const origin = "https://org.example";
   for (const invalid of [undefined, "", "0.0.0.0/0", "::/0", "192.0.2.1/", "invalid", "192.0.2.0/33"]) {
     assert.throws(() => pilotNetwork(origin, invalid, "192.0.2.10"), /AGENTBOX_TRUSTED_PROXIES/);
     assert.throws(() => pilotNetwork(origin, "192.0.2.10", invalid), /AGENTBOX_PILOT_CLIENTS/);
   }
+  assert.throws(() => pilotNetwork(origin, "any", "any"), /AGENTBOX_TRUSTED_PROXIES/);
   const permitted = pilotNetwork(origin, "192.0.2.10", "2001:db8::/64");
   const headers = { host: "org.example", "x-forwarded-proto": "https", "x-forwarded-for": "2001:db8::1" };
   assert.equal(permitted({ socket: { remoteAddress: "192.0.2.10" }, headers }), true);
@@ -225,7 +226,7 @@ test("pilot network requires both a specific proxy and a specific source range",
   assert.equal(permitted({ socket: {}, headers }), false);
 });
 
-for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the application only after employee and roster checks" : "a DingTalk door signs in the organisation's employee as the identity their chat messages carry; a stranger, an outsider and a stale state get no session (INV-729)", async t => {
+for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roaming employees retain access across networks only with a valid DingTalk grant" : pilot ? "the public pilot discloses the application only after employee and roster checks" : "a DingTalk door signs in the organisation's employee as the identity their chat messages carry; a stranger, an outsider and a stale state get no session (INV-729)", async t => {
   const home = tempDir("inv729-dingtalk-sign-in-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "https://org.example";
@@ -249,9 +250,11 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
   const employees: Record<string, { userid: string; contact_type?: number }> = {
     "union-ana": { userid: "ana-staff", contact_type: 0 }, "union-bob": { userid: "bob-staff", contact_type: 0 }, "union-eve": { userid: "eve-ext", contact_type: 1 },
   };
+  const providerDeadlines: boolean[] = [];
   const lookups: { token: string | null; unionid: string }[] = [];
   const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
+    providerDeadlines.push(init?.signal instanceof AbortSignal);
     const body = init?.body === undefined ? {} : JSON.parse(String(init.body));
     if (url.href === "https://api.dingtalk.com/v1.0/oauth2/userAccessToken") {
       assert.deepEqual({ clientId: body.clientId, grantType: body.grantType }, { clientId: "ding-app", grantType: "authorization_code" });
@@ -271,7 +274,7 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
   }) as typeof fetch;
   let base = "", outside = "";
   if (pilot) {
-    for (const [key, value] of Object.entries({ AGENTBOX_EXPOSURE: "public", AGENTBOX_TRUSTED_PROXIES: "127.0.0.1", AGENTBOX_PILOT_CLIENTS: "192.0.2.10/32" })) {
+    for (const [key, value] of Object.entries({ AGENTBOX_EXPOSURE: "public", AGENTBOX_TRUSTED_PROXIES: "127.0.0.1", AGENTBOX_PILOT_CLIENTS: pilot === "any" ? "any" : "192.0.2.10/32" })) {
       const old = process.env[key];
       process.env[key] = value;
       t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
@@ -309,7 +312,7 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
       assert.equal(await response.text(), "");
     }
     await hidden(listener + "/enter");
-    for (source of ["", "198.51.100.8", "192.0.2.10, 198.51.100.8"]) {
+    for (source of ["", "invalid", "192.0.2.10, 198.51.100.8", ...(pilot === "any" ? [] : ["198.51.100.8"])]) {
       await hidden(outside + "/");
       await hidden(outside + "/enter");
     }
@@ -321,8 +324,11 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
     await hidden(outside + "/enter");
     proto = "https";
     const landing = await (await fetch(outside)).text();
+    const english = await fetch(outside, { headers: { "accept-language": "zh;q=0.1,en;q=0.9" } });
+    assert.match(await english.text(), /Sign in with DingTalk/);
     assert.match(landing, /使用钉钉登录/);
-    assert.doesNotMatch(landing, /agentbox|lumen|admin|script|api|org.example|Ana/i);
+    assert.match(landing, /<h1>LumenBox<\/h1>/);
+    assert.doesNotMatch(landing, /agentbox|admin|<script|\/api|org.example|Ana/i);
     async function refused(response: Response) {
       assert.equal(response.status, 401);
       assert.equal(response.headers.getSetCookie().length, 0);
@@ -349,7 +355,11 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
       if (!internal) assert.equal(entry.headers.getSetCookie().some(value => /agentbox|lumen/i.test(value)), false);
       const state = new URL(entry.headers.get("location")!).searchParams.get("state");
       const cookie = entry.headers.getSetCookie()[0]!.split(";")[0]!;
-      return fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+      const first = providerDeadlines.length;
+      const result = await fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+      const deadlines = providerDeadlines.slice(first);
+      assert.ok(deadlines.length > 0 && deadlines.every(value => value === !internal), "only the pilot wraps every identity call with its deadline");
+      return result;
     }
     employees["unknown-type"] = { userid: "ana-staff" };
     for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type", "union-eve", "union-eve", "union-eve"]) await refused(await signIn(user));
@@ -372,13 +382,20 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
     await refused(await fetch(outside + "/api/login", { headers, method: "POST" }));
     assert.equal((await fetch(outside + "/api/v1/meta", { headers })).status, 200);
     source = "198.51.100.8";
-    await hidden(outside + "/admin", headers.cookie);
+    if (pilot === "any") {
+      for (source of ["198.51.100.8", "2001:db8::7"]) {
+        await refused(await fetch(outside + "/admin"));
+        assert.equal((await fetch(outside + "/admin", { headers })).status, 200);
+      }
+    } else await hidden(outside + "/admin", headers.cookie);
     source = "192.0.2.10";
     const admin = await fetch(outside + "/admin", { headers, redirect: "manual" });
     assert.equal(admin.status, 200);
     assert.notEqual(await admin.text(), landing);
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3601000 });
     await refused(await fetch(outside, { headers }));
+    await refused(await fetch(outside + "/api/me", { headers }));
+    assert.ok(records().some(row => row.door === "pilot-api" && row.reason === "grant-expired"));
     t.mock.timers.reset();
     const stream = await fetch(outside + "/api/events", { headers, signal: AbortSignal.timeout(5000) });
     assert.equal(stream.status, 200);
@@ -390,6 +407,15 @@ for (const pilot of [false, true]) test(pilot ? "the public pilot discloses the 
     const again = await signIn("union-ana");
     assert.equal(again.status, 302);
     const restored = { cookie: jar(again) };
+    let exhausted = false;
+    for (let i = 0; i < 25; i++) {
+      const entry = await fetch(outside + "/enter", { redirect: "manual" });
+      if (entry.status === 302) continue;
+      await refused(entry);
+      exhausted = true;
+      break;
+    }
+    assert.ok(exhausted, "excess starts get the same neutral page and no provider redirect");
     assert.equal((await fetch(outside + "/admin", { headers: restored })).status, 200);
     writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
     await refused(await fetch(outside + "/admin", { headers: restored }));

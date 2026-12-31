@@ -98,6 +98,7 @@ function agentRow(agent) {
  * chips narrow; a new agent goes in the person's own sandbox unless they choose another (memberTarget, INV-2420).
  */
 function renderSide() {
+  if (typeof pressHolds === "function" && pressHolds(renderSide, $("agents"))) return;
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");
   var chosen = function (id) { return sandboxes.some(function (box) { return box.id === id; }) || known.some(function (box) { return box.id === id; }); };
   var preferred = next.agents[chat.agentId] || next.agents[settings.me?.homeAgentId] || next.agents[chat.defaultId];
@@ -271,6 +272,18 @@ function bubble(entry, bare, owner) {
     }
   } else if (markdown) node.innerHTML = markdown.render(entry.text, { live: bare }); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  if (entry.fileReferences) node.querySelectorAll("a").forEach(function (link) {
+    var file = entry.fileReferences.find(function (ref) { return ref.href === link.getAttribute("href"); });
+    if (file) {
+      link.href = deliverableAddress(file.task, file.id);
+      link.dataset.delivered = "1";
+      link.onclick = function (event) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openDeliveredFile(file.task, file);
+      };
+    }
+  });
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
   if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId, owner);
   var footer = node;
@@ -405,7 +418,7 @@ function askCard(tool, agent, agentId, conversation, readOnly) {
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
   card.appendChild(el("div", "why", tool.question.closed ? t("ui.next.chat.questionClosed") :
     readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
-  card.appendChild(el("div", "", tool.question.question));
+  card.appendChild(el("div", "ask-question", tool.question.question));
   if (readOnly || tool.question.closed) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
@@ -579,14 +592,16 @@ function renderThread(view) {
   var asking = mine.filter(function (row) { return row.status === "blocked" && row.mayAnswer !== false && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the composer pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(), made = deliveredAmong(); placeDock(agent ? needDock(agent) : null, agent);
-  var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
+  var running = [], owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body"), notMine = !owed.has(row.id);
     var reason = notMine && nextStateOf(row).key === "answer" ? t("ui.next.line.waiting-for-response") : reasonOf(row, notMine);
     body.appendChild(el("div", "title", row.title)); body.appendChild(lineNode("why", reason));
     pin.appendChild(chip(workState(row, notMine))); pin.appendChild(body);
     pin.addEventListener("click", function () { openPanel(row.id); });
-    thread.appendChild(pin);
+    // Keep this conversation's live work with progress. Other topics and blockers stay pinned.
+    if ((row.conversation || "main") === chat.conversation && nextStateOf(row).key === "running") running.push(pin);
+    else thread.appendChild(pin);
   });
   heldLines().forEach(function (line) { thread.appendChild(line); }); // next-views-ui.ts
   // The plan shown is the plan of what the person asked: one an agent made for work nobody here asked for stays with that work.
@@ -597,6 +612,7 @@ function renderThread(view) {
   var older = olderTopicsButton(); if (older) thread.appendChild(older);
   var topics = topicsBetween(delivered), drew = drawEntries(thread, chat.entries, function (entry) { return settled.before(entry).concat(made.before(entry), topics.before(entry)); });
   topics.rest().concat(settled.rest(), made.rest()).forEach(function (node) { thread.appendChild(node); });
+  running.forEach(function (pin) { thread.appendChild(pin); });
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(surfaceItem(id).node); });
@@ -888,7 +904,7 @@ function applyChatEvent(event) {
   else if (event.type === "text" && typeof event.delta === "string") {
     chat.live = chat.live || { text: "", doing: "" };
     if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at;
-    chat.live.text += event.delta;
+    chat.live.text += event.hostNotice === "empty_output" ? t("ui.next.chat.ended.empty") : event.delta;
     scheduleLivePatch();
   }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.

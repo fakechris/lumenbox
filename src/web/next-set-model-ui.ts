@@ -256,7 +256,7 @@ function modelForm() {
     addressWhy.textContent = t(openai ? "ui.next.model.baseUrl.openai" : "ui.next.model.baseUrl.anthropic");
   };
   wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; showAddressRule(); });
-  var advanced = el("details"), fields = {}, labels = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
+  var advanced = el("details", "fold model-options"), fields = {}, labels = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
   advanced.appendChild(el("summary", "", t("ui.next.model.endpointOptions")));
   ["auth", "contextWindow", "compactAtTokens", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (k) {
     var field = k === "auth" ? selectOf([["bearer", t("ui.next.model.bearer")], ["x-api-key", "x-api-key"]], draft.options.auth || "bearer") : el("input");
@@ -410,13 +410,15 @@ function modelForm() {
       customModelSlot: activeSlot || slotName.value.trim(), createCustomModelSlot: !activeSlot,
     };
   };
+  var choice = el("div", "model-action");
+  choice.appendChild(picker.row); choice.appendChild(refreshList);
   var modelGrid = el("div", "settings-grid-2");
   modelGrid.appendChild(labelled(t("ui.next.model.vision"), vision));
   modelGrid.appendChild(summaryPicker.row);
   modelGrid.appendChild(labelled(t("ui.next.model.search"), searchProvider));
   modelGrid.appendChild(labelled(t("ui.next.model.searchKey"), searchKey));
   [labelled(t("ui.next.config.provider"), provider), el("p", "why", t("ui.next.model.providerSavedNote")),
-    slotLabel, slotNameLabel, slotHint, removeSlot, picker.row, refreshList, hint, advanced,
+    slotLabel, slotNameLabel, slotHint, removeSlot, choice, hint, advanced,
     addressLabel, addressWhy, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
     modelGrid, labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote"))].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
@@ -487,7 +489,7 @@ function modelDefaultsBlock() {
   if (!config || !admin) return null;
   var saved = config.modelDefaults || { vision: "auto", summaryModel: null, userAgent: null };
   var draft = model.defaultsDraft || (model.defaultsDraft = { vision: saved.vision || "auto", summaryModel: saved.summaryModel || "", userAgent: saved.userAgent || "" });
-  var box = el("section", "setting"), fold = el("details", "fold"), body = el("div", "fold-body");
+  var box = el("section", "setting"), fold = el("details", "fold"), body = el("div", "fold-body model-defaults");
   box.dataset.ownState = "1";
   fold.appendChild(el("summary", "", t("ui.next.model.defaultsTitle")));
   body.appendChild(el("p", "why", t("ui.next.model.defaultsNote")));
@@ -558,8 +560,10 @@ function sharedModelEditor(box, data, picks, fbDraft) {
   });
   source.addEventListener("change", function () { model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; fill(false); });
   input.addEventListener("input", function () { model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; fbDraft.shareModel = input.value; });
-  controls.appendChild(list); controls.appendChild(labelled(t("ui.next.config.provider"), source)); controls.appendChild(picker.row);
-  controls.appendChild(add); box.appendChild(controls); fill(true); draw();
+  controls.appendChild(list); controls.appendChild(labelled(t("ui.next.config.provider"), source));
+  var choice = el("div", "model-action");
+  choice.appendChild(picker.row); choice.appendChild(add);
+  controls.appendChild(choice); box.appendChild(controls); fill(true); draw();
   return function () { return shared.map(function (row) { return row.id; }); };
 }
 
@@ -603,7 +607,7 @@ function fallbackBlock() {
         toast(t("ui.next.settings.saved2")); render();
       }, failed: failed });
   });
-  box.appendChild(save);
+  var actions = el("div", "acts"); actions.appendChild(save); box.appendChild(actions);
   return box;
 }
 

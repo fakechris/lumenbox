@@ -2060,11 +2060,9 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
     const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
     const last = transcript.at(-1);
     assert.ok(last && !("kind" in last), "something was recorded");
-    assert.match(last.text, /ended without anything to report/);
-    // And it says the distinction that matters: no answer is not the same as an empty answer.
-    assert.match(last.text, /not an empty one/);
+    assert.match(last.text, /No reply.*try again/i);
     // The watcher is told too, not just the file.
-    assert.ok(events.some(event => event.type === "text" && /ended without/.test(event.delta ?? "")));
+    assert.ok(events.some(event => event.type === "text" && event.delta === last.text));
     // INV-775: the note is the host's, not the agent's — on the record, never delivered as a reply.
     assert.equal(last.host, true);
     assert.equal(replyForMessage(transcript, "m-test"), "", "the boilerplate is not the agent's reply");

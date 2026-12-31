@@ -223,7 +223,7 @@ function previewBlock() {
     });
     picture.addEventListener("error", function () {
       if (!currentImage()) return;
-      fetch(href).then(function (response) {
+      fetch(href, { headers: { "accept-language": "{{@locale}}" } }).then(function (response) {
         if (response.ok) return response.blob().then(function () {
           if (!currentImage()) return;
           screen2.previewFailure = "file-render-failed"; screen2.previewError = t("ui.next.screen.imagePreviewFailed"); renderScreen();
@@ -439,8 +439,8 @@ function renderScreen() {
   if (beside) screenArrive();
   if (beside && screen2.drawnKey && body.clientHeight) screen2.at[screen2.drawnKey] = body.scrollTop;
   var agent = next.agents[chat.agentId], key = beside && agent && screen2.open && next.view === "chat" ? screenKey(agent) : "";
-  var turned = key !== screen2.drawnKey, press = beside ? store.ui.answerPress : null;
-  if (press && !turned && body.contains(press.on)) { press.redraw = true; return; } // Send is held down here: its button stays until the click is over (holdAnswerPress)
+  var turned = key !== screen2.drawnKey;
+  if (beside && !turned && pressHolds(renderScreen, body)) return;
   if (turned) {
     screen2.turns++;
     if (screen2.drawnKey) screen2.folds[screen2.drawnKey] = keepEdits(body).open;

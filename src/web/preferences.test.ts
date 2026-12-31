@@ -59,6 +59,9 @@ test("the routes: /api/me carries the preferences, a post changes them, and a re
 
     const me = (await (await fetch(`${base}/api/me`, { headers })).json()) as { preferences: Record<string, unknown> };
     assert.deepEqual(me.preferences, {});
+    const impersonate = await fetch(base + "/api/me/preferences", { method: "POST", headers,
+      body: JSON.stringify({ historyLab: true, person: "reader" }) });
+    assert.equal(impersonate.status, 403);
     const set = await fetch(`${base}/api/me/preferences`, { method: "POST", headers, body: JSON.stringify({ groupBy: "az", team: "media" }) });
     assert.equal(set.status, 200);
     const again = (await (await fetch(`${base}/api/me`, { headers })).json()) as { preferences: Record<string, unknown> };

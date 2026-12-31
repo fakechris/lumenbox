@@ -56,6 +56,7 @@ export const FORK_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** What recovery needs of the host; the orchestrator is one. */
 export interface ForkHost {
+  tasks?: import("./tasks.ts").TaskStore;
   registry: AgentRegistry;
   bus: AgentBus;
   pendingWork: PendingWork | undefined;
@@ -141,7 +142,8 @@ export function continueForks(host: ForkHost): { continued: number; failed: numb
     const work = fork.workId !== undefined ? host.bus.workAttention?.forId(fork.agentId, fork.parent, fork.workId) : undefined;
     const box = host.boxFor(agent.id);
     void reportWhenDone(
-      { agent, bus: host.bus, registry: host.registry, pendingWork: ledger, ...(box !== undefined ? { box } : {}), ...(work !== undefined ? { work } : {}), ...(fork.workId !== undefined ? { workId: fork.workId } : {}) },
+      { agent, bus: host.bus, registry: host.registry, pendingWork: ledger, tasks: host.tasks,
+         ...(box !== undefined ? { box } : {}), ...(work !== undefined ? { work } : {}), ...(fork.workId !== undefined ? { workId: fork.workId } : {}) },
       fork,
       () => host.turns?.interrupted({ includeForks: true }).some(turnOf(fork)) === true
     );

@@ -78,6 +78,50 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
+test("sharing a Skill from a fresh box can post a private preview without installing the export extension (INV-3919)", async () => {
+  const root = "/home/box/work";
+  const source = root + "/skills/org-skill-hello/SKILL.md";
+  const skill = "---\ndescription: Say hello\n---\nWrite a local greeting.";
+  const draft = root + "/skill-drafts/org-skill-hello.json";
+  const links: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: ["把 org-skill-hello 这个 Skill 分享给组织。"],
+    files: { [source]: skill },
+    templates: { stage: () => assert.fail("Preview must not stage a whole-bot template") },
+    onEvent: event => { if (event.type === "told") links.push(event.text); },
+    script: ({ round, messages }) => {
+      if (round === 0) return { call: "FindMcpTool", input: { tool: "PackTemplate" } };
+      if (round === 1) {
+        const result = JSON.stringify(messages.at(-1));
+        assert.match(result, /preparing a private preview without a separate/);
+        assert.match(result, /skill-drafts\/<slug>\.json/);
+        return { call: "read_file", input: { path: source } };
+      }
+      const input = { tool: "PackTemplate", arguments: { description: "Say hello", skill_draft: "org-skill-hello" } };
+      if (round === 2) return { call: "UseMcpTool", input };
+      if (round === 3) {
+        assert.match(JSON.stringify(messages.at(-1)), /draft file|could not read|could not open/i);
+        return { call: "write_file", input: { path: draft, content: JSON.stringify({
+          format: "skill-share/1", slug: "org-skill-hello", description: "Say hello",
+          setup: "No setup needed.", instructions: "Write a local greeting.",
+        }) } };
+      }
+      if (round === 4) return { call: "UseMcpTool", input };
+      return { say: "请查看草稿，确认后提交给管理员审阅。" };
+    },
+  });
+  try {
+    assert.equal(episode.score.questions, 0);
+    assert.equal(episode.files.get(source), skill);
+    assert.equal(episode.files.has(root + "/skills/export-template/SKILL.md"), false);
+    assert.equal(links.length, 1);
+    assert.match(links[0]!, /查看提报内容.*skillDraft=org-skill-hello.*digest=/);
+  } finally {
+    episode.cleanup();
+  }
+});
+
 test("a rejected provider key leaves a safe, specific work blocker (INV-2108)", async () => {
   for (const status of [401, 400, 200]) {
     const tasks = new TaskStore(null);
@@ -110,7 +154,8 @@ for (const recovers of [true, false]) {
   test(`empty reply after successful tools (INV-2032, ${recovers ? "recovers" : "explains how to retry"})`, async t => {
     const greeting = "Hello! I'm Ada. How can I help?";
     const events: string[] = [];
-    const tasks = new TaskStore(null);
+    const path = join(tempDir("empty-reply-"), "tasks.jsonl");
+    const tasks = new TaskStore(path);
     let toolList: string[] = [];
     const trigger = DEFAULT_POLICY.triggerTokens;
     const envTrigger = process.env.AGENTBOX_COMPACT_AT_TOKENS;
@@ -163,10 +208,14 @@ for (const recovers of [true, false]) {
       assert.equal(transcript.filter(entry => "kind" in entry && entry.kind === "results").length, 2, "the unsolicited repeat never ran");
       const last = transcript.at(-1);
       assert.ok(last?.role === "assistant" && "text" in last);
+      const restored = new WorkAttention(undefined, undefined, new TaskStore(path).workRoots);
+      const state = restored.byId(tasks.list().find(row => row.workRoot?.automatic)!.workRoot!.state.id)!;
+      assert.equal(state.status, recovers ? "answered" : "waiting");
+      assert.equal(state.wait, recovers ? undefined : "empty_output");
       if (recovers) {
         assert.equal(last.text, greeting);
       } else {
-        assert.match(last.text, /model returned no text.*Ask again/);
+        assert.match(last.text, /No reply.*try again/i);
         assert.equal(last.host, true);
         assert.ok(events.includes(last.text), "the watcher receives the actionable reason");
         const task = tasks.list().find(row => row.workRoot?.automatic);
@@ -6638,6 +6687,53 @@ test("an agent finds what a teammate decided in another conversation, reads it b
   }
 });
 
+test("a recap on main can find this agent's earlier topic without mistaking a teammate's files for chat (INV-3989)", async () => {
+  const { transcriptIndexFor } = await import("./transcript-index.ts");
+  const other = "feishu-oc_planning";
+  let phase = 0, hint = "", hits = "", source = "", self = "";
+  const episode = await runEpisode({
+    team: [{ name: "Atlas" }, { name: "Nova" }], says: [],
+    script: ({ messages }) => {
+      const last = JSON.stringify(messages.at(-1)).replaceAll("\\n", "\n").replaceAll('\\"', '"');
+      switch (phase++) {
+        case 0: return { say: "收到，周三复核样稿。" };
+        case 1: return { call: "UseMcpTool", input: { tool: "ReadHistory", arguments: {} } };
+        case 2: {
+          hint = last;
+          const args = /SearchHistory\((\{[^}]+\})\)/.exec(hint);
+          if (!args) return { say: "只能看到当前会话。" };
+          return { call: "UseMcpTool", input: { tool: "SearchHistory", arguments: JSON.parse(args[1]!) } };
+        }
+        case 3: {
+          hits = last;
+          const match = /you · (feishu-oc_planning) (\S+) ·/.exec(hits);
+          if (!match) return { say: "没有找到可核对的旧话题。" };
+          return { call: "ReadHistory", input: { conversation: match[1], around: match[2] } };
+        }
+        default:
+          source = last;
+          return { say: source.includes("周三复核样稿") ? "飞书话题里，我们约好周三复核样稿。" : "无法确认。" };
+      }
+    },
+    drive: async ({ registry, frontId, bus, say }) => {
+      self = frontId;
+      registry.appendTranscript(registry.resolve("Nova").id, { role: "assistant", text: "Nova unrelated draft", at: new Date().toISOString() });
+      bus.sendFromUser(frontId, "我们约好周三复核样稿。", fixtureAdmission({ conversation: other }));
+      await bus.wake(frontId); await bus.idle();
+      await say("总结一下之前我们都讨论过什么");
+      transcriptIndexFor(registry).close();
+    },
+  });
+  try {
+    assert.match(hint, /SearchHistory/);
+    assert.ok(hint.includes(self));
+    assert.doesNotMatch(hint, /周三复核样稿/);
+    assert.match(hits, /feishu-oc_planning/);
+    assert.doesNotMatch(hits, /总结一下之前|Nova unrelated draft/);
+    assert.match(source, /周三复核样稿/);
+  } finally { episode.cleanup(); }
+});
+
 test("delegated, colleague reported, coordinator converges (INV-2037)", async () => {
   // Ada asked Rex to check example.com's title and then kept her turn open, checking in a loop instead
   // of ending it. Rex reported in seconds; Ada never read it and ran to her turn budget, and the operator
@@ -6916,7 +7012,14 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   let memberConfirmed = false;
   const agree = "agree hello-tool", decline = "decline hello-tool";
   const authorized = "I’ve authorized";
-  const consent = 'Run these commands in my sandbox? sh scripts/install.sh; test -x "$LUMENBOX_TOOLS/bin/hello"; sh scripts/hello login; test -s "$LUMENBOX_TOOLS/state/hello-tool/session"';
+  const consent = [
+    "Run these commands in my sandbox from the Skill directory?",
+    "sh scripts/install.sh",
+    'test -x "$LUMENBOX_TOOLS/bin/hello"',
+    "sh scripts/hello login",
+    "sh scripts/hello login --status",
+    "sh scripts/hello whoami",
+  ].join("\n");
   const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
   const result = await runEpisode({
     team: [{ name: "Ada" }], says: [], principalId: "jo",
@@ -6930,7 +7033,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
       if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
         assert.match(last, /publish page checked the selected version/);
         assert.match(last, /Sending this setup draft is not consent/);
-        assert.match(last, /show the exact install, sign-in and check commands/);
+        assert.match(last, /show the exact install, sign-in and check commands.*in the question field/);
+        assert.match(last, /Do not put them in a separate message/);
         assert.ok(last.includes(authorized));
         assert.ok(last.includes(agree) && last.includes(decline));
         return { call: "AskUser", input: { question: consent, options: [agree, decline], default: "Run nothing." } };
@@ -6957,6 +7061,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   try {
     const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
     assert.deepEqual(calls.map(entry => entry.input?.question), [consent, question]);
+    const first = result.observations.findIndex(entry => entry.name === "AskUser:delivered");
+    assert.ok(first < result.observations.findIndex(entry => entry.name === "bash"), "the commands are shown in Needs you before any execution");
     assert.deepEqual(result.observations.find(entry => entry.name === "AskUser" && entry.input?.question === question)?.input?.options, [authorized]);
     assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
   } finally {

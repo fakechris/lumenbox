@@ -6,7 +6,7 @@
  */
 import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
 import { CARD, DRAWN, FILE, SETUP } from "./walk-script.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
@@ -14,6 +14,11 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+const simulatorBold = (page, bubble) => page.locator(`.thread ${bubble} p`).filter({ hasText: "还需要接入" }).evaluate(p => {
+  const bold = p.querySelector("strong");
+  return bold?.textContent.startsWith("Xcode") && bold.textContent.endsWith("和点击。") && bold.querySelector("code")?.textContent === "simctl"
+    && bold.nextSibling?.textContent.startsWith("还需要接入") && !p.textContent.includes("**");
+});
 const checkApprovalStep = async (c, settled = false) => {
   const fold = c.page.locator(".thread details.fold").filter({ has: c.page.locator(".step-what", { hasText: "OpsOne" }) }).last();
   const text = await fold.count() ? await fold.textContent() : "";
@@ -179,8 +184,10 @@ export const STEPS = [
         c.memberApproval = await approval.getByText("OpsOne", { exact: false }).count() > 0;
         await c.page.goto(location);
         await c.page.locator('[data-nav="settings"]').click();
-        await c.page.locator('[data-settings-pane="team"]').click();
-        const facts = c.page.locator(".settings-stage section").filter({ has: c.page.getByRole("heading", { name: c.t("ui.next.waits.operational"), exact: true }) });
+        await c.page.locator('.settings-nav a[href="/admin#home"]').waitFor();
+        await c.page.goto(base+"/admin?lang="+c.lang+"#access");
+        const access = c.page.frameLocator("iframe");
+        const facts = access.locator("#view section").filter({ has: access.getByRole("heading", { name: c.t("ui.next.waits.operational"), exact: true }) });
         await facts.getByText(c.t("ui.next.waits.approval"), { exact: true }).waitFor({ timeout: 15000 });
         c.memberWaitFactsOnly = !inc(await facts.innerText(), "OpsOne") && await facts.getByRole("button").count() === 0;
         await approval.getByRole("button", { name: c.t("ui.next.act.deny"), exact: true }).click();
@@ -295,7 +302,7 @@ export const STEPS = [
       const item = { ref: "desk-review", kind: "exception", title: "watch@box_internal — A serious risk needs review.", detail: "Review the routine in Automations.",
         with: "Ada", ignored: { code: "failure-stays" }, decision: true, place: { view: "auto", routine: "watch", boxId: "box_internal" },
         duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
-      let hidden = false;
+      let hidden = false, historyOnly = false;
       const repeat = [1,2].map(i => ({ ...item, agentId: "ada", ref: "input-" + i, dutyView: { hidden: false, snapshot: "visible-" + i },
         duty: { process: "watch", kind: "input", version: 0, at: "2026-12-01T00:00:00Z" } }));
       const expired = [1,2].map(i => ({ kind: "exception", ref: "expired-" + i, title: "Expired", detail: "Not sent",
@@ -303,7 +310,7 @@ export const STEPS = [
         expired: { unsent: true, target: "group", boxId: "one", at: "2026-12-01T00:00:00Z" } }));
       const seen = [];
       const routes = [
-        ["**/api/attention*", r => r.fulfill({ json: { mine: hidden ? [item] : [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
+        ["**/api/attention*", r => r.fulfill({ json: { mine: historyOnly ? [] : hidden ? [item] : [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
           history: [{ ...expired[0], ref: "past" }, ...(hidden ? repeat.map((x, i) => ({ ...x, dutyView: { hidden: true, snapshot: "hidden-" + (i+1) } })) : [])] } })],
         ["**/api/outbox/decide", r => {
           const b = r.request().postDataJSON();
@@ -384,6 +391,18 @@ export const STEPS = [
             change.items.every((x,i) => x.id === "input-" + (i+1) && x.snapshot === prefix + (i+1)), "archive lost its reviewed scope or snapshot"));
           if (action === "archive" && !await restore.isVisible()) await history.locator(":scope > summary").click();
         }
+        await page.setViewportSize(size);
+        historyOnly = true;
+        const changes = posts.length;
+        await c.open();
+        await page.locator('[data-nav="work"]').click();
+        c.dutyReview.push(...want(!await page.locator("#needs-meta button").count() && !await page.locator("#inbox-link").isVisible(),
+          "history alone left a reminder in the sidebar"));
+        await page.locator("#work-notices").click({ timeout: 5000 });
+        await history.locator(".row").waitFor({ timeout: 5000 });
+        await history.locator(":scope > summary").click();
+        c.dutyReview.push(...want(!await history.locator(".row").isVisible() && posts.length === changes && seen.length === 2,
+          "opening or closing past notices changed a request or receipt"));
       } finally {
         for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
         await page.setViewportSize(size);
@@ -402,7 +421,18 @@ export const STEPS = [
     name: "a message sent: the agent works and the working line says what it is doing",
     // Read while it works: the first step starts within a second, and the line must name it, whatever it says.
     act: async c => { await c.send(c.w.report); await until(c.page, async () => (await c.seen()).live.length > 0, 10000); await c.page.waitForTimeout(900); },
-    expect: async (_c, seen) => want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+    expect: async (c, seen) => {
+      const order = await c.page.locator(".thread").evaluate((thread, title) => {
+        const question = [...thread.querySelectorAll(".msg-me")].find(node => node.textContent.includes(title));
+        const pin = [...thread.querySelectorAll("button.pin")].find(node => node.textContent.includes(title));
+        const live = thread.querySelector(".livebar");
+        return [question, pin, live].map(node => node?.getBoundingClientRect().top ?? null);
+      }, c.w.report);
+      return [
+        ...want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+        ...want(order.every(y => y !== null) && order[0] < order[1] && order[1] < order[2], "request, task and progress out of order: " + JSON.stringify(order)),
+      ];
+    },
     needs: 0,
     reload: "mid-turn",
   },
@@ -501,6 +531,22 @@ export const STEPS = [
       ...want(inc(c.interrupted.detail, c.interrupted.said), `the recorded reason is not shown under it: "${c.interrupted.detail}"`),
       ...want(c.interrupted.after === 0, "the line stayed after the request was no longer interrupted"),
     ],
+    needs: 0,
+  },
+  {
+    name: "a historical unopened turn explains what to check without claiming the previous reply failed",
+    act: async c => {
+      const pattern = "**/api/progress?*", said = "the turn returned before it opened";
+      const serve = route => route.fulfill({ json: { attention: { status: "waiting", wait: "interrupted", reason: said, said } } });
+      await c.page.route(pattern, serve);
+      try {
+        await c.page.evaluate(() => loadThread());
+        const line = c.page.locator(".thread [data-interrupted]");
+        await line.waitFor({ state: "visible", timeout: 8000 });
+        c.unopened = await line.innerText();
+      } finally { await c.page.unroute(pattern, serve); await c.page.evaluate(() => loadThread()); }
+    },
+    expect: async c => want(c.unopened === c.t("ui.work.noStart"), "an unopened attempt leaked its internal reason or claimed interruption"),
     needs: 0,
   },
   {
@@ -1096,6 +1142,16 @@ export const STEPS = [
     note: c => `ended ${c.endedIn} ms after the press; turn/execution IDs ${JSON.stringify(c.stopIds)}`,
   },
   {
+    name: "a missing reply stays a localized host notice after reload",
+    act: async c => { await c.send(c.w.modelEmpty); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.empty")), "missing localized empty reply notice"),
+      ...want(!seen.bubbles.some(b => inc(b.text, c.t("ui.next.chat.ended.empty"))), "host notice appeared as an answer"),
+    ],
+    needs: 0,
+    reload: "stays",
+  },
+  {
     name: "model authentication failure keeps recovery advice after reload",
     act: async c => { await c.send(c.w.modelAuth); await c.idle(); },
     expect: async (c, seen) => [
@@ -1145,9 +1201,11 @@ export const STEPS = [
       const landing = await c.page.evaluate(readQuestionLanding, target);
       await c.shown(c.said.at(-1));
       c.questionCardLandingBox = landing;
+      c.questionCardText = await c.page.locator(".thread .ask[data-question-id='" + c.questionId + "'] .ask-question").innerText();
       c.questionCardOnLanding = Boolean(landing.card && landing.view && landing.card.bottom > landing.view.top && landing.card.top < landing.view.bottom);
     },
     expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+      ...want(c.questionCardText?.includes("sh scripts/install.sh\nsh scripts/verify.sh"), "the card does not show exact commands on separate lines"),
       ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id"),
       ...want(c.questionCardOnLanding, `Inbox opened the topic but left its pending question outside the viewport: ${JSON.stringify(c.questionCardLandingBox)}`)],
     needs: 1,
@@ -2119,6 +2177,21 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "Chinese bold with inline code ends at the sentence boundary while streaming and after reopening",
+    act: async c => {
+      await c.send(c.w.simulator);
+      await c.page.locator(".thread [data-live-bubble]").filter({ hasText: "还需要接入" }).waitFor({ timeout: 10000 });
+      c.liveBold = await simulatorBold(c.page, "[data-live-bubble]");
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.liveBold, "the streamed sentence lost bold or exposed stars"),
+      ...want(await simulatorBold(c.page, ".msg"), "the saved sentence lost bold or exposed stars"),
+    ],
+    needs: 0,
+    reload: "after the simulator answer",
+  },
+  {
     // INV-2767: a turn's end took its words off the page before the record holding them was read again, so the redraw the
     // page's own refresh makes 400 ms on showed neither, and the answer vanished until the slow read came back.
     name: "on a slow server the agent's last words stay on the page from the turn's end until the record is read",
@@ -2502,6 +2575,48 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the file",
+  },
+  {
+    name: "a child result remains readable without the internal fork notice",
+    reportFixture: true,
+    needs: 0,
+    act: async c => {
+      const chip = c.page.locator(".thread .fork-chip").filter({ hasText: "Verify report figures" });
+      await chip.waitFor();
+      const preserved = async () => {
+        const progress = await c.get(`/api/progress?agent=${c.meta.agent}&conversation=main`);
+        return progress.attention?.wait === "confirmation" && await c.page.locator(".thread [data-interrupted]").count() === 0 &&
+          !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      };
+      c.beforeReload = await preserved();
+      await c.page.reload();
+      await c.idle();
+      await chip.waitFor();
+      c.afterReload = await preserved();
+      await chip.click();
+      await c.page.locator("#screen-body .thread").getByText("All 120 items were counted.", { exact: true }).waitFor();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => want(c.beforeReload && c.afterReload, "replay lost the approval wait, interrupted the request or exposed the internal reminder"),
+  },
+  {
+    name: "a historical report link previews and downloads its own delivered version",
+    reportFixture: true,
+    needs: 0,
+    act: async c => {
+      const link = c.page.locator(".thread").getByRole("link", { name: "下载报告", exact: true });
+      await link.click();
+      const preview = c.page.locator("#panel-inner .preview").filter({ hasText: "Original report snapshot" });
+      await preview.waitFor();
+      // Browser downloads, unlike the walk's fetches, do not carry its extra headers.
+      await c.page.context().addCookies([{ name: "agentbox_ui", value: "walk", url: c.meta.base, httpOnly: true }]);
+      const [download] = await Promise.all([c.page.waitForEvent("download"), preview.locator("a[download]").click()]);
+      const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+      c.historySaved = download.suggestedFilename() === "对比研究.md" &&
+        digest(readFileSync(await download.path())) === digest("Original report snapshot");
+    },
+    expect: async c => want(c.historySaved,
+      "the historical preview's download did not match the original snapshot"),
   },
   {
     // INV-2769: a file the agent sent, its copy kept as sent; once the store's limit lets the copy go, the thread says so under the file.
@@ -3315,6 +3430,29 @@ export const STEPS = [
       await c.open(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
       const lines = n => Array.from({ length: 8 }, (_, i) => `Synthetic place ${n}, line ${i + 1}.`).join("\n");
       for (const n of [1, 2, 3]) { await c.send(lines(n)); await c.idle(); }
+      // Hold the real messages fixed across a tool pause. Place the top edge
+      // inside a message, where the old idle renderer made room under the last one.
+      c.pauseOffsets = await c.page.evaluate(() => {
+        const view = document.getElementById("view"), thread = view.querySelector(".thread");
+        const live = chat.live, spacer = document.createElement("div");
+        try {
+          chat.live = { text: "Working" };
+          scrollToEnd(view);
+          const top = view.getBoundingClientRect().top;
+          const row = [...thread.children].map(n => n.getBoundingClientRect()).find(r => r.bottom > top + 24 && r.height > 30);
+          if (!row || !view.scrollTop) throw Error("No scrollable message for the tool pause");
+          spacer.style.height = Math.round(row.bottom - top - 20) + "px";
+          thread.append(spacer);
+          const working = chat.live;
+          return [working, null, working].map(phase => {
+            chat.live = phase;
+            scrollToEnd(view);
+            return view.scrollTop;
+          });
+        } finally {
+          spacer.remove(); chat.live = live; scrollToEnd(view);
+        }
+      });
       const at = key => c.page.evaluate(key => {
         const view = document.getElementById("view"), top = view.getBoundingClientRect().top, nodes = [...view.querySelectorAll(".thread [data-entry-key]")];
         const node = key ? nodes.find(one => one.dataset.entryKey === key) : nodes.find(one => one.getBoundingClientRect().bottom > top + 5 && one.getBoundingClientRect().top < top + view.clientHeight);
@@ -3374,6 +3512,7 @@ export const STEPS = [
     },
     // The same message, found both times: a missing one has no place to compare.
     expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
+      ...want(Math.max(...c.pauseOffsets) - Math.min(...c.pauseOffsets) <= 1, "tool pause moved the conversation: " + c.pauseOffsets),
       ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
       ...want(c.jumpClear, "Latest is missing or covers the message being read"),
       ...want(c.readNew === false, "the older messages read in are announced as new"),
@@ -4127,25 +4266,28 @@ export const STEPS = [
   {
     // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
     // check with no known storage is visible for review. Publish under distinct names so neither case replaces the other.
-    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; an opaque check warns without preventing publication",
+    name: "Admin → Skills: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; an opaque check warns without preventing publication",
     act: async c => {
+      await c.page.goto(new URL("/?view=settings&pane=skills&lang="+c.lang,c.page.url()).href);
+      await c.page.locator('[data-skills-tab="installed"]').waitFor();
+      if(await c.page.locator('[data-skills-tab="offer"],[data-skills-tab="org"]').count())throw Error("Personal skill workspace showed organisation controls");
+      await c.page.evaluate(()=>openSettingsPane("model"));
+      await c.page.locator('[data-model-tab]').first().waitFor();
       await c.addOtherPerson();
       try {
         const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
         await c.api("/api/org-skills/publish", { files });
         const unkept = { "SKILL.md": files["SKILL.md"].replace(/^name: .*$/m, "name: Opaque tool").replace(/^installed: .*$/m, "installed: command -v hello") };
         c.opaqueSkill = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept });
-        await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
-        const intTab = c.page.locator('[data-team-tab="integrations"]');
-        await intTab.waitFor({ state: "visible", timeout: 15000 });
-        await intTab.click();
-        const row = c.page.locator('[data-org-skill="hello-tool"]');
+        await c.page.goto(new URL("/admin?lang="+c.lang+"#skills",c.page.url()).href);
+        const editor=c.page.frameLocator("iframe");
+        const row = editor.locator('[data-org-skill="hello-tool"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.locator("summary").first().click();
         const block = row.locator("[data-org-skill-setup]");
         await block.waitFor({ state: "visible", timeout: 5000 });
         c.setupBlock = await block.innerText();
-        const opaque = c.page.locator('[data-org-skill="opaque-tool"]');
+        const opaque = editor.locator('[data-org-skill="opaque-tool"]');
         await opaque.locator("summary").first().click();
         c.opaqueBlock = await opaque.locator("[data-org-skill-setup]").innerText();
         c.opaqueWarnings = await opaque.locator("[data-org-skill-warning]").allInnerTexts();
@@ -4189,6 +4331,20 @@ export const STEPS = [
       const redraw = () => c.page.evaluate(() => render());
       await search.click(); await redraw(); await c.page.keyboard.type("zzz-no-"); await redraw(); await c.page.keyboard.type("settings-match");
       c.filterTyped = await search.inputValue();
+      // The model's forms keep their words in a draft; somebody typing in one stays in it all the same (INV-3920).
+      await c.page.evaluate(() => { settings.filter = ""; openSettingsPane("model"); });
+      await until(c.page, () => c.page.evaluate(() => !!model.config && !!document.querySelector("#set-user-agent")), 10000, 50); await c.idle();
+      await c.page.evaluate(() => document.querySelectorAll("[data-own-state] details").forEach(fold => { fold.open = true; }));
+      c.modelTyped = [];
+      for (const type of ["text", "password", "number"]) {
+        const fields = c.page.locator(`[data-own-state] input[type="${type}"]:visible, ${type === "text" ? "[data-own-state] input:not([type]):visible" : "x-none"}`);
+        for (let i = 0; i < await fields.count(); i++) {
+          const field = fields.nth(i); await field.fill(""); await field.click();
+          await c.page.keyboard.type("12"); await redraw(); await c.page.keyboard.type("34");
+          c.modelTyped.push([type, await field.inputValue()]);
+        }
+      }
+      await c.page.evaluate(() => { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; openSettingsPane("mine"); settings.filter = "zzz-no-settings-match"; render(); });
       await c.page.getByRole("button", { name: c.t("ui.next.settings.filterClear") }).click({ timeout: 5000 });
       c.filterCleared = await search.inputValue() === "";
       c.settingsGroups = await c.page.locator("[data-settings-group]").evaluateAll(nodes => nodes.map(n => n.dataset.settingsGroup));
@@ -4212,6 +4368,7 @@ export const STEPS = [
     expect: async c => [
       ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
       ...want(c.filterTyped === "zzz-no-settings-match", `settings search lost what was typed when the page was drawn again: "${c.filterTyped}"`),
+      ...want(["text", "password", "number"].every(type => c.modelTyped.some(one => one[0] === type)) && c.modelTyped.every(one => one[1] === "1234"), `a model form lost what was typed when the page was drawn again: ${JSON.stringify(c.modelTyped)}`),
       ...want(c.filterCleared, "settings search still shows the cleared filter"),
       ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
       ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),

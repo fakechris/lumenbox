@@ -7,7 +7,9 @@ import type { ToolContext } from "./tools.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 
 export type DraftReads = Pick<OutboxDrafts, "newId" | "record" | "waitingRoutine"> & Partial<Pick<OutboxDrafts, "list">>;
-export type OwnRuns = (selector: string, from?: number, work?: CurrentWork, sources?: WorkSources) => string;
+export type OwnRuns = ((selector: string, from?: number, work?: CurrentWork, sources?: WorkSources) => string) & {
+  reviews?: (slug: string | undefined, from: number) => Promise<string>;
+};
 type WorkSources = Pick<ToolContext, "tasks" | "jobWatch" | "outbox">;
 export type Turns = Pick<TurnLedger, "executionRecords">;
 const limit = 16;
@@ -16,7 +18,7 @@ const page = (events: object[], from: number, source: string, availability: stri
   JSON.stringify({ source, availability, ...info, from, total: events.length,
     ...(events.length > from + limit ? { nextFrom: from + limit } : {}), events: events.slice(from, from + limit) });
 
-export function ownHistory(context: ToolContext, input: Record<string, unknown>) {
+export async function ownHistory(context: ToolContext, input: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
   if (!context.ownRuns || context.side || context.audit || input.agent !== undefined)
     return { text: "Only your own run history is available in a regular turn.", isError: true };
   const from = input.from ?? 0;
@@ -24,6 +26,11 @@ export function ownHistory(context: ToolContext, input: Record<string, unknown>)
     return { text: "Use a non-negative integer for from.", isError: true };
   try {
     const selector = String(input.runs);
+    const services = /^:services(?:\/([A-Za-z0-9_.-]+))?$/.exec(selector);
+    if (services) {
+      const unavailable = () => ({ text: "Service review records unavailable. Retry the read.", isError: true });
+      return context.ownRuns.reviews?.(services[1], from).then(text => ({ text }), unavailable) ?? unavailable();
+    }
     const work = selector === "@" && context.work ? context.bus.workAttention?.byId(context.work.id) : undefined;
     return { text: context.ownRuns(selector, from, work, context) };
   } catch {

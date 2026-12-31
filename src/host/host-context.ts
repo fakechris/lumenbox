@@ -37,6 +37,7 @@ import { forgotten } from "./recap.ts";
 
 /** One named piece of the volatile tier. */
 export interface ContextSection {
+  brief?: () => string;
   name: string;
   text: string;
 }
@@ -61,6 +62,8 @@ export interface HostContextInput {
   /** The transcript this turn's history is read from. */
   transcript: string;
   audience: readonly unknown[];
+  /** Callback tails are temporary. A human may reuse only the current uninterrupted audience chain. */
+  replay?: "same-audience" | "current-only";
   /** Every memory and organisation item this turn may be shown, the recalls it is shown, and the text of the sections that quote others. */
   kept: MemoryRecall["records"];
   shown: readonly MemoryRecall[];
@@ -73,7 +76,7 @@ export interface HostContextInput {
   triggerTokens: number;
   /** Opt-in allowance for replaceable section bodies only. Never trims the initial snapshot,
    * withdrawals, mandatory instructions or the framing around a change. */
-  deltaBudget?: { bytes: number; deferrable: readonly string[] };
+  deltaBudget?: { bytes: number; deferrable: readonly string[]; descriptionsOnly?: boolean; active?: () => boolean };
 }
 
 type Entry = { role?: string; kind?: string; text?: string; at?: string; turnId?: string; blocks?: { type?: string; name?: string }[] };
@@ -115,7 +118,7 @@ export function contextAfter(entry: object): string {
 export const WHOLE = "Assembled by the host for this turn: the tasks, plan, memory and roster that would otherwise be system text.";
 
 /** The whole tier, as the newest message carries it. */
-export function wholeContext(volatile: string): string {
+export function wholeContext(volatile: string, canKeep = false): string {
   return (
     `<host_context>\n${WHOLE} Not the person's words — the request is the message above.\n\n${volatile}\n</host_context>`
   );
@@ -155,6 +158,7 @@ function read(path: string): Sent[] {
 
 /** One turn's view of what earlier turns of the same audience were sent. */
 export class HostContext {
+  private sizes?: { base: boolean; sections: Record<string, number>; delayed: number; restored: number };
   private readonly path: string;
   private readonly audience: string;
   private readonly allowed: ReadonlySet<string>;
@@ -180,7 +184,7 @@ export class HostContext {
    * next message carries the whole tier.
    */
   place<T>(history: readonly T[]): T[] {
-    this.pending = undefined;
+    this.pending = undefined; this.sizes = undefined;
     const records = this.chain();
     const chain = new Map(records.map(one => [keyOf(one), one]));
     const window = activeWindow(history as unknown as HistoryEntry[]).slice(-this.input.limit) as Entry[];
@@ -190,7 +194,11 @@ export class HostContext {
       .flatMap(entry => entry.kind === "blocks" ? entry.blocks ?? [] : [])
       .flatMap(block => block.type === "tool_use" ? WRITTEN_BY[block.name ?? ""] ?? [] : []));
     const whole = seen.length > 0 && seen.length === records.length && seen.every((r, i) => r === records[i]);
-    this.state = whole ? seen.at(-1)!.state : undefined;
+    // A crash or failed ledger write can leave the previous revision readable.
+    // Never defer again across an opening whose delivery cannot be established.
+    const gap = this.input.deltaBudget?.descriptionsOnly && window.slice(window.findLastIndex(carries) + 1)
+      .some(entry => entry.role === "user" && entry.kind === undefined && entry.text?.trim());
+    this.state = whole && !gap ? seen.at(-1)!.state : undefined;
     return history.map(entry => {
       const one = chain.get(keyOf(entry as Entry));
       if (one === undefined || (entry as Entry).kind !== undefined || (entry as Entry).role !== "user") return entry;
@@ -203,8 +211,13 @@ export class HostContext {
   /** The newest whole tier this audience was sent and the changes after it, while all of it may still be shown. */
   private chain(): Sent[] {
     const file = this.initial ? undefined : fileVersion(this.path);
-    const mine = read(this.path).filter(one => one.audience === this.audience);
+    const records = read(this.path);
+    const mine = records.filter(one => one.audience === this.audience);
     this.initial ??= { file, revision: mine.length ? digest(mine.at(-1)) : undefined };
+    // Re-inserting an old lane's context would invalidate the transcript all
+    // the way back to its first turn. Start with fresh facts at the new tail.
+    if (this.input.replay === "current-only" ||
+        (this.input.replay === "same-audience" && records.at(-1)?.audience !== this.audience)) return [];
     const chain = mine.slice(Math.max(0, mine.findLastIndex(one => one.base)));
     if (chain[0]?.base !== true || !chain.every(one => one.memory.every(id => this.allowed.has(id)))) return [];
     if (chain.some((r, i) => i > 0 && r.previous !== undefined && r.previous !== digest(chain[i - 1]))) return [];
@@ -213,17 +226,34 @@ export class HostContext {
   }
 
   /** What the newest message carries: the whole tier, or what differs from what the history already holds. */
-  tail(all: readonly ContextSection[], volatile: string): string {
+  tail(all: readonly ContextSection[], volatile: string, canKeep = false): string {
     const sections = all.filter(section => section.text.trim() !== "");
     let state: Sent["state"] = sections.map(section => [section.name, digest(section.text), headingsOf(section)]);
-    const prepare = (rendered: string) => {
+    const budget = this.input.deltaBudget;
+    let delayed = 0, restored = 0;
+    const prepare = (rendered: string, shown = sections) => {
+      if (budget?.descriptionsOnly) this.sizes = { base: !this.state, delayed, restored,
+        sections: Object.fromEntries(shown.map(s => [s.name, Buffer.byteLength(s.text)])) };
       this.pending = { record: { base: this.state === undefined, state }, rendered };
       return rendered;
     };
     if (this.state === undefined) return prepare(wholeContext(volatile));
     const before = new Map(this.state.map(([name, was]) => [name, was]));
-    const budget = this.input.deltaBudget;
-    if (budget) {
+    if (budget?.descriptionsOnly) {
+      const index = sections.findIndex(s => s.name === "team");
+      const team = sections[index], old = before.get("team");
+      if (team && old?.startsWith("brief:")) restored = Buffer.byteLength(team.text);
+      else if (canKeep && team?.brief && old && old !== state[index]![1] && Buffer.byteLength(team.text) > budget.bytes &&
+          (budget.active?.() ?? true)) {
+        const brief = team.brief();
+        if (brief.length < team.text.length) {
+          delayed = Buffer.byteLength(team.text) - Buffer.byteLength(brief);
+          const reduced = { name: "team", text: brief };
+          sections[index] = reduced;
+          state[index] = ["team", "brief:" + digest(reduced.text), headingsOf(reduced)];
+        }
+      }
+    } else if (budget) {
       let remaining = Number.isSafeInteger(budget.bytes) ? Math.max(0, budget.bytes) : 0;
       // A deferred replacement must retire its previous value now. Absence from the
       // resulting state also makes its latest authorized value new on the next turn.
@@ -250,7 +280,12 @@ export class HostContext {
     const shares = (name: string) => now.get(name)!.headings.some(one => dropped.includes(one));
     const changed = sections.filter(({ name }) => now.has(name) && (ALWAYS.has(name) || this.written.has(name) || before.get(name) !== now.get(name)!.is || shares(name)));
     const gone = dropped.filter(one => !state.some(([, , headings]) => headings.includes(one)));
-    return prepare(changedContext(changed, gone));
+    return prepare(changedContext(changed, gone), changed);
+  }
+
+  delivered(after: string) {
+    if (this.pending && after.includes(this.pending.rendered)) return this.sizes;
+    return;
   }
 
   /** Records what the message that opened this turn was sent with, before it is sent. */

@@ -267,14 +267,16 @@ function editName(node) {
  * (\`data-edit-key\`: a question's, a draft's, a piece of work's) and is known by it alone, so what was typed for one
  * question is never put in another's box when the list above it changes, and an edit whose thing is gone is dropped
  * (04-F4). Any other field is known by its label and its place among fields with the same label.
+ * Part of a page that keeps its own words (\`data-own-state\`: a draft) is told so: only who is in the field, and where, is carried over (INV-3920).
  */
 function eachField(view, visit) {
   var seen = {};
   view.querySelectorAll("input, textarea, select").forEach(function (node) {
-    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) return;
-    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
-    var name = editName(node); seen[name] = (seen[name] || 0) + 1;
-    visit(node, name + "#" + seen[name]);
+    var own = false;
+    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) own = true;
+    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey, own); return; }
+    var name = (own ? "own:" : "") + (own && node.id ? "#" + node.id : editName(node)); seen[name] = (seen[name] || 0) + 1;
+    visit(node, name + "#" + seen[name], own);
   });
 }
 /** A field the person touched is theirs until it is sent or the view changes: in every part of the page that is drawn again under them (keepEdits). */
@@ -292,26 +294,38 @@ function editSentBy(editKey, body) {
   return [body && body.questionId, body && body.id, body && body.digest].some(function (id) { return !!id && (":" + editKey + ":").indexOf(":" + id + ":") >= 0; });
 }
 
-function holdAnswerPress(event) {
-  if (!event.isPrimary || event.button !== 0) return;
-  var previous = store.ui.answerPress;
-  var press = { drawing: next.drawn, on: event.currentTarget, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
-  store.ui.answerPress = press;
+/**
+ * A control held down stays in the page until it is let go. The browser makes a click only of a press and a release on the same
+ * node, and a redraw puts another there: Allow once was pressed and nothing was sent, without a word (INV-3947). What would have
+ * been drawn meanwhile is drawn after: let go, cancelled, out of the window, or a menu of the browser's own opened over it.
+ */
+function holdPress(event) {
+  var at = event.target, held = store.ui.press;
+  if (!event.isPrimary || event.button !== 0 || event.ctrlKey || !at || !at.closest) return;
+  if (at.closest("select, textarea, input:not([type=checkbox]):not([type=radio])")) return; // a list the browser opens says nothing of the release
+  var on = at.closest("button, a[href], summary, label, input, [role=button]");
+  if (!on) return;
+  var press = { drawing: next.drawn, on: on, again: held ? held.again : [] };
+  store.ui.press = press;
+  function clicked() { if (store.ui.press === press) store.ui.press = null; } // what the click itself draws is drawn at once
   function release(ended) {
-    if (ended.type !== "blur" && ended.pointerId !== event.pointerId) return;
-    window.removeEventListener("pointerup", release, true);
-    window.removeEventListener("pointercancel", release, true);
-    window.removeEventListener("blur", release);
+    if (ended.type === "blur" ? ended.target !== window : ended.type !== "contextmenu" && ended.pointerId !== event.pointerId) return; // a field left for this button blurs too
+    ["pointerup", "pointercancel", "contextmenu", "blur"].forEach(function (kind) { window.removeEventListener(kind, release, true); });
     // Let the browser dispatch its normal click, including cancellation when released off the button.
     setTimeout(function () {
-      if (store.ui.answerPress !== press) return;
-      store.ui.answerPress = null;
-      if (press.redraw) render();
+      window.removeEventListener("click", clicked, true); clicked();
+      press.again.splice(0).forEach(function (draw) { draw(); });
     }, 0);
   }
-  window.addEventListener("pointerup", release, true);
-  window.addEventListener("pointercancel", release, true);
-  window.addEventListener("blur", release);
+  ["pointerup", "pointercancel", "contextmenu", "blur"].forEach(function (kind) { window.addEventListener(kind, release, true); });
+  window.addEventListener("click", clicked, true);
+}
+/** Whether a control is held down in the part of the page about to be drawn again (everywhere, when none is named): then it is drawn when the press is over. */
+function pressHolds(draw, root) {
+  var press = store.ui.press;
+  if (!press || (root && !root.contains(press.on))) return false;
+  if (press.again.indexOf(draw) < 0) press.again.push(draw);
+  return true;
 }
 
 function questionAnswerForm(item, onSent) {
@@ -322,7 +336,6 @@ function questionAnswerForm(item, onSent) {
     input.disabled = send.disabled = !!store.ui.forms["sending:" + item.answer.questionId];
   }
   send.type = "button";
-  send.addEventListener("pointerdown", holdAnswerPress);
   send.addEventListener("click", function () {
     if (!input.value.trim()) { toast(t("ui.next.teach.answerFirst")); input.focus(); return; }
     sendQuestionAnswer(item, input.value, [input, send], onSent);

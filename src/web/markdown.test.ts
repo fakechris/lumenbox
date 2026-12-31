@@ -27,7 +27,7 @@ useTempDirCleanup();
 
 const md = markdownit(MARKDOWN_OPTIONS);
 
-test("a Chinese label before a word closes its own bold pair, leaving code, escapes and links alone", () => {
+test("Chinese prose before a word closes its own bold pair, leaving code, escapes and links alone", () => {
   const markdown = markdownit(MARKDOWN_OPTIONS);
   runInNewContext(NEXT_DOCUMENT_JS, { markdown });
   const lines = markdown.render("- **安排：**周末检查 **三次**\n- **编号：**A2\n- **总数：**12\n- **附件：**[清单](list.md)");
@@ -35,7 +35,12 @@ test("a Chinese label before a word closes its own bold pair, leaving code, esca
   assert.match(lines, /<strong>编号：<\/strong>A2/);
   assert.match(lines, /<strong>总数：<\/strong>12/);
   assert.match(lines, /<strong>附件：<\/strong><a href="list.md">清单<\/a>/);
-  for (const sample of ["**早晨**计划：**浇水**", "说明：**正常**", "**计划：**", "\\*\\*计划：**周末", "`**计划：**周末`", "```\n**计划：**周末\n```", "[计划](javascript:bad)", "<b>text</b>"]) {
+  const sentence = "已核实：**Xcode 自带的 `simctl` 能启动模拟器，但不能完成点击。**还需要接入 XCUITest。";
+  for (const live of [true, false]) {
+    assert.match(markdown.render(sentence, { live }), /已核实：<strong>Xcode 自带的 <code>simctl<\/code> 能启动模拟器，但不能完成点击。<\/strong>还需要/);
+  }
+  assert.match(markdown.render("**团队。**本次"), /<strong>团队。<\/strong>本次/);
+  for (const sample of ["已完成。**下一步**", "**未闭合。*继续", "`**团队。**本次`", "**早晨**计划：**浇水**", "说明：**正常**", "**计划：**", "\\*\\*计划：**周末", "`**计划：**周末`", "```\n**计划：**周末\n```", "[计划](javascript:bad)", "<b>text</b>"]) {
     assert.equal(markdown.render(sample), md.render(sample), sample);
   }
 });

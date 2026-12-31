@@ -10,7 +10,7 @@
  * words: they differ per reader and change with every edit to `src/i18n/server-errors.ts`.
  */
 
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tr } from "../i18n/messages.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 import { requestLocaleOf } from "./page-locale.ts";
@@ -35,4 +35,18 @@ export function localizedBody(body: unknown, req: IncomingMessage | undefined): 
   if (req === undefined || typeof body !== "object" || body === null || !(VARS in body)) return body;
   const refusal = body as ApiError;
   return { ...refusal, error: tr(`err.${refusal.code}`, requestLocaleOf(req), refusal[VARS]) };
+}
+
+export function responseSender(events: { readonly cursor: string }) {
+  return function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
+    const payload = type === "application/json" ? JSON.stringify(localizedBody(body, res.req)) : String(body); // a refusal in the asker's words (INV-1686)
+    res.writeHead(status, {
+      "content-type": type === "application/json" ? type : `${type}; charset=utf-8`,
+      "content-length": Buffer.byteLength(payload),
+      "x-lumen-event-cursor": events.cursor,
+      // The page is regenerated on every start; a cached copy would hide changes.
+      "cache-control": "no-store",
+    });
+    res.end(payload);
+  };
 }

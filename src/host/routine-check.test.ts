@@ -6,14 +6,17 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { declaresDesktop } from "./desktop-tools.ts";
 import { routineStateDir, workDir } from "./box-paths.ts";
 import { PolicyGate } from "./policy.ts";
 import { boxCheck, CHECK_FAILING, checkCommand, FRESH_SKIP, type CheckVerdict, readVerdict, type RunCheck } from "./routine-check.ts";
-import type { Hooked, Scheduled } from "./routine-kinds.ts";
+import type { ToolContext } from "./tools.ts";
+import { observation, type Review } from "./service-review.ts";
+import { ownHistory } from "./own-evidence.ts";
+import { routinesOf, type Hooked, type Scheduled } from "./routine-kinds.ts";
 import { parseSchedule, Scheduler } from "./schedule.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -398,4 +401,145 @@ test("the owner can distinguish quiet windows from missing work after a schedule
   assert.equal(expected.outcome, "unchanged");
   assert.deepEqual(JSON.parse(read("agent-ada").split("\n")[1]!)[0], { slug: "orders", outcome: "unchanged", at: expected.at });
   assert.deepEqual(JSON.parse(read("agent-other").split("\n")[1]!), []);
+});
+
+test("service review is an explicit scheduled check, never inferred from a daemon or ordinary script", () => {
+  const parse = (extra: string) => skillFrom("orders", parseSkillFile(
+    `---\nname: Orders\ndescription: Verify batches\nschedule: @every 10m\n${extra}\n---\nReview independent totals.`));
+  for (const extra of ["service-review: 2", ...["0", "-1", "2.2", "always"].map(n => "check: probe.sh\nservice-review: " + n)])
+    assert.ok("problem" in parse(extra), extra);
+  const result = parse("check: probe.sh\nservice-review: 3");
+  assert.ok("skill" in result);
+  assert.equal(routinesOf("home", [result.skill]).scheduled[0]?.reviewEvery, 3);
+});
+
+const report = { window: "w1", version: "v2", expected: 8, processed: 7, artifact: "a1", receipt: "r1", gaps: 1, recovery: "cursor7" };
+const quietSample = readVerdict(ran("skip: " + JSON.stringify({ ...report, extra: "not-for-history" })));
+
+test("a silent service with exit 0 gets periodic independent review despite a restart, with no false delivery receipt", async () => {
+  const path = join(tempDir("review-"), "ledger");
+  const w = world({ path, routine: { reviewEvery: 3, because: "Verify batch coverage" },
+    answers: [...TRIED, quietSample, quietSample, quietSample, quietSample, readVerdict(ran("run: " + JSON.stringify(report)))] });
+  const read = async (agent: string, runs: string, from = 0) => {
+    const context = w.scheduler.turnReads(agent, "home", {} as never);
+    return (await ownHistory(context as ToolContext, { runs, from })).text;
+  };
+  const catalog = JSON.parse(await read("agent-ada", ":services"));
+  assert.equal(catalog.items[0].purpose, "Verify batch coverage");
+  assert.equal(catalog.items[0].latest, null);
+  assert.equal(catalog.items[0].checkReady, false);
+  await w.scheduler.tick();
+  await settle();
+  assert.ok((await w.scheduler.checks.try("orders")).ok);
+  await w.window();
+  await w.window();
+  assert.equal(w.prompts.length, 1);
+  w.restart();
+  await w.window();
+  assert.equal(w.prompts.length, 2);
+  assert.match(w.prompts[1]!, /periodic.*independent.*"processed":7/);
+  await w.window();
+  assert.equal(w.prompts.length, 2);
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+  assert.match(w.prompts[2]!, /signal/);
+  w.restart();
+  const facts = await read("agent-ada", ":services/orders");
+  assert.doesNotMatch(facts, /not-for-history/);
+  assert.equal(JSON.parse(facts).reportedByCheck, "unverified");
+  assert.deepEqual(JSON.parse(facts).items.map((x: Review) => x.reason), ["signal", "quiet", "periodic", "quiet", "quiet"]);
+  assert.deepEqual(JSON.parse(await read("agent-ada", ":services/orders", 1)).items[0].reported, report);
+  assert.equal(JSON.parse(await read("agent-other", ":services/orders")).total, 0);
+  assert.equal(JSON.parse(await read("agent-other", ":services")).total, 0);
+  assert.equal(JSON.parse(await read("agent-ada", ":services")).items[0].latest.reason, "signal");
+  assert.equal(JSON.parse(await read("agent-ada", ":services")).items[0].checkReady, true);
+  w.skill.paused = true;
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+  assert.equal(JSON.parse(await read("agent-ada", ":services")).items[0].paused, true);
+});
+
+test("unusable service reports cannot silence review or disclose unstructured output", async () => {
+  const valid = JSON.stringify({ window: "a", version: "v", extra: "" });
+  const boundary = valid.replace('""', '"' + "b".repeat(300 - valid.length) + '"');
+  assert.equal(observation(readVerdict(ran("skip: " + boundary)), 5, 0).reason, "quiet");
+  assert.deepEqual(observation(readVerdict(ran("skip: " + boundary + "x")), 5, 0), { reason: "missing" });
+  const w = world({ routine: { reviewEvery: 5 }, answers: [...TRIED, readVerdict(ran("skip: hidden text")), readVerdict(ran("skip", 1))] });
+  await w.scheduler.tick();
+  await settle();
+  await w.scheduler.checks.try("orders");
+  await w.window();
+  assert.match(w.prompts[1]!, /No usable sample/);
+  assert.doesNotMatch(w.prompts[1]!, /hidden text/);
+  await w.window();
+  assert.match(w.prompts[2]!, /failed/);
+});
+
+test("service samples require current owner, original runner, same box and read context", async () => {
+  const path = join(tempDir("review-auth-"), "ledger");
+  const w = world({ path, routine: { reviewEvery: 2, boxId: "box-a" }, answers: [...TRIED, quietSample] });
+  await w.scheduler.tick();
+  await settle();
+  await w.scheduler.checks.try("orders", "box-a");
+  await w.window();
+  let owner = "agent-ada", allowed = true;
+  const host = new Scheduler({ path, homeBox: () => "box-a", defaultAgent: () => owner, allowed: () => allowed, due: async () => [w.skill], run: async () => {} });
+  const read = (id: string, box: string, extra = {}) => ownHistory({ ...host.turnReads(id, box, {} as never), ...extra } as ToolContext, { runs: ":services/orders" });
+  assert.match((await read(owner, "box-a")).text, /cursor7/);
+  assert.doesNotMatch((await read(owner, "box-b")).text, /cursor7/);
+  for (const extra of [{ side: true }, { audit: {} }]) assert.ok((await read(owner, "box-a", extra)).isError);
+  allowed = false;
+  assert.doesNotMatch((await read(owner, "box-a")).text, /cursor7/);
+  allowed = true;
+  owner = "agent-bo";
+  for (const id of ["agent-ada", owner]) assert.doesNotMatch((await read(id, "box-a")).text, /cursor7/);
+});
+
+test("failed periodic review remains due through restart and a successful review resets its interval", async () => {
+  const w = world({ path: join(tempDir("periodic-retry-"), "ledger"), routine: { reviewEvery: 2 },
+    answers: [...TRIED, quietSample, quietSample, quietSample, quietSample],
+    runs: [async () => ({ result: "done" }), async () => ({ result: "failed" })] });
+  await w.scheduler.tick();
+  await settle();
+  await w.scheduler.checks.try("orders");
+  await w.window();
+  await w.window();
+  assert.equal(w.prompts.length, 2);
+  assert.doesNotMatch(w.prompts[1]!, /found something new/);
+  w.restart();
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+});
+
+test("paired control: successful worker and quiet probe miss a row, only the opted-in owner is called to verify", async () => {
+  const dir = tempDir("batch-control-");
+  const expected = "one\ntwo\nthree\n";
+  writeFileSync(join(dir, "input"), expected);
+  const worker = spawnSync("sh", ["-c", "head -n 2 input > output"], { cwd: dir });
+  assert.equal(worker.status, 0);
+  // A broken monitor looks only at the destination. The independent oracle has the original input.
+  writeFileSync(join(dir, "probe.sh"), `n=$(wc -l < output)
+printf 'skip: {"version":"v1","window":"one","processed":%d,"expected":%d}\\n' "$n" "$n"
+`);
+  const line = checkCommand(join(dir, "SKILL.md"), "probe.sh", join(dir, "state"))!;
+  const probe = () => {
+    const r = spawnSync("sh", ["-c", line], { encoding: "utf8" });
+    assert.equal(r.status, 0);
+    return readVerdict(ran(r.stdout));
+  };
+  for (const enabled of [false, true]) {
+    const w = world({ routine: enabled ? { reviewEvery: 2 } : {}, answers: [...TRIED, probe(), probe()] });
+    await w.scheduler.tick();
+    await settle();
+    await w.scheduler.checks.try("orders");
+    const before = w.prompts.length;
+    await w.window();
+    await w.window();
+    assert.equal(w.prompts.length - before, enabled ? 1 : 0);
+    if (enabled) assert.match(w.prompts.at(-1)!, /periodic.*independent/);
+  }
+  assert.equal(readFileSync(join(dir, "output"), "utf8"), "one\ntwo\n");
+  assert.equal(readFileSync(join(dir, "input"), "utf8"), expected);
 });

@@ -60,6 +60,7 @@ export interface Scheduled {
   urgency?: Urgency;
   /** The script asked before each timed window whether anything changed (routine-check.ts, INV-2653). */
   check?: string;
+  reviewEvery?: number;
   handling?: "read-only" | "act";
 }
 
@@ -174,6 +175,7 @@ export function routinesOf(boxId: string, all: readonly Skill[]): { scheduled: S
       ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
       ...(skill.end !== undefined ? { end: skill.end } : {}),
       ...(skill.handling ? { handling: skill.handling } : {}),
+      ...(skill.reviewEvery ? { reviewEvery: skill.reviewEvery } : {}),
       ...(skill.check !== undefined ? { check: skill.check } : {}),
     })),
     hooked: skills.filter(skill => skill.webhook === true).map(skill => ({ ...shared(boxId, skill), ...reported(skill) })),

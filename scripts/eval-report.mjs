@@ -6,6 +6,11 @@
  *   npm run eval -- campaign --ref HEAD --calls 100 --timeout-ms 30000 --out /tmp/control.json
  *     Add --against <other-ref> to fix the script and vary only the product.
  *     Offline dev controls on one frozen product. Counts scripted calls, never a quality score.
+ *   npm run eval -- paired --plan FILE --provider NAME --approve-microusd N --out NEW_FILE [--verify]
+ *     Real dispatch advice versus observation. Costs money. See PairPlan in src/evals/paired-episode.ts.
+ *     Limits are microdollars. Rates are USD per million input, output, read and write tokens.
+ *     Provider must expose a known context window and complete token counts. Unknown spend retains
+ *     a full reservation. Only --verify opens validation and test after dev qualifies.
  *   npm run eval -- run                      the test split, 3 attempts a task, on the configured
  *                                            provider. Costs money. Writes the result beside the
  *                                            release scorecards and docs/evals/REPORT-<date>-<model>.md
@@ -53,6 +58,9 @@
  *                                            docs/evals/FIDELITY-<date>-<model>.md. --fake runs the scripted
  *                                            stand-ins npm test gates on, and calls nothing
  *   npm run eval -- fidelity --compare <base-ref> <candidate-ref>   the same on two versions' compaction
+ *   npm run eval -- power                     what a comparison on the synthetic root tasks can tell apart, by family (INV-3971)
+ *   npm run eval -- continuity [plan] [--fake] [--split dev|validation|test] [--provider <name>] [--out <file>]
+ *                                            unfinished work picked up after compactions and a handoff, scored from what was done
  *
  * Not part of `npm test` and not a gate: CI never runs a model. The pieces live in src/evals/ —
  * corpus, graders, subjects, cache, runner, judges, calibration, stats, summary, report, and frozen, surface and
@@ -511,6 +519,54 @@ async function fidelity(args, out) {
   return 0;
 }
 
+/**
+ * What a comparison on the synthetic root tasks can tell apart, counted by family (INV-3971). No model, no run.
+ */
+async function power(_args, out) {
+  const { syntheticRoots } = await import("../src/evals/root-fixtures.ts");
+  const { power, renderPower } = await import("../src/evals/root-suite.ts");
+  for (const line of renderPower(power(syntheticRoots()))) out(line);
+  return 0;
+}
+
+/**
+ * Task continuity (INV-3971, docs/100 "Task continuity"): unfinished work picked up after compactions and a handoff,
+ * scored from what was done. Development jobs unless a sealed side is named; `--fake` is the scripted reader.
+ */
+async function continuity(args, out) {
+  const fake = args.has("--fake"), split = args.flag("--split") ?? "dev";
+  if (!["dev", "validation", "test"].includes(split)) throw new Error(`--split is dev, validation or test, not ${split}`);
+  const { JOBS, checkJobs, liveActor, materialOf, renderContinuity, runContinuity, scriptedActor } = await import("../src/evals/continuity.ts");
+  const { liveModels, scriptedModels } = await import("../src/evals/fidelity.ts");
+  const { fidelityStack } = await import("../src/evals/fidelity-stack.ts");
+  checkJobs(JOBS);
+  const jobs = JOBS.filter(job => job.split === split), checkpoints = [1, 4, 8];
+  const attempt = async (job, models, actor) => {
+    const dir = mkdtempSync(join(tmpdir(), "lumenbox-continuity-"));
+    try { return await inScratchHome(async () => runContinuity({ stack: await fidelityStack(), models, actor, job, dir, checkpoints })); }
+    finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  // The cost is said before a provider is read: the scripted run makes the same summaries and handoffs, and asks the actor as often.
+  const scripted = [];
+  for (const job of jobs) scripted.push(await attempt(job, scriptedModels(materialOf(job)), scriptedActor));
+  const use = kind => scripted.reduce((sum, run) => sum + run.fidelity.use[kind].calls, 0);
+  out(`${jobs.length} ${split} job(s): ${use("summarise")} summaries, ${use("note")} handoff notes, ${use("answer")} probe calls, and the actor asked ${scripted.reduce((sum, run) => sum + run.points.length, 0)} time(s), each for as many rounds as it runs steps.`);
+  if (split !== "dev") out(`This is the ${split} side: it is read to report, never to tune. Record the look where the run is recorded.`);
+  if (args.rest[0] === "plan") { out("No model was called to say this."); return 0; }
+  let runs = scripted, actor = "the scripted reader (src/evals/continuity.ts); it measures what the host still carries, not what a model does";
+  if (!fake) {
+    const { tiers } = await modelTiers(args, false, out);
+    runs = [];
+    for (const job of jobs) runs.push(await attempt(job, liveModels(tiers), liveActor(tiers.primary)));
+    actor = `${tiers.primary.profile.label} ${tiers.primary.profile.model}`;
+  }
+  const page = renderContinuity(runs, { actor }).join("\n");
+  const outFile = args.flag("--out");
+  if (outFile !== undefined) { writeFile(outFile, `${JSON.stringify({ format: "lumenbox-continuity/1", at: new Date().toISOString(), commit: git(["rev-parse", "--short", "HEAD"]) || "unknown", split, actor, fake, runs }, null, 2)}\n`); out(`result: ${outFile}`); }
+  out(`\n${page}`);
+  return 0;
+}
+
 async function campaign(args, out) {
   const flags = new Set(["--ref", "--against", "--calls", "--timeout-ms", "--out"]);
   for (let i = 0; i < args.rest.length; i += 2) {
@@ -548,7 +604,57 @@ async function campaign(args, out) {
   }
 }
 
-const COMMANDS = { campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
+async function paired(args, out) {
+  const flags = new Set(["--plan", "--provider", "--approve-microusd", "--out", "--verify"]);
+  for (let i = 0; i < args.rest.length; i++) {
+    const key = args.rest[i];
+    if (!flags.delete(key) || (key !== "--verify" && (!args.rest[++i] || args.rest[i].startsWith("--")))) throw Error("invalid paired arguments");
+  }
+  const amount = Number(args.flag("--approve-microusd"));
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw Error("paired needs explicit --approve-microusd");
+  flags.delete("--verify");
+  if (flags.size) throw Error("missing " + [...flags].join(", "));
+  const input = JSON.parse(readFileSync(args.flag("--plan"), "utf8"));
+  if (input.fake !== undefined || input.limits?.cost > amount) throw Error("invalid live plan or approval");
+  const { loadConfig, applyConfigEnv } = await import("../src/config.ts");
+  const { resolveProviderPreset, resolveProvider, hasCredential } = await import("../src/host/provider.ts");
+  applyConfigEnv(loadConfig());
+  const name = args.flag("--provider");
+  const custom = name === "custom" || name === "compatible";
+  const provider = custom ? resolveProvider(name) : resolveProviderPreset(name);
+  if (custom && (!provider.baseUrl || provider.model === "unknown")) throw Error("set the custom endpoint and model explicitly");
+  if (!provider || provider.model !== input.model || !hasCredential(provider)) throw Error("check preset, credentials and plan model");
+  // Do not inherit installation instructions, alternate providers, or prompt overrides.
+  const scratch = mkdtempSync(join(tmpdir(), "paired-eval-"));
+  try {
+    const key = process.env[provider.keyEnv];
+    if (!key || provider.keyEnv.startsWith("custom-slot:")) throw Error("paired requires a configured preset API key");
+    provider.keyEnv = "PAIRED_EVAL_API_KEY";
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["--experimental-transform-types", join(root, "scripts/lib/paired-run.mjs")], {
+      cwd: scratch, env: { HOME: scratch, TMPDIR: scratch, AGENTBOX_HOME: scratch, [provider.keyEnv]: key },
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const stop = () => child.kill("SIGTERM");
+    for (const signal of signals) process.on(signal, stop);
+    try {
+      const exited = new Promise((resolveExit, reject) => {
+        child.once("error", reject);
+        child.once("close", code => resolveExit(code));
+      });
+      child.stdin.on("error", stop);
+      child.stdin.end(JSON.stringify({ provider, input, amount, verify: args.has("--verify"), target: resolve(args.flag("--out")), commit: git(["rev-parse", "HEAD"]) }));
+      if (await exited !== 0) throw Error("paired evaluation interrupted or failed");
+    } finally {
+      for (const signal of signals) process.off(signal, stop);
+    }
+    out("Paired evaluation saved.");
+    return 0;
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
+
+const COMMANDS = { paired, campaign, run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity, continuity, power };
 
 export async function main(argv, out = line => console.log(line)) {
   const args = parseArgs(argv);

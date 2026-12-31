@@ -11,7 +11,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
+import { type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -32,6 +32,7 @@ import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, ty
 import { RoutineGrantLedger } from "./routine-grants.ts";
 import { type RoutineDelivery, routineOutboundForHost, reviewSources } from "./routine-outbound.ts";
 import { owedWorldOf, owesOf } from "./work-owed.ts";
+import { spentReports } from "./fork-report.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
@@ -131,6 +132,7 @@ import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
 import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
+import { turnLabs, workFocusFor, type LabOptions } from "./turn-labs.ts";
 import { runTurn, type TurnDeps } from "./turn.ts"; import type { HostSink } from "./turn-events.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
 import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
@@ -189,7 +191,7 @@ import {
   type ProviderProfile,
 } from "./provider.ts";
 
-export interface OrchestratorOptions {
+export interface OrchestratorOptions extends LabOptions {
   registry?: AgentRegistry;
   mandateWorld?: () => MandateWorld; // What a task's mandate is checked against before a goal continuation (INV-1457).
   client?: Anthropic;
@@ -1012,7 +1014,7 @@ export class Orchestrator {
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
     reconcileCustody(this.registry, this.turns, inbox);
-    const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,this.tasks?.workRoots,line=>console.error(`[work] ${line}`));
+    const workFocus = workFocusFor(this.registry, this.tasks, this.options);
     this.bus = new AgentBus(
       this.registry,
       (...turn) => this.executeTurn(...turn),
@@ -1024,6 +1026,7 @@ export class Orchestrator {
       inbox,
       true, (agentId, message) => admitProgressMessage(this.tasks, agentId, message), workFocus, this.tasks?.workRoots.admission(workFocus)
     );
+    this.bus.spentReports = spentReports(this);
     this.bus.recoveryStopped = recoveryReporter(this.exceptions);
     if (this.pendingWork) this.pendingWork.recoveryStopped = this.bus.recoveryStopped;
     this.bus.resourcePause = id => this.governance.pendingPause(id); this.bus.heard = new HeardRecord(join(agentboxHome(), "heard"));
@@ -1845,6 +1848,7 @@ export class Orchestrator {
 
     return runTurn(agent, inbound, signal, {
       ...ends,
+      ...turnLabs(this.options, inbound[0]),
       reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
       displayIndex, desktopLent: lent,
       boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),

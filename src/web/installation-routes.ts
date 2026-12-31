@@ -4,6 +4,7 @@
  * and the manual page that says how to work with others. There is no conversion route: a
  * personal installation is never turned into an organisation.
  */
+import { dirname } from "node:path";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import type { Locale } from "../i18n/locale.ts";
@@ -61,7 +62,8 @@ export async function mergeRoute(route: string, deps: {
     const paths = deps.paths();
     const raw = readOrg(paths.roster);
     const roster: unknown = raw === undefined ? undefined : JSON.parse(raw);
-    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition: editionEvidence(roster, deps.desktop) } };
+    const edition = editionEvidence(roster, deps.desktop, dirname(paths.roster));
+    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition } };
   }
   const body = await deps.readJson();
   const declining = body.decline === true;

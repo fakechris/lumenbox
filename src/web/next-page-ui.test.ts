@@ -1315,7 +1315,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     pageEvent: pageFunction("pageEvent", told), // the stream's one way in (INV-2853): the page's own
     streamOpen: pageFunction("streamOpen", { EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; }, pageEvent: pageFunction("pageEvent", told), stream: {}, streamState() {}, store: (told as Record<string, unknown>).store, storeCheckpoint: () => "same" }),
     getJson: () => new Promise(() => {}),
-    document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
+    document: { addEventListener() {}, querySelectorAll: () => [], body: { classList: { add() {} } } },
     window: { addEventListener() {} },
     $: () => root,
     location: { search: "" },
@@ -1325,7 +1325,7 @@ test("staging refreshes an open same-agent template panel without switching deta
     panel: { taskId: "", task: null },
     settings: { pane: "" },
     EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
-    readViewAddress() {}, panelStart() {}, editsStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, draftsStart() {}, typingStart() {}, threadStart() {},
+    readViewAddress() {}, panelStart() {}, editsStart() {}, holdPress() {}, dockStart() {}, composerStart() {}, chatStart() {}, draftsStart() {}, typingStart() {}, threadStart() {},
     screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
     refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
     invalidateAgentTemplate,
@@ -5236,7 +5236,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
   const body = { tagName: "BODY", dataset: { view: "chat" } };
   const globals: Record<string, unknown> = {
-    next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
+    next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, press: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
     document: { activeElement: null, body, createTextNode: (text: string) => box("#text", "", text) },
     $: (id: string) => id === "view" ? view : null, el: box, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text,
     chatTarget: () => "ada/main", entryKey: (entry: { messageId: string }) => "m:" + entry.messageId, bubble: (entry: { text: string }) => box("div", "msg", entry.text),
@@ -5328,6 +5328,20 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     page.chatOlder!(); wheelTo(100); page.render!();
     assert.deepEqual([view.scrollTop, chatScroll.mode, chatScroll.older], [100, "reading", ""]);
   }
+
+  // A little way up from an end with room made under it (INV-3946): the room goes with the old drawing, and they are held by it.
+  entries.splice(0, entries.length, said("one"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, said("two"), { kind: "tools", turnId: "t1", tools: steps(4, 3) }); // 480 px: the edge cuts 20 px of the first
+  page.render!(); page.scrollToEnd!(view);
+  for (const live of [{ text: "working" }, null, { text: "working" }, null]) {
+    Object.assign(chat, { live });
+    page.scrollToEnd!(view);
+    assert.deepEqual([view.scrollTop, root.kids[0]!.style.paddingBottom || ""], [180, ""], "a tool pause must not change the bottom edge");
+  }
+  root.kids[0]!.style.paddingBottom = "90px"; view.scrollTop = view.scrollHeight; view.scrollTop -= 85; page.syncChatScrollMode!(view);
+  const place = topOf("two");
+  for (const _ of [1, 2, 3]) { page.render!(); assert.deepEqual([topOf("two"), chatScroll.mode], [place, "reading"], "no redraw moves them, nor takes them for somebody at the end"); }
+  entries.push(said("three"), said("four")); page.render!();
+  assert.deepEqual([topOf("two"), root.kids[0]!.style.paddingBottom || ""], [place, ""], "with more under them there is no need of the room");
 });
 
 test("a card pressed in the conversation is where the person is while the right side opens; a press outside it says nothing of that (INV-3544)", () => {
@@ -5884,7 +5898,7 @@ test("China suggestions refresh without replacing a typed model, and region chan
         return { ok: true, json: async () => ({ refreshed: 1, models: { minimax: ["new"] } }) };
       },
     });
-    const page = pageFunctions(["postJson", "modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+    const page = pageFunctions(["requestFailed", "unreadableResponse", "postJson", "modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
     const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
     const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
     const provider = nodes.find(n => n.id === "set-provider")!;
@@ -6337,4 +6351,22 @@ test("Mac uses the host label even with stale task fields and counts only runnin
   const ids = (name: string) => sections[name]!.map(row => row.id);
   assert.deepEqual([ids("running"), ids("queued"), ids("waiting"), ids("shelved"), ids("waitingElse")],
     [["running"], ["answered"], ["waiting"], ["handoff"], ["stuck"]]);
+});
+
+test("a request failure uses the current page language, preserving cancellations and structured refusals", async () => {
+  for (const locale of ["zh", "en"] as const) {
+    const requestFailed = pageFunction("requestFailed", {}, locale);
+    const unreadableResponse = pageFunction("unreadableResponse", { requestFailed }, locale);
+    const request = (fetch: () => Promise<unknown>) =>
+      pageFunction("getJson", { fetch, requestFailed, unreadableResponse }, locale)("/api/state") as Promise<unknown>;
+    const offline = { name: "TypeError", message: locale === "zh" ? /无法连接/ : /Could not connect/ };
+    await assert.rejects(request(async () => { throw new TypeError("Failed to fetch"); }), offline);
+    await assert.rejects(request(async () => ({ json: async () => { throw new TypeError("Disconnected"); } })), offline);
+    await assert.rejects(request(async () => ({ json: async () => { throw new SyntaxError("Unexpected token"); } })),
+      { name: "SyntaxError", message: locale === "zh" ? /无法读取/ : /Could not read/ });
+    const abort = Object.assign(new Error("cancelled"), { name: "AbortError" });
+    await assert.rejects(request(async () => { throw abort; }), error => error === abort);
+    await assert.rejects(request(async () => ({ ok: false, status: 403, json: async () => ({ error: "denied", code: "permission" }) })),
+      (error: any) => error.status === 403 && error.data.code === "permission" && error.message === "denied");
+  }
 });

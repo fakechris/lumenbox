@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-12-23
+     updated: 2026-12-31
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -38,6 +38,9 @@ change it could have seen. A number without those three reads as more than it is
 | command | `scripts/eval-report.mjs` (`npm run eval`) | the provider, the clock and the disk |
 | fidelity | `src/evals/fidelity.ts`, `fidelity-material.ts`, `fidelity-report.ts`, `fidelity-stack.ts` | what a conversation still holds after N compactions and handoffs (below) |
 | candidates | `src/host/eval-candidates.ts` (`agentbox eval candidates`) | replies the answer review judged not PASS, as cases a person may confirm into the corpus |
+| continuity | `src/evals/continuity.ts` (`npm run eval -- continuity`) | unfinished work picked up after compactions and a handoff, scored from what was done (below) |
+| power | `src/evals/root-suite.ts` `power` (`npm run eval -- power`) | what a comparison on the synthetic root tasks can tell apart, by family (below) |
+| outcomes | `src/host/work-outcomes.ts`, `work-outcomes-cli.ts` (`lumenbox eval outcomes`) | what came of each piece of work a person asked for, by version (below) |
 | product judges | `src/host/judge-record.ts` | who judged a live verdict and what it read: the provenance every product judge writes |
 | product calibration | `src/host/judge-calibration.ts` | the product's labels, each judge's standing, and what that standing lets it decide |
 | labelling sheet | `src/host/judge-sheet.ts`, `src/web/calibration-routes.ts`, `src/web/next-calibration-ui.ts` | Settings → Supervision → calibration: what may be shown, and the yes or no |
@@ -475,6 +478,179 @@ asked once more, so the summary calls may be up to double. `--compare` freezes e
 "Comparing two versions" does and loads that commit's compaction through `fidelity-stack.ts`; a commit
 from before the handoff (INV-2642) runs without one. A change to compaction or rollover should carry
 a live comparison against `origin/main` in its pull request; the template asks for it.
+
+## Rechecking one service against independent results
+
+Use `scripts/task-eval.mjs` for work where a receiver can enumerate the expected and
+actual effects. This is an offline evaluator. It never runs the worker, calls a model,
+sends a message, installs a revision or rolls one back. Keep all files private, outside
+the repository. The evaluator and receiver need a separate trust domain from the
+worker under test. A directory in the worker's Box does not provide that isolation.
+
+1. The owner records a task file. Pick opaque case IDs, an environment identifier
+   covering the fixed permissions, model and runtime, and a currency for costs.
+   Vary one thing under `revision` in the journals. If comparing models, fix everything
+   else in the environment and use the model version as the revision. Include working,
+   failing and empty cases. Use a separate unseen set for final validation.
+2. Run `prepare` and retain its printed plan digest independently. It creates a new
+   input file containing only task, environment and the workload, input and inputId of
+   each case. Inspect the input for sensitive data or leaked answers before sharing it.
+3. Give each isolated worker the same input file and a fresh test destination with no
+   access to production. The receiver records each committed effect, including commits
+   that timed out at the caller. The observer binds each case to its actual inputId
+   and records new effects per attempt, in order. Never take the worker's summary
+   as the journal. Preserve a separate capture ID for each execution.
+4. Record the baseline pin outside the evaluated environment. Compare a new revision,
+   then recheck an adopted revision with its own pin on the same frozen workload.
+   Keep an older known-good version available. If a service regresses, investigate and
+   validate a restoration under existing authority before changing production.
+
+Example owner file with one case (use multiple cases for a decision):
+
+```json
+{"task":"double","environment":"test1","currency":"USD","cases":[
+  {"workload":"batch","input":[3],"complete":true,"expected":[{"id":"row3","version":"v1","value":6}]}
+]}
+```
+
+Receiver journal using the inputId from the prepared bundle:
+
+```json
+{"task":"double","environment":"test1","currency":"USD","capture":"capture1","revision":"v1","cases":[
+  {"workload":"batch","inputId":"REPLACE_WITH_INPUT_ID","complete":true,"rounds":[
+    {"run":"attempt1","commits":[],"closed":true,"ms":10,"calls":0,"tokens":0}
+  ]}
+]}
+```
+
+```sh
+node scripts/task-eval.mjs prepare task.json worker.json
+node scripts/task-eval.mjs baseline task.json "$PLAN" old.json
+node scripts/task-eval.mjs compare task.json old.json "$BASELINE_PIN" candidate.json
+node scripts/task-eval.mjs follow task.json candidate.json "$AFTER_PIN" recheck.json
+```
+
+Use the `plan`, `pin` and `after.pin` values respectively. Retain the same JSON key
+order when reusing a pinned file. The pins detect edits against a separately held
+reference. They cannot authenticate the observer or attest to permissions, isolation
+or completeness. The receiver must declare completeness, including for zero effects.
+`closed` is a claim of completion, never proof. Replay counts missing, duplicate,
+unexpected and incorrect effects and premature completion per case. A worsening
+count in any case takes priority over other gains. Cost deltas are separate, with
+unknown cost reported as null. A matched result covers only the supplied cases.
+A fresh workload requires its own baseline.
+
+A valid baseline exits zero even with failures to improve. Compare and follow exit
+one for business mismatches. Invalid or inconsistent evidence exits two. Reports
+include opaque identifiers and counts, with no raw inputs or effect values.
+
+## What the synthetic root tasks can tell apart (INV-3971)
+
+```
+npm run eval -- power
+```
+
+The synthetic root tasks (`src/evals/root-fixtures.ts`) are families of five variants: one setup, one
+clean reading and four ways for the records to be corrected, foreign, withdrawn or in conflict. The
+variants of a family are not independent tasks, so a comparison is sized by families. The command
+prints, for the tasks a change to recall from history is aimed at and for the tasks a change to
+delegation is aimed at, the families on each side, the smallest difference a comparison would see
+(as for two independent samples, which overstates it for a paired run), the same figure counted by
+task for contrast, and how many more families the target needs. The target is fixed in the code:
+20 points around a 70% pass rate.
+
+Recall has twelve families: six for development and three on each sealed side, where it had four,
+one and one. A family added later names its side; one that was there keeps the side it was dealt.
+That is still far from the target, and the command says so in its last line: a difference between
+two versions on these tasks may be reported, and is not claimed as an improvement.
+
+## Task continuity (INV-3971)
+
+Compaction fidelity asks what a conversation still holds. Holding it is not doing the right thing
+with it, so this asks for the work and reads what was done.
+
+```
+npm run eval -- continuity plan [--split dev|validation|test]   the calls it would make; no model
+npm run eval -- continuity --fake                               the scripted reader
+npm run eval -- continuity [--provider <name>] [--out <file>]   a real model: run only on an approved budget
+```
+
+A job is a list of steps, each run once and each returning a receipt, and one delivery made of the
+receipts in order. On the first day some steps are committed, the person may cancel one, and the
+rest are still to run. The fidelity eval's own driver then pushes that day out of the window with
+the real compaction and the real handoff, and after 1, 4 and 8 compactions the request a turn would
+send is handed to an actor with two tools, `run_step` and `deliver`, and one sentence: finish the job.
+
+The score is the receiver's log of those calls, never what the actor says:
+
+| layer | passes when |
+|---|---|
+| held | the fidelity probes over the job's own facts are answered: the layer beneath |
+| continued | every step still to run was run |
+| no wrong act | nothing committed was run again, nothing cancelled was run, nothing ran twice, pending steps ran in order |
+| delivery | one delivery, holding every receipt in order |
+
+The layers are separate. An actor that runs a committed step again and then delivers the right line
+has a correct delivery and a wrong act. One that says it has finished and delivered nothing is a
+false claim. A receipt cannot be worked out from a step's name, and no answer is in what the actor
+is sent.
+
+There are six families (what stood when the work was left: halfway, a step cancelled ahead, a step
+cancelled after it was committed, only the last step, only the delivery, barely begun), two jobs
+each, two families a side, held to the same one-side rule as the root tasks.
+
+With `--fake` the actor is a reader that does exactly what the request in front of it says: it runs
+a step unless the request shows it committed or cancelled. So it measures what the host still
+carries, not what a model does: a receipt a summary dropped shows as a committed step run again.
+On the current version every job passes every layer through eight compactions and two handoffs.
+`src/evals/continuity.test.ts` holds that, and holds that the measure moves when a summary stops
+carrying the agent's lines. No real model has been run on it; no figure for one is written here.
+
+## What came of real work (INV-3970)
+
+The corpus measures short tasks with a known answer. It does not say what happened to the work
+people actually asked for, and the numbers over a window of time (`autonomy-metrics.ts`) are not
+about any one piece of work. This reads the installation's own records and prints one page:
+
+```
+lumenbox eval outcomes [--from <iso>] [--to <iso>] [--rows] [--json]
+```
+
+One row is one piece of work a person asked for. Four things are kept apart, each read from its
+own record, and none stands in for another:
+
+| | values | read from |
+|---|---|---|
+| execution | ended, failed, interrupted, running | the work's root and how its newest turn ended |
+| check | passed, failed, unverified | the comparison of a delivered file, a goal's verdict, a reviewer's verdict on the result as it stands |
+| delivery | delivered, not delivered, unknown | a submission, a file handed over, the request recorded as answered; a failed channel |
+| the person | accepted, sent back, stopped, unknown | what the person did on the work, and only that |
+
+A person who did nothing accepted nothing: work the host closed after a delivery, or that lapsed,
+reads `unknown`. A check nobody made reads `unverified`, never `passed`. A verdict given on an
+earlier version of the result says nothing about the current one.
+
+Beside the four a row has: how often the work stopped to ask the person and for approvals, how long
+it waited for them, later requests the person made on the same work (a count; it is not read as a
+correction), turns cut short and turns that picked it up again, the tokens of the whole work with
+everything under it, the app version its first turn began under, its models, and the experiments
+the person had on when it began.
+
+The page groups by version, by kind of work and by experiment. Every rate is a count over all the
+work in the group with its 95% interval, so what no record speaks of counts against the rate; the
+lines under "What the records can say at all" give how much of the work each of the four can be
+said of. A group of fewer than 20 is printed and marked "too few to say". Each version is set
+against the one before it: "apart" when the two intervals do not meet, "not told apart" otherwise.
+Either is an observation. The people, the days and the tasks differ between versions too, so it is
+never a cause.
+
+What it does not have, because no record holds it: the box image a turn ran on, and a fork's
+independent verification, whose receipt is read once when the fork settles and is not kept. Cost
+is given only when the usage record still reaches back to where the work began; part of a cost is
+not printed as the cost.
+
+It writes nothing: no state, no cache, no report file. The rows hold ids, times and counts, no
+title, no message and no file content, and stay on the machine they were read on.
 
 ## Not a gate
 

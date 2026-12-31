@@ -69,6 +69,7 @@ function workspacePathAnchorNodes(target) {
 }
 
 function workspacePathAnchorCandidate(anchor) {
+  if (anchor.dataset && anchor.dataset.delivered) return false;
   var href = anchor.getAttribute("href") || "";
   return href.length > 1 && href.charAt(0) === "/" && !"/?#".includes(href.charAt(1));
 }

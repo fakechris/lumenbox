@@ -59,7 +59,7 @@ test("a stalled private preview times out and can retry the same read without su
   assert.equal(relocated.children[0]?.textContent, "assets/helper");
   assert.equal(relocated.children[1]?.textContent, "从 notes/vendor/helper 原样复制到此路径。");
   assert.equal(loaded.children.at(-2)?.children[0]?.textContent, "SKILL.md");
-  assert.equal(loaded.children.at(-1)?.textContent, "提交");
+  assert.equal(loaded.children.at(-1)?.textContent, tr("ui.next.orgSkills.offer", "zh"));
   assert.equal(calls, 2);
 });
 
@@ -139,7 +139,8 @@ test("review and member links keep only their audience's address, exact digest a
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS.replaceAll("{{@locale}}", "zh"), state);
   const href = (review: boolean) => state.organisationSkillLink(offer, review).children[0].href;
   const admin = new URL(href(true), "https://example.test");
-  assert.deepEqual(Object.fromEntries(admin.searchParams), { view: "settings", pane: "team", orgOffer: "o1", digest: "first", lang: "zh" });
+  assert.equal(admin.pathname + admin.hash,"/admin#skills");
+  assert.deepEqual(Object.fromEntries(admin.searchParams), { orgOffer: "o1", digest: "first", lang: "zh" });
   assert.equal(state.linkedSkillOffer([offer], admin.searchParams), offer);
   assert.equal(state.linkedSkillOffer([{ ...offer, digest: "later" }], admin.searchParams), undefined);
   assert.equal(state.linkedSkillOffer([], admin.searchParams), undefined);
@@ -194,6 +195,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   await Promise.all([prepare(gone), prepare(retry)]);
   assert.match(draft, /weekly-notes version 1/);
   assert.match(draft, /Never reuse the author’s credentials or session/);
+  assert.match(draft, /check commands, one per line, with arguments and the working directory in the question field/);
+  assert.match(draft, /same Needs you card as the buttons/);
   assert.match(draft, /use AskUser.*Needs you.*sign in privately and confirm/);
   assert.match(draft, /I’ve authorized/);
   assert.match(draft, /\/home\/box\/work\/skills\/<new-routine-slug>\/SKILL\.md/);
@@ -322,7 +325,7 @@ test("member offer block sends change note, guards missing quick-update sources,
     agoText: () => "just now",
     t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
     render() {}, toast() {}, failed() {},
-    getJson: async (path: string) => path.startsWith("/api/org-skills/box") ? { skills: boxSkillsResponse } : { offers: [], published: {}, sources: [] },
+    getJson: async (path: string) => path.startsWith("/api/org-skills/box") ? { skills: boxSkillsResponse } : { offers: [], published: {}, sources: [{id:"b1",name:"Ann box"}] },
     postJson: async (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return { offer: { id: "o3" }, published: "notes", skills: [], warnings: [] }; },
   });
   const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
@@ -335,19 +338,23 @@ test("member offer block sends change note, guards missing quick-update sources,
   state.mySkillOffers.box = "b1";
   state.mySkillOffers.skills = ["notes"];
   state.mySkillOffers.note = "Add examples";
+  assert.equal(state.offerSkillBlock().children[2]!.children[2]!.disabled,true);
+  state.mySkillOffers.skill = "notes";
+  state.mySkillOffers.preview = { digest:"first",files:{} };
+  const prior = state.offerSkillBlock(true);
   const section = state.offerSkillBlock();
-  section.children[2]!.children[2]!.handlers.click!();
+  section.children.at(-1)!.handlers.click!();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(JSON.parse(JSON.stringify(posted[0]!.body)), { box: "b1", skill: "notes", note: "Add examples" });
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0]!.body)), { box: "b1", skill: "notes", note: "Add examples", digest: "first" });
 
   // Quick update when original skill was deleted must NOT fall back to selecting another skill.
   boxSkillsResponse = ["other-skill"];
-  const quickUpdateBtn = section.children.at(-1)!.children.at(-1)!;
+  const quickUpdateBtn = prior.children.at(-1)!.children.at(-1)!;
   quickUpdateBtn.handlers.click!();
   await new Promise(resolve => setImmediate(resolve));
   const afterMissing = state.offerSkillBlock();
   assert.match(texts(afterMissing).join(" "), /Original skill "notes" was not found/);
-  assert.equal(afterMissing.children[2]!.children[1]!.value, "", "must not silently select other-skill");
+  assert.equal(afterMissing.children[2]!.children[1]!.children[1]!.children[0]!.attributes["aria-pressed"], "false", "must not silently select other-skill");
   assert.equal(afterMissing.children[2]!.children[2]!.disabled, true, "submit stays disabled until user picks a skill");
 
   state.orgSkills.data = { skills: [{ slug: "notes", version: 3 }], sources: [{ id: "b1", name: "Ann box" }] };
@@ -356,6 +363,10 @@ test("member offer block sends change note, guards missing quick-update sources,
   state.orgSkills.boxSkills = ["notes"];
   state.orgSkills.changeNote = "Admin polish";
   const adminForm = state.orgSkillPublishForm();
+  assert.ok(adminForm.children[0]!.children[3]!.disabled);
+  const publishChoice=adminForm.children[0]!.children[2]!;
+  publishChoice.value="notes";publishChoice.handlers.change!();
+  assert.equal(adminForm.children[0]!.children[3]!.disabled,false);
   adminForm.children[0]!.children[3]!.handlers.click!();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), {
@@ -386,7 +397,7 @@ test("member offer block sends change note, guards missing quick-update sources,
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state.orgSkills.box, "B");
   assert.equal(state.orgSkills.boxSkills.join(), "two");
-  const raceBlock = state.offerSkillBlock();
+  const raceBlock = state.offerSkillBlock(true);
   // Offers render reversed: [ob (B/two), oa (A/one)]
   const allButtons = (n: Element): Element[] => [n, ...n.children.flatMap(allButtons)];
   const updateBtns = allButtons(raceBlock).filter(el => el.textContent === "Submit update");
@@ -397,14 +408,15 @@ test("member offer block sends change note, guards missing quick-update sources,
   await new Promise(resolve => setImmediate(resolve));
   resolvers.A!({ skills: ["one"] }); // A returns late — must be ignored!
   await new Promise(resolve => setImmediate(resolve));
+  state.mySkillOffers.preview = { digest:"second",files:{} };
   const afterRace = state.offerSkillBlock();
   assert.equal(state.mySkillOffers.box, "B");
   assert.equal(state.mySkillOffers.skill, "two");
-  afterRace.children[2]!.children[2]!.handlers.click!();
+  afterRace.children.at(-1)!.handlers.click!();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(JSON.stringify(posted[2])), {
     path: "/api/org-skills/offer",
-    body: { box: "B", skill: "two" },
+    body: { box: "B", skill: "two", digest:"second" },
   });
 
   // P2 (submit callback race): Submitting A/one, switching via quick-update to B/two (missing on B), typing a new note,
@@ -421,9 +433,10 @@ test("member offer block sends change note, guards missing quick-update sources,
   state.mySkillOffers.skills = ["one"];
   state.mySkillOffers.missingSkill = "";
   state.mySkillOffers.note = "Note for A";
+  state.mySkillOffers.preview = { digest:"third",files:{} };
   const formA = state.offerSkillBlock();
-  formA.children[2]!.children[2]!.handlers.click!(); // submit A/one (in flight)
-  const formAButtons = allButtons(formA).filter(el => el.textContent === "Submit update");
+  formA.children.at(-1)!.handlers.click!(); // submit A/one (in flight)
+  const formAButtons = allButtons(state.offerSkillBlock(true)).filter(el => el.textContent === "Submit update");
   formAButtons[0]!.handlers.click!(); // switch to B/two while A's submit is in flight
   await new Promise(resolve => setImmediate(resolve));
   const formB = state.offerSkillBlock();

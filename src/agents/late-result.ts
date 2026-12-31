@@ -118,3 +118,12 @@ export function noticeOptions(noticeOf: string, options?: { forkReceipt?: string
     ...(options?.maxTextLength !== undefined ? { maxTextLength: options.maxTextLength } : {}),
   };
 }
+
+/** Discard a redundant wake before it can take ownership of a request (INV-3973). */
+export function refreshQueue(queue: readonly InboundMessage[], agent: string, inbox: Inbox<InboundMessage> | undefined,
+  focus: WorkAttention | undefined, allowed: (message: InboundMessage) => boolean, spent?: (message: InboundMessage) => boolean): InboundMessage[] {
+  return queue.flatMap(message => {
+    const stays = !allowed(message) || focus?.cancelledMessage(message) || spent?.(message) ? undefined : focus ? queuedOnceStale(focus, agent, message) : message;
+    return writtenAs(inbox, agent, message, stays);
+  });
+}

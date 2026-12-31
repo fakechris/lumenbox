@@ -294,6 +294,13 @@ function renderSkillHealthCard(item, boxId) {
     acts.appendChild(diffBtn);
   }
 
+  if (boxId && item.source === "personal" && typeof isOrganisation === "function" && isOrganisation() && canDriveAgents()) {
+    var offer = el("button","act",t("ui.next.orgSkills.shareTab"));
+    offer.addEventListener("click",function () {
+      skillsUi.tab="offer";loadMyOfferBoxSkills(boxId,item.slug,"");
+    });
+    acts.appendChild(offer);
+  }
   if (boxId && item.lastRevision && item.source === "personal") {
     var target = item.lastRevision.fromVersion;
     var backup = (target ? "v" + target + " · " : "") + new Date(item.lastRevision.at).toLocaleString();
@@ -539,6 +546,14 @@ function renderSkillsPane(view) {
     return;
   }
   var admin = canOperateInstallation();
+  if (admin && typeof inOrganisationApp === "function" && inOrganisationApp()) {
+    var params = new URLSearchParams(location.search);
+    if (params.has("reviewDraft")) { renderReviewDraft(view,params); return; }
+  }
+  if (typeof orgEditor !== "undefined" && orgEditor === "extensions") {
+    if (skillsUi.tab==="teaching") return renderSkillsTeachingSection(view);
+    return renderExtensions(view, skillsUi.data || {}, admin);
+  }
   if (admin && typeof teach !== "undefined" && teach.drafts === null && !teach.loading && typeof loadTeach === "function") loadTeach();
   var data = skillsUi.data || { skills: [], problems: [] };
   var pendingTeach = admin && typeof teachPendingCount === "function" ? teachPendingCount() : 0;
@@ -547,8 +562,10 @@ function renderSkillsPane(view) {
     ["extensions", t("ui.next.extensions.title"), 0],
     ["catalog", t("ui.next.skills.tab.catalog"), 0],
   ];
+  if (typeof isOrganisation === "function" && isOrganisation() && canDriveAgents()) {
+    tabEntries.splice(1,0,["offer",t("ui.next.orgSkills.shareTab"),0],["requests",t("ui.next.orgSkills.requests"),0]);
+  }
   if (admin && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
-  if (admin && typeof orgSkillsBlock === "function" && settings.setup?.edition !== "personal" && team.installation?.mode !== "single-machine") tabEntries.push(["org", t("ui.next.skills.tab.org"), 0]);
   var active = tabEntries.some(function (e) { return e[0] === skillsUi.tab; }) ? skillsUi.tab : "installed";
 
   var subtabs = el("div", "settings-subtabs");
@@ -557,12 +574,22 @@ function renderSkillsPane(view) {
     btn.dataset.skillsTab = entry[0];
     btn.setAttribute("aria-pressed", String(active === entry[0]));
     if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
-    btn.addEventListener("click", function () { skillsUi.tab = entry[0]; render(); });
+    btn.addEventListener("click", function () {
+      if (entry[0]==="requests" || entry[0]==="offer") mySkillOffers.data=null;
+      skillsUi.tab=entry[0];render();
+    });
     subtabs.appendChild(btn);
   });
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) adminShortcut(subtabs,"skills");
   view.appendChild(subtabs);
 
-  if (active === "extensions") return renderExtensions(view, data, admin);
+  if (active === "offer" || active === "requests") {
+    view.appendChild(offerSkillBlock(active === "requests") || el("p","empty",t("ui.next.auto.reading"))); return;
+  }
+  if (active === "extensions") {
+    if (typeof inOrganisationApp === "function" && inOrganisationApp()) { adminShortcut(view,"extensions"); return renderExtensions(view,data,false); }
+    return renderExtensions(view, data, admin);
+  }
   if (active === "catalog") {
     renderOrgSharedCatalogSection(view, data);
     if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
@@ -572,11 +599,6 @@ function renderSkillsPane(view) {
     if (typeof renderSkillsTeachingSection === "function") renderSkillsTeachingSection(view);
     return;
   }
-  if (active === "org") {
-    view.appendChild(orgSkillsBlock() || el("p", "empty", t("ui.next.auto.reading")));
-    return;
-  }
-
   if (admin && typeof renderSkillsTeachingSection === "function" && pendingTeach > 0) {
     renderSkillsTeachingSection(view);
   }

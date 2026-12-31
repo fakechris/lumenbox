@@ -17,6 +17,7 @@
  * told why, instead of being handed screenshots it will hallucinate about.
  */
 
+import { pinnedModelRoute } from "./summary-route.ts";
 import { configCredentialSource, envNumber } from "../config.ts";
 import { appliedProviderSettings, resolveEffectiveProfileEnv, resolveEffectiveVision } from "../config-provider-settings.ts";
 import { agentSlotName, agentSlot, appliedBudget, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
@@ -833,6 +834,7 @@ export function summaryRuntimeFor(
   primary: ProviderProfile,
   primaryClient: Anthropic
 ): { client: Anthropic; profile: ProviderProfile } {
+  if (pinnedModelRoute(primaryClient)) return { client: primaryClient, profile: primary };
   const profile = resolveSummaryProvider(primary);
   const sameWire =
     profile.label === primary.label &&

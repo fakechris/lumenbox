@@ -6,10 +6,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { parseCookies } from "./auth.ts";
 import { doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
 import { HSTS, type Exposure } from "./exposure.ts";
+import { PilotCapacity, pilotHttp } from "./pilot-capacity.ts";
 import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
+import { localeFromAcceptLanguage } from "../i18n/locale.ts";
+import { signInPage, signInPolicy } from "./public-sign-in.ts";
 
-const page = '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>身份验证</title><body><a href="/enter">使用钉钉登录</a></body></html>';
 const proof = "__Host-access";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 function deny(res: ServerResponse) {
@@ -17,9 +19,11 @@ function deny(res: ServerResponse) {
   res.removeHeader("retry-after");
   res.removeHeader("set-cookie");
   res.removeHeader("location");
+  const page = signInPage(localeFromAcceptLanguage(res.req.headers["accept-language"]) ?? "zh");
   res.writeHead(401, {
+    vary: "Accept-Language",
     "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "content-security-policy": signInPolicy,
   });
   res.end(page);
 }
@@ -54,12 +58,14 @@ function contains(list: BlockList, address: string | undefined): boolean {
 
 export function pilotNetwork(origin: string, proxyAddresses: string | undefined, clientAddresses: string | undefined) {
   const proxies = network(proxyAddresses, "AGENTBOX_TRUSTED_PROXIES");
-  const clients = network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
+  // Missing or malformed configuration must never widen an existing installation.
+  const clients = clientAddresses === "any" ? undefined : network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
   const authority = new URL(origin).host;
   return (req: { socket: { remoteAddress?: string | undefined }; headers: IncomingMessage["headers"] }) => {
     const source = req.headers["x-forwarded-for"];
     return contains(proxies, req.socket.remoteAddress) && req.headers.host?.toLowerCase() === authority
-      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string" && contains(clients, source);
+      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string"
+      && !source.includes("%") && (clients ? contains(clients, source) : isIP(source) !== 0);
   };
 }
 
@@ -93,8 +99,13 @@ export async function startPilot(config: { channel: string | undefined; port: nu
   // Ordinary sessions (including invitations and account switching) cannot substitute for this browser flow.
   const grants = new Map<string, { session: string; person: string; expires: number }>();
   const audit = pilotAudit(deps);
+  const capacity = new PilotCapacity();
   const login = doorSignInHandler({
     ...doors, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
+    fetch(input, init) {
+      const deadline = AbortSignal.timeout(10_000);
+      return doors.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+    },
     admit(channel, subject) {
       doors.principals.reload();
       return active() && channel === id && doors.principals.isKnown(id + ":" + subject) ? "admitted" : "refused";
@@ -122,6 +133,16 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     const identity = decision.sessionIdentity;
     return decision.allow && identity?.startsWith(id + ":") && doors.principals.resolve(identity).id === grant.person && active();
   }
+  // Diagnostic only. A missing or unrecognised cookie does not prove a prior login.
+  function rejection(req: IncomingMessage) {
+    const cookies = parseCookies(req.headers.cookie ?? "");
+    const nonce = cookies.get(proof);
+    if (!nonce || req.headers.authorization) return "grant-required";
+    const grant = grants.get(digest(nonce));
+    if (!grant) return "grant-unknown";
+    if (grant.session !== digest(cookies.get(SESSION_COOKIE) ?? "")) return "grant-mismatch";
+    return grant.expires <= Date.now() ? "grant-expired" : "grant-required";
+  }
   // Streaming HTTP and upgraded connections must lose access too.
   const streams = new Set<IncomingMessage>();
   const sweep = () => {
@@ -130,7 +151,7 @@ export async function startPilot(config: { channel: string | undefined; port: nu
       req.socket.destroy();
     }
   };
-  const listener = createServer((req, res) => {
+  const listener = createServer(pilotHttp, (req, res) => {
     if (!permitted(req)) return hidden(res);
     res.setHeader("cache-control", "private, no-store");
     res.setHeader("referrer-policy", "no-referrer");
@@ -140,9 +161,16 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     try {
       const route = pilotRoute(req, id);
       if (route === "enter" || route === "callback") {
-        if (!active() || (route === "enter" && audit.attempts.blocked(res) !== undefined)) return deny(res);
-        const url = new URL(route === "enter" ? "/auth/" + id : req.url!, origin);
-        void login(url, res).catch(() => deny(res));
+        const address = req.headers["x-forwarded-for"] as string; // a single IP validated by permitted()
+        if (route === "enter") {
+          if (!capacity.start(address) || !active() || audit.attempts.blocked(res) !== undefined) return deny(res);
+          void login(new URL("/auth/" + id, origin), res).catch(() => deny(res));
+        } else {
+          void capacity.callback(address, async () => {
+            if (!active()) return deny(res);
+            await login(new URL(req.url!, origin), res);
+          }).then(accepted => { if (!accepted) deny(res); }).catch(() => deny(res));
+        }
       } else if (route === "browser" && allowed(req)) {
         streams.add(req);
         res.once("close", () => streams.delete(req));
@@ -154,11 +182,12 @@ export async function startPilot(config: { channel: string | undefined; port: nu
         }
         server.emit("request", req, res);
       } else {
-        if (req.url?.startsWith("/api/")) audit.denied(req, route === "deny" ? "route-unavailable" : "grant-required");
+        if (req.url?.startsWith("/api/")) audit.denied(req, route === "deny" ? "route-unavailable" : rejection(req));
         deny(res);
       }
     } catch { deny(res); }
   });
+  listener.maxConnections = 256;
   listener.on("upgrade", (req, socket, head) => {
     try {
       if (!permitted(req)) { socket.destroy(); return; }

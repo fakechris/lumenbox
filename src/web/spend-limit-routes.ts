@@ -1,3 +1,4 @@
+import { runtimeNotice } from "./runtime-notice.ts";
 /** Each agent's spend lines and today's spend, read and set from the page (INV-1615): admin only, like the roster. */
 
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -21,8 +22,21 @@ export async function spendLimitRoute(
   route: string,
   limits: SpendLimits,
   deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; agentName?: (id: string) => string | undefined; record: WriteAdminAct },
-  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view">
+  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view" | "runtime">
 ): Promise<{ status: number; body: unknown } | undefined> {
+  if (route === "POST /api/admin/runtime-alerts") {
+    if (deps.refusedAdmin()) return { status: 0, body: null };
+    const body = await deps.readJson();
+    const event = body && runtimeNotice(body, Math.floor(Date.now() / 1000));
+    if (!event || !notices || typeof body.agentId !== "string" || !deps.agentName?.(body.agentId)) {
+      return { status: 400, body: { ok: false } };
+    }
+    const refused = unrecorded(deps.record, { act: "runtime.notice", subject: body.agentId, after: JSON.stringify(event) });
+    if (refused) return refused;
+    const item = notices.runtime(body.agentId, event);
+    return item ? { status: 200, body: { id: item.id, statuses: item.deliveries.map(d => d.status) } }
+      : { status: 409, body: { ok: false } };
+  }
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     const row = (id: string): SpendToday & { name?: string; budgetMode: BudgetMode; operating?: OperatingMode } => {
@@ -52,7 +66,10 @@ export async function spendLimitRoute(
     }
     const refused = unrecorded(deps.record, { act: "spend.ceiling", after: JSON.stringify(next) }); if (refused) return refused;
     try { return { status: 200, body: { ceiling: limits.setCeiling(next) } }; }
-    catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } }; }
+    catch (error) {
+      if (Object.values(next).every(value => value === null || (Number.isInteger(value) && value > 0))) throw error;
+      return { status: 400, body: apiError("ceiling-positive") };
+    }
   }
   const id = String(body.id ?? "");
   if (!deps.agentIds().includes(id)) return { status: 404, body: apiError("agent-unknown", { agent: id }) };
@@ -84,7 +101,8 @@ export async function spendLimitRoute(
   try {
     limits.setLimits(id, body.limits === null || Object.keys(asked).length === 0 ? null : asked);
   } catch (error) {
-    return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+    if (Object.values(asked).every(value => Number.isFinite(value) && value > 0)) throw error;
+    return { status: 400, body: apiError("spend-positive") };
   }
   return { status: 200, body: { ...limits.today(id), budgetMode: limits.budgetMode(id) } };
 }

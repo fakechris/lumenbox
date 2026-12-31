@@ -4,9 +4,12 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { adopt, closeDelegations, delegate, dropHolds, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
+import { afterRestart, mayReportLostNotice, transition } from "./work-transition.ts";
+import { adopt, closeDelegations, delegate, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
+  historyLab?: string;
+  labs?: Readonly<Record<string, string | undefined>>;
   id: string;
   owner: string;
   conversation: string;
@@ -227,13 +230,6 @@ export function admitWorkRecords(data: { records: CurrentWork[]; cancellations?:
   return admitted;
 }
 
-/** A record read back as running, or waiting on something that lived only in memory, was interrupted. */
-function afterRestart(row: CurrentWork): CurrentWork {
-  const next = adopt(structuredClone(row)), dropped = dropHolds(next);
-  const interrupted = row.status !== "cancelled" && (row.status === "running" || dropped);
-  return { ...next, ...(interrupted ? { status: "waiting" as const, reason: "execution interrupted", wait: "interrupted" as const } : {}) };
-}
-
 /**
  * What the wait decision hears. A person stopping, and a connection failure before any tool, are over:
  * nothing was left for a later message to continue. Any other failure stays a failure. The turn's own
@@ -256,6 +252,8 @@ export class WorkAttention {
     private readonly epochOf: (agent: string, conversation: string) => number = () => 0,
     persistence?: RootPersistence,
     private readonly log: (line: string) => void = () => {},
+    readonly historyPin?: (person: string | undefined) => string | undefined,
+    readonly labPins?: (person?: string) => WorkStamp["labs"],
   ) {
     if (path && existsSync(path)) {
       const data = this.readFile(path);
@@ -445,9 +443,7 @@ export class WorkAttention {
       const admitted = this.roots.get(first.work.id)!,
         previous = this.current.get(keyOf(agent, conversation));
       if (previous && previous.id !== admitted.id && !explicitContinuation(previous) && previous.status !== "answered" && previous.status !== "cancelled") {
-        previous.status = "waiting";
-        previous.wait = "focus";
-        previous.reason = "Focus moved to another request";
+        transition(previous, "waiting", "Focus moved to another request", "focus");
       }
       const next = {
         ...admitted,
@@ -484,6 +480,8 @@ export class WorkAttention {
           reason: undefined,
         }
       : {
+          labs: this.labPins?.(first.personId),
+          historyLab: this.historyPin?.(first.personId),
           id: first.id,
           owner: agent,
           conversation,
@@ -526,9 +524,11 @@ export class WorkAttention {
   existing(agent: string, conversation: string, id: string, taskId?: string): WorkStamp {
     if (this.terminations.has(id)) throw new Error("This work was cancelled; start new work explicitly");
     const known = this.roots.get(id);
+    if (known?.status === "answered" || known?.status === "cancelled") throw new Error("This request has ended");
+    if (known && known.epoch !== this.epochOf(known.owner, known.conversation)) throw new Error("This request belongs to an earlier context");
     if (known?.unresolved) throw new Error("Historical work linkage is unresolved; admit a new user request before executing it");
     if (known && known.owner !== agent) { if (!this.valid(this.stamp(known), agent)) throw new Error("This work is another agent's request, and nothing it asked of this agent is still open"); return this.stamp(known); }
-    if (known && known.owner === agent && !known.unresolved && known.epoch === this.epochOf(agent, known.conversation)) {
+    if (known) {
       if (taskId && known.taskId && taskId !== known.taskId) throw new Error("The work root belongs to another task");
       const focused = this.current.get(keyOf(known.owner, known.conversation));
       if (focused && focused.id !== known.id) {
@@ -537,23 +537,11 @@ export class WorkAttention {
         this.current.set(keyOf(known.owner, known.conversation), known);
       }
       known.taskId ??= taskId;
-      known.status = "running";
-      known.wait = undefined;
-      known.onDrain = undefined;
-      known.reason = undefined;
+      transition(known, "running");
       this.save();
       return this.stamp(known);
     }
     const previous = this.get(agent, conversation);
-    if (previous?.id === id && previous.status !== "answered") {
-      if (taskId) {
-        previous.taskId = taskId;
-        this.current.get(keyOf(agent, conversation))!.taskId = taskId;
-      }
-      const stamp = this.stamp(previous);
-      this.settle(stamp, "running");
-      return stamp;
-    }
     const next: CurrentWork = {
       id,
       owner: agent,
@@ -710,15 +698,21 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
+  /** Only an owner still running this task may settle a turn or close its card. */
+  finishRunning(stamp: WorkStamp, status: "answered" | "waiting", reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): boolean {
+    const current = this.live(stamp);
+    if (current?.status !== "running" || !sameRequest(current, stamp)) return false;
+    this.settle(stamp, status, reason, wait, onDrain);
+    return true;
+  }
+  lostNotice(stamp: WorkStamp, reason: string): void {
+    const value = this.live(stamp);
+    if (value && mayReportLostNotice(value)) this.settle(stamp, "waiting", reason, "interrupted");
+  }
   settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): void {
     const value = this.live(stamp);
-    if (!value) return;
-    value.status = status;
-    value.reason = reason;
-    value.wait = status === "waiting" ? wait : undefined;
-    // Losing contact with a dependency affects availability, not whether the request was answered.
-    value.onDrain = value.wait === "dependency" || value.wait === "capability" ? onDrain ?? value.onDrain : undefined;
-    if (status === "answered") closeDelegations(value, "request-ended", new Date().toISOString());
+    if (!value || !sameRequest(value, stamp)) return;
+    transition(value, status, reason, wait, onDrain);
     this.save();
   }
   cancelled(id: string): CancelledWork | undefined {
@@ -773,16 +767,8 @@ export class WorkAttention {
     return structuredClone(ended);
   }
   private stamp(work: CurrentWork): WorkStamp {
-    return {
-      id: work.id,
-      owner: work.owner,
-      conversation: work.conversation,
-      generation: work.generation,
-      epoch: work.epoch,
-      isolated: work.isolated,
-      previous: work.previous,
-      taskId: work.taskId,
-    };
+    const { id, owner, conversation, generation, epoch, isolated, previous, taskId, historyLab } = work;
+    return { id, owner, conversation, generation, epoch, isolated, previous, taskId, ...(historyLab ? { historyLab } : {}), ...(work.labs ? { labs: work.labs } : {}) };
   }
   private checkpoint(records = [...this.roots.values()], cancellations = [...this.terminations.values()]): void {
     this.committed = structuredClone({ records, cancellations });

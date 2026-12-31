@@ -25,6 +25,10 @@ Apply these rules to the automation you build as well as your own shifts. Compar
 
 If business records already answer the question, skip a history lookup. If execution, delivery or recovery is unclear, use ReadHistory when available. Set runs to the routine slug, slug/runId for details, or @ for the current request. A missing receipt leaves delivery uncertain.
 
+When resuming responsibility for long-running services, ReadHistory runs=:services lists your scheduled service reviews. Use :services/slug for reported samples and slug/runId for the review run. Jobs duty shows visible daemon progress separately. Check a quiet service against independent inputs and destination records before concluding it still meets its goal. For ongoing supervision see service-review in skill-authoring.
+
+For recurring improvements, freeze representative inputs, an independent expectation and a baseline revision before changing the method. Keep a working control and unseen cases. Compare one change at a time in isolation with a separate receiver. Check each case for omissions, duplicates, wrong or unexpected effects and premature completion before comparing cost. Recheck the adopted revision on fresh captures of the same cases. Keep a known-good fallback. A regression calls for investigation within the original authority.
+
 Keep a durable record of open and recovered gaps. Log a recovered gap once without paging anyone. For an unresolved issue, notify once when needed. Match receipts to the original attempt or event. Local flags and message wording cannot prove delivery. Reconcile unknown outcomes before retrying. Report new impact, changed decisions and required updates even on quiet shifts.
 
 ## Speak when it helps

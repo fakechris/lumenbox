@@ -251,6 +251,13 @@ export function resolveRoutineOutcome<T extends { result: RunResult; reason?: st
   return { ...base, result: "unreported", reason: UNREPORTED_REASON };
 }
 
+/** A clean empty round is intentional only if the run itself would settle as noop.
+ * Reuse the scheduler's decision so an outstanding delivery or approval still wins. */
+export function quietRoutineEnd(run: RoutineRunMarks | undefined): boolean {
+  return run?.state === "taken" && !run.clarifying &&
+    routineRunEnd<{ result: RunResult }>({ result: "done" }, run, undefined).result === "noop";
+}
+
 /** A routine run's end from what its Run holds: its declaration, and a held send, which makes it blocked (INV-2960, INV-2973). */
 export function routineRunEnd<T extends { result: RunResult; reason?: string; code?: string }>(base: T, marks: RoutineRunMarks | undefined, silent: { reason: string } | undefined): T {
   const end = resolveRoutineOutcome(base, marks?.declared, silent);

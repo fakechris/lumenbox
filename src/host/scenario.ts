@@ -4,6 +4,7 @@ import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
 import { owesOf } from "./work-owed.ts";
+import { spentReports } from "./fork-report.ts";
 import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -63,6 +64,7 @@ import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { saidIn, toldBy } from "./testing/told.ts";
 import { scenarioRunOf } from "./scenario-routine.ts";
+import { turnLabs, type LabOptions } from "./turn-labs.ts";
 import { runTurn, type TurnEvent } from "./turn.ts";
 import { runForOutcome } from "./turn-run.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -333,6 +335,8 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  personalHistory?: LabOptions;
+  signal?: AbortSignal;
   historyPrecheck?: import("./history-precheck.ts").HistoryPolicy;
   skillProvenance?: import("./skill-provenance.ts").SkillProvenance;
   reviewWork?: import("./work-brief.ts").ReviewWork;
@@ -377,6 +381,7 @@ export interface EpisodeOptions {
   judge?: MemoryJudge | "model";
   /** Connected external tools, as the MCP manager offers them; absent means none. */
   mcp?: McpManager;
+  templates?: import("./tools.ts").ToolContext["templates"];
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
   /** The durable inbox an installation always has: with it, what is admitted has an order (INV-3601). Absent, the bus keeps none. */
@@ -571,7 +576,8 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let turnEnded: ((turnId: string) => void) | undefined;
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
-  const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
+  const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,
+    options.tasks?.workRoots, undefined, options.personalHistory?.historyPin, person => options.personalHistory?.labs?.choices(person));
   if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
   const bus: AgentBus = new AgentBus(registry, (record, inbound, signal, conversation, _acknowledge, { turnId, executionId }) =>
     runGoalTurn(goalLoop, goalGate, record.id, conversation, inbound, onGoalTurn => runForOutcome(signal, async onEnd => {
@@ -589,7 +595,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       }
     }
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
-    await runTurn(record, inbound, signal, {
+    await runTurn(record, inbound, options.signal ? AbortSignal.any([signal, options.signal]) : signal, {
       ...(options.reviewWork ? { reviewWork: options.reviewWork } : {}),
       ...(options.scheduler?.turnReads(record.id, registry.boxOf(record.id).id, registry, options.turns)),
       routineRunOf: (c: string) => scenarioRunOf(bus, c),
@@ -599,7 +605,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
-      historyPrecheck: options.historyPrecheck && { allow: options.historyPrecheck, held: () => new Map() },
+      ...(options.personalHistory ? turnLabs(options.personalHistory, inbound[0]) : {historyPrecheck: options.historyPrecheck && { allow: options.historyPrecheck, held: () => new Map() }}),
       hostRunner: options.hostRunner,
       skillProvenance: options.skillProvenance,
       dispatchStudy: options.dispatchStudy,
@@ -607,6 +613,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.turns !== undefined ? { turns: options.turns } : {}),
       ...(options.usage !== undefined ? { usage: options.usage } : {}),
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
+      ...(options.templates !== undefined ? { templates: options.templates } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
       ...(options.comments !== undefined ? { comments: options.comments } : {}),
@@ -656,6 +663,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     if (event.type === "turn_ended") turnEnded?.(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, options.inbox, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
+  bus.spentReports = spentReports({ registry, pendingWork: ledger });
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
   if (options.history?.length) bus.workAttention!.existing(front.id, "main", "scenario-existing-work");
   // Engines kept alive as sessions (docs/81): the bus delivers their notes, as the orchestrator's does.
@@ -693,7 +701,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
 
   const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
+    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, ...(options.personalHistory ? {personId: options.principalId} : {}), principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     // A fork's report is handed over after its turn ended, once its record has what became of it: quiet is after that.

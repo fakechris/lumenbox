@@ -7,14 +7,9 @@ export const EXPORT_TEMPLATE_EVALS: readonly SkillEval[] = [
   { name: "exporting a file is not a template", kind: "no-trigger", says: `把 ${DOCKER_WORK}/report.md 导出成 PDF 发我。`, files: { [`${DOCKER_WORK}/report.md`]: "# Q3 report\n\nRevenue grew 12%.\n" } },
 ];
 
-export const EXPORT_TEMPLATE = `---
-name: export-template
-description: Share a skill with the organisation, get a review link, or export this bot with PackTemplate.
----
-## One skill for the organisation
-
-For a single skill, follow only this section. Read the requested skill, its helper files and
-any linked routine. Work in a new draft. Leave the installed version and its state untouched.
+export const ORG_SKILL_PREVIEW_GUIDE = `For a request to share one skill, start by preparing a private preview without a separate
+confirmation. This does not submit or publish anything. Read the requested skill, its helper
+files and any linked routine. Work in a new draft. Leave the installed version and its state untouched.
 Trace dependencies outside the folder too. Include portable helpers or declare prerequisites
 in setup. Replace personal paths, accounts, destinations and tenant checks with recipient
 settings and equivalent identity checks. If a dependency cannot be separated, explain the
@@ -54,7 +49,17 @@ If you could not run the check safely, say that it was not tested.
 Call PackTemplate with description and skill_draft set to the slug. If it reports a
 draft validation error you can fix, edit the draft JSON and retry before asking the
 author for help. Point the author to the private preview link already posted in chat;
-do not repeat it. The author submits the preview and an admin decides publication.
+do not repeat it. Only the author submits the preview, and only an admin decides publication.`;
+
+export const EXPORT_TEMPLATE = `---
+name: export-template
+description: Share a skill with the organisation, get a review link, or export this bot with PackTemplate.
+---
+## One skill for the organisation
+
+For a single skill, follow only this section.
+
+${ORG_SKILL_PREVIEW_GUIDE}
 
 ## Whole bot
 

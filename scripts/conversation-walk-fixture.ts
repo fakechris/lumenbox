@@ -8,6 +8,7 @@
  * Where that tree has the folders on this computer (INV-2394), one folder is connected for the agent and the walk can
  * report the app's daemon as running, which is what puts a command on this computer before the person.
  */
+import { crashAfterReceipt } from "../src/host/testing/report-replay.ts";
 import { neutralBrief } from "../src/host/testing/brief.ts";
 import { saidIn } from "../src/host/testing/told.ts";
 import { createServer, type ServerResponse } from "node:http";
@@ -43,6 +44,19 @@ writeFileSync(principalsPath(), JSON.stringify({
 }), { mode: 0o600 });
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
+if (process.env.WALK_REPORT_FIXTURE === "1") {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const { writeSnapshot } = await from("src/host/task-deliverables.ts");
+  const tasks = new TaskStore(), report = tasks.create({ title: "Historical report", requester: "chris", assigneeId: ada.id });
+  const name = "对比研究.md", path = "/home/box/work/research/" + name;
+  for (const [turnId, text] of [["original", "Original report snapshot"], ["later", "Later report snapshot"]]) {
+    const at = new Date().toISOString(), bytes = Buffer.from(text);
+    tasks.deliver(report.id, { name, path, at, by: ada.id, run: turnId, note: "", size: bytes.length, sha256: writeSnapshot(tasks.path, report.id, bytes) });
+    registry.appendTranscript(ada.id, { role: "assistant", text: `[${turnId === "original" ? "下载报告" : "新版报告"}](${path})`, at, turnId });
+  }
+  // Start the real server on the same interrupted home as the SIGKILL sweep.
+  crashAfterReceipt(agentboxHome(), ada.id);
+}
 const { OutboxDrafts, OUTBOX_FILE } = await from("src/host/outbox-drafts.ts");
 const receipts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE));
 const expiredRoutine = receipts.attention ? receipts.newId() : undefined;
@@ -230,6 +244,7 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes(WORDS[lang].modelEmpty)) return [];
   if (said.includes("SC-SLOW")) return [{ type:"text", text:"SC-LATE", wait:15000 }];
   if (said.includes("SC-ALPHA") && !said.includes("SC-ASK")) return [{ type: "text", text: "SC-ANSWER-A" }];
   if (said.includes("SC-ASK")) {

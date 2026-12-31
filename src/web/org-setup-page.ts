@@ -7,8 +7,8 @@ export function setupPage(zh: boolean) {
   const item = (mode:string, name:string, detail:string) => `
     <label><input type="radio" name="mode" value="${mode}" required><span><b>${name}</b><small>${detail}</small></span></label>`;
   return localizePage(`<!doctype html><html lang="${zh?"zh":"en"}">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,">
-<title>${title} · {{@brand.title}}</title><script>${LUMEN_THEME}</script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · {{@brand.title}}</title>{{@brand.meta}}<script>${LUMEN_THEME}</script>
 <style>${LUMEN_BASE}${LUMEN_TYPE}${LUMEN_BRAND}${LUMEN_ACTIONS}
 body{display:block;background:var(--rail)}main{max-width:650px;margin:auto;padding:clamp(22px,8vh,84px) 18px}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
