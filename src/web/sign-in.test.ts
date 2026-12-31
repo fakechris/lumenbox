@@ -324,6 +324,8 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     await hidden(outside + "/enter");
     proto = "https";
     const landing = await (await fetch(outside)).text();
+    const english = await fetch(outside, { headers: { "accept-language": "zh;q=0.1,en;q=0.9" } });
+    assert.match(await english.text(), /Sign in with DingTalk/);
     assert.match(landing, /使用钉钉登录/);
     assert.match(landing, /<h1>LumenBox<\/h1>/);
     assert.doesNotMatch(landing, /agentbox|admin|<script|\/api|org.example|Ana/i);

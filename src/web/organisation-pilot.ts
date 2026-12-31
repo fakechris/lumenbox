@@ -9,6 +9,7 @@ import { HSTS, type Exposure } from "./exposure.ts";
 import { PilotCapacity, pilotHttp } from "./pilot-capacity.ts";
 import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
+import { localeFromAcceptLanguage } from "../i18n/locale.ts";
 import { signInPage, signInPolicy } from "./public-sign-in.ts";
 
 const proof = "__Host-access";
@@ -18,7 +19,7 @@ function deny(res: ServerResponse) {
   res.removeHeader("retry-after");
   res.removeHeader("set-cookie");
   res.removeHeader("location");
-  const page = signInPage(/^en\b/i.test(res.req.headers["accept-language"] ?? "") ? "en" : "zh");
+  const page = signInPage(localeFromAcceptLanguage(res.req.headers["accept-language"]) ?? "zh");
   res.writeHead(401, {
     vary: "Accept-Language",
     "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),

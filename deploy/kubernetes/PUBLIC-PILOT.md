@@ -162,7 +162,8 @@ attempts per address and eight per instance. Each identity provider request
 has a ten-second deadline. At capacity a new attempt returns the same
 sign-in page. Already admitted users do not need a new login for each request.
 Keep request, connection and upload limits at the TLS proxy. Users sharing a
-VPN egress address share the per-address budget.
+VPN egress address share the per-address budget. IPv6 clients in the same
+/64 share both limits. Keep ingress rate limits in place for distributed traffic.
 
 ## Sign-in branding
 
@@ -183,8 +184,10 @@ operator-managed JSON file and restart the organisation service. For example
 Only `name` is required. The title defaults to the name, description to the
 title, and favicon to the logo. Title, name, description and images are public.
 Use a PNG or static SVG up to 128 KiB each in the same directory. Use a simple
-filename without a directory or URL. Export SVG as paths without scripts,
-external references or embedded stylesheets. Remove private artwork metadata
+filename without a directory or URL. Copy projected files to regular files
+before startup. Symbolic links are rejected. Export SVG as paths without scripts,
+external references or embedded stylesheets. Use unquoted local references
+such as `url(#gradient)`. Remove private artwork metadata
 before deployment. The server embeds the selected images in the HTML. It does
 not send the configuration file or a client-side branding script. Keep the
 existing CSP and do not intercept the application's 401 responses at the proxy.

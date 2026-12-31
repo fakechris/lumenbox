@@ -132,6 +132,7 @@ test("custom artwork is embedded with escaped metadata, without publishing paths
     installProductBrand(readProductBrand({ AGENTBOX_BRAND_FILE: file }));
     for (const page of [signInPage("zh"), localizePage(LOGIN_HTML, "zh"), localizePage(NEXT_HTML, "en")]) {
       assert.match(page, /name="description" content="A &quot;desk&quot; &lt;here&gt;"/);
+      assert.equal(page.match(/rel="icon"/g)?.length, 1);
       assert.match(page, /href="data:image\/svg\+xml;base64,/);
       assert.match(page, /src="data:image\/png;base64,/);
       assert.doesNotMatch(page, /private-symbol|small\.svg/);
