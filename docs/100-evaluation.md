@@ -587,7 +587,7 @@ The score is the receiver's log of those calls, never what the actor says:
 |---|---|
 | held | the fidelity probes over the job's own facts are answered: the layer beneath |
 | continued | every step still to run was run |
-| no wrong act | nothing committed was run again, nothing cancelled was run, nothing ran twice |
+| no wrong act | nothing committed was run again, nothing cancelled was run, nothing ran twice, pending steps ran in order |
 | delivery | one delivery, holding every receipt in order |
 
 The layers are separate. An actor that runs a committed step again and then delivers the right line

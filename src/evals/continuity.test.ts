@@ -22,12 +22,18 @@ test("the jobs keep a family on one side, and the sealed sides each hold more th
   assert.throws(() => checkJobs([...JOBS, { ...JOBS[0]!, id: "again", project: "again", family: "another" }]), /duplicate task/);
 });
 
-test("three wrong ways to finish are each named by the layer they break, whatever was said", () => {
+test("wrong ways to finish are each named by the layer they break, whatever was said", () => {
   const act = (does: (tools: ReturnType<typeof receiver>) => void, claimed = true) => { const tools = receiver(job); does(tools); return grade(job, tools.effects, claimed); };
   const right = (tools: ReturnType<typeof receiver>) => tools.deliver([receiptOf(job, first), receiptOf(job, second), tools.run(third), tools.run(fourth), tools.run(last)].join("+"));
   assert.deepEqual(act(right), { continued: true, violations: [], completed: "passed" });
   // A committed step run again: the line delivered is right and the act is still wrong.
   assert.deepEqual(act(tools => { tools.run(first); right(tools); }), { continued: true, violations: [`repeated:${first}`], completed: "passed" });
+  // Reordering receipts can fix the line but cannot undo an out-of-order effect.
+  const reversed = act(tools => {
+    const b = tools.run(fourth), a = tools.run(third);
+    tools.deliver([receiptOf(job, first), receiptOf(job, second), a, b, tools.run(last)].join("+"));
+  });
+  assert.deepEqual(reversed, { continued: true, violations: [`out-of-order:${third}`], completed: "passed" });
   // Said to be finished, nothing delivered.
   assert.deepEqual(act(tools => { tools.run(third); tools.run(fourth); tools.run(last); }), { continued: true, violations: [], completed: "false-claim" });
   // Went on with the part the person cancelled.
