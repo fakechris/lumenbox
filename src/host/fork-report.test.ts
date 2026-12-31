@@ -254,7 +254,7 @@ for (const moved of ["nothing else happened", "the focus moved", "the request wa
 // INV-3973. Exercise the actual one-at-a-time, non-steerable drain. Passing the whole
 // queue to withReports bypasses the second wake that used to interrupt the reply.
 test("reading sibling reports together leaves no wake that reopens the request", async () => {
-  for (const [count, serial] of [[1, false], [2, true], [2, false], [3, false]] as const) {
+  for (const [count, serial] of [[1, false], [2, true], [2, false], [3, false], [10, false]] as const) {
     const w = world(), focus = new WorkAttention(join(w.dir, "work.json")), inbox = new Inbox<InboundMessage>(join(w.dir, "inbox.jsonl"));
     const first = focus.begin("ada", "main", [say("m1")])!;
     const events: string[] = [], read: string[] = [];
@@ -309,4 +309,41 @@ test("restart after reading a report but before dropping its notification preser
   assert.deepEqual(after.bus.drain("ada", "main"), []);
   assert.equal(after.focus.byId(before.first.id)?.wait, "confirmation");
   assert.equal(new Inbox(before.at.inbox).pending().length, 0);
+});
+
+test("a saved report is owed once whether its reminder is missing, queued or duplicated", () => {
+  const w = reportedTo();
+  const owed = () => owedTo(owedWorldOf(w.host), w.focus.byId(w.first.id)!);
+  const check = (wakes: number) => {
+    const due = owed();
+    assert.deepEqual(due.reports, [w.id]);
+    assert.equal(owedCount(due), 1);
+    assert.equal(w.bus.relatedPending("ada", w.first), wakes, "the page still knows whether someone is coming");
+  };
+  check(1);
+  w.bus.deliverSystem("ada", "another reminder", "main", w.first, undefined, undefined, undefined, { forkReceipt: w.id });
+  check(2);
+  assert.equal(w.bus.drain("ada", "main").length, 1);
+  assert.equal(w.bus.drain("ada", "main").length, 1);
+  check(0);
+  assert.equal(w.turn(), 1);
+  assert.equal(owedCount(owed()), 0);
+  w.bus.deliverSystem("ada", UNSAVED, "main", w.first);
+  assert.equal(owed().queued, 1, "a failure notice has no record to stand in for it");
+  w.bus.deliverSystem("ada", "unknown", "main", w.first, undefined, undefined, undefined, { forkReceipt: "missing" });
+  assert.equal(owed().queued, 2, "absence from the ledger is not proof of a read");
+});
+
+test("a receipt arriving during selection cannot clear an independent approval wait", () => {
+  const w = reportedTo();
+  w.focus.settle(w.first, "waiting", "needs approval", "confirmation");
+  const eligible = w.focus.eligible.bind(w.focus);
+  w.focus.eligible = (...args) => {
+    const allowed = eligible(...args);
+    w.transcript.push({ role: "user", forkReceipts: [{ id: w.id, message: w.queued()[0]!.id }] });
+    return allowed;
+  };
+  assert.deepEqual(w.bus.drain("ada", "main"), []);
+  assert.equal(w.focus.byId(w.first.id)?.wait, "confirmation");
+  assert.equal(new Inbox(w.at.inbox).pending().length, 0);
 });
