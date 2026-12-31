@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: organisation-initial-setup
+  namespace: agentbox
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: organisation-initial-setup
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: setup
+          image: fakechris/lumenbox:REPLACE_WITH_RELEASE_TAG
+          command: [node, /opt/hostd/hostd.mjs]
+          args: [org-db, setup, postgres, /run/enterprise/uri]
+          env:
+            - name: AGENTBOX_HOME
+              value: /state/home
+          volumeMounts:
+            - name: state
+              mountPath: /state
+            - name: org-db
+              mountPath: /run/enterprise
+              readOnly: true
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: agentbox-organisation-state
+        - name: org-db
+          secret:
+            secretName: organisation-database
+            defaultMode: 0400
+            items:
+              - key: uri
+                path: uri

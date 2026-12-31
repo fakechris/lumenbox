@@ -1,0 +1,7 @@
+{
+  "release": "0.5.32",
+  "host": "team.example.invalid",
+  "proxyPeer": "192.0.2.10",
+  "pilotUpstream": "organisation-pilot.agentbox.svc.cluster.local",
+  "clients": "198.51.100.0/24"
+}

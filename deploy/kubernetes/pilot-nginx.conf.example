@@ -1,5 +1,10 @@
-# http context. Keep the site's existing $lb_bot policy, TLS, rate and
-# connection limits. Replace the trial host and upstream with your own.
+# Include in http context on a dedicated TLS edge. Supply site TLS material separately.
+map $http_user_agent $lb_example_bot {
+    default 0;
+    ~*(crawler|spider|bot/|curl/|wget/) 1;
+}
+limit_req_zone $binary_remote_addr zone=lb_requests:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=lb_connections:10m;
 map $uri $lb_hidden {
     default 0;
     ~*(^|/)\.(?!well-known/) 1;
@@ -21,8 +26,16 @@ map $uri $lb_hidden {
 }
 
 map $http_upgrade $lb_connection {
-    default upgrade;
+    default close;
+    websocket upgrade;
     '' close;
+}
+
+# Dedicated edge only. Reuse an existing rejecting default if the socket is shared.
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 404;
 }
 
 # Merge these directives into the existing HTTPS server for trial.example.
@@ -30,25 +43,57 @@ map $http_upgrade $lb_connection {
 server {
     listen 443 ssl;
     server_name trial.example;
-    ssl_certificate /etc/nginx/tls/trial.example.crt;
-    ssl_certificate_key /etc/nginx/tls/trial.example.key;
+    ssl_certificate tls/enterprise.crt;
+    ssl_certificate_key tls/enterprise.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    client_max_body_size 32m;
+    limit_req zone=lb_requests burst=90 nodelay;
+    limit_conn lb_connections 64;
+    limit_req_status 429;
+    limit_conn_status 429;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control "private, no-store" always;
     access_log off;
+    error_log /dev/null;
 
-    location / {
-        if ($host != trial.example) { return 404; }
-        if ($lb_hidden) { return 404; }
-        if ($lb_bot) { return 403; }
+    if ($host != trial.example) { return 404; }
+    if ($lb_hidden) { return 404; }
+    if ($lb_example_bot) { return 403; }
 
+    proxy_http_version 1.1;
+    proxy_set_header Host trial.example;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Agentbox-Identity "";
+    proxy_set_header X-Agentbox-User "";
+    proxy_set_header X-Agentbox-Role "";
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 3600s;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $lb_connection;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Robots-Tag;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header X-Frame-Options;
+    proxy_hide_header Referrer-Policy;
+
+    location = /api/upload {
+        client_max_body_size 200m;
+        proxy_request_buffering off;
         proxy_pass http://organisation-pilot:7780;
-        proxy_http_version 1.1;
-        proxy_set_header Host trial.example;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $lb_connection;
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_hide_header Cache-Control;
-        add_header Cache-Control "private, no-store" always;
+    }
+    location / {
+        proxy_pass http://organisation-pilot:7780;
     }
 }

@@ -1,5 +1,7 @@
 # LumenBox on Kubernetes
 
+For a new single-organisation installation with PostgreSQL, see the [staged enterprise template](enterprise/README.md). It renders private access first and provides an optional Pilot edge.
+
 The control plane runs in the cluster and gives each tenant a box that is itself a pod. Per
 tenant: one Pod, one ClusterIP Service (`boxdUrl` is `http://<pod>.<ns>.svc:1337` and never
 drifts), three PVCs (work / config / hostd, the same three volumes Docker gives a box), and one
