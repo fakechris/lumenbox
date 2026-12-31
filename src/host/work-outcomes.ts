@@ -101,17 +101,23 @@ interface TurnEnd { id: string; event: "end"; at: string; how?: string; outcome?
 const parse = <T>(line: string): T | undefined => { try { return JSON.parse(line) as T; } catch { return undefined; } };
 const time = (at: string | undefined): number | undefined => { const ms = at === undefined ? NaN : Date.parse(at); return Number.isNaN(ms) ? undefined : ms; };
 
+function appendTo<T>(groups: Map<string, T[]>, key: string, value: T): void {
+  const bucket = groups.get(key);
+  if (bucket) bucket.push(value);
+  else groups.set(key, [value]);
+}
+
 /** The turns of each piece of work, oldest first, each with how it ended when that is on record. */
 function turnsByWork(lines: Iterable<string>): Map<string, { begin: TurnBegin; end?: TurnEnd }[]> {
   const byId = new Map<string, { begin: TurnBegin; end?: TurnEnd }>(), byWork = new Map<string, { begin: TurnBegin; end?: TurnEnd }[]>();
   for (const line of lines) {
     if (line.trim() === "") continue;
     const row = parse<TurnBegin | TurnEnd>(line);
-    if (row === undefined || typeof row.id !== "string") continue;
+    if (!row || typeof row.id !== "string") continue;
     if (row.event === "begin" && typeof row.workId === "string") {
       const turn = { begin: row };
       byId.set(row.id, turn);
-      byWork.set(row.workId, [...(byWork.get(row.workId) ?? []), turn]);
+      appendTo(byWork, row.workId, turn);
     } else if (row.event === "end") { const turn = byId.get(row.id); if (turn) turn.end = row; }
   }
   return byWork;
@@ -254,7 +260,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
   const usage = new Map<string, (UsageRecord | UsageSum)[]>();
   for (const row of input.usage) {
     const root = row.source?.root;
-    if (root !== undefined) usage.set(root, [...(usage.get(root) ?? []), row]);
+    if (root !== undefined) appendTo(usage, root, row);
   }
   const skipped: Skipped = { notAPersons: 0, unknownSource: 0, proposals: 0, unverifiedHistory: 0, outsideWindow: 0 }, rows: WorkOutcome[] = [];
   for (const task of input.tasks) {
@@ -270,7 +276,9 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
     const asked = asksOf(task, isAgent), approved = approvals.get(state.id) ?? [];
     const waitedMs = asked && elapsed([...asked, ...approved]);
     const spent = usage.get(state.id) ?? [];
-    const whole = spent.length > 0 && (input.usageFromStart === true || (input.usageAfterMs !== undefined && started > input.usageAfterMs));
+    const whole = spent.length > 0 &&
+      spent.every(row => row.metering !== "missing" && row.metering !== "invalid" && row.anomaly !== "unmetered_delegate") &&
+      (input.usageFromStart === true || (input.usageAfterMs !== undefined && started > input.usageAfterMs));
     const prices = whole && input.rates !== undefined ? spent.map(row => priceOf(row, input.rates!)) : [];
     const first = mine[0]?.begin.boxImage;
     const boxImage = first === "none" ? first : imageStamp(first) ?? "unknown";
@@ -327,7 +335,7 @@ function groupOf(name: string, rows: readonly WorkOutcome[]): Group {
 
 function grouped(rows: readonly WorkOutcome[], key: (row: WorkOutcome) => string): Group[] {
   const by = new Map<string, WorkOutcome[]>();
-  for (const row of rows) { const name = key(row); by.set(name, [...(by.get(name) ?? []), row]); }
+  for (const row of rows) appendTo(by, key(row), row);
   return [...by].sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([name, mine]) => groupOf(name, mine));
 }
 
