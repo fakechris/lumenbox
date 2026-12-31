@@ -4,6 +4,7 @@
  * that names the server's objects.
  */
 
+import { pilotApi, type PilotBinding } from "./pilot.ts";
 import type { LedgerAccess } from "./ledgers.ts";
 import type { ForkAccess } from "../fork-read.ts";
 import { conversationIdOf } from "./conversations.ts";
@@ -22,7 +23,7 @@ import type { Task } from "../../host/tasks.ts";
 import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
-import { ACCESS_PREFIX, DeviceStore } from "../device-credentials.ts";
+import { ACCESS_PREFIX, type DeviceHolder, DeviceStore } from "../device-credentials.ts";
 import { DeviceSignIns, type PairingFor } from "../device-sign-in.ts";
 import { ownerMark, reachOf } from "../reach.ts";
 import { IdempotencyStore } from "../idempotency.ts";
@@ -216,6 +217,7 @@ export function mountClientApi(server: {
     noteAgents,
   };
   const attempt = (req: IncomingMessage) => server.attemptFrom(req, "client-api");
+  let pilot: ReturnType<typeof pilotApi> | undefined;
   const devices = new DeviceStore(join(server.home, DEVICES_FILE), server.log, server.recordToken, undefined, server.recordMint);
   const signIns = new DeviceSignIns();
   /** A device's sign-in is its person's while they are on the roster and, made from a sign-in, that sign-in is still one of theirs. */
@@ -224,6 +226,8 @@ export function mountClientApi(server: {
     if (principals.byId(holder.principalId) === undefined) return false;
     return holder.via === "person" || (principals.isKnown(holder.identity) && principals.resolve(holder.identity).id === holder.principalId);
   };
+  const pushDevice = (holder: DeviceHolder) => holder.pilotAudience === undefined ? holds(holder) : pilot?.holds(holder) === true;
+  const privateDevice = (holder: DeviceHolder) => holder.pilotAudience === undefined && holds(holder);
   // An entry that is not an app link is left out — that app cannot sign in, nothing else can — and the log names it.
   const appRedirects = parseAppRedirects(server.appRedirects);
   for (const line of appRedirects.refused) server.log(line);
@@ -243,7 +247,7 @@ export function mountClientApi(server: {
     holds,
     signIn: input => devices.signIn(input),
     credentialOf: token => { const found = devices.clientFor(token, holds); return "credential" in found ? found.credential : undefined; },
-    refresh: token => devices.refresh(token, holds),
+    refresh: token => devices.refresh(token, privateDevice),
     list: id => devices.list(id),
     remove: (id, why, by, may) => devices.remove(id, why, by, may),
     ended: () => ended(),
@@ -300,7 +304,7 @@ export function mountClientApi(server: {
   };
   const chat = chatAccess(server.chat, registry, changes, server.log);
   /** Whether the credential with this id still works: a device not ended whose sign-in is still its person's, or a token not revoked and in time. */
-  const credentialLive = (id: string): boolean => (id.startsWith("dev_") ? devices.live(id, holds)
+  const credentialLive = (id: string): boolean => (id.startsWith("dev_") ? devices.live(id, privateDevice)
     : server.tokens.listClient().some(credential => credential.id === id && Date.parse(credential.expiresAt) > Date.now()));
   const links = new Map<string, DeliverableLink>();
   const files: FileAccess = {
@@ -346,7 +350,7 @@ export function mountClientApi(server: {
     chat: chat.access,
     // A device's access token to the device store, any other to the token store: each prefix has one home.
     tokens: {
-      clientFor: (presented, now) => (presented?.startsWith(ACCESS_PREFIX) === true ? devices.clientFor(presented, holds) : server.tokens.clientFor(presented, now)),
+      clientFor: (presented, now) => (presented?.startsWith(ACCESS_PREFIX) === true ? devices.clientFor(presented, privateDevice) : server.tokens.clientFor(presented, now)),
       touch: (id, now) => (id.startsWith("dev_") ? devices.touch(id) : server.tokens.touch(id, now)),
     },
     devices: deviceAuth,
@@ -369,7 +373,7 @@ export function mountClientApi(server: {
     log: server.log,
     push: {
       set: (id, push) => devices.setPush(id, push), clear: id => devices.clearPush(id), dispatch,
-      of: id => devices.pushTargets(holds).find(target => target.credential.id === id)?.push,
+      of: id => devices.pushTargets(pushDevice).find(target => target.credential.id === id)?.push,
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.unread !== undefined ? { unread: server.unread } : {}),
@@ -378,14 +382,19 @@ export function mountClientApi(server: {
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.
-  const stopWaking = wakeDevices({ deps, targets: () => devices.pushTargets(holds), dispatch });
+  const stopWaking = wakeDevices({ deps, targets: () => devices.pushTargets(pushDevice), dispatch });
   /** A credential ended here or by a person's access ending: what it had open lets go now. */
   function ended(): void {
     api.recheckStreams();
+    pilot?.recheckStreams();
     server.desktops.recheck();
   }
   return {
     ...api,
+    pilot(binding: PilotBinding) {
+      pilot = pilotApi(deps, devices, binding);
+      return pilot;
+    },
     /** Everything the page is sent, as it happens: a conversation's live stream, and what its change records are written from. */
     live: chat.live,
     /** A conversation's files, the page's way in (conversation-uploads.ts, INV-2492): the same store and the same uploads a phone's go to. */
@@ -411,7 +420,7 @@ export function mountClientApi(server: {
       remove: (id: string, by: string, may: (device: { principalId: string }) => boolean) => { const done = devices.remove(id, "removed", by, may); if (done) ended(); return done; },
     },
     /** The relay's half (phone-relay.ts, INV-2327): a phone paired in personal mode is a device of this store, judged by the same `holds`. */
-    relayDevices: { store: devices, holds, ended },
+    relayDevices: { store: devices, holds: privateDevice, ended },
     /**
      * Somebody's access ended — a directory sync's *left*, an Admin removing them, a sign-out everywhere: their
      * devices end now (`signInOnly`: only those made from these sign-ins), and their open streams and desktops close.
@@ -419,6 +428,7 @@ export function mountClientApi(server: {
     endAccess(ids: readonly string[], signInOnly: boolean, by: string): void {
       devices.endFor(ids, signInOnly, by);
       signIns.dropFor(ids, signInOnly);
+      pilot?.pending.dropFor(ids, signInOnly);
       ended();
     },
     /** When the server stops: no agent diff of an old registry beside a new one, and no stream left open. */

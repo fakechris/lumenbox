@@ -1,0 +1,54 @@
+# http context. Keep the site's existing $lb_bot policy, TLS, rate and
+# connection limits. Replace the trial host and upstream with your own.
+map $uri $lb_hidden {
+    default 0;
+    ~*(^|/)\.(?!well-known/) 1;
+    ~*^/(bootstrap|mcp|gateway|api/(operator-session|login|accounts/switch|boxes/register))(/|$) 1;
+
+    # Pilot independently checks operation, method and credential.
+    ~^/api/v1/(meta|auth/(providers|oauth/(start|exchange)|refresh|logout))$ 0;
+    ~^/api/v1/(me|board|changes|events|boxes|skills|templates|uploads)$ 0;
+    ~^/api/v1/(agents|event-ledger)(/[^/]+)?$ 0;
+    ~^/api/v1/(approvals|notifications)/[^/]+$ 0;
+    ~^/api/v1/work(/[^/]+(/(history|decisions|forks))?)?$ 0;
+    ~^/api/v1/routines(/[^/]+(/runs)?)?$ 0;
+    ~^/api/v1/inbox(/(allow|receipts(/[^/]+)?|[^/]+/(answer|reply)))?$ 0;
+    ~^/api/v1/conversations(/[^/]+/(read|messages(/[^/]+/send-now)?|message-export|card-actions|stop|stream|sidechats|forks))?$ 0;
+    ~^/api/v1/forks/[^/]+(/cancel)?$ 0;
+    ~^/api/v1/(attachments|deliverables)/[^/]+(/content)?$ 0;
+    ~^/api/v1/devices/self/push(/(diagnostics|test))?$ 0;
+    ~*^/api/v[0-9]+(/|$) 1;
+}
+
+map $http_upgrade $lb_connection {
+    default upgrade;
+    '' close;
+}
+
+# Merge these directives into the existing HTTPS server for trial.example.
+# Do not retain any competing location that sends traffic to the private port.
+server {
+    listen 443 ssl;
+    server_name trial.example;
+    ssl_certificate /etc/nginx/tls/trial.example.crt;
+    ssl_certificate_key /etc/nginx/tls/trial.example.key;
+    access_log off;
+
+    location / {
+        if ($host != trial.example) { return 404; }
+        if ($lb_hidden) { return 404; }
+        if ($lb_bot) { return 403; }
+
+        proxy_pass http://organisation-pilot:7780;
+        proxy_http_version 1.1;
+        proxy_set_header Host trial.example;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $lb_connection;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+    }
+}

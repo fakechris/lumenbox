@@ -69,6 +69,7 @@ export interface DevicePush {
 }
 
 interface StoredDevice {
+  pilotAudience?: string;
   id: string;
   /** The roster person it acts for. */
   principalId: string;
@@ -119,7 +120,7 @@ export interface DeviceView {
 }
 
 /** Who a device acts for and the sign-in it came from: what `holds` is asked about. */
-export type DeviceHolder = { principalId: string; identity: string; via: "sign-in" | "person" };
+export type DeviceHolder = { pilotAudience?: string; principalId: string; identity: string; via: "sign-in" | "person" };
 type Refreshed = { tokens: IssuedTokens; device: DeviceView } | { refused: "invalid" | "expired" | "removed" | "superseded" | "reused" };
 
 export interface IssuedTokens {
@@ -145,6 +146,7 @@ const credentialOf = (device: StoredDevice, expiresAt: string): ClientCredential
 });
 
 export interface DeviceSignInInput {
+  pilotAudience?: string;
   principalId: string;
   identity: string;
   via: "sign-in" | "person";
@@ -211,6 +213,7 @@ export class DeviceStore {
     if (this.readOnly) throw new Error("devices.json is unreadable: no device can sign in until it is fixed");
     const now = this.now().getTime();
     const device: StoredDevice = {
+      ...(input.pilotAudience !== undefined ? { pilotAudience: input.pilotAudience } : {}),
       id: `dev_${randomBytes(8).toString("hex")}`, principalId: input.principalId, identity: input.identity, via: input.via, method: input.method,
       ...(input.providerId !== undefined ? { providerId: input.providerId } : {}), name: input.name.trim().slice(0, 60) || "unnamed", platform: input.platform,
       scopes: [...new Set(input.scopes)], createdAt: at(now), familyId: `fam_${randomBytes(8).toString("hex")}`, familyExpiresAt: at(now + FAMILY_TTL_MS),

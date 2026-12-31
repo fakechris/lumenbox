@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { test } from "node:test";
@@ -188,11 +189,11 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(withoutLink.linkUnavailable, "public-url-unset");
 });
 
-test("only the selected web login can precede admission and only desktop requests can upgrade", () => {
+test("the pilot separates native operations from web admission and desktop upgrades", () => {
   const route = (url: string, method = "GET", upgrade = false) => pilotRoute({ url, method }, "ding", upgrade);
   assert.equal(route("/enter"), "enter");
   assert.equal(route("/auth/ding/callback?state=test"), "callback");
-  for (const url of ["/new-service", "/readyz", "/auth/other/callback", "/bootstrap", "/api/v2/new", "/api/v1/devices", "/mcp"]) {
+  for (const url of ["/new-service", "/readyz", "/auth/other/callback", "/bootstrap", "/api/v2/new", "/api/v1/devices", "/api/v1/admin", "/api/v1/me/", "/mcp"]) {
     assert.equal(route(url), "deny");
   }
   for (const url of ["/enter", "/auth/ding/callback", "/api/v1/meta", "/api/accounts/switch", "/api/login", "/api/operator-session"]) {
@@ -209,7 +210,8 @@ test("only the selected web login can precede admission and only desktop request
   assert.equal(route("/api/boxes/attach", "POST"), "browser");
   assert.equal(route("/api/boxes/register", "POST"), "deny");
   assert.equal(route("/api/logout", "POST"), "browser");
-  assert.equal(route("/api/v1/meta"), "browser");
+  assert.equal(route("/api/v1/meta"), "native");
+  for (const path of ["/api/v1/auth/pair", "/api/v1/agents/a/pause", "/api/v1/desktops/a/tickets"]) assert.equal(route(path, "POST"), "deny");
 });
 
 test("pilot network requires a trusted proxy and explicit client policy", () => {
@@ -336,7 +338,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       assert.match(response.headers.get("cache-control")!, /no-store/);
       assert.equal(await response.text(), landing);
     }
-    for (const path of ["/", "/admin", "/api/v1/meta", "/login", "/bootstrap", "/app.js", "/readyz", "/auth/ding/callback", "/unknown"]) {
+    for (const path of ["/", "/admin", "/login", "/bootstrap", "/app.js", "/readyz", "/auth/ding/callback", "/unknown"]) {
       await refused(await fetch(outside + path, { redirect: "manual" }));
     }
     await refused(await fetch(outside + "/login", { method: "POST" }));
@@ -381,6 +383,70 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     }
     await refused(await fetch(outside + "/api/login", { headers, method: "POST" }));
     assert.equal((await fetch(outside + "/api/v1/meta", { headers })).status, 200);
+    const meta = await (await fetch(outside + "/api/v1/meta")).json();
+    assert.equal(meta.installation.mode, "organisation");
+    assert.ok(meta.capabilities.includes("startOAuth") && !meta.capabilities.includes("pairDevice"));
+    const providers = await (await fetch(outside + "/api/v1/auth/providers")).json();
+    assert.deepEqual(providers.items.map((p: { id: string }) => p.id), ["ding"]);
+    const verifier = "a".repeat(43);
+    const start = {
+      provider: "ding", codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
+      codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "app-state",
+    };
+    const post = (server: string, path: string, body: object, authorization?: string) => fetch(server + "/api/v1/auth/" + path, {
+      method: "POST", headers: { "content-type": "application/json", ...(authorization && { authorization }) }, body: JSON.stringify(body),
+    });
+    async function authorize(server: string, user: string) {
+      const response = await post(server, "oauth/start", start);
+      assert.equal(response.status, 200);
+      const url = new URL((await response.json()).authorizationUrl);
+      assert.equal(url.origin + url.pathname, "https://org.example/auth/ding");
+      const entry = await fetch(server + url.pathname + url.search, { redirect: "manual" });
+      assert.equal(entry.status, 302);
+      const state = new URL(entry.headers.get("location")!).searchParams.get("state");
+      const back = await fetch(server + "/auth/ding/callback?state=" + state + "&code=" + user, { redirect: "manual", headers: { cookie: jar(entry) } });
+      assert.equal(back.status, 302);
+      assert.equal(back.headers.getSetCookie().length, 0);
+      const link = new URL(back.headers.get("location")!);
+      assert.equal(link.protocol + "//" + link.host + link.pathname, start.redirectUri);
+      assert.equal(link.searchParams.get("state"), start.state);
+      return link.searchParams;
+    }
+    for (const user of ["union-bob", "union-eve", "unknown-type"]) {
+      const result = await authorize(outside, user);
+      assert.equal(result.get("error"), "access_denied");
+      assert.equal(result.has("code"), false);
+    }
+    assert.equal((await post(outside, "oauth/start", { ...start, provider: "other" })).status, 400);
+    assert.equal((await post(outside, "oauth/start", { ...start, redirectUri: "lumenbox://other" })).status, 400);
+    assert.equal((await post(outside, "oauth/start", { ...start, state: undefined })).status, 400);
+    const exchange = (server: string, link: URLSearchParams, codeVerifier = verifier) => post(server, "oauth/exchange", {
+      code: link.get("code"), codeVerifier, redirectUri: start.redirectUri, deviceName: "Phone", platform: "android",
+    });
+    const me = (access: string) => fetch(outside + "/api/v1/me", { headers: { authorization: "Bearer " + access } });
+    const privateLink = await authorize(base, "union-ana");
+    assert.equal((await (await exchange(outside, privateLink)).json()).code, "auth-code-invalid");
+    const internalDevice = (await (await exchange(base, privateLink)).json()).tokens;
+    assert.equal((await me(internalDevice.accessToken)).status, 401);
+    assert.equal((await post(outside, "refresh", { refreshToken: internalDevice.refreshToken })).status, 401);
+    const bad = await authorize(outside, "union-ana");
+    assert.equal((await (await exchange(outside, bad, "b".repeat(43))).json()).code, "auth-code-invalid");
+    const link = await authorize(outside, "union-ana");
+    const issued = await (await exchange(outside, link)).json();
+    assert.equal(issued.me.id, "p-ana");
+    assert.equal((await fetch(base + "/api/v1/me", { headers: { authorization: "Bearer " + issued.tokens.accessToken } })).status, 401);
+    assert.equal((await post(base, "refresh", { refreshToken: issued.tokens.refreshToken })).status, 401);
+    assert.equal((await (await exchange(outside, link)).json()).code, "auth-code-invalid");
+    assert.equal((await me(issued.tokens.accessToken)).status, 200);
+    assert.equal((await fetch(outside + "/api/v1/me", { headers })).status, 401);
+    const tokens = await (await post(outside, "refresh", { refreshToken: issued.tokens.refreshToken })).json();
+    const authorization = "Bearer " + tokens.accessToken;
+    assert.equal((await fetch(outside + "/api/v1/agents", { headers: { authorization } })).status, 200);
+    await refused(await fetch(outside + "/admin", { headers: { authorization } }));
+    await refused(await post(outside, "pair", {}));
+    assert.equal((await post(outside, "logout", {}, authorization)).status, 200);
+    assert.equal((await me(tokens.accessToken)).status, 401);
+    const againNative = await (await exchange(outside, await authorize(outside, "union-ana"))).json();
     source = "198.51.100.8";
     if (pilot === "any") {
       for (source of ["198.51.100.8", "2001:db8::7"]) {
@@ -415,10 +481,13 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       exhausted = true;
       break;
     }
+    assert.equal((await post(outside, "oauth/start", start)).status, 429);
     assert.ok(exhausted, "excess starts get the same neutral page and no provider redirect");
     assert.equal((await fetch(outside + "/admin", { headers: restored })).status, 200);
     writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
     await refused(await fetch(outside + "/admin", { headers: restored }));
+    assert.equal((await me(againNative.tokens.accessToken)).status, 401);
+    assert.equal((await post(outside, "refresh", { refreshToken: againNative.tokens.refreshToken })).status, 401);
     return;
   }
 

@@ -1,3 +1,5 @@
+import { matchRoute } from "./client-api/routes.ts";
+import { pilotOperations } from "./client-api/pilot.ts";
 import { safeNext } from "./auth.ts";
 import { desktopClipboardMatch } from "./desktop-clipboard.ts";
 import { desktopRouteOf } from "./desktop-path.ts";
@@ -9,7 +11,7 @@ type Request = Pick<IncomingMessage, "url" | "method">;
 const pages = new Set(["/", "/admin", "/recording", "/oauth/callback", "/vendor/a2ui.js", "/vendor/markdown-it.js"]);
 const methods = new Set(["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"]);
 
-/** Classify before dispatch. Only the two GET sign-in steps can run without a pilot grant. */
+/** Classify before dispatch. Device operations have their own credential checks. */
 export function pilotRoute(req: Request, channel: string, upgrade = false) {
   const path = safeNext(req.url?.split("?")[0]);
   if (!path || !methods.has(req.method ?? "")) return "deny";
@@ -17,6 +19,7 @@ export function pilotRoute(req: Request, channel: string, upgrade = false) {
   if (new URL(path, "http://localhost").pathname !== path) return "deny";
   const get = req.method === "GET";
   if (upgrade) return get && path.startsWith("/desktop/") ? "browser" : "deny";
+  if (get && path === `/auth/${channel}` && /^device=[a-f0-9]{32}$/.test(req.url!.slice(path.length + 1))) return "device";
   if (get && path === "/enter") return "enter";
   if (get && path === `/auth/${channel}/callback`) return "callback";
   if (req.method === "POST" && path.startsWith("/desktop/")) {
@@ -24,10 +27,14 @@ export function pilotRoute(req: Request, channel: string, upgrade = false) {
     return desktop && desktopClipboardMatch(desktop.upstream) ? "browser" : "deny";
   }
   if (get && (pages.has(path) || path.startsWith("/desktop/") || path.startsWith("/assets/fonts/"))) return "browser";
-  // Browser API calls keep their own route and role checks. No alternate login
-  // or machine API on this listener. System settings reads the version via meta.
+  // Browser API calls keep their own route and role checks.
   if (!path.startsWith("/api/")) return "deny";
-  if (path === "/api/v1/meta" && get) return "browser";
+  if (path.startsWith("/api/v1/")) {
+    if (path.endsWith("/") || path.includes("//")) return "deny";
+    const match = matchRoute(req.method!, path, pilotOperations);
+    if (match.kind !== "operation") return "deny";
+    return match.operation.operationId === "startOAuth" ? "start" : "native";
+  }
   if (/^\/api\/(?:v[0-9]+|boxes\/register|login|operator-session|accounts\/switch)(?:\/|$)/.test(path)) return "deny";
   return "browser";
 }

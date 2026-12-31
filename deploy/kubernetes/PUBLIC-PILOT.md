@@ -1,4 +1,4 @@
-# Controlled browser access for a DingTalk organisation
+# Controlled browser and native access for a DingTalk organisation
 
 Use one organisation server replica. Finish setup privately, configure the
 organisation's internal DingTalk application and link the approved employees
@@ -92,14 +92,14 @@ Before admitting testers
   authorised administrator, sign-out and removal using test accounts. Confirm
   the directory returns explicit employee status. Missing status denies access.
   Check that the ingress has no proxy-generated error pages or public asset cache.
-- Verify the normal internal service and box traffic separately. Native device
-  enrollment, invitations and anonymous API discovery are outside this entrance.
+- Verify the normal internal service and box traffic separately. Test device
+  discovery and sign-in separately as described below. Keep invitations private.
 
 The login link necessarily reveals DingTalk, a client identifier and a callback
 address. The provider may display application or organisation branding. Use an
 upstream allowlist if these must stay private. Local roster and session validity
 are checked on each request and every 15 seconds on streams. DingTalk employment
-is checked at sign-in. Revoke local access immediately on departure. Grants expire
+is checked at sign-in. Revoke local access immediately on departure. Browser grants expire
 after one hour or a process restart. A browser with valid credentials can see
 whatever its roster role permits.
 
@@ -126,10 +126,40 @@ inside the web application keep their existing audit behavior. Requests outside
 the permitted network receive no application response body and do not enter the
 sign-in audit. Monitor those at the trusted proxy.
 
-The browser entrance permits only the selected DingTalk flow before sign-in.
-After admission, web APIs still check the member's permissions. Device APIs,
-other sign-in methods and internal services stay off this listener. The web
-settings page can still read client metadata after authentication.
+## Native clients and standalone Nginx
+
+The organisation QR names this installation's HTTPS origin, not a shared
+callback service. The unauthenticated discovery responses expose version,
+build, installation identity, enabled capabilities and the selected DingTalk
+provider. Use an IP allowlist if those details must remain private.
+
+1. Upgrade the pilot listener first. Merge [the Nginx example](pilot-nginx.conf.example)
+   into the existing TLS configuration, replacing the old versioned-API deny
+   rule, **not** the bot map, rate limits, connection limits or network policy.
+   Pin one host, keep only the pilot upstream, use a rejecting default virtual
+   host and run `nginx -t` before reloading. Keep URI queries out of logs,
+   including upstream error tracing. Do not route all of `/api/v1/` to port 7777.
+2. Without cookies check `GET /api/v1/meta` and `GET /api/v1/auth/providers`
+   return JSON. Only the configured channel should appear. Check the bot
+   policy still blocks both, and `/bootstrap`, `/mcp`, `/api/v1/auth/pair`,
+   `/api/v1/devices` and `/api/operator-session` return 404 at the edge.
+3. Start at `POST /api/v1/auth/oauth/start` with state and S256. Open the
+   returned same-origin `/auth/<channel-id>?device=...` in the system browser.
+   The registered DingTalk callback stays on this server. Only an employee on
+   the roster receives a one-use code and state at `lumenbox://oauth/callback`,
+   `lumenbox://login/complete` or an explicitly registered HTTPS app link.
+   Exchange with the original verifier and redirect URI at
+   `POST /api/v1/auth/oauth/exchange` on the scanned origin. A restart during
+   login discards pending codes; start again. No web session is issued.
+4. Verify `GET /api/v1/me` and conversations with the device bearer,
+   `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout`. Device access
+   follows normal rotation and revocation, not the one-hour browser grant.
+   Changing origin, channel incarnation or DingTalk app requires signing in
+   again. Test removal during streaming. Private credentials, browser cookies
+   and service tokens cannot substitute for a pilot device. Downloads require
+   a live pilot device's short-lived file link. Device management, native
+   desktop tickets and administrative pause/resume are not published.
+   The browser still uses `/enter` and its own grant and role checks.
 
 ## Offline check before opening the entrance
 
@@ -160,7 +190,8 @@ A rolling minute allows 24 login starts per forwarded client address and
 90 per instance. Callback processing has separate limits of three concurrent
 attempts per address and eight per instance. Each identity provider request
 has a ten-second deadline. At capacity a new attempt returns the same
-sign-in page. Already admitted users do not need a new login for each request.
+sign-in page for browser entry or HTTP 429 for OAuth start. Both native
+start and browser handoff consume start capacity. Already admitted users do not need a new login for each request.
 Keep request, connection and upload limits at the TLS proxy. Users sharing a
 VPN egress address share the per-address budget. IPv6 clients in the same
 /64 share both limits. Keep ingress rate limits in place for distributed traffic.

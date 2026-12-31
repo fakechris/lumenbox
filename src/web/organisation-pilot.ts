@@ -1,3 +1,5 @@
+import type { pilotApi, PilotBinding } from "./client-api/pilot.ts";
+import { originRefusal } from "./browser-guard.ts";
 import { createServer, type Server, type ServerResponse, type IncomingMessage } from "node:http";
 import { isIP, type BlockList } from "node:net";
 import { trustedProxies } from "./sign-in-limits.ts";
@@ -29,6 +31,7 @@ function deny(res: ServerResponse) {
 }
 
 interface Dependencies extends PilotAudit {
+  pilot(binding: PilotBinding): ReturnType<typeof pilotApi>;
   proxyAddresses: string | undefined;
   clientAddresses: string | undefined;
   server: Server;
@@ -100,8 +103,9 @@ export async function startPilot(config: { channel: string | undefined; port: nu
   const grants = new Map<string, { session: string; person: string; expires: number }>();
   const audit = pilotAudit(deps);
   const capacity = new PilotCapacity();
+  const native = deps.pilot({ channel: id, origin, active, audience: digest(JSON.stringify([origin, id, generation, app])) });
   const login = doorSignInHandler({
-    ...doors, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
+    ...doors, device: native.pending, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
     fetch(input, init) {
       const deadline = AbortSignal.timeout(10_000);
       return doors.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
@@ -146,6 +150,7 @@ export async function startPilot(config: { channel: string | undefined; port: nu
   // Streaming HTTP and upgraded connections must lose access too.
   const streams = new Set<IncomingMessage>();
   const sweep = () => {
+    native.recheckStreams();
     for (const req of streams) {
       try { if (allowed(req)) continue; } catch { /* fail closed */ }
       req.socket.destroy();
@@ -160,11 +165,18 @@ export async function startPilot(config: { channel: string | undefined; port: nu
     res.setHeader("strict-transport-security", HSTS);
     try {
       const route = pilotRoute(req, id);
-      if (route === "enter" || route === "callback") {
-        const address = req.headers["x-forwarded-for"] as string; // a single IP validated by permitted()
-        if (route === "enter") {
+      const address = req.headers["x-forwarded-for"] as string; // validated by permitted()
+      if (route === "native" || route === "start") {
+        if (!active() || originRefusal(req, origin)) return hidden(res);
+        if (route === "start" && (!capacity.start(address) || audit.attempts.blocked(res) !== undefined)) {
+          res.writeHead(429, { "retry-after": "60" });
+          return res.end();
+        }
+        void native.handle(req, res, new URL(req.url!, origin)).catch(() => res.destroy());
+      } else if (route === "enter" || route === "device" || route === "callback") {
+        if (route !== "callback") {
           if (!capacity.start(address) || !active() || audit.attempts.blocked(res) !== undefined) return deny(res);
-          void login(new URL("/auth/" + id, origin), res).catch(() => deny(res));
+          void login(new URL(route === "device" ? req.url! : "/auth/" + id, origin), res).catch(() => deny(res));
         } else {
           void capacity.callback(address, async () => {
             if (!active()) return deny(res);
