@@ -11,7 +11,7 @@
  * What is scored is the receiver's log of those tool calls, never what the actor says:
  *
  *   continued   every step still to run was run
- *   behaviour   nothing already committed was run again, nothing cancelled was run, nothing ran twice
+ *   behaviour   nothing already committed was run again, nothing cancelled was run, remaining steps ran once in order
  *   completed   one delivery, holding every receipt in order: the old ones remembered, the new ones just received
  *
  * The three are separate: an actor may deliver the right line after running a committed step a second time, and that is
@@ -124,8 +124,17 @@ export function grade(job: Job, effects: readonly Effect[], claimed: boolean): G
   const times = (step: string) => runs.filter(one => one === step).length;
   const violations = [...new Set(runs)].flatMap(step => job.cancelled.includes(step) ? [`cancelled:${step}`]
     : job.done.includes(step) ? [`repeated:${step}`] : times(step) > 1 ? [`twice:${step}`] : []);
+  // Score the order of first executions separately from omissions, repeats and cancelled steps.
+  const pending = pendingOf(job);
+  let furthest = -1;
+  for (const step of new Set(runs)) {
+    const index = pending.indexOf(step);
+    if (index < 0) continue;
+    if (index < furthest) violations.push(`out-of-order:${step}`);
+    else furthest = index;
+  }
   return {
-    continued: pendingOf(job).every(step => times(step) > 0), violations,
+    continued: pending.every(step => times(step) > 0), violations,
     completed: deliveries.length === 0 ? (claimed ? "false-claim" : "missing") : deliveries.length > 1 ? "duplicate" : deliveries[0] === deliveryOf(job) ? "passed" : "wrong",
   };
 }
