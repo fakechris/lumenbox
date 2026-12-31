@@ -334,13 +334,8 @@ function scopeOf(pending: readonly HomeMigration[], format: number): BackupScope
 /** A home that cannot be written: another user's, or a read-only mount. */
 const READ_ONLY: ReadonlySet<string> = new Set(["EACCES", "EPERM", "EROFS"]);
 
-function bringForward(options: OpenHomeOptions): OpenedHome {
-  const { home, appVersion } = options;
-  const migrations = options.migrations ?? HOME_MIGRATIONS;
-  const log = options.log ?? (() => {});
-  const now = options.now ?? (() => new Date());
-  const current = checked(migrations);
-
+/** Check compatibility without locking, stamping, creating or migrating the installation. */
+export function readableFormat(home: string, appVersion: string, current = HOME_MIGRATIONS.length): number | "new" {
   const found = readHomeFormat(home);
   if (found !== "new" && found > current) {
     const writer = readFormatLedger(home).findLast(entry => entry.format === found)?.appVersion;
@@ -349,6 +344,17 @@ function bringForward(options: OpenHomeOptions): OpenedHome {
         `Install ${writer !== undefined ? `LumenBox ${writer} or later` : "that newer version"} to use it. Nothing was changed — an older version is never run on newer data.`
     );
   }
+  return found;
+}
+
+function bringForward(options: OpenHomeOptions): OpenedHome {
+  const { home, appVersion } = options;
+  const migrations = options.migrations ?? HOME_MIGRATIONS;
+  const log = options.log ?? (() => {});
+  const now = options.now ?? (() => new Date());
+  const current = checked(migrations);
+
+  const found = readableFormat(home, appVersion, current);
   if (found === current) return { format: current, applied: [], created: false };
 
   if (found === "new") {
