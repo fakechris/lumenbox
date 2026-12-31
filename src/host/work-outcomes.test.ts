@@ -240,6 +240,21 @@ test("a durable decision survives the card window, missing history and first bui
   assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, 120_000);
 });
 
+test("unreadable turn rows do not hide subsequent work", () => {
+  const result = workOutcomes({ ...empty, tasks: [work(1, "answered", [])],
+    turns: ["null", "[]", "false", ...turn("a", "w1", 1, "completed")] });
+  assert.equal(result.rows[0]!.version, "0.5.29");
+});
+
+test("a partial meter makes only that work's total unknown", () => {
+  for (const gap of [{ metering: "missing" }, { metering: "invalid" }, { anomaly: "unmetered_delegate" }] as const) {
+    const result = workOutcomes({ ...empty, tasks: [work(1, "answered", []), work(2, "answered", [])],
+      usageFromStart: true, usage: [spend("w1", 1, 40), { ...spend("w1", 2, 0), ...gap }, spend("w2", 3, 23)] });
+    assert.equal(result.rows.find(row => row.id === "w1")!.tokens, undefined);
+    assert.equal(result.rows.find(row => row.id === "w2")!.tokens, 23);
+  }
+});
+
 test("usage must cover the whole work across archive and live boundaries", async () => {
   const home = mkdtempSync(join(tmpdir(), "usage-outcomes-"));
   try {
@@ -263,19 +278,4 @@ test("usage must cover the whole work across archive and live boundaries", async
     assert.equal(await read([batch(1), "{torn"], []), undefined);
     assert.equal(await read([batch(2, "other")], [{ ...c, at: at(16), source: { role: "child", root: "w1" } }], 15), 10);
   } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("unreadable turn rows do not hide subsequent work", () => {
-  const result = workOutcomes({ ...empty, tasks: [work(1, "answered", [])],
-    turns: ["null", "[]", "false", ...turn("a", "w1", 1, "completed")] });
-  assert.equal(result.rows[0]!.version, "0.5.29");
-});
-
-test("a partial meter makes only that work's total unknown", () => {
-  for (const gap of [{ metering: "missing" }, { metering: "invalid" }, { anomaly: "unmetered_delegate" }] as const) {
-    const result = workOutcomes({ ...empty, tasks: [work(1, "answered", []), work(2, "answered", [])],
-      usageFromStart: true, usage: [spend("w1", 1, 40), { ...spend("w1", 2, 0), ...gap }, spend("w2", 3, 23)] });
-    assert.equal(result.rows.find(row => row.id === "w1")!.tokens, undefined);
-    assert.equal(result.rows.find(row => row.id === "w2")!.tokens, 23);
-  }
 });
