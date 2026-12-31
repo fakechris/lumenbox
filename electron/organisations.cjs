@@ -132,6 +132,9 @@ function connectionStore({ file, keychain }) {
     fs.writeFileSync(temporary, `${JSON.stringify({ connections: records.map(publicView) }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(temporary, file);
   };
+  // One change at a time, each from the list as the one before left it: the keychain is slow, and a change made meanwhile must stay.
+  let last = Promise.resolve();
+  const inTurn = change => { const done = last.then(change); last = done.catch(() => {}); return done; };
   return {
     list: () => read().map(publicView),
     get: id => { const record = read().find(entry => entry.id === id); return record ? publicView(record) : undefined; },
@@ -142,7 +145,7 @@ function connectionStore({ file, keychain }) {
      * token goes into the keychain first: a record without a token would be a connection that
      * cannot open.
      */
-    async add({ origin, name, identity, person, role }, token) {
+    add: ({ origin, name, identity, person, role }, token) => inTurn(async () => {
       if (!token) throw new Error("organisations: no session token to keep");
       const records = read();
       const existing = records.find(entry => entry.origin === origin && entry.identity === identity);
@@ -151,31 +154,31 @@ function connectionStore({ file, keychain }) {
       const record = { id, origin, name: String(name || new URL(origin).host).slice(0, 80), identity, person: String(person || "").slice(0, 80), role, joinedAt: existing ? existing.joinedAt : new Date().toISOString() };
       write([...records.filter(entry => entry.id !== id), record]);
       return publicView(record);
-    },
+    }),
     /** The same person signed in again: their new token and sign-in in place of the old ones, the connection as it was. */
-    async renew(id, { identity, person, role }, token) {
+    renew: (id, { identity, person, role }, token) => inTurn(async () => {
       const records = read(), existing = records.find(entry => entry.id === id);
       if (!existing || !token) return undefined;
       await keychain.set(id, token);
       const record = { ...existing, identity, person: String(person || "").slice(0, 80), role };
       write(records.map(entry => (entry.id === id ? record : entry)));
       return publicView(record);
-    },
+    }),
     /** Leaves: the token out of the keychain, then the record out of the list. */
-    async remove(id) {
+    remove: id => inTurn(async () => {
       const records = read();
       if (!records.some(entry => entry.id === id)) return false;
       await keychain.remove(id);
       write(records.filter(entry => entry.id !== id));
       return true;
-    },
+    }),
   };
 }
 
 /**
  * Signs a connection in again from a sign-in its own page asked for. `signIn` is the sign-in window; the answer is the
- * new token and where to go back to, or undefined when the window was closed or somebody else signed in there: this
- * connection is one person's, and another person joins as a connection of their own.
+ * new token and where to go back to, undefined when the window was closed, or `other`, the name of whoever else signed
+ * in there: this connection is one person's, and another person joins as a connection of their own.
  */
 async function signInAgain({ store, record, path, signIn, read = readOrganisation }) {
   const token = await signIn({ origin: record.origin, path });
@@ -183,7 +186,7 @@ async function signInAgain({ store, record, path, signIn, read = readOrganisatio
   const before = await read(record.origin, await store.token(record.id)).catch(() => undefined);
   const now = await read(record.origin, token);
   const same = now.identity === record.identity || (before?.principalId !== undefined && before.principalId === now.principalId);
-  if (!same) return undefined;
+  if (!same) return { other: now.name || now.identity };
   await store.renew(record.id, { identity: now.identity, person: now.name, role: now.role }, token);
   return { token, back: returnPathOf(path, record.origin) };
 }

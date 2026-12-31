@@ -72,15 +72,26 @@ function openPhoneCode() {
   phones.panel = { dialog: dialog, body: body, timer: 0, poll: 0, known: null, until: phoneCodeUntil() };
   drawPhoneCode({ kind: "loading" });
   dialog.showModal();
-  // Which phones are signed in now: one that is not among them later is the one that just scanned.
-  // Opened with the page, it is there before the page knows who is signed in, and the panel names them.
-  Promise.all([phoneDevicesNow(phones.panel), settings.me ? null
-    : readLatest(slotIn(settings, "homeSlot"), "/api/me", function (got) { settings.me = got; }, function () {})]).then(askPhoneCode);
+  startPhoneCode(phones.panel);
+}
+
+/**
+ * Which phones are signed in now, then the first code: a phone that is not among them later is the one that just
+ * scanned, so no code is shown before that is known. Opened with the page, the panel is there before the page knows
+ * who is signed in, and it names them.
+ */
+function startPhoneCode(mine) {
+  Promise.all([phoneDevicesNow(mine), settings.me ? null
+    : readLatest(slotIn(settings, "homeSlot"), "/api/me", function (got) { settings.me = got; }, function () {})]).then(function (read) {
+    if (!samePhoneCode(mine)) return;
+    if (mine.known) askPhoneCode(); else drawPhoneCode({ kind: "refused", error: read[0] });
+  });
 }
 
 /** Whether the panel an answer was asked for is still the one that is open. */
 function samePhoneCode(mine) { return !!mine && phones.panel === mine; }
 
+/** Resolves with what went wrong, if anything did: the next look, or a retry, asks again. */
 function phoneDevicesNow(mine) {
   return getJson("/api/devices").then(function (got) {
     if (!samePhoneCode(mine)) return;
@@ -88,24 +99,25 @@ function phoneDevicesNow(mine) {
     mine.known = devices.map(function (device) { return device.id; });
     var arrived = known && devices.filter(function (device) { return known.indexOf(device.id) < 0; })[0];
     if (arrived) phoneArrived(arrived);
-  }, function () { /* The next look, or the code's own answer, says what is wrong. */ });
+  }, function (error) { return error; });
 }
 
 function askPhoneCode() {
   var mine = phones.panel;
   if (!mine || mine.done) return;
   clearTimeout(mine.timer);
-  if (document.hidden) return; // shown again: the visibility listener asks
   if (Date.now() >= mine.until) { drawPhoneCode({ kind: "paused" }); return; }
+  if (document.hidden) return; // shown again: the visibility listener asks
   mine.asking = true;
   postJson("/api/devices/pairing", {}).then(function (got) {
     mine.asking = false;
     if (!samePhoneCode(mine) || mine.done) return;
+    if (Date.now() >= mine.until) { drawPhoneCode({ kind: "paused" }); return; }
     drawPhoneCode({ kind: "code", code: got });
     // Half a minute before it ends, so a code just scanned can still be confirmed on the phone; and never sooner than
     // five seconds, so a clock that disagrees with the server's cannot ask in a loop.
     mine.renewAt = Date.now() + Math.max(5000, Date.parse(got.expiresAt) - Date.now() - 30000);
-    mine.timer = setTimeout(askPhoneCode, mine.renewAt - Date.now());
+    mine.timer = setTimeout(askPhoneCode, Math.min(mine.renewAt, mine.until) - Date.now());
     mine.watchUntil = Date.parse(got.expiresAt) + 5000;
     watchForPhone(mine);
   }, function (error) {
@@ -140,7 +152,7 @@ function phoneCodeAction(words, act) {
 function askPhoneCodeAgain() {
   phones.panel.until = phoneCodeUntil();
   drawPhoneCode({ kind: "loading" });
-  askPhoneCode();
+  if (phones.panel.known) askPhoneCode(); else startPhoneCode(phones.panel);
 }
 
 /** The Owner's yes to local access, kept until it is turned off in Settings; then the code. */
@@ -210,7 +222,7 @@ function drawPhoneCode(what) {
   // A code that ended while the page was out of sight is replaced as soon as it is looked at again.
   document.addEventListener("visibilitychange", function () {
     var mine = phones.panel;
-    if (document.hidden || !mine || mine.done || mine.asking) return;
+    if (document.hidden || !mine || mine.done || mine.asking || !mine.known) return;
     if (mine.renewAt ? mine.dialog.dataset.state === "code" && Date.now() >= mine.renewAt : mine.dialog.dataset.state === "loading") askPhoneCode();
   });
   var address = new URL(location.href);

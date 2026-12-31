@@ -39,7 +39,7 @@ const RAIL_CSS_PX = 76;
  * `onCounts(organisations)` hears every finished count read: the organisation entries of the
  * first level (ids, names, numbers — installations.cjs installationList), never a token.
  */
-function installationViews({ store, traceSends, mainWindow, openOutside, signIn, log, onCounts = () => {} }) {
+function installationViews({ store, traceSends, mainWindow, openOutside, signIn, log, onCounts = () => {}, onOtherPerson = () => {} }) {
   /** connection id → { view, origin } for the window they were made in. */
   const views = new Map();
   const counts = new Map();
@@ -112,7 +112,8 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
       signingIn = true;
       try {
         const done = await signInAgain({ store, record, path, signIn: address => signIn(address, { parent: win, openOutside }) });
-        if (!done || view.webContents.isDestroyed()) return;
+        if (done?.other) onOtherPerson({ expected: record.person || record.identity, other: done.other });
+        if (!done?.token || view.webContents.isDestroyed()) return;
         await keepSession(done.token);
         await view.webContents.loadURL(record.origin + done.back);
       } catch (error) { log(`installations: ${record.id} did not sign in again: ${error.message}`); }

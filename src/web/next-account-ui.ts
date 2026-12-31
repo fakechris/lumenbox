@@ -190,7 +190,7 @@ function renderAccount() {
   }
   [["{{ui.next.mine.connectPhone}}", openPhoneCode], ["{{ui.next.mine.tab.devices}}", function () {
     mine.tab = "devices"; openSettingsPane("mine");
-  }]].forEach(function (entry) {
+  }]].slice(0, settingsPanes().indexOf("mine") < 0 ? 1 : 2).forEach(function (entry) {
     var item = el("button", "acct-act", entry[0]);
     item.type = "button"; item.setAttribute("role", "menuitem");
     item.addEventListener("click", function () { closeAccountMenu(); entry[1](); });

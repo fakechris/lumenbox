@@ -22,7 +22,7 @@ const orgs = load("../../electron/organisations.cjs") as {
   signInPathOf(url: string, origin: string): string | undefined;
   returnPathOf(path: string, origin: string): string;
   signInAgain(o: { store: Store; record: Connection; path: string; signIn(a: { origin: string; path: string }): Promise<string | undefined>;
-    read(origin: string, token: string): Promise<{ identity: string; principalId?: string; name: string; role: string }> }): Promise<{ token: string; back: string } | undefined>;
+    read(origin: string, token: string): Promise<{ identity: string; principalId?: string; name: string; role: string }> }): Promise<{ token: string; back: string } | { other: string } | undefined>;
   sessionTokenIn(cookies: { name: string; value: string }[]): string | undefined;
   signInUrl(a: { origin: string; code?: string; path?: string }): string;
 };
@@ -89,11 +89,22 @@ test("a sign-in an organisation's page asks for happens in the sign-in window, r
     return token;
   } });
   assert.equal(await signIn(undefined), undefined, "the window was closed");
-  assert.equal(await signIn("bo"), undefined, "somebody else signed in there");
+  assert.deepEqual(await signIn("bo"), { other: people["bo"]!.name }, "somebody else signed in there");
   assert.equal(await store.token(record.id), "old", "and the connection is as it was");
   assert.deepEqual(await signIn("again"), { token: "again", back: "/?connect=phone" });
   assert.equal(await store.token(record.id), "again");
   assert.deepEqual(store.list().map(one => [one.id, one.name, one.identity, one.role]), [[record.id, "Acme", "ding:ana", "admin"]]);
+});
+
+test("a join and a leave made while the keychain is busy both stay, and one that fails stops none after it", async t => {
+  const dir = tempDir("org-turns-"), kept = memoryKeychain(), store = orgs.connectionStore({ file: join(dir, "organisations.json"), keychain: {
+    ...kept, set: async (id: string, token: string) => { await new Promise(done => setTimeout(done, 5)); if (token === "refused") throw new Error("keychain locked"); await kept.set(id, token); } } });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const one = (name: string) => ({ origin: `https://${name}.example`, name, identity: "web:aa", person: "Ana", role: "driver" });
+  const first = await store.add(one("first"), "t1"), second = await store.add(one("second"), "t2");
+  const outcomes = await Promise.allSettled([store.renew(first.id, { identity: "web:aa", person: "Ana", role: "admin" }, "t3"), store.add(one("bad"), "refused"), store.add(one("third"), "t4"), store.remove(second.id)]);
+  assert.deepEqual(outcomes.map(outcome => outcome.status), ["fulfilled", "rejected", "fulfilled", "fulfilled"]);
+  assert.deepEqual(store.list().map(record => [record.name, record.role]).sort(), [["first", "admin"], ["third", "driver"]]);
 });
 
 /** One `agentbox web` in its own process and its own AGENTBOX_HOME, as the app or a server starts it. */
