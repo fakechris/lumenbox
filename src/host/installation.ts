@@ -10,8 +10,8 @@ import { readOrg, writeOrg } from "./org-db.ts";
  * there is no state in which one person is the Owner while another is an Admin.
  *
  * - The Owner is created only by `ensureOwner`: under the roster lock, only for the desktop app
- *   (the Electron shell passes `--desktop`), only on an empty roster whose bootstrap was never
- *   redeemed or closed, and it closes bootstrap in the same atomic write. A server start never
+ *   (the Electron shell passes `--desktop`), on a fresh desktop or a legacy channel-only roster without an organisation decision. A
+ *   successful write closes bootstrap atomically. A server start never
  *   creates one; it keeps the bootstrap code that produces the first Admin.
  * - While the mode is `single-machine`, the roster holds the Owner and nobody else
  *   (`guardRoster`, called by every roster save). Adding a person is refused with
@@ -22,8 +22,10 @@ import { readOrg, writeOrg } from "./org-db.ts";
  */
 import { existsSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tr } from "../i18n/messages.ts";
+import { desktopContacts, organisationDecision, pendingOwnershipChange } from "./desktop-upgrade.ts";
+import type { ChannelContact } from "./channel-contacts.ts";
 import { withRosterLock } from "./roster-lock.ts";
 
 export type InstallationMode = "single-machine" | "organisation";
@@ -106,7 +108,7 @@ export function defaultOwnerName(): string {
 
 export type OwnerOutcome = "server" | "not-empty" | "closed" | "created" | "created-on-upgrade";
 
-interface RosterFile { principals?: unknown[]; bootstrap?: { hash?: unknown; disabled?: unknown; redeemedAt?: unknown }; installation?: unknown }
+interface RosterFile { contacts?: ChannelContact[]; principals?: unknown[]; bootstrap?: { hash?: unknown; disabled?: unknown; redeemedAt?: unknown }; installation?: unknown }
 
 function readRoster(path: string): RosterFile {
   const raw = readOrg(path);
@@ -121,32 +123,32 @@ function writeRoster(path: string, value: RosterFile): void {
   writeOrg(path, value);
 }
 
-/**
- * Creates the Owner when, and only when, this is the desktop app's first start on this roster:
- * desktop, no principal, and a bootstrap that was neither redeemed nor closed. A bootstrap code
- * an earlier version armed (an empty-roster desktop installation upgraded) is closed and its file
- * deleted in the same step — that is the `created-on-upgrade` outcome, which the server logs.
- * Serialised with bootstrap redemption and every roster save by the roster lock, so two
- * concurrent starts create one Owner and a redemption and an Owner never both happen.
- */
-export function ensureOwner(path: string, codePath: string, options: { desktop: boolean; name?: string; now?: number }): OwnerOutcome {
+/** The desktop is a personal deployment. Keep explicit decisions and organisation-only
+ * operations. Resolve legacy sender records under the very lock that commits the Owner. */
+export function ensureOwner(path: string, codePath: string, options: { desktop: boolean; name?: string; now?: number; channels?: ReadonlyMap<string, number> }): OwnerOutcome {
   if (!options.desktop) return "server";
   return withRosterLock(path, () => {
     const roster = readRoster(path);
-    if ((roster.principals ?? []).length > 0) return "not-empty";
+    const people = roster.principals ?? [];
+    if (roster.installation !== undefined) return people.length ? "not-empty" : "closed";
     const bootstrap = roster.bootstrap;
-    if (bootstrap?.redeemedAt !== undefined || bootstrap?.disabled === true || installationOf(roster).conversion !== undefined) return "closed";
+    if (bootstrap?.redeemedAt !== undefined || (bootstrap?.disabled === true && !people.length)) return "closed";
+    const home = dirname(path);
+    if (pendingOwnershipChange(home) || organisationDecision(home)) return "closed";
+    const contacts = desktopContacts(people, options.channels ?? new Map(), roster.contacts ?? []);
+    if (!contacts) return "not-empty";
     const now = options.now ?? Date.now();
     const name = (options.name ?? defaultOwnerName()).trim().slice(0, 60) || "Owner";
     writeRoster(path, {
       ...roster,
-      installation: { mode: "single-machine", ownerId: OWNER_ID, createdAt: now },
+      installation: { mode: "single-machine", ownerId: OWNER_ID, createdAt: now, ...(people.length ? { upgraded: { at: now } } : {}) },
+      ...(contacts.length ? { contacts } : {}),
       bootstrap: { disabled: true },
       principals: [{ id: OWNER_ID, name, role: "admin", identities: [], anchors: [] }],
     });
     // After the roster says closed: a crash between the two leaves a dead code, never a live one.
-    rmSync(codePath, { force: true });
-    return typeof bootstrap?.hash === "string" ? "created-on-upgrade" : "created";
+    if (typeof bootstrap?.hash === "string") rmSync(codePath, { force: true });
+    return people.length || typeof bootstrap?.hash === "string" ? "created-on-upgrade" : "created";
   });
 }
 
@@ -158,28 +160,34 @@ export type EditionWhy =
   | "upgraded"
   /** No field, started as a server rather than by the desktop app: an organisation, as every server is. */
   | "server"
+  | "setup"
   /** The old roster cannot safely be reduced to one Owner without a decision. */
   | "people";
 
-export interface Edition { mode: InstallationMode; why: EditionWhy }
+export interface Edition { mode: InstallationMode | "unresolved"; why: EditionWhy; evidence?: string }
 
-/** Report the settled edition. An unresolved roster keeps the same mode as installationOf. */
-export function editionEvidence(file: unknown, desktop: boolean): Edition {
+/** Keeping legacy permissions while awaiting review is not evidence of an organisation. */
+export function editionEvidence(file: unknown, desktop: boolean, home?: string): Edition {
   const raw = (file as { installation?: unknown } | null | undefined)?.installation;
-  if (raw !== null && raw !== undefined && typeof raw === "object") {
+  if (raw !== null && typeof raw === "object" && "mode" in raw && (raw.mode === "organisation" || raw.mode === "single-machine" && installationOf(file).mode === "single-machine")) {
     const installation = installationOf(file);
     return { mode: installation.mode, why: installation.upgraded !== undefined ? "upgraded" : "recorded" };
   }
   if (!desktop) return { mode: "organisation", why: "server" };
-  return { mode: "organisation", why: "people" };
+  const redeemed = (file as RosterFile | undefined)?.bootstrap?.redeemedAt;
+  const evidence = redeemed !== undefined ? "first-admin redemption" : home ? organisationDecision(home) : undefined;
+  if (evidence) return { mode: "organisation", why: "setup", evidence };
+  return { mode: "unresolved", why: "people" };
 }
 
-/** Only initialise an empty desktop. Existing identities are never classified or rewritten here. */
-export function openRoster(deps: { desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
+/** Resolve the desktop edition before bootstrap and reload before any client can use the Owner. */
+export function openRoster(deps: { desktop: boolean; channels?: ReadonlyMap<string, number>; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
   try {
-    const outcome = ensureOwner(deps.path, deps.codePath, { desktop: deps.desktop });
+    const outcome = ensureOwner(deps.path, deps.codePath, deps);
     const roster = readRoster(deps.path);
-    if (roster && editionEvidence(roster, deps.desktop).why === "people") deps.log("edition: this desktop needs an ownership decision and stays an organisation until then.");
+    const edition = editionEvidence(roster, deps.desktop, dirname(deps.path));
+    if (edition.why === "setup") deps.log("edition: organisation confirmed by " + edition.evidence);
+    if (edition.why === "people") deps.log("edition: unresolved desktop ownership. Keeping existing permissions pending review.");
     if (installationOf(roster).conversion !== undefined) {
       deps.log("upgrade: this installation was converted from one Owner to an organisation before INV-1689; it stays an organisation, unchanged, and a personal installation is no longer converted.");
     }
@@ -187,7 +195,7 @@ export function openRoster(deps: { desktop: boolean; path: string; codePath: str
       deps.reload();
       deps.log(outcome === "created"
         ? "Owner created for this computer (desktop app, first start, INV-1685); first-admin bootstrap closed."
-        : "upgrade: this desktop installation had nobody on its roster, so its Owner was created and the first-admin bootstrap code it had armed was closed (INV-1685).");
+        : "upgrade: desktop Owner created and first-admin setup closed. Previous channel senders have no Owner access.");
     }
     if (deps.bootstrap.ensure()) deps.log(`First-admin bootstrap is available at /bootstrap; read the one-use code from ${deps.codePath} on the server (expires in 24h).`);
   } catch { deps.log("First-admin bootstrap disabled: repair the local roster/bootstrap state."); }
