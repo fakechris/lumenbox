@@ -10,14 +10,14 @@ if (!["setup", "private", "pilot", "nginx"].includes(stage) || !file || process.
   throw Error("Usage: node render.mjs setup|private|pilot|nginx site.json");
 const site = JSON.parse(readFileSync(file, "utf8"));
 const { release, host, proxyPeer, pilotUpstream, clients } = site;
-const dns = s => typeof s === "string" && s.length <= 253 && s.includes(".") &&
+const dns = s => typeof s === "string" && s.length <= 253 &&
   s.split(".").every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part));
 function address(s) {
   const [ip, bits, ...extra] = s.split("/");
   return !extra.length && isIPv4(ip) && (bits === undefined || /^([1-9]|[12][0-9]|3[0-2])$/.test(bits));
 }
 if (Object.keys(site).some(k => !["release", "host", "proxyPeer", "pilotUpstream", "clients"].includes(k)) ||
-    typeof release !== "string" || !/^\d+\.\d+\.\d+$/.test(release) || !dns(host) || isIPv4(host))
+    typeof release !== "string" || !/^\d+\.\d+\.\d+$/.test(release) || !dns(host) || !host.includes(".") || isIPv4(host))
   throw Error("Expected a release tag, a DNS host and only the documented settings");
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 if (stage === "pilot" || stage === "nginx") {
@@ -27,7 +27,7 @@ if (stage === "pilot" || stage === "nginx") {
 }
 if (stage === "nginx") {
   process.stdout.write(read("../pilot-nginx.conf.example").replaceAll("trial.example", host)
-    .replace("http://organisation-pilot:7780", "http://" + pilotUpstream + ":7780"));
+    .replaceAll("http://organisation-pilot:7780", "http://" + pilotUpstream + ":7780"));
 } else {
   const dir = mkdtempSync(join(tmpdir(), "enterprise-"));
   try {

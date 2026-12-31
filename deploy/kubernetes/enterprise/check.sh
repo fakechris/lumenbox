@@ -55,6 +55,9 @@ peers = pg.find { |d| d["kind"] == "NetworkPolicy" }.dig("spec","ingress",0,"fro
 end
 RUBY
 sed 's/organisation-pilot.agentbox.svc.cluster.local/127.0.0.1/' example.json > "$tmp/local.json"
+sed 's/organisation-pilot.agentbox.svc.cluster.local/organisation-pilot/' example.json > "$tmp/short.json"
+node render.mjs nginx "$tmp/short.json" > "$tmp/short.conf"
+grep -q 'proxy_pass http://organisation-pilot:7780;' "$tmp/short.conf"
 node render.mjs nginx "$tmp/local.json" > "$tmp/site.conf"
 grep -q 'proxy_pass http://127.0.0.1:7780;' "$tmp/site.conf"
 ! grep -q '7777' "$tmp/site.conf" || exit 1
@@ -83,7 +86,7 @@ CONF
 nginx -p "$tmp/" -c nginx.conf &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$tmp"' EXIT
-for route in / /api/v1/meta /api/v1/auth/providers /auth/dingtalk/callback /bootstrap /mcp /api/operator-session /api/v1/auth/pair /api/v1/devices; do
+for route in / /api/v1/meta /api/v1/auth/providers /auth/dingtalk/callback /api/upload /bootstrap /mcp /api/operator-session /api/v1/auth/pair /api/v1/devices; do
   code=$(curl --noproxy '*' --cacert tls/enterprise.crt --retry 3 --retry-connrefused --max-time 5 \
     --resolve "team.example.invalid:$edge:127.0.0.1" -s -A Mozilla/5.0 -H 'Host: team.example.invalid' \
     -H 'X-Forwarded-For: 192.0.2.2' -H 'X-Agentbox-Identity: example' -o body -D headers \
@@ -91,9 +94,18 @@ for route in / /api/v1/meta /api/v1/auth/providers /auth/dingtalk/callback /boot
   echo "$route $code"
   grep -qi 'cache-control: private, no-store' headers
   case "$route" in
-    /|/api/v1/meta|/api/v1/auth/providers|/auth/dingtalk/callback)
+    /|/api/v1/meta|/api/v1/auth/providers|/auth/dingtalk/callback|/api/upload)
       test "$code" = 200
       test "$(cat body)" = 'team.example.invalid|https|127.0.0.1|' ;;
     *) test "$code" = 404 ;;
   esac
+done
+# Expect lets the edge evaluate the size before the client transmits any bytes.
+for route in /api/upload /api/v1/uploads; do
+  code=$(curl --noproxy '*' --cacert tls/enterprise.crt --max-time 5 \
+    --resolve "team.example.invalid:$edge:127.0.0.1" -s -A Mozilla/5.0 -H 'Host: team.example.invalid' \
+    -H 'Content-Length: 41943040' -H 'Expect: 100-continue' -X POST -o /dev/null \
+    -w '%{http_code}' "https://team.example.invalid:$edge$route")
+  echo "$route 40 MiB declared: $code"
+  if [ "$route" = /api/upload ]; then test "$code" = 200; else test "$code" = 413; fi
 done
