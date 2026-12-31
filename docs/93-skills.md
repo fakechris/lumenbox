@@ -514,6 +514,14 @@ What a webhook URL is and how its secret is kept is docs/44; the secret is never
 file, because skill files travel. What may and may not travel with a routine in a template —
 and which of its values become `{placeholders}` — is docs/29.
 
+### Running without file tools
+
+When a scheduled task, listener or webhook lacks `read_file`, the host supplies the
+installed routine body with the turn, using the current runner’s visible skills in
+that Box. This does not grant access to helper files or make a missing skill visible.
+A missing body is reported as a gap. Keep the instructions needed for a tool-limited
+run in the body itself. With file access the routine still reads its file as usual.
+
 ## Who a routine runs as
 
 Each routine has one record of the agent it runs as, kept by the host (`routine-runners.jsonl`,

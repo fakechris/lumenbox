@@ -49,7 +49,17 @@ export const SKILL_FILENAME = "SKILL.md";
 export const MAX_DESCRIPTION_CHARS = 400;
 export const SKILL_INDEX_CHARS = 13_500;
 
+// Keep the parsed instructions off JSON surfaces, including the skill list and version records.
+const routineBody = Symbol("routineBody");
+
+export function routineInstructions(skills: readonly Skill[], slug: string): string {
+  const body = skills.find(s => s.slug === slug)?.[routineBody];
+  return body ? "Instructions for this run from its installed skill (the same tool restrictions apply):\n" + body
+    : "This run has no readable skill instructions. Report the missing instructions for dependent steps. Do not infer them from prior runs.";
+}
+
 export interface Skill {
+  [routineBody]?: string;
   process?: import("./routine-process.ts").RoutineProcess;
   /** The directory name, which is the id. Stable, and what a path is built from. */
   slug: string;
@@ -583,6 +593,7 @@ export function skillFrom(
     skill: {
       slug,
       ...processOf(parsed),
+      ...(schedule || listener || trigger === "webhook" ? { [routineBody]: parsed.body } : {}),
       name,
       description,
       scope,
