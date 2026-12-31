@@ -41,6 +41,7 @@ export async function startFixture({ root, lang, fixture, env }) {
       if (child.exitCode === null) child.kill("SIGKILL");
     }
     rmSync(home, { recursive: true, force: true });
+    process.off("exit", orphan);
   };
   try {
     const meta = await new Promise((resolve, reject) => {

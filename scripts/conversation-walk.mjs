@@ -61,7 +61,8 @@ async function messages() {
 }
 const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "notes.md", "acme", "ACME_BASE_URL", "ACME_COPILOT_API_KEY", "copilot"];
 
-async function walk(lang, browser, words, steps, env) {
+async function walk(lang, browser, words, steps, env, index) {
+  const prefix = index ? `${lang}-fixture-${index}` : lang;
   const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts"), env });
   const headers = { authorization: "Bearer walk", "x-agentbox-user": "web:chris" };
   const failures = [];
@@ -148,7 +149,7 @@ async function walk(lang, browser, words, steps, env) {
     const main = { ...seen, bubbles: seen.bubbles.filter(bubble => !c.independentTopics.has(bubble.topic)) };
     const problems = [...invariants(main, { said: c.said, lang, needs: step.needs, allowEnglish: ALLOW_ENGLISH }), ...(await step.expect(c, seen)), ...errors.splice(0).map(e => `page error: ${e}`)];
     if (problems.length === 0) return true;
-    const slug = `${lang}-${String(failures.length + 1).padStart(2, "0")}`;
+    const slug = `${prefix}-${String(failures.length + 1).padStart(2, "0")}`;
     await page.screenshot({ path: join(outDir(), `${slug}.png`) }).catch(() => {});
     const board = await c.get("/api/tasks").catch(() => ({}));
     const rows = (Array.isArray(board) ? board : board.tasks ?? []).map(task => JSON.stringify({ id: task.id, title: task.title, status: task.status, receipt: task.receipt, history: task.history?.slice(-3) }));
@@ -172,7 +173,7 @@ async function walk(lang, browser, words, steps, env) {
       try { await step.act(c); } catch (error) {
         failures.push({ step: step.name, problems: [String(error.message ?? error).split("\n")[0]] });
         console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n").filter(Boolean).slice(0, 12).join("\n         ")}`);
-        await page.screenshot({ path: join(outDir(), `${lang}-stuck.png`) }).catch(() => {});
+        await page.screenshot({ path: join(outDir(), `${prefix}-stuck.png`) }).catch(() => {});
         break;
       }
       if (step.said) c.said.push(step.said(c));
@@ -190,7 +191,7 @@ async function walk(lang, browser, words, steps, env) {
     }
   } finally {
     await context.close();
-    if (failures.length) writeFileSync(join(outDir(), `${lang}-server.log`), fixture.log());
+    if (failures.length) writeFileSync(join(outDir(), `${prefix}-server.log`), fixture.log());
     await fixture.stop();
   }
   console.log(`${lang}: ${failures.length ? `${failures.length} step(s) failed` : "every step as it should be"} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
@@ -207,14 +208,26 @@ let failed = 0;
 const knownSeen = [];
 try {
   console.log(`conversation walk: ${root}`);
-  // Scenarios that change the installation or preseed its work run in their own fixture.
-  for (const [all, env] of walkGroups(STEPS, part)) {
-    const group = all.filter(step => !only || only.test(step.name));
-    if (group.length === 0) continue;
-    // The two languages at once, each on its own server and home. --serial walks one after the other.
-    if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group, env)).length;
-    else failed += (await Promise.all(langs.map(lang => walk(lang, browser, words, group, env)))).reduce((n, list) => n + list.length, 0);
-  }
+  // Keep the whole main conversation on one server per language. Other fixtures have their
+  // own homes and contexts, so run those in one parallel lane, never splitting a conversation.
+  const groups = walkGroups(STEPS, part);
+  const serial = process.argv.includes("--serial");
+  const run = async indexes => {
+    for (const index of indexes) {
+      const [all, env] = groups[index];
+      const group = all.filter(step => !only || only.test(step.name));
+      if (!group.length) continue;
+      const visit = async lang => {
+        const failures = await walk(lang, browser, words, group, env, index);
+        failed += failures.length;
+      };
+      if (serial) for (const lang of langs) await visit(lang);
+      else await Promise.all(langs.map(visit));
+    }
+  };
+  const indexes = [...groups.keys()];
+  if (serial || part) await run(indexes);
+  else await Promise.all([run([0]), run(indexes.slice(1))]);
 } finally { await browser.close(); }
 for (const line of knownSeen) console.log(`known defect, not a failure of this walk: ${line}`);
 console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${outDir()}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);
