@@ -7,6 +7,8 @@
  * The web server reads the file once, when it starts.
  */
 
+import { dirname } from "node:path";
+import { artwork } from "./artwork.ts";
 import { readFileSync } from "node:fs";
 
 export interface ProductBrand {
@@ -18,6 +20,9 @@ export interface ProductBrand {
   mark: string;
   /** Where the sidebar word links. Absent, the word is not a link. */
   href?: string;
+  description?: string;
+  logo?: string;
+  favicon?: string;
 }
 
 export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
@@ -59,22 +64,25 @@ export function readProductBrand(env: NodeJS.ProcessEnv): ProductBrand {
     throw new Error(`brand file ${file} is not JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
-    return productBrandFromJson(parsed);
+    return productBrandFromJson(parsed, dirname(file));
   } catch (error) {
     throw new Error(`brand file ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-export function productBrandFromJson(raw: unknown): ProductBrand {
+export function productBrandFromJson(raw: unknown, dir?: string): ProductBrand {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("must be a JSON object");
   const obj = raw as Record<string, unknown>;
-  const allowed = new Set(["name", "title", "mark", "href"]);
+  const allowed = new Set(["name", "title", "mark", "href", "description", "logo", "favicon"]);
   for (const key of Object.keys(obj)) if (!allowed.has(key)) throw new Error(`unknown field ${key}`);
   const name = requiredText(obj.name, "name", NAME_MAX);
   const title = obj.title === undefined ? name : requiredText(obj.title, "title", TITLE_MAX);
   const mark = obj.mark === undefined ? firstCharacter(name) : requiredText(obj.mark, "mark", MARK_MAX);
   const href = obj.href === undefined ? undefined : httpUrl(obj.href);
-  return { name, title, mark, ...(href === undefined ? {} : { href }) };
+  const description = obj.description === undefined ? undefined : requiredText(obj.description, "description", 300);
+  const logo = artwork(dir, obj.logo, "logo");
+  const favicon = artwork(dir, obj.favicon, "favicon");
+  return { name, title, mark, ...(description && { description }), ...(logo && { logo }), ...(favicon && { favicon }), ...(href === undefined ? {} : { href }) };
 }
 
 function requiredText(value: unknown, key: string, max: number): string {
@@ -121,7 +129,9 @@ export function escapeBrandHtml(text: string): string {
 
 /** The mark and the word. A link only when the file gave an href, and it opens beside the app. */
 export function brandHomeHtml(brand: ProductBrand): string {
-  const inner = `<span class="logo" aria-hidden="true">${escapeBrandHtml(brand.mark)}</span>` +
+  const inner = (brand.logo
+    ? `<img class="logo" width="28" height="28" alt="" style="object-fit:contain;background:transparent" src="${brand.logo}">`
+    : `<span class="logo" aria-hidden="true">${escapeBrandHtml(brand.mark)}</span>`) +
     `<span class="brand-title">${escapeBrandHtml(brand.name)}</span>`;
   if (brand.href === undefined) return `<span class="brand-home">${inner}</span>`;
   const href = escapeBrandHtml(brand.href);
@@ -143,4 +153,13 @@ export function brandLoginTitle(brand: ProductBrand, locale: string): string {
 /** The sign-in heading. The default stays "Sign in to LumenBox". */
 export function brandSignInHeading(brand: ProductBrand, locale: string): string {
   return locale === "zh" ? `登录 ${brand.name}` : `Sign in to ${brand.name}`;
+}
+
+export function brandMeta(brand: ProductBrand): string {
+  const name = escapeBrandHtml(brand.name), title = escapeBrandHtml(brand.title);
+  const description = escapeBrandHtml(brand.description ?? brand.title);
+  const icon = brand.favicon ?? brand.logo ?? "data:,";
+  return `<meta name="application-name" content="${name}"><meta name="description" content="${description}">` +
+    `<meta property="og:site_name" content="${name}"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}">` +
+    `<link rel="icon" href="${icon}">`;
 }
