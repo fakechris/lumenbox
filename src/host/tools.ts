@@ -4321,11 +4321,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         target = found;
       }
 
-      // This conversation, not the team room. It read the default — an agent working in a
-      // bound chat asking what was said earlier was handed the *team room's* history, which
-      // is a different room it may never have been in. Silent, because a wrong history
-      // reads exactly like a thin one.
-      // Each context version apart, so an anchor is (epoch, index) and stays put (INV-1188).
+      // Default to this work's transcript. A bound chat must never silently read the team room.
       const thread = typeof input.conversation === "string" ? input.conversation : context.audit ? context.tasks?.get(context.audit.taskId)?.conversation ?? "main" : target.id === context.agent.id ? context.historyConversation ?? context.conversation : context.work?.conversation ?? context.conversation;
       if (context.side && target.id === context.agent.id && thread !== (context.historyConversation ?? context.conversation)) return { text: "This turn answers a colleague beside a person's request; that request's conversation is not readable from here.", isError: true };
       if (thread !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(thread)) return {text: "Invalid conversation identifier; history stays within the selected agent.", isError: true};
@@ -4340,7 +4336,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const query = historyQuery(input);
       const whose = target.id === context.agent.id ? "" : `${target.profile.name}: `;
       const history = readEpochHistory(parts, query);
-      return { text: historyReading(history, query, whose) };
+      const main = (context.conversation ?? MAIN_CONVERSATION) === MAIN_CONVERSATION;
+      const own = target === context.agent && (!thread || thread === MAIN_CONVERSATION || thread === context.historyConversation);
+      const recap = main && own && !context.side && !context.audit && !context.unrequested && !context.routineRunId;
+      return { text: historyReading(history, query, whose, recap ? target.id : undefined) };
     }
 
     case "Forget": {

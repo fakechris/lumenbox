@@ -334,7 +334,13 @@ function readAround(
 }
 
 /** The answer as the agent reads it, including when there is nothing to report. */
-export function historyReading(result: HistoryResult, query: HistoryQuery, owner: string): string {
+export function historyReading(result: HistoryResult, query: HistoryQuery, owner: string, recapAgent?: string): string {
+  // No topic list or snippets cross into this read. Search and follow-up reads check access independently.
+  const scope = recapAgent && query.around === undefined && query.from === undefined && query.to === undefined && query.epoch === undefined
+    ? "Coverage is for this conversation only. The main chat may also show other topics. For a recap across chats, check your own earlier messages with " +
+      'SearchHistory(' + JSON.stringify({ agent: recapAgent, kinds: "message", regex: "." }) + ') and verify relevant hits with ReadHistory(conversation, around). ' +
+      "Name the source. Other speakers or workspace files do not establish what you discussed with this person. If uncertain, state the scope you checked."
+    : "";
   const h = result.coverage;
   const refs = result.references ?? [];
   const omitted = (h?.excerpts ?? 0) - refs.length;
@@ -348,7 +354,7 @@ export function historyReading(result: HistoryResult, query: HistoryQuery, owner
       h?.omittedEntries || h?.previewClipped ? { note: `each entry is cut to ${ENTRY_CHARS} chars per text block when longer` } : {}),
     completeness: result.problem ? "unavailable" : h?.excerpts || h?.previewClipped || h?.omittedEntries ? "clipped" : "full",
     shape: { entries: result.lines.length, totalEntries: result.around ? result.lines.length : result.matched },
-  }, [owner + describeHistory(result, query), pointers].filter(Boolean).join("\n"));
+  }, [scope, owner + describeHistory(result, query), pointers].filter(Boolean).join("\n"));
 }
 
 export function describeHistory(result: HistoryResult, query: HistoryQuery): string {
