@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-12-30
+     updated: 2026-12-31
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -558,7 +558,7 @@ own record, and none stands in for another:
 | | values | read from |
 |---|---|---|
 | execution | ended, failed, interrupted, running | the work's root and how its newest turn ended |
-| check | passed, failed, unverified | the comparison of a delivered file, a goal's verdict, a reviewer's verdict on the result as it stands |
+| check | passed, failed, unverified | the comparison of a delivered file, a goal's verdict, a reviewer's verdict on the current result, or an independent check of a current fork candidate |
 | delivery | delivered, not delivered, unknown | a submission, a file handed over, the request recorded as answered; a failed channel |
 | the person | accepted, sent back, stopped, unknown | what the person did on the work, and only that |
 
@@ -580,10 +580,19 @@ against the one before it: "apart" when the two intervals do not meet, "not told
 Either is an observation. The people, the days and the tasks differ between versions too, so it is
 never a cause.
 
-What it does not have, because no record holds it: the box image a turn ran on, and a fork's
-independent verification, whose receipt is read once when the fork settles and is not kept. Cost
-is given only when the usage record still reaches back to where the work began; part of a cost is
-not printed as the cost.
+The first turn’s `boxImage` and the distinct observed `boxImages` come from the connected
+Box’s last successful health check. The image build time can include a daemon version and
+revision. It cannot identify an unobserved replacement between checks. Host execution reads
+`none`. An absent stamp reads `unknown` even when a later turn has one. Version groups still
+use the app build.
+
+An independent pass or rejection on a fork counts while the latest retained report matches
+the request and its evidence. Steering, resuming or replacing a report invalidates the prior
+check. An expired record, a missing verifier or a timeout contributes no verdict. Checking a
+candidate branch alone cannot establish that the parent delivered or the person accepted it.
+
+Cost requires coverage of the whole work. A damaged ledger or a gap can hide part of the
+total. Overlapping waits count once toward elapsed time. Each request still counts separately.
 
 It writes nothing: no state, no cache, no report file. The rows hold ids, times and counts, no
 title, no message and no file content, and stay on the machine they were read on.
