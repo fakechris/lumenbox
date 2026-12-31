@@ -690,7 +690,7 @@ export const NEXT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{@brand.title}}</title>
+<title>{{@brand.title}}</title>{{@brand.meta}}
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>

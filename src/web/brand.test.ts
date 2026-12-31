@@ -8,6 +8,7 @@ import {
 } from "./brand.ts";
 import { localizePage } from "./page-locale.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
+import { signInPage } from "./public-sign-in.ts";
 import { LOGIN_HTML } from "./login-html.ts";
 import { signInRecoveryPage } from "./server-pages.ts";
 
@@ -120,4 +121,34 @@ test("the web server installs the brand file before it listens", () => {
   const listen = source.indexOf("server.listen", start);
   const install = source.indexOf("installProductBrand(readProductBrand(process.env))", start);
   assert.ok(start > 0 && install > start && listen > install);
+});
+
+test("custom artwork is embedded with escaped metadata, without publishing paths or fallback branding", () => {
+  const file = withFile(JSON.stringify({ name: "North & South", title: "Team desk", description: 'A "desk" <here>', logo: "private-symbol.png", favicon: "small.svg" }));
+  const dir = join(file, "..");
+  try {
+    writeFileSync(join(dir, "private-symbol.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
+    writeFileSync(join(dir, "small.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>');
+    installProductBrand(readProductBrand({ AGENTBOX_BRAND_FILE: file }));
+    for (const page of [signInPage("zh"), localizePage(LOGIN_HTML, "zh"), localizePage(NEXT_HTML, "en")]) {
+      assert.match(page, /name="description" content="A &quot;desk&quot; &lt;here&gt;"/);
+      assert.match(page, /href="data:image\/svg\+xml;base64,/);
+      assert.match(page, /src="data:image\/png;base64,/);
+      assert.doesNotMatch(page, /private-symbol|small\.svg/);
+    }
+    const html = signInPage("en");
+    assert.match(html, /<title>Team desk<\/title>/);
+    assert.match(html, /North &amp; South/);
+    assert.match(html, /Sign in with DingTalk/);
+    assert.doesNotMatch(html, /lumenbox|agentbox|<script|\{\{|https?:|brand\.json/i);
+    for (const logo of ["../elsewhere.png", "https://example.org/logo.svg", "small.svg", "data.png"]) {
+      writeFileSync(join(dir, "small.svg"), "<svg><script>alert(1)</script></svg>");
+      writeFileSync(join(dir, "data.png"), "not an image");
+      writeFileSync(file, JSON.stringify({ name: "North", logo }));
+      assert.throws(() => readProductBrand({ AGENTBOX_BRAND_FILE: file }), /logo/);
+    }
+  } finally {
+    installProductBrand(DEFAULT_PRODUCT_BRAND);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -9,8 +9,8 @@ import { HSTS, type Exposure } from "./exposure.ts";
 import { PilotCapacity, pilotHttp } from "./pilot-capacity.ts";
 import { pilotAudit, pilotRoute, type PilotAudit } from "./pilot-policy.ts";
 import { SESSION_COOKIE } from "./session.ts";
+import { signInPage, signInPolicy } from "./public-sign-in.ts";
 
-const page = '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>身份验证</title><body><a href="/enter">使用钉钉登录</a></body></html>';
 const proof = "__Host-access";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 function deny(res: ServerResponse) {
@@ -18,9 +18,11 @@ function deny(res: ServerResponse) {
   res.removeHeader("retry-after");
   res.removeHeader("set-cookie");
   res.removeHeader("location");
+  const page = signInPage(/^en\b/i.test(res.req.headers["accept-language"] ?? "") ? "en" : "zh");
   res.writeHead(401, {
+    vary: "Accept-Language",
     "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "content-security-policy": signInPolicy,
   });
   res.end(page);
 }

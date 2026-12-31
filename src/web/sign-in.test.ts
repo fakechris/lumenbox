@@ -325,7 +325,8 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     proto = "https";
     const landing = await (await fetch(outside)).text();
     assert.match(landing, /使用钉钉登录/);
-    assert.doesNotMatch(landing, /agentbox|lumen|admin|script|api|org.example|Ana/i);
+    assert.match(landing, /<h1>LumenBox<\/h1>/);
+    assert.doesNotMatch(landing, /agentbox|admin|<script|\/api|org.example|Ana/i);
     async function refused(response: Response) {
       assert.equal(response.status, 401);
       assert.equal(response.headers.getSetCookie().length, 0);

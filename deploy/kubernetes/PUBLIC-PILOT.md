@@ -91,7 +91,7 @@ Before admitting testers
 - With `any`, verify that an employee can switch networks and an anonymous visitor still cannot read data. With an address list, confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
   authorised administrator, sign-out and removal using test accounts. Confirm
   the directory returns explicit employee status. Missing status denies access.
-  Check that the ingress has no branded error pages or public asset cache.
+  Check that the ingress has no proxy-generated error pages or public asset cache.
 - Verify the normal internal service and box traffic separately. Native device
   enrollment, invitations and anonymous API discovery are outside this entrance.
 
@@ -159,7 +159,32 @@ uploading the body. Established streams keep their own lifetime policies.
 A rolling minute allows 24 login starts per forwarded client address and
 90 per instance. Callback processing has separate limits of three concurrent
 attempts per address and eight per instance. Each identity provider request
-has a ten-second deadline. At capacity a new attempt returns the neutral
+has a ten-second deadline. At capacity a new attempt returns the same
 sign-in page. Already admitted users do not need a new login for each request.
 Keep request, connection and upload limits at the TLS proxy. Users sharing a
 VPN egress address share the per-address budget.
+
+## Sign-in branding
+
+The public sign-in page shows the installation name and a DingTalk button.
+Without a brand file the name is LumenBox. Set `AGENTBOX_BRAND_FILE` to an
+operator-managed JSON file and restart the organisation service. For example
+
+```json
+{
+  "name": "North",
+  "title": "North Workspace",
+  "description": "North team workspace",
+  "logo": "symbol.png",
+  "favicon": "tab.svg"
+}
+```
+
+Only `name` is required. The title defaults to the name, description to the
+title, and favicon to the logo. Title, name, description and images are public.
+Use a PNG or static SVG up to 128 KiB each in the same directory. Use a simple
+filename without a directory or URL. Export SVG as paths without scripts,
+external references or embedded stylesheets. Remove private artwork metadata
+before deployment. The server embeds the selected images in the HTML. It does
+not send the configuration file or a client-side branding script. Keep the
+existing CSP and do not intercept the application's 401 responses at the proxy.
