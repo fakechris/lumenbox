@@ -114,7 +114,8 @@ test("two versions side by side: a small group says nothing, and a row holds no 
   const reading = (index: number, rate: string) => report.versions[index]!.rates.find(one => one.rate === rate)!.reading;
   assert.deepEqual([reading(0, "accepted"), reading(0, "delivered"), reading(1, "accepted")], ["apart", "not_told_apart", "too_few"]);
   assert.match(page, /0\.5\.30 — 3 piece\(s\) of work: too few to say/);
-  assert.match(page, /accepted: \d+\/20 \d+% \[\d+%–\d+%\] → 3\/3 100% \[\d+%–100%\] — too few to say/);
+  assert.match(page, /accepted: 2\/20 10% \[\d+%–\d+%\] → 18\/20 90% \[\d+%–\d+%\] — apart \(an observation, not a cause\)/);
+  assert.match(page, /0\.5\.29 → 0\.5\.30: too few to say/);
   assert.deepEqual(report.byLab.map(one => [one.lab, one.on.works, one.off.works]), [["recall", ENOUGH, ENOUGH + 3]]);
   // The pin identifies a person's choice and the title is the person's words: neither leaves the records.
   assert.doesNotMatch(JSON.stringify(found.rows) + page, /recall-v1|never printed/);

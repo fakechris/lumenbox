@@ -350,7 +350,10 @@ export function renderOutcomes(report: OutcomeReport): string[] {
     `  whether it ended ${shown(coverage.ended)} · whether it was delivered ${shown(coverage.delivery)} · an independent check ${shown(coverage.verified)}`,
     `  what the person did about it ${shown(coverage.acceptance)} · its cost ${shown(coverage.cost)} · its version ${shown(coverage.version)}`,
     ...table("By version (the app version the work began under)", report.byVersion),
-    ...report.versions.flatMap(pair => ["", `${pair.from} → ${pair.to}`, ...pair.rates.map(one => `  ${one.rate}: ${shown(one.a)} → ${shown(one.b)} — ${READING[one.reading]}`)]),
+    ...(report.versions.length > 0 ? ["", "Each version against the one before it"] : []),
+    // A pair with a side too small to read is one line: four rates that all say nothing are not four findings.
+    ...report.versions.flatMap(pair => (pair.rates.every(one => one.reading === "too_few") ? [`  ${pair.from} → ${pair.to}: ${READING.too_few}`]
+      : [`  ${pair.from} → ${pair.to}`, ...pair.rates.map(one => `    ${one.rate}: ${shown(one.a)} → ${shown(one.b)} — ${READING[one.reading]}`)])),
     ...table("By kind of work", report.byKind),
     ...report.byLab.flatMap(one => table(`Experiment "${one.lab}"`, [one.on, one.off])),
     "",
