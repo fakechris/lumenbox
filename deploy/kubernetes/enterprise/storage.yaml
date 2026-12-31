@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentbox-organisation
+  namespace: agentbox
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            - name: AGENTBOX_HOME
+              value: /state/home
+          volumeMounts:
+            - name: org-db
+              mountPath: /run/enterprise
+              readOnly: true
+      volumes:
+        - name: org-db
+          secret:
+            secretName: organisation-database
+            defaultMode: 0400
+            items:
+              - key: uri
+                path: uri

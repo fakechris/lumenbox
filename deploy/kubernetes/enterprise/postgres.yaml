@@ -1,0 +1,113 @@
+# Optional isolated PostgreSQL instance. Provision the admin Secret separately.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: enterprise-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-pods
+  namespace: enterprise-db
+spec:
+  clusterIP: None
+  selector:
+    app: enterprise-postgres
+  ports:
+    - port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: organisation-db
+  namespace: enterprise-db
+spec:
+  type: ClusterIP
+  selector:
+    app: enterprise-postgres
+  ports:
+    - port: 5432
+      targetPort: postgres
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: private-database
+  namespace: enterprise-db
+spec:
+  podSelector:
+    matchLabels:
+      app: enterprise-postgres
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentbox
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agentbox-organisation
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentbox
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: organisation-initial-setup
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: enterprise-db
+spec:
+  replicas: 1
+  serviceName: postgres-pods
+  selector:
+    matchLabels:
+      app: enterprise-postgres
+  template:
+    metadata:
+      labels:
+        app: enterprise-postgres
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/db-admin/password
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, postgres]
+            periodSeconds: 5
+          volumeMounts:
+            - name: database
+              mountPath: /var/lib/postgresql/data
+            - name: db-admin
+              mountPath: /run/db-admin
+              readOnly: true
+      volumes:
+        - name: db-admin
+          secret:
+            secretName: postgres-admin
+            items:
+              - key: password
+                path: password
+  volumeClaimTemplates:
+    - metadata:
+        name: database
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 12Gi
