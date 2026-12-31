@@ -55,12 +55,14 @@ function contains(list: BlockList, address: string | undefined): boolean {
 
 export function pilotNetwork(origin: string, proxyAddresses: string | undefined, clientAddresses: string | undefined) {
   const proxies = network(proxyAddresses, "AGENTBOX_TRUSTED_PROXIES");
-  const clients = network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
+  // Missing or malformed configuration must never widen an existing installation.
+  const clients = clientAddresses === "any" ? undefined : network(clientAddresses, "AGENTBOX_PILOT_CLIENTS");
   const authority = new URL(origin).host;
   return (req: { socket: { remoteAddress?: string | undefined }; headers: IncomingMessage["headers"] }) => {
     const source = req.headers["x-forwarded-for"];
     return contains(proxies, req.socket.remoteAddress) && req.headers.host?.toLowerCase() === authority
-      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string" && contains(clients, source);
+      && req.headers["x-forwarded-proto"] === "https" && typeof source === "string"
+      && !source.includes("%") && (clients ? contains(clients, source) : isIP(source) !== 0);
   };
 }
 

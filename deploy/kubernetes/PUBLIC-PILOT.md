@@ -9,10 +9,13 @@ with no old service workers, shared cookies or cached application pages.
 The optional listener is off by default. In the organisation Deployment set
 `AGENTBOX_EXPOSURE=public`, `AGENTBOX_PUBLIC_URL` to the exact HTTPS origin,
 `AGENTBOX_TRUSTED_PROXIES` to the direct TLS proxy addresses,
-`AGENTBOX_PILOT_CLIENTS` to the approved VPN egress or tester addresses, and
+`AGENTBOX_PILOT_CLIENTS` to `any` for roaming employees or to approved client addresses, and
 `AGENTBOX_PILOT_DINGTALK_CHANNEL` to the exact configured channel ID. Register
 the HTTPS callback ending in `/auth/<channel-id>/callback` with DingTalk.
-Both address lists require comma-separated IP addresses or CIDRs with nonzero
+With `any`, the login page is reachable from every network. A trusted proxy,
+a single valid client IP, DingTalk employee verification and roster membership
+are still mandatory. Omitting the policy stops startup when the listener is enabled.
+For address lists use comma-separated IP addresses or CIDRs with nonzero
 prefixes. Use the smallest ranges possible. Never trust a shared pod subnet.
 The immediate peer must be a named proxy. It must overwrite Host with the public
 authority, X-Forwarded-Proto with https and X-Forwarded-For with a single
@@ -80,12 +83,12 @@ Before admitting testers
   Keep port 7777, databases, box endpoints and administrative services private.
   Verify actual firewall and CNI enforcement. Allow the ingress controller
   to reach only 7780. Keep the original service available to its internal clients.
-- Restrict source addresses or use a corporate access gateway. Pin Host,
+- Apply the chosen client policy. Pin Host,
   replace forwarding headers, enforce HTTPS, disable proxy caching and set
   private, no-store on all responses at the edge. Disable access logs containing
   queries, cookies or redirect locations. Limit request rates and connections.
   Support streaming and WebSocket upgrades.
-- Confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
+- With `any`, verify that an employee can switch networks and an anonymous visitor still cannot read data. With an address list, confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
   authorised administrator, sign-out and removal using test accounts. Confirm
   the directory returns explicit employee status. Missing status denies access.
   Check that the ingress has no branded error pages or public asset cache.
