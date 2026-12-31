@@ -2572,12 +2572,21 @@ export const STEPS = [
     act: async c => {
       const chip = c.page.locator(".thread .fork-chip").filter({ hasText: "Verify report figures" });
       await chip.waitFor();
-      c.noticeHidden = !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      const preserved = async () => {
+        const progress = await c.get(`/api/progress?agent=${c.meta.agent}&conversation=main`);
+        return progress.attention?.wait === "confirmation" && await c.page.locator(".thread [data-interrupted]").count() === 0 &&
+          !(await c.page.locator(".thread").innerText()).includes("Internal report reminder");
+      };
+      c.beforeReload = await preserved();
+      await c.page.reload();
+      await c.idle();
+      await chip.waitFor();
+      c.afterReload = await preserved();
       await chip.click();
       await c.page.locator("#screen-body .thread").getByText("All 120 items were counted.", { exact: true }).waitFor();
       await c.page.locator("#screen-close").click();
     },
-    expect: async c => want(c.noticeHidden, "the raw report notice is visible in the parent"),
+    expect: async c => want(c.beforeReload && c.afterReload, "replay lost the approval wait, interrupted the request or exposed the internal reminder"),
   },
   {
     name: "a historical report link previews and downloads its own delivered version",
