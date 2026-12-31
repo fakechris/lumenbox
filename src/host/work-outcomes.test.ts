@@ -177,12 +177,21 @@ test("a durable decision survives the card window, missing history and first bui
   assert.equal(row.version, undefined);
   assert.deepEqual(row.versions, ["0.5.29"]);
   assert.equal(outcomeReport(found).coverage.version.count, 0);
+  task.wait.for = "blocked";
+  task.history[0] = { by: ME, origin: "person", at: at(9), status: "doing" };
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.acceptance.is, "changes_requested");
   task.wait.answer!.by = ADA;
   assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.acceptance.is, "unknown");
   task.wait = { id: "q", by: ADA, at: at(3), for: "blocked", left: at(8) };
   assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, undefined);
   task.history = [{ id: "q", by: ADA, at: at(3), status: "blocked" }];
   assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, 300_000);
+  task.wait.on = ME;
+  task.wait.answer = { id: "later", by: ME, at: at(7), what: "answered" };
+  task.history.push({ by: "another", origin: "person", at: at(4), note: "aside" },
+    { by: ME, origin: "person", at: at(5), note: "answer" }, { id: "later", by: ME, origin: "person", at: at(7), note: "detail" },
+    { by: ADA, at: at(8), status: "doing" });
+  assert.equal(workOutcomes({ ...empty, tasks: [task] }).rows[0]!.waitedMs, 120_000);
 });
 
 test("usage must cover the whole work across archive and live boundaries", async () => {

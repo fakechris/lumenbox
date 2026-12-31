@@ -28,7 +28,7 @@ import type { PolicyEvent } from "./policy-events.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
 import { priceOf, type Rates } from "./spend.ts";
 import { isBookkeeper } from "./task-actors.ts";
-import { answerIn, blockedFor, lineId, waitOf } from "./task-meaning.ts";
+import { answerIn, answersWait, blockedFor, lineId, waitOf, waitsOn } from "./task-meaning.ts";
 import { HISTORY_LIMIT } from "./task-transition.ts";
 import type { Task, TaskChange } from "./tasks.ts";
 import type { UsageSum } from "./usage-history.ts";
@@ -162,6 +162,8 @@ function acceptanceOf(task: Task, isAgent: (id: string) => boolean): Read<Accept
   if (answer?.what === "returned") take("changes_requested", answer.at, "the person sent the result back");
   if (answer?.what === "dropped") take("stopped", answer.at, "the person dropped it");
   for (const change of task.history) {
+    // The decision may immediately precede the retained window, leaving a reopen as its first move.
+    if (status === undefined && answer?.what === "accepted" && (time(answer.at) ?? Infinity) < (time(change.at) ?? -Infinity)) status = "done";
     const what = change.closed === undefined ? answerIn(change, status, task, isAgent) : undefined;
     if (what === "accepted") take("accepted", change.at, "the person marked it done");
     else if (what === "dropped") take("stopped", change.at, "the person dropped it");
@@ -196,16 +198,21 @@ function asksOf(task: Task, isAgent: (id: string) => boolean): Wait[] | undefine
   let outstanding = latest?.for === "blocked" ? latest : undefined;
   const waits: Wait[] = [];
   let open: Wait | undefined;
+  let on: string | undefined;
   for (const change of task.history) {
-    if (change.status === undefined) continue;
-    if (open) { open.end = time(change.at); open = undefined; }
+    // A later clarification can replace the retained answer. The first applicable reply ended the wait.
+    if (open && (change.status !== undefined || (answerIn(change, "blocked", task, isAgent) === "answered" &&
+      (on === undefined || answersWait({ on }, change.by))))) {
+      const at = time(change.at);
+      open.end = at === undefined ? undefined : Math.min(at, open.end ?? Infinity);
+      open = undefined;
+    }
     if (change.status === "blocked" && change.by === task.assigneeId) {
       const kept = outstanding && lineId(change) === outstanding.id ? outstanding : undefined;
       if (kept) outstanding = undefined;
-      const end = kept?.left ?? kept?.answer?.at;
-      const wait = { start: time(change.at), end: time(end) };
-      waits.push(wait);
-      if (end === undefined) open = wait;
+      on = kept ? kept.on : waitsOn(task, isAgent);
+      open = { start: time(change.at), end: time(kept?.left) };
+      waits.push(open);
     }
   }
   return outstanding ? undefined : waits;
