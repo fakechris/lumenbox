@@ -245,7 +245,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
 
   try {
     const result = await runEpisode({
-      team: [{ name: "Ada" }], says: [], script, maxRounds: 100_000, files: routine.files, policy, spendLimits, turns, routineOutbound: bridge,
+      team: [{ name: "Ada" }], skills: [routine.skill], says: [], script, maxRounds: 100_000, files: routine.files, policy, spendLimits, turns, routineOutbound: bridge,
       // Pinned, so a model key in the shell never chooses another provider for these turns (INV-3006).
       provider: { label: "scenario", model: "scenario", contextWindow: 200_000, maxTokens: 1024 } as ProviderProfile,
       shell: async (command: string) => shell(boxRef!)(command),

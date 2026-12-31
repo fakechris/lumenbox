@@ -45,3 +45,23 @@ test("INV-3009: a cold trial never consumes a real alert, even with the trial ID
     assert.deepEqual(w.runs().map(run => run.outcome), ["unchanged", "done", "unchanged"]);
   });
 });
+
+test("a scheduled task can follow its own instructions without file access (INV-3980)", async () => {
+  const routine = alertLoopRoutine("", "read-only");
+  routine.skill.allowedTools = ["ReportRoutineOutcome"];
+  await withAlertLoop(async w => {
+    w.feed.set("A", "A high");
+    w.plans.push([
+      { call: "read_file", input: { path: SKILL_DIR + "/source.sh" } },
+      ({ lastResult }) => {
+        assert.match(lastResult, /unavailable|outside the tools this run was started with/);
+        return { call: "ReportRoutineOutcome", input: { outcome: "done", reason: "Reviewed A", alertIds: ["A"] } };
+      },
+      { say: "Reviewed A." },
+    ]);
+    await w.windows(1);
+    assert.match(w.openings[0]!, /Look at what is open and deal with what is new/);
+    assert.doesNotMatch(w.openings[0]!, /Read .+SKILL\.md/);
+    assert.equal(w.last().outcome, "done");
+  }, { routine });
+});

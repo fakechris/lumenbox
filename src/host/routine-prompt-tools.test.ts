@@ -144,3 +144,40 @@ test("a report owed to the owner separates earlier gaps from current delivery ob
     assert.match(other, /unverified delivery owed by this run as blocked/);
   }
 });
+
+test("all routine triggers work without instructing a file read outside the tool scope", () => {
+  const path = "/skills/example/SKILL.md";
+  const prompts = (scope: string[]) => [
+    triggerPrompt("Example", path, "daily", undefined, undefined, undefined, scope),
+    listenerPrompt("Example", path, { sender: "Ada", chatKey: "room", text: "hello" }, scope),
+    webhookPrompt({ skillName: "Example", path, body: "{}", offered: scope }),
+  ];
+  for (const text of prompts(["ReadHistory"])) {
+    assert.ok(!text.includes(path));
+    assert.match(text, /routine instructions supplied/);
+  }
+  for (const text of prompts(["read_file"])) assert.ok(text.includes(path));
+});
+
+test("only the current visible routine supplies instructions, without exposing its body in the index", async () => {
+  const { skillFrom, parseSkillFile, visibleTo, routineInstructions, renderSkills } = await import("./skills.ts");
+  function installed(body: string) {
+    const parsed = skillFrom("weekday", parseSkillFile(`---
+description: Process incoming samples
+scope: agent
+owner: Ada
+schedule: "@daily"
+---
+${body}`));
+    assert.ok("skill" in parsed);
+    return parsed.skill;
+  }
+  const original = installed("First version");
+  const current = installed("Review the updated sample.");
+  for (const skill of [original, current]) {
+    assert.doesNotMatch(JSON.stringify(skill) + renderSkills([skill]), /First version|updated sample/);
+    assert.match(routineInstructions(visibleTo([skill], "Bo"), "weekday"), /missing instructions/);
+    assert.match(routineInstructions([skill], "another"), /missing instructions/);
+  }
+  assert.match(routineInstructions(visibleTo([current], "Ada"), "weekday"), /updated sample/);
+});
