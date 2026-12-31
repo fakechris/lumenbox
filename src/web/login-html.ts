@@ -18,7 +18,7 @@ export const LOGIN_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{@brand.loginTitle}}</title>
+<title>{{@brand.loginTitle}}</title>{{@brand.meta}}
 <style>
   :root { color-scheme:light dark; --bg:#f7f6f2; --surface:#fffdfa; --text:#1f1a17; --soft:#443a32; --muted:#71675d;
           --border:#e7e1d8; --strong:#cdc4b6; --accent:#9f4f24; --accent-soft:#f4dfd2; --accent-fg:#fff; --bad:#b04545; }

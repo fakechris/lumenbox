@@ -7,7 +7,7 @@
 
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
-import { brandHomeHtml, escapeBrandHtml, productBrand } from "./brand.ts";
+import { brandMeta, brandHomeHtml, escapeBrandHtml, productBrand } from "./brand.ts";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
@@ -82,7 +82,7 @@ function pageShell(options: {
   const badgeHtml = badge ? `<span class="badge">${escapeHtml(badge)}</span>` : "";
   const brand = productBrand();
   return `<!doctype html><html lang="${lang(locale)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<title>${escapeHtml(title)} — ${escapeBrandHtml(brand.title)}</title><style>${SERVER_PAGE_CSS}</style></head>` +
+    `<title>${escapeHtml(title)} — ${escapeBrandHtml(brand.title)}</title>${brandMeta(brand)}<style>${SERVER_PAGE_CSS}</style></head>` +
     `<body${bodyAttrs ? ` ${bodyAttrs}` : ""}><main class="shell" style="--w:${width}px"><div class="card">` +
     `<header class="top">${brandHomeHtml(brand)}${badgeHtml}${switcher}</header>` +
     `${content}</div></main>${script}</body></html>`;
