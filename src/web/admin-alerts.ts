@@ -1,3 +1,5 @@
+import { isLoopbackHost } from "../egress/loopback.ts";
+import { classifyAddress } from "../egress/address.ts";
 import { runtimeText, type RuntimeNotice } from "./runtime-notice.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -32,8 +34,7 @@ export function alertLink(base: string | undefined, id: string): string | undefi
     const url = new URL(base);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
     const host = url.hostname.toLowerCase().replace(/\.$/, "");
-    if (/^(?:127\.|0\.0\.0\.0$)|(?:^|\.)localhost$/.test(host) ||
-        /^\[(?:::1?|::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]+|0:0))\]$/.test(host)) return;
+    if (isLoopbackHost(host, { subdomains: true }) || classifyAddress(host) === "unspecified") return;
     url.hash = ""; url.search = ""; url.searchParams.set("adminAlert", id);
     return url.href;
   } catch { return; }
