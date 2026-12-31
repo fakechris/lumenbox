@@ -13,19 +13,55 @@ import type { PolicyEvent } from "./policy-events.ts";
 import type { VerificationRecord } from "./review-dispatch.ts";
 import type { Rates } from "./spend.ts";
 import type { Task } from "./tasks.ts";
-import type { UsageSum } from "./usage-history.ts";
+import { BUCKET_MS, type UsageSum } from "./usage-history.ts";
 import { isUse, type UsageRecord } from "./usage.ts";
 import { outcomeReport, renderOutcomes, workOutcomes, type OutcomeInput, type WorkOutcome } from "./work-outcomes.ts";
 
 const USAGE = "Usage: lumenbox eval outcomes [--from <ISO time>] [--to <ISO time>] [--rows] [--json]";
 
-function rowsOf<T>(path: string): T[] {
+function rowsOf<T>(path: string, damaged = () => {}): T[] {
   const rows: T[] = [];
-  for (const line of ledgerLines(path, () => {})) {
+  for (const line of ledgerLines(path, damaged)) {
     if (line.trim() === "") continue;
-    try { const row = JSON.parse(line) as T; if (row !== null && typeof row === "object") rows.push(row); } catch { /* a torn line is one row, not the file */ }
+    try { const row = JSON.parse(line) as T; if (row !== null && typeof row === "object") rows.push(row); else damaged(); } catch { damaged(); }
   }
   return rows;
+}
+
+/** Compaction writes the batch before cutting the live ledger. Count the overlap once.
+ * A damaged line may be the last one, with no following sequence to reveal the hole. */
+function usageWindow(path: string): Pick<OutcomeInput, "usage" | "usageFromStart" | "usageAfterMs"> {
+  let damaged = false, covered = 0, after: number | undefined;
+  const bad = () => { damaged = true; };
+  const usage: (UsageRecord | UsageSum)[] = [];
+  const valid = (row: UsageRecord | UsageSum) => row && Number.isFinite(Date.parse(row.at)) &&
+    [row.inputTokens, row.outputTokens, row.cacheReadTokens, row.cacheWriteTokens].every(n => Number.isFinite(n) && n >= 0);
+  const sequence = (n: number) => Number.isSafeInteger(n) && n > 0;
+  for (const batch of rowsOf<{ from: number; to: number; rows: UsageSum[] }>(path + ".history.jsonl", bad)) {
+    if (!sequence(batch.from) || !sequence(batch.to) || batch.from > batch.to || !Array.isArray(batch.rows)) { bad(); continue; }
+    if (batch.to <= covered) continue;
+    if (covered && batch.from !== covered + 1) bad();
+    // The oldest retained sum dates the start of its quarter hour, not the first retained call.
+    if (!covered && batch.from > 1) after = Infinity;
+    for (const row of batch.rows) {
+      if (!valid(row) || !sequence(row.calls)) { bad(); continue; }
+      if (after !== undefined) after = Math.min(after, Date.parse(row.at) + BUCKET_MS - 1);
+      usage.push(row);
+    }
+    covered = batch.to;
+  }
+  const archived = covered;
+  for (const row of rowsOf<UsageRecord>(path, bad)) {
+    if (!sequence(row.seq)) { bad(); continue; }
+    if (row.seq <= archived) continue;
+    if (covered && row.seq !== covered + 1) bad();
+    if ((!covered && row.seq > 1) || after === Infinity) after = Date.parse(row.at);
+    covered = row.seq;
+    if (!isUse(row)) continue;
+    if (!valid(row)) { bad(); continue; }
+    usage.push(row);
+  }
+  return { usage, usageFromStart: !damaged && after === undefined, ...(!damaged && after !== undefined ? { usageAfterMs: after } : {}) };
 }
 
 /** Everything the report reads, from the files under `home`. Read only. */
@@ -33,15 +69,10 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
   // The board: one snapshot a line, the newest of each task standing.
   const tasks = new Map<string, Task>();
   for (const line of rowsOf<{ kind?: string; task?: Task }>(join(home, "tasks.jsonl"))) if (line.kind === "task" && typeof line.task?.id === "string") tasks.set(line.task.id, line.task);
-  // The usage ledger is a window: what compaction took off it is added up beside it, and a row both hold is counted once.
-  const usagePath = join(home, "usage.jsonl"), batches = rowsOf<{ from?: number; to?: number; rows?: UsageSum[] }>(usagePath + ".history.jsonl").filter(batch => Array.isArray(batch.rows));
-  const covered = batches.reduce((most, batch) => Math.max(most, batch.to ?? 0), 0), ledger = rowsOf<UsageRecord>(usagePath);
-  const usage: (UsageRecord | UsageSum)[] = [...batches.flatMap(batch => batch.rows!), ...ledger.filter(row => isUse(row) && row.seq > covered)];
-  const first = Math.min(...batches.map(batch => batch.from ?? Infinity), ...ledger.map(row => (typeof row.seq === "number" ? row.seq : Infinity)));
   let rates: Rates | undefined;
   try { rates = (JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { rates?: Rates }).rates; } catch { /* no config, no rates: tokens are still counted */ }
   return {
-    tasks: [...tasks.values()], usage, usageFromStart: first <= 1, ...(rates !== undefined ? { rates } : {}),
+    tasks: [...tasks.values()], ...usageWindow(join(home, "usage.jsonl")), ...(rates !== undefined ? { rates } : {}),
     turns: auditRecords(join(home, "turns.jsonl"), "monthly", () => {}),
     verdicts: rowsOf<VerificationRecord>(join(home, "verifications.jsonl")),
     policy: rowsOf<PolicyEvent>(join(home, "policy.jsonl")),
@@ -50,7 +81,7 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
 
 const cell = (row: WorkOutcome): string =>
   [row.taskId, row.startedAt.slice(0, 16), row.version ?? "?", row.kind, row.execution.is, row.verification.is, row.delivery.is, row.acceptance.is,
-    `asks ${row.asks}+${row.approvals}`, row.waitedMs === undefined ? "waited ?" : `waited ${Math.round(row.waitedMs / 60_000)}m`,
+    `asks ${row.asks ?? "?"}+${row.approvals}`, row.waitedMs === undefined ? "waited ?" : `waited ${Math.round(row.waitedMs / 60_000)}m`,
     row.tokens === undefined ? "tokens ?" : `tokens ${row.tokens}`, `cut ${row.interruptions}/resumed ${row.recoveries}`, row.labs.length > 0 ? `labs ${row.labs.join(",")}` : ""].filter(Boolean).join("  ");
 
 export async function cmdOutcomes(args: string[], io: { home: string; out: (line: string) => void; err: (line: string) => void }): Promise<number> {

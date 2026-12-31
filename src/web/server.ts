@@ -900,7 +900,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     when: () => principals.installation().mode === "organisation" ? personalBoxAt(loadConfig(), kubernetes || options.personalBoxDriver !== undefined) : "never" });
 
   {
-    openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
+    openRoster({ desktop: options.desktop === true, channels: channelIncarnations, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
     // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
     try {

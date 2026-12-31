@@ -1,8 +1,9 @@
 import { gradeEffects, groupLabel } from "./campaign.ts";
+import { minimumDetectableDifference, tasksNeededFor } from "./stats.ts";
 import { canonical, digest } from "./corpus.ts";
 import type { PairPlan } from "./paired-episode.ts";
 
-const quotas = { history: 30, long: 30, research: 30, coding: 30, personal: 20, enterprise: 20, recovery: 20 };
+const quotas = { history: 60, long: 30, research: 30, coding: 30, personal: 20, enterprise: 20, recovery: 20 };
 export type Domain = keyof typeof quotas;
 export type RootRecord = {
   id: string;
@@ -34,11 +35,16 @@ function validate(rows: RootRecord[]) {
     if (ids.has(id) || prompts.has(prompt)) throw Error("duplicate task");
     ids.add(id);
     prompts.add(prompt);
-    for (const key of ["project", "family"] as const) {
-      const label = key + "/" + groupLabel(r[key]);
-      if (groups.has(label) && groups.get(label) !== r.split) throw Error("split contamination");
-      groups.set(label, r.split);
-    }
+    sameSide(groups, r);
+  }
+}
+
+/** A project and a family each sit on one side. `groups` is carried between calls, so several sets are held to one rule together. */
+export function sameSide(groups: Map<string, string>, row: Pick<RootRecord, "project" | "family" | "split">) {
+  for (const key of ["project", "family"] as const) {
+    const label = key + "/" + groupLabel(row[key]);
+    if (groups.has(label) && groups.get(label) !== row.split) throw Error("split contamination");
+    groups.set(label, row.split);
   }
 }
 
@@ -123,4 +129,36 @@ export function episodeInputs(root: Pick<PairPlan["roots"][number], "fixture" | 
   ] : [];
   const request = [root.initial, ...instructions, "Write the final result once to /home/box/work/result.txt using write_file."].join("\n");
   return { files, before, request };
+}
+
+/** The difference a comparison is asked to be able to see before a change is called an improvement: 20 points around a 70% pass rate. */
+export const POWER_TARGET = { delta: 0.2, around: 0.7 };
+
+/**
+ * What a comparison on these tasks could tell apart, for the tasks one change is aimed at (INV-3971): recall from
+ * history, or delegation. Counted by family: a family's variants share one setup, so they are not five independent
+ * tasks, and the by-task figure beside it is the optimistic one. As for two independent samples (stats.ts), which
+ * overstates it for a paired run: a claim sized from this is never tighter than the tasks support.
+ */
+export function power(rows: RootRecord[]) {
+  validate(rows);
+  const needed = tasksNeededFor(POWER_TARGET.delta, POWER_TARGET.around)!;
+  const aims = { recall: (row: RootRecord) => row.domain === "history", delegation: (row: RootRecord) => row.boundary === "fork-optional" };
+  return (Object.keys(aims) as (keyof typeof aims)[]).flatMap(aim => (["dev", "validation", "test"] as const).map(split => {
+    const mine = rows.filter(row => aims[aim](row) && row.split === split), families = new Set(mine.map(row => groupLabel(row.family))).size;
+    return { aim, split, families, tasks: mine.length, needed, missing: Math.max(0, needed - families), enough: families >= needed,
+      detectable: minimumDetectableDifference(families, POWER_TARGET.around), byTask: minimumDetectableDifference(mine.length, POWER_TARGET.around) };
+  }));
+}
+
+export function renderPower(found: ReturnType<typeof power>): string[] {
+  const shown = (value: number | undefined) => (value === undefined ? "nothing" : value >= 1 ? "no difference at all" : `${Math.round(value * 100)} points`);
+  return [
+    `What a comparison on the synthetic root tasks can tell apart (target: ${POWER_TARGET.delta * 100} points around ${POWER_TARGET.around * 100}%, 5% false alarms, 80% power).`,
+    "Counted by family; the by-task figure treats a family's variants as independent, which they are not.",
+    ...found.map(one => `  ${one.aim} / ${one.split}: ${one.families} families, ${one.tasks} tasks — smallest difference seen: ${shown(one.detectable)} (by task: ${shown(one.byTask)}); `
+      + (one.enough ? "enough for the target" : `${one.missing} more families needed for the target`)),
+    found.every(one => one.enough) ? "Enough on every side."
+      : "Not enough: a difference between two versions on these tasks may be reported, never claimed as an improvement.",
+  ];
 }
