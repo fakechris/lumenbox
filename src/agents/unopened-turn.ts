@@ -16,10 +16,9 @@ import type { WorkAttention, WorkStamp } from "./work-attention.ts";
  */
 export function settleLeftRunning(attention: WorkAttention | undefined, agentId: string, stamp: WorkStamp | undefined, outcome: TurnOutcome): TurnOutcome {
   try {
-    if (attention === undefined || stamp === undefined || stamp.owner !== agentId || !attention.valid(stamp, agentId)) return outcome;
-    if (attention.byId(stamp.id)?.status !== "running") return outcome;
+    if (attention === undefined || stamp === undefined || stamp.owner !== agentId) return outcome;
     const why = outcome.how === "failed" ? `the turn could not start: ${outcome.error}` : outcome.how === "not_started" ? outcome.reason : `the turn ended as ${outcome.how} before it settled this request`;
-    attention.settle(stamp, "waiting", why.slice(0, 300), "interrupted");
+    attention.finishRunning(stamp, "waiting", why.slice(0, 300), "interrupted");
     return outcome;
   } catch (error) {
     return outcome.how === "failed" ? outcome : failed(error);

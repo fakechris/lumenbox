@@ -168,7 +168,7 @@ test("an automatic continuation cannot move to a later request generation or epo
 });
 
 test("a returned request cannot be restarted by an old timer, inbox message or active pursuit on disk", () => {
-  for (const boundary of ["timer", "inbox", "restart"]) {
+  for (const wait of ["handoff", "confirmation", "scheduled"] as const) for (const boundary of ["timer", "inbox", "restart"]) {
     const h = harness();
     try {
       const state = {
@@ -185,8 +185,8 @@ test("a returned request cannot be restarted by an old timer, inbox message or a
       h.loop.consider(task);
       assert.equal(h.armed(), 1);
       if (boundary === "inbox") h.fire();
-      focus.settle(state, "waiting", "returned", "handoff");
-      assert.equal(h.tasks.get(task.id)?.workRoot?.state.wait, "handoff");
+      focus.settle(state, "waiting", "returned", wait);
+      assert.equal(h.tasks.get(task.id)?.workRoot?.state.wait, wait);
       if (boundary === "restart") h.restart();
       h.fire();
       if (boundary === "inbox") {

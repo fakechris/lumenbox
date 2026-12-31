@@ -8,7 +8,7 @@ import { WorkAttention } from "../../agents/work-attention.ts";
 import { ForkEvents } from "../fork-events.ts";
 import { TaskStore } from "../tasks.ts";
 
-const [root, owner] = process.argv.slice(2);
+const [root, owner, cut] = process.argv.slice(2);
 if (!root || !owner || root !== process.env.AGENTBOX_HOME) throw Error("Expected a disposable home and its agent");
 const registry = new AgentRegistry(join(root, "agents"));
 const tasks = new TaskStore(join(root, "tasks.jsonl"));
@@ -29,6 +29,23 @@ registry.appendTranscript(owner, { role: "assistant", text: "All 120 items were 
 assert.ok(forks.handed(id, message, text, work.id, now));
 bus.deliverSystem(owner, text, "main", work, undefined, undefined, undefined, { id: message, forkReceipt: id });
 assert.equal(inbox.pending().length, 1);
+if (cut === "before-reply") {
+  const { Orchestrator } = await import("../orchestrator.ts");
+  const { fakeModel } = await import("./fake-model.ts");
+  focus.settle(work, "waiting", "Waiting for the report", "dependency");
+  const host = new Orchestrator({
+    registry, tasks, useBox: false, mcp: null, hooks: null, extensions: null,
+    client: fakeModel(({ params }) => {
+      assert.match(JSON.stringify(params.messages), /Internal report reminder/);
+      process.kill(process.pid, "SIGKILL");
+      throw Error("SIGKILL failed");
+    }),
+  });
+  host.bus.recover();
+  await host.bus.idle();
+  throw Error("No model call after reporting");
+}
+focus.hold(work, "process-local-watcher");
 registry.appendTranscript(owner, { role: "user", text: "[agent] Notices:\n" + text, forkReceipts: [{ id, message }], at });
 focus.settle(work, "waiting", "Confirm publication", "confirmation");
 process.kill(process.pid, "SIGKILL");
