@@ -39,8 +39,7 @@ export function turnRoster(granted: Anthropic.Tool[], turn: TurnRoster) {
     split = splitRoster(granted, true);
   const base = applyRoutineOutcomeRoster(split, turn.outcome, turn.updates);
   const roster = applyRoutineOutboundRoster(base, turn.outbound);
-  // Keep the existing UseMcpTool route for Tell on an unwaited turn.
-  const deferred = stable && silenceOffered ? splitRoster(granted, true).deferred.filter(active) : roster.deferred.filter(active);
+  const deferred = roster.deferred.filter(active);
   const scoped = [...roster.resident, ...directMcp, ...lookupPair(externalCount, roster.deferred, discovering, tailRoster)]
     .filter(tool => routineAllowsGatewayTool(tool.name, turn.routineScope, deferred))
     .filter(tool => !turn.audit || AUDIT_READ_TOOLS.has(tool.name));
@@ -51,5 +50,8 @@ export function turnRoster(granted: Anthropic.Tool[], turn: TurnRoster) {
   const mode = unavailable.length
     ? `## Current tool availability\nDo not call these tools on this turn, even via another tool: ${unavailable.join(", ")}.`
     : undefined;
-  return { tools, deferred, schemas, catalog, mode };
+  // Older callbacks used the gateway for Tell. Accept that spelling without listing it twice.
+  const tell = stable && silenceOffered && granted.length > ROSTER_BUDGET && tools.find(t => t.name === "Tell");
+  const gateway = tell ? [...deferred, tell] : deferred;
+  return { tools, deferred, schemas, catalog, mode, gateway };
 }

@@ -391,6 +391,8 @@ export interface ToolContext extends TellContext, CommentsContext {
   allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
+  /** Accepted gateway targets, including legacy aliases that are no longer advertised. */
+  gatewayTools?: readonly Anthropic.Tool[];
   offeredTools?: readonly Anthropic.Tool[];
   ownRuns?: import("./own-evidence.ts").OwnRuns;
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
@@ -2343,8 +2345,8 @@ export async function dispatchTool(
       return refused("This tool is outside the routine's scope. Continue with available tools or return the specific gap.");
     }
   }
-  if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
-    return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
+  if (name === "UseMcpTool" && (context.gatewayTools ?? context.deferredTools)?.some(tool => tool.name === target)) {
+    return dispatchTool(target, (input.arguments ?? {}) as Record<string, unknown>, context);
   }
   if (context.forkMode === "explore" && !exploreAllows(name, input)) {
     context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name, "read-only");

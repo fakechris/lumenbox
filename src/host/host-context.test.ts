@@ -493,12 +493,13 @@ test("the opted-in model receives the new directory before its optional bios, wi
   } finally { cleanup(); }
 });
 
-test("OpenAI main chat reuses the transcript through a callback without replaying either lane's private context", async () => {
+for (const count of [1, 3, 5]) test(`GPT main chat preserves history across ${count} callback(s) without replaying private context`, async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
     const capture: Capture = { params: [] };
-    const client = fakeModelReplying([answer("research ".repeat(6000)), answer("received"), answer("follow-up"), answer("next")], { capture, streamText: true });
+    const updates = Array.from({ length: count }, (_, i) => answer(("artifact " + i + " ").repeat(1200)));
+    const client = fakeModelReplying([answer("research ".repeat(6000)), ...updates, answer("follow-up"), answer("next")], { capture, streamText: true });
     const send = async (fromId: string, text: string) => {
       await runTurn(ada, [{ id: text, fromId, admissionKind: fromId === "user" ? "person" : undefined, fromName: fromId, text, priority: false, receivedAt: "" }], new AbortController().signal,
         { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
@@ -506,7 +507,15 @@ test("OpenAI main chat reuses the transcript through a callback without replayin
       return toOpenAIRequest(capture.params.at(-1) as Anthropic.MessageCreateParamsNonStreaming);
     };
     const first = await send("user", "Research it");
-    const notice = await send("system", "Work finished");
+    let notice = await send("system", "Work finished");
+    for (let i = 2; i <= count; i++) {
+      const previous = notice;
+      notice = await send("system", "Update " + i);
+      assert.deepEqual(notice.tools, previous.tools);
+      assert.deepEqual(notice.messages.slice(0, previous.messages.length - 1), previous.messages.slice(0, -1));
+      assert.doesNotMatch(JSON.stringify(notice.messages.slice(0, -1)), /<host_context>/);
+      assert.match(JSON.stringify(notice.messages.at(-1)), /<host_context>/);
+    }
     const follow = await send("user", "What changed?");
     const next = await send("user", "Go on");
     const official = capture.params.map(p => toOpenAIRequest(p as Anthropic.MessageCreateParamsNonStreaming, true));
@@ -515,10 +524,13 @@ test("OpenAI main chat reuses the transcript through a callback without replayin
       assert.ok(typeof choice === "object" && choice.type === "allowed_tools");
       return choice.allowed_tools.tools.map(t => t.function.name);
     };
-    assert.deepEqual(official[1]!.tools, official[2]!.tools);
-    assert.ok(names(1).includes("NothingToSay") && !names(2).includes("NothingToSay"));
-    assert.ok(names(2).includes("Tell") && !names(1).includes("Tell"));
+    assert.deepEqual(official[count]!.tools, official[count + 1]!.tools);
+    assert.ok(names(1).includes("NothingToSay") && !names(count + 1).includes("NothingToSay"));
+    assert.ok(names(count + 1).includes("Tell") && !names(1).includes("Tell"));
     assert.equal(notice.tool_choice, undefined, "no unsupported choice for compatible endpoints");
+    for (let i = 0; i < count - 1; i++) {
+      assert.ok(notice.messages.some(m => typeof m.content === "string" && m.content.includes(("artifact " + i + " ").repeat(1200))));
+    }
     assert.ok(notice.messages.some(m => typeof m.content === "string" && m.content.length >= 54000));
     assert.deepEqual(follow.tools, notice.tools);
     assert.deepEqual(first.tools, notice.tools);

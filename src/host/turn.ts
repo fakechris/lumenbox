@@ -1530,10 +1530,13 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
   // What earlier turns of this audience were sent stays where it was sent (host-context.ts).
+  const stableProvider = (p: ProviderProfile) => p.wire === "openai" && /^(openai\/)?gpt-/i.test(p.model);
   const stableChat = conversation === MAIN_CONVERSATION && volatileInTail && !audit && !isolated && !routineContext &&
-    !deps.templateSetup && !deps.evalMode && !replayScope && provider.wire === "openai" && /^(openai\/)?gpt-/i.test(provider.model);
+    !deps.templateSetup && !deps.evalMode && !replayScope && stableProvider(provider);
   const sentBefore = volatileInTail ? new HostContext({
-    deltaBudget: deps.contextDeltaBudget, restartOnAudienceChange: stableChat,
+    deltaBudget: deps.contextDeltaBudget,
+    // Do not pin each callback's changing state to the middle of the next request.
+    replay: !stableChat ? undefined : inbound[0] && laneOf(inbound[0]) === "background" ? "current-only" : "same-audience",
     transcript: registry.transcriptPathFor(agent.id, historyConversation),
     audience: [personOf(deps.caller), inbound[0] && laneOf(inbound[0]), contextMode, !!audit],
     kept: [...ownMemory, ...sharedMemory, ...(org?.surfacedFor(...orgReader) ?? []).map(({ item }) => item)],
@@ -1771,12 +1774,13 @@ ${outcome.text}`;
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
   if (routineOutcomeOffered) offered = offered.map(withRunCalls);
-  const { tools, deferred, schemas, catalog, mode: toolMode } = turnRoster(
+  const { tools, deferred, schemas: initialSchemas, catalog, mode: toolMode, gateway } = turnRoster(
     toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), {
       stable: stableChat && !unbound, tailRoster, personIsHere, personCanAnswer, canNotifyChat, silenceOffered,
       outcome: routineOutcomeOffered, updates: policyView?.hasUpdates, directMcp, externalCount, discovering, routineScope, audit: !!audit,
       outbound: routineOutcomeOffered && (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true),
     });
+  let schemas = initialSchemas;
   const rosterTools = [...tools, ...deferred];
   const readKept = rosterTools.some(tool => tool.name === "ReadKept");
   if (!audit && deps.hooks?.has("PreCompact")) {
@@ -2403,6 +2407,7 @@ ${outcome.text}`;
         const line = switchLine(answering, fallback.provider);
         client = fallback.client;
         answering = fallback.provider;
+        schemas = stableProvider(answering) ? initialSchemas : tools;
         system = [identity(), ...system.slice(1)];
         console.error(`[turn] ${agent.profile.name}: ${line}`); emit({ type: "retrying", agentId: agent.id, round, attempt: attempts, delayMs: 0, kind: "usage_limit", discardPartial: outputProduced, detail: line });
         round -= 1;
@@ -3054,7 +3059,7 @@ ${outcome.text}`;
       } else if (blocked !== undefined) {
         outcome = { text: `Auto-review refused this call: ${blocked.reason || "the person did not ask for it"}. If they did ask, quote where; otherwise ask them before doing this.`, isError: true };
       } else {
-        const miss = schemaGuard.reject(toolUse.name, toolUse.input, tools, deferred, response.stop_reason === "max_tokens" && toolUse === toolUses.at(-1));
+        const miss = schemaGuard.reject(toolUse.name, toolUse.input, tools, gateway, response.stop_reason === "max_tokens" && toolUse === toolUses.at(-1));
         if (miss) { outcome = miss; } else {
         const toolSpan = (deps.tracer?.features.tools && span)
           ? deps.tracer.start(`execute_tool ${toolUse.name}`, {
@@ -3137,7 +3142,7 @@ ${outcome.text}`;
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
             allowedMcpTools: () => currentAllowedMcp().map(tool => tool.name),
-            deferredTools: deferred, offeredTools: tools, ownRuns: isolated ? undefined : deps.ownRuns,
+            deferredTools: deferred, gatewayTools: gateway, offeredTools: tools, ownRuns: isolated ? undefined : deps.ownRuns,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),
             ...(deps.templates !== undefined ? { templates: deps.templates } : {}),
             turnId,

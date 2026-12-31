@@ -78,8 +78,15 @@ test("crossing the direct-tool budget on a callback does not replace the catalog
       assert.ok(turn.schemas.some(t => t.name === "FindMcpTool"));
       assert.ok([...turn.tools, ...turn.deferred].some(t => t.name === "Tell"));
     }
+    if (notice.tools.some(t => t.name === "Tell")) {
+      assert.ok(notice.gateway.some(t => t.name === "Tell"));
+      assert.ok(!notice.deferred.some(t => t.name === "Tell"));
+      assert.doesNotMatch(notice.catalog!, /\bTell\b/);
+    }
     assert.ok(![...notice.tools, ...notice.deferred].some(t => t.name === "AskUser"));
     assert.ok(user.tools.some(t => t.name === "AskUser"));
+    const noTell = roster(list.filter(t => t.name !== "Tell"), false);
+    assert.ok(!noTell.gateway.some(t => t.name === "Tell"));
     const revoked = roster(list.filter(t => t.name !== "AskUser"), true);
     assert.ok(![...revoked.schemas, ...revoked.deferred].some(t => t.name === "AskUser"));
   }
