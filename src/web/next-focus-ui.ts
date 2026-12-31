@@ -47,7 +47,13 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .side-needs-box[hidden] { display: none; }
 .side-needs-list { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
 .side-need-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; color: var(--soft); text-align: left; }
-#join-requests { color: var(--accent); text-decoration: none; }
+#join-requests { background: var(--accent-soft); color: var(--accent); text-decoration: none; font-weight: 600; padding: 8px 10px; }
+#join-requests:hover { text-decoration: underline; }
+#join-requests b { margin-left: auto; font-variant-numeric: tabular-nums; }
+@media (min-width: 721px) {
+  body[data-side-collapsed="1"] #join-requests span { display: none; }
+  body[data-side-collapsed="1"] #join-requests { max-width: 100%; padding: 8px; overflow-wrap: anywhere; }
+}
 #join-requests[hidden] { display: none; }
 .side-need-item:hover { background: var(--surface); color: var(--text); }
 .side-need-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -254,12 +260,22 @@ function renderSideNeeds() {
 function refreshJoinRequests() {
   var link = $("join-requests"), me = settings.me;
   if (!link) return;
-  if (!me || me.role !== "admin" || !isOrganisation()) { link.hidden = true; link.textContent = ""; return; }
+  function clear() {
+    link.hidden = true;
+    link.replaceChildren();
+    link.removeAttribute("title");
+    link.removeAttribute("aria-label");
+  }
+  if (!me || me.role !== "admin" || !isOrganisation()) return clear();
   readLatest(slotIn(settings, "joinRequests"), "/api/activations?view=count", function (data) {
     if (settings.me !== me || me.role !== "admin" || !isOrganisation()) return;
-    link.hidden = !(data.count > 0);
-    link.textContent = link.hidden ? "" : t("ui.org.console.joinRequests") + " · " + data.count;
-  }, function () { link.hidden = true; });
+    if (!(data.count > 0)) return clear();
+    var label = t("ui.org.console.reviewJoin");
+    link.title = label + " · " + data.count;
+    link.setAttribute("aria-label", link.title);
+    link.replaceChildren(el("span", "", label), el("b", "", String(data.count)));
+    link.hidden = false;
+  }, clear);
 }
 
 function focusStart() {

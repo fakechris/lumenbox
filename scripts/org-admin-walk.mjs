@@ -145,7 +145,9 @@ try {
   await workspace.goto(base+"/");
   await workspace.locator("#join-requests").waitFor({state:"visible",timeout:12000});
   assert.equal(await workspace.locator("#join-requests").getAttribute("href"),"/admin#join");
-  assert.match(await workspace.locator("#join-requests").innerText(),/Join requests.*1/);
+  await workspace.getByRole("link",{name:"Review join requests · 1"}).waitFor();
+  await workspace.locator("#side-toggle").click();
+  assert.equal(await workspace.locator("#join-requests").innerText(),"1");
   await workspace.close();
   assert.equal(await page.locator(".grid a").count(),3);
   const checkLayout = async (lang,theme,width,key) => {
@@ -161,6 +163,7 @@ try {
     assert.equal(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontSize),"18px");
   };
   await checkLayout("zh","dark",390,"home");
+  await page.getByRole("link",{name:"审核加入申请 · 1"}).waitFor();
   const compact = page.locator(".settings-compact");
   await compact.selectOption("quotas");
   await page.locator(".quota").first().waitFor();
@@ -171,7 +174,10 @@ try {
   assert.ok(await page.locator("nav a").first().isVisible());
   await open("people");
   await pending.getByText("Ada",{exact:true}).waitFor();
-  await open("join");
+  await open("home");
+  await page.getByRole("link",{name:"Review join requests · 1"}).click();
+  await page.waitForURL("**#join");
+  await page.getByLabel("Department").waitFor();
   await pending.getByRole("button",{name:"Dismiss",exact:true}).click();
   await pending.getByRole("button",{name:"Cancel",exact:true}).click();
   await click(pending,"Approve","activations/person");
@@ -180,6 +186,9 @@ try {
   await page.getByLabel("Department").selectOption("10");
   await click(row("Sam"),"Activate","activations/person");
   await row("Sam").getByText("active",{exact:true}).waitFor();
+  await open("home");
+  await page.locator(".grid a").first().waitFor();
+  assert.equal(await page.locator("#review-join").isVisible(),false);
   const member = await login("Ada");
   for (const view of ["requests","count"]) assert.equal((await member.request.get(base+"/api/activations?view="+view)).status(),403);
   assert.equal((await member.request.get(base+"/admin")).status(),403);

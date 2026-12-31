@@ -91,6 +91,11 @@ Before admitting testers
 - With `any`, verify that an employee can switch networks and an anonymous visitor still cannot read data. With an address list, confirm that clients outside the allowlist receive an empty 404, even with a valid browser session. Check the anonymous page, external contact, employee outside the roster,
   authorised administrator, sign-out and removal using test accounts. Confirm
   the directory returns explicit employee status. Missing status denies access.
+  In a browser, an employee verified by DingTalk but not yet on the roster
+  should see a pending receipt (HTTP 202), not a session. Repeat the scan
+  and verify a single request in the Admin overview. Approve it there and
+  sign in again. External contacts and unknown employee status must not
+  generate requests or see a receipt.
   Check that the ingress has no proxy-generated error pages or public asset cache.
 - Verify the normal internal service and box traffic separately. Test device
   discovery and sign-in separately as described below. Keep invitations private.

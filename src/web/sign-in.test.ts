@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pilotRoute } from "./pilot-policy.ts";
+import { Activations } from "../host/activations.ts";
 import { ADDRESS_BACKOFF, type SignInRecord } from "./sign-in-limits.ts";
 import { pilotNetwork } from "./organisation-pilot.ts";
 import { startWebServer } from "./server.ts";
@@ -351,20 +352,36 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     assert.equal(denied.filter(row => row.outcome === "limited").length, 1);
     assert.ok(denied.every(row => row.address === "192.0.2.10" && row.peer === "127.0.0.1"));
     assert.doesNotMatch(JSON.stringify(denied), /fixture-query/);
-    async function signIn(code: string, internal = false) {
+    async function signIn(code: string, internal = false, language = "zh") {
       const entry = await fetch(internal ? base + "/auth/ding" : outside + "/enter", { redirect: "manual" });
       assert.equal(entry.status, 302);
       if (!internal) assert.equal(entry.headers.getSetCookie().some(value => /agentbox|lumen/i.test(value)), false);
       const state = new URL(entry.headers.get("location")!).searchParams.get("state");
       const cookie = entry.headers.getSetCookie()[0]!.split(";")[0]!;
       const first = providerDeadlines.length;
-      const result = await fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie } });
+      const result = await fetch((internal ? base : outside) + "/auth/ding/callback?state=" + state + "&code=" + code, { redirect: "manual", headers: { cookie, "accept-language": language } });
       const deadlines = providerDeadlines.slice(first);
       assert.ok(deadlines.length > 0 && deadlines.every(value => value === !internal), "only the pilot wraps every identity call with its deadline");
       return result;
     }
     employees["unknown-type"] = { userid: "ana-staff" };
-    for (const user of ["union-nobody", "union-eve", "union-bob", "unknown-type", "union-eve", "union-eve", "union-eve"]) await refused(await signIn(user));
+    const failedWrite = t.mock.method(Activations.prototype, "request", () => { throw new Error("storage unavailable"); });
+    await refused(await signIn("union-bob"));
+    failedWrite.mock.restore();
+    for (const language of ["zh", "en"]) {
+      const pending = await signIn("union-bob", false, language);
+      assert.equal(pending.status, 202);
+      assert.equal(pending.headers.getSetCookie().length, 0);
+      assert.equal(pending.headers.get("location"), null);
+      assert.match(pending.headers.get("cache-control")!, /no-store/);
+      assert.equal(pending.headers.get("content-security-policy"), english.headers.get("content-security-policy"));
+      const html = await pending.text();
+      assert.match(html, language === "zh" ? /等待管理员审核.*重新登录/ : /Awaiting admin approval.*Sign in again/);
+      assert.match(html, /href="\/enter"/);
+      assert.doesNotMatch(html, /bob|<script|\/api|org.example/i);
+    }
+    for (const user of ["union-nobody", "union-eve", "unknown-type"]) await refused(await signIn(user));
+    await refused(await fetch(outside + "/api/activations?view=count"));
     const jar = (response: Response) => response.headers.getSetCookie().map(row => row.split(";")[0]).join("; ");
     const internal = await signIn("union-ana", true);
     assert.equal(internal.status, 302);
@@ -373,8 +390,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     assert.equal(ok.status, 302);
     const audit = records();
     assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-a-member"));
-    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-linked"));
-    assert.ok(audit.some(row => row.door === "pilot-admission" && row.outcome === "limited"));
+    assert.ok(audit.some(row => row.door === "pilot-admission" && row.reason === "not-activated"));
     assert.ok(audit.some(row => row.door === "pilot-login" && row.outcome === "signed-in" && row.account === "p-ana"));
     assert.ok(audit.some(row => row.door === "door" && row.outcome === "signed-in"), "private login keeps its own ledger category");
     const headers = { cookie: jar(ok) };
@@ -417,6 +433,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       assert.equal(result.get("error"), "access_denied");
       assert.equal(result.has("code"), false);
     }
+    assert.ok(records().some(row => row.door === "pilot-admission" && row.outcome === "limited"));
     assert.equal((await post(outside, "oauth/start", { ...start, provider: "other" })).status, 400);
     assert.equal((await post(outside, "oauth/start", { ...start, redirectUri: "lumenbox://other" })).status, 400);
     assert.equal((await post(outside, "oauth/start", { ...start, state: undefined })).status, 400);
@@ -458,6 +475,23 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
     const admin = await fetch(outside + "/admin", { headers, redirect: "manual" });
     assert.equal(admin.status, 200);
     assert.notEqual(await admin.text(), landing);
+    const activations = outside + "/api/activations";
+    const { requests } = await (await fetch(activations + "?view=requests", { headers })).json();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].subject, "bob-staff");
+    const approved = await fetch(activations + "/person", {
+      method: "POST", headers: { ...headers, origin: "https://org.example", "content-type": "application/json" },
+      body: JSON.stringify({ channelId: "ding", subject: "bob-staff", requestedAt: requests[0].at, role: "driver" }),
+    });
+    assert.equal(approved.status, 200);
+    assert.deepEqual(await (await fetch(activations + "?view=count", { headers })).json(), { count: 0 });
+    const member = await signIn("union-bob");
+    assert.equal(member.status, 302);
+    const memberHeaders = { cookie: jar(member) };
+    assert.equal((await fetch(outside + "/api/me", { headers: memberHeaders })).status, 200);
+    for (const view of ["count", "requests"]) {
+      assert.equal((await fetch(activations + "?view=" + view, { headers: memberHeaders })).status, 403);
+    }
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3601000 });
     await refused(await fetch(outside, { headers }));
     await refused(await fetch(outside + "/api/me", { headers }));

@@ -16,13 +16,13 @@ import { signInPage, signInPolicy } from "./public-sign-in.ts";
 
 const proof = "__Host-access";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-function deny(res: ServerResponse) {
+function deny(res: ServerResponse, receipt?: "asked") {
   if (res.headersSent) { res.destroy(); return; }
   res.removeHeader("retry-after");
   res.removeHeader("set-cookie");
   res.removeHeader("location");
-  const page = signInPage(localeFromAcceptLanguage(res.req.headers["accept-language"]) ?? "zh");
-  res.writeHead(401, {
+  const page = signInPage(localeFromAcceptLanguage(res.req.headers["accept-language"]) ?? "zh", receipt);
+  res.writeHead(receipt ? 202 : 401, {
     vary: "Accept-Language",
     "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page),
     "content-security-policy": signInPolicy,
@@ -105,14 +105,13 @@ export async function startPilot(config: { channel: string | undefined; port: nu
   const capacity = new PilotCapacity();
   const native = deps.pilot({ channel: id, origin, active, audience: digest(JSON.stringify([origin, id, generation, app])) });
   const login = doorSignInHandler({
-    ...doors, device: native.pending, attempts: audit.attempts, employeeOnlyDenial: deny, send: deny,
+    ...doors, device: native.pending, attempts: audit.attempts, employeeOnlyDenial: deny, send: res => deny(res),
     fetch(input, init) {
       const deadline = AbortSignal.timeout(10_000);
       return doors.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
     },
-    admit(channel, subject) {
-      doors.principals.reload();
-      return active() && channel === id && doors.principals.isKnown(id + ":" + subject) ? "admitted" : "refused";
+    admit(channel, subject, name, allowRequest) {
+      return active() && channel === id ? doors.admit(channel, subject, name, allowRequest) : "refused";
     },
     sessionCookie(identity, person) {
       const issued = doors.sessionCookie(identity, person);

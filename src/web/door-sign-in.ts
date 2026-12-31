@@ -156,8 +156,8 @@ export function doorSignInFor(type: string, options: { feishuDomain: string }): 
 }
 
 export interface DoorSignInDeps {
-  /** An isolated employee-only flow uses one neutral response for every denial. */
-  employeeOnlyDenial?(res: ServerResponse): void;
+  /** Only a verified employee with a recorded application may see a receipt. */
+  employeeOnlyDenial?(res: ServerResponse, receipt?: "asked"): void;
   records(): readonly { id: string; name: string; type: string; incarnation: number }[];
   /** The door's env base: the id, uppercased. */
   envBase(id: string): string;
@@ -170,7 +170,7 @@ export interface DoorSignInDeps {
   setupPending(): boolean;
   principals: { reload(): void; isKnown(identity: string): boolean; resolve(identity: string): { id: string; name: string } };
   /** For an identity nobody holds: an Admin's activation makes them a roster person now, or they have asked to join (activation-routes.ts). */
-  admit(channelId: string, subject: string, name: string): "admitted" | "asked" | "refused";
+  admit(channelId: string, subject: string, name: string, allowRequest?: boolean): "admitted" | "asked" | "refused";
   /** The session cookie(s) for a person on the roster. */
   sessionCookie(identity: string, principalId: string, cookieHeader?: string): string | string[];
   send(res: ServerResponse, status: number, body: unknown, type?: string): void;
@@ -307,7 +307,9 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       // An identity nobody holds yet is admitted by an Admin's activation and nothing else (INV-2202,
       // docs/107): activated, they become a person on the roster here; otherwise they have asked to join.
       // Since INV-2220 the activation made the person when it was pressed: `admit` only finds them, and makes nobody.
-      const admitted = deps.admit(channelId, vouched.subject, vouched.name ?? vouched.subject);
+      // The public native flow permits a return code only for rostered employees.
+      const allowRequest = !deps.employeeOnlyDenial || pending.device === undefined;
+      const admitted = deps.admit(channelId, vouched.subject, vouched.name ?? vouched.subject, allowRequest);
       if (admitted !== "admitted") deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
       if (admitted !== "admitted" && pending.device !== undefined) {
         deps.log(`device sign-in: ${identity} via ${channelId} is not ${admitted === "asked" ? "activated" : "linked"}`);
@@ -316,7 +318,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       }
       if (admitted !== "admitted") {
         const locale = requestLocaleOf(res.req);
-        if (deps.employeeOnlyDenial) return deps.employeeOnlyDenial(res);
+        if (deps.employeeOnlyDenial) return deps.employeeOnlyDenial(res, admitted === "asked" ? "asked" : undefined);
         res.writeHead(403, { "content-type": "text/html; charset=utf-8" });
         res.end(admitted === "asked" ? askedToJoinPage(vouched.name ?? vouched.subject, channelName, locale) : notLinkedPage(identity, channelName, locale));
         deps.log(`web login refused: ${identity} signed in via ${channelId} but is not ${admitted === "asked" ? "activated" : "linked"}`);
