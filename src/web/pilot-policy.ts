@@ -54,7 +54,7 @@ export function pilotAudit({ signIns, attemptFrom }: PilotAudit) {
   };
   return {
     attempts,
-    denied(req: IncomingMessage, reason: "route-unavailable" | "grant-required" | "upgrade-refused") {
+    denied(req: IncomingMessage, reason: "route-unavailable" | "grant-required" | "grant-unknown" | "grant-mismatch" | "grant-expired" | "upgrade-refused") {
       refusal(req, "pilot-api", reason);
     },
   };

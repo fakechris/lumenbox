@@ -121,7 +121,64 @@ test("login alerts go to the administrator privately with their own details", as
   assert.match(sent[0]!, /登录失败次数过多[\s\S]*invite-code[\s\S]*30 秒/);
   assert.ok(sent[0]!.endsWith("?adminAlert=" + item.id));
   assert.doesNotMatch(sent[0]!, /预算|用量|回合/);
-  alerts.loginLimit("pilot-api", 2);
+  alerts.loginLimit("pilot-api", 2, "grant-expired");
   await tick();
+  assert.match(sent[1]!, /grant-expired.*\n授权已过期/);
   assert.match(sent[1]!, /受控入口多次拒绝访问[\s\S]*pilot-api[\s\S]*正常登录不受影响/);
+});
+
+test("private links never point to the administrator's own loopback", () => {
+  for (const host of ["127.0.0.1", "127.1", "localhost.", "x.localhost", "[::1]", "[::]", "0.0.0.0", "[::ffff:127.0.0.1]"]) {
+    assert.equal(alertLink("http://" + host + ":17777", "item"), undefined, host);
+  }
+  assert.equal(alertLink("https://example.org/?token=x", "item"), "https://example.org/?adminAlert=item");
+});
+
+test("runtime reports require an admin, a readable agent and a fixed event without caller text or destination", async () => {
+  const { alerts, sent, load } = fixture();
+  const limits = new SpendLimits({ rates: () => ({}), ledger: () => [], alertsOnly: () => true,
+    isPaused: () => false, nameOf: id => id, notify() {}, log() {}, async pause() {}, async resume() {} });
+  const incident = Math.floor(Date.now() / 3600000) * 3600 - 3600;
+  const body = { agentId: "agent", incident, observed: incident, phase: "opened", reason: "queue" };
+  const post = (patch = {}, refused = false, service = alerts) => spendLimitRoute("POST /api/admin/runtime-alerts", limits, {
+    readJson: async () => ({ ...body, ...patch }), refusedAdmin: () => refused, record() {},
+    agentIds: () => ["agent"], agentName: id => id === "agent" ? "Example" : undefined,
+  }, service);
+  assert.equal((await post({}, true))?.status, 0);
+  for (const bad of [{ agentId: "other" }, { text: "hello" }, { door: "room" }, { reason: "__proto__" },
+    { observed: incident - 3600 }, { phase: "other" }, { observed: incident + 7200 }]) {
+    assert.equal((await post(bad))?.status, 400);
+  }
+  assert.deepEqual(sent, []);
+  const first = await post();
+  await tick();
+  assert.equal(first?.status, 200);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /^demo:@u123 Example\n数据源异常.*队列/);
+  const restored = load();
+  const again = await post({}, false, restored);
+  assert.deepEqual(again?.body, { id: alerts.view().recent![0]!.id, statuses: ["accepted"] });
+  assert.equal((await post({ phase: "recovered", observed: incident + 3600 }, false, restored))?.status, 200);
+  await tick();
+  assert.equal((await post({}, false, restored))?.status, 409);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /历史缺口/);
+});
+
+test("runtime notices cannot bypass disabled channels or repeat after ambiguous delivery", async () => {
+  const { alerts, sent, load, door } = fixture();
+  const event = { incident: 3600, observed: 3600, phase: "opened", reason: "silent" } as const;
+  const key = alerts.view().targets![0]!.key;
+  for (const level of ["off", "limits"] as const) {
+    alerts.configure(key, level);
+    assert.equal(alerts.runtime("agent", event), undefined);
+  }
+  alerts.configure(key, "all");
+  let attempts = 0;
+  door.sendToChat = async () => { attempts++; throw Error("unknown"); };
+  alerts.runtime("agent", event);
+  await tick();
+  assert.equal(load().runtime("agent", event)?.deliveries[0]?.status, "unknown");
+  assert.equal(attempts, 1);
+  assert.deepEqual(sent, []);
 });
