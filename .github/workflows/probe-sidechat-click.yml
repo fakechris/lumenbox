@@ -1,0 +1,39 @@
+name: probe side chat click (temporary)
+# Temporary, never merged: how often the walk's hover-then-click on a message's tool fails on macOS, on main's page and on #1947's.
+on:
+  push:
+    branches: [claude/probe-sidechat-click]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [main, pr]
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - run: OPENUI_TELEMETRY_DISABLED=1 npm ci && npm run build
+      - run: cd base && OPENUI_TELEMETRY_DISABLED=1 npm ci && npm run build
+      - run: npx playwright-core install chromium
+      - name: the step, over and over, beside the rest of the walk
+        run: |
+          root=$([ "${{ matrix.tree }}" = main ] && echo "$PWD/base" || echo "$PWD")
+          walk() { node --experimental-transform-types scripts/conversation-walk.mjs --root "$root" "$@"; }
+          end=$((SECONDS + 1500))
+          (while [ $SECONDS -lt $end ]; do walk --part 2/2 > /dev/null 2>&1; done) & load=$!
+          for lane in 1 2; do (while [ $SECONDS -lt $end ]; do walk --only 'side chat follows' 2>&1 | grep -E -A40 'PROBE|FAIL|passed in|failure\(s\)' | sed "s/^/[$lane] /"; done) & lanes="$lanes $!"; done
+          wait $lanes; kill $load 2>/dev/null || true

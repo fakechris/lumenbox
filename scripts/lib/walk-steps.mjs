@@ -65,6 +65,37 @@ const drawings = page => page.evaluate(() => [...document.querySelectorAll(".thr
   return { source: node.querySelector("code")?.textContent ?? "", shown: !!image && image.complete && image.naturalWidth > 0 };
 }));
 
+
+/** Probe only: the hover and the click as the walk does them, and what the page did to the message in between. */
+async function probeClick(c, where, which) {
+  const page = c.page, name = c.t("ui.next.msg.branch");
+  await page.evaluate(() => {
+    const log = window.__probe = [], from = performance.now(), say = what => log.push(Math.round(performance.now() - from) + " " + what);
+    window.__watch?.disconnect();
+    window.__watch = new MutationObserver(list => { for (const one of list) for (const node of one.removedNodes) if (node.nodeType === 1 && (node.matches?.("[data-side-point]") || node.querySelector?.("[data-side-point]"))) say("removed " + node.className); });
+    window.__watch.observe(document.querySelector("#view"), { childList: true, subtree: true });
+    if (!window.__listens) { window.__listens = true;
+      document.addEventListener("scroll", event => window.__probe.push("scroll " + (event.target.id || event.target.className || "document") + " " + Math.round(event.target.scrollTop ?? scrollY)), true);
+      for (const kind of ["mouseover", "mouseout", "mousemove", "focusin", "resize"]) addEventListener(kind, event => { if (window.__probe.length < 60) window.__probe.push(kind + " " + (event.target.className || event.target.tagName || "")); }, true); }
+  });
+  const started = Date.now();
+  await where.hover({ timeout: 5000 });
+  const hovered = Date.now() - started;
+  try { await where.getByRole("button", { name }).click({ timeout: 5000 }); console.log(`  PROBE ok ${c.lang} ${which} ${hovered} ms, ${Date.now() - started} ms`); }
+  catch (error) {
+    const seen = await where.evaluate((node, name) => {
+      const button = [...node.querySelectorAll("button")].find(one => one.textContent === name), box = node.getBoundingClientRect(), at = button?.getBoundingClientRect();
+      const top = at && document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+      return { hover: node.matches(":hover"), hovered: [...document.querySelectorAll(":hover")].map(one => one.id || one.className || one.tagName).slice(-3), button: button && getComputedStyle(button).visibility, box: [box.x, box.y, box.width, box.height].map(Math.round), at: at && [at.x, at.y].map(Math.round), top: top && (top.id || top.className || top.tagName), focus: document.activeElement?.id || document.activeElement?.className || document.activeElement?.tagName, log: window.__probe };
+    }, name).catch(problem => String(problem));
+    console.log(`  PROBE FAIL ${c.lang} ${which} hovered in ${hovered} ms\n${error.message}\n  PROBE SEEN ${JSON.stringify(seen)}`);
+    // The same two acts again: if they work now, nothing was broken, only the pointer was no longer on the message.
+    await where.hover({ timeout: 5000 });
+    await where.getByRole("button", { name }).click({ timeout: 5000 });
+    console.log(`  PROBE again-ok ${c.lang} ${which}`);
+  }
+}
+
 export const STEPS = [
   {
     name: "side chat follows an earlier message, returns to it and reopens after reload",
@@ -78,8 +109,7 @@ export const STEPS = [
       const before = await totals(), original = await mainUsage();
       await main.fill("SC-DRAFT");
       const source = page.locator("#view [data-side-point]").filter({ hasText: "SC-ALPHA" }).first();
-      await source.hover({ timeout: 5000 });
-      await source.getByRole("button", {name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await probeClick(c, source, "1");
       for (const [question, answer] of [["SC-ASK", "SC-FIRST"], ["SC-ASK again", "SC-SECOND"]]) {
         // Simulate a second client submitting the identical admission while the first reply is outstanding.
         const duplicate = page.waitForRequest(r => r.url().endsWith("/api/prompt") && r.method() === "POST")
@@ -134,16 +164,14 @@ export const STEPS = [
       if (all.calls !== after.calls + memory.calls || all.tokens !== after.tokens + memory.tokens || all.hit !== used.cache.share)
         throw new Error("usage does not reconcile with the independent memory calls");
       const assistant = page.locator("#view .msg[data-side-point]").first();
-      await assistant.hover();
-      await assistant.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await probeClick(c, assistant, "2");
       await input.fill("SC-ASK from answer");
       await input.press("Enter");
       await page.locator("#screen-body").getByText("SC-FIRST",{exact:true}).first().waitFor({timeout:8000});
       const second = new URL(page.url()).searchParams.get("session");
       if (second === side || !second || await page.locator("#screen-body").getByText("SC-SECOND",{exact:true}).count()) throw new Error("assistant branch shared the other thread");
       await page.locator("#screen-body .beside-back").click();
-      await source.hover();
-      await source.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await probeClick(c, source, "3");
       await input.fill("SC-SLOW");
       await input.press("Enter");
       const stop = page.locator("#screen-say").getByRole("button",{name:c.t("ui.next.chat.stop"),exact:true});
