@@ -2,7 +2,7 @@
  * The release walk split across CI jobs (INV-3539), and judged as one walk again.
  *
  * A walk is several groups of steps, each on a server of its own: the main conversation, then the scenarios that change the
- * installation or preseed its work. Locally and before a release they all run, one after the other. In CI `--part=1/2` walks
+ * installation or preseed its work. The full walk runs these independent fixtures alongside the intact main conversation. In CI `--part=1/2` walks
  * the main conversation up to the step marked `partStart` and then the other groups; `--part=2/2` walks the main conversation
  * from that step on, on a fresh server. So nothing from that step on may need what an earlier step left behind.
  *
