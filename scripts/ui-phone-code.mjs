@@ -68,7 +68,7 @@ async function installation(organisation) {
 }
 
 const WORDS = {
-  en: { verify: "Verify with DingTalk", as: "signs in as Dee Lin", connected: "is signed in", out: "Log out", enable: "Enable local access and show QR code" },
+  en: { verify: "Verify with DingTalk", as: "signs in as Dee Lin", connected: "is signed in", out: "Sign out", enable: "Enable local access and show QR code" },
   zh: { verify: "用钉钉验证一下", as: "以 Dee Lin 的身份登录", connected: "已登录", out: "退出登录", enable: "开启局域网直连并显示二维码" },
 };
 const SIZES = [[1280, 860], [390, 844]];

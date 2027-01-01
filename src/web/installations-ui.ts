@@ -9,6 +9,8 @@
  * (electron/installation-views.cjs). This page never loads anything of the organisation: the
  * organisation's counts arrive from the shell as two numbers, and the personal counts are read here
  * from this page's own server. The items behind a count are read inside that installation.
+ *
+ * Under the list, one more: another organisation is added from here whichever installation is shown.
  */
 export const INSTALLATIONS_JS = `(function () {
   var shell = window.lumenboxShell && window.lumenboxShell.installations;
@@ -24,6 +26,7 @@ export const INSTALLATIONS_JS = `(function () {
     "#installrail .instl:hover { background: var(--surface); }",
     "#installrail .instl[aria-current=true] { background: var(--surface); border-color: var(--border); }",
     "#installrail .instl-mark { position: relative; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: 600; background: var(--accent-soft); color: var(--text); }",
+    "#installrail .instl-add { background: none; border: 1px dashed var(--border-strong); color: var(--muted); box-sizing: border-box; font-weight: 400; }",
     "#installrail .instl-need { position: absolute; top: -5px; right: -7px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-size: 10px; line-height: 16px; background: var(--warn); color: #fff; }",
     "#installrail .instl-name { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }",
     "#installrail .instl-role, #installrail .instl-unread { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }"
@@ -43,6 +46,8 @@ export const INSTALLATIONS_JS = `(function () {
       personal = { unread: unread, needsYou: (both[1].mine || []).length };
     }).catch(function () { personal = { unknown: true }; });
   }
+  /** Adding one is the personal page's (Settings → Organisations), so that page is shown first. */
+  function add() { choose("personal"); window.openSettingsPane("organisations"); }
   function nameOf(entry) { return entry.kind === "personal" ? "{{ui.installations.personal}}" : entry.name; }
   function summary(entry) {
     var parts = [nameOf(entry)];
@@ -72,6 +77,11 @@ export const INSTALLATIONS_JS = `(function () {
       b.onclick = function () { choose(entry.id); };
       rail.appendChild(b);
     });
+    if (!window.lumenboxShell.organisations) return;
+    var more = el("button", { type: "button", class: "instl", "data-install-add": "1", title: "{{ui.account.add-organisation}}", "aria-label": "{{ui.account.add-organisation}}" });
+    more.appendChild(el("span", { class: "instl-mark instl-add", "aria-hidden": "true" }, "+"));
+    more.onclick = add;
+    rail.appendChild(more);
   }
   function choose(id) {
     shell.select(id, rail.offsetWidth).then(function (a) {
@@ -82,10 +92,10 @@ export const INSTALLATIONS_JS = `(function () {
   function refresh() {
     return Promise.all([shell.list(), personalCounts()]).then(function (both) {
       var answer = both[0];
-      if (answer && !answer.error) render(answer.installations || []);
+      if (answer && !answer.error) { render(answer.installations || []); if (window.organisationsRead) window.organisationsRead(last); }
     });
   }
-  window.installRail = { refresh: refresh, entries: function () { return last; } };
+  window.installRail = { refresh: refresh, entries: function () { return last; }, choose: choose };
   refresh();
   setInterval(refresh, 15000);
 })();

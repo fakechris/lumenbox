@@ -15,6 +15,7 @@ on:
       - "scripts/build-boxd.mjs"
       - "scripts/dist.mjs"
       - "scripts/onboarding-e2e.mjs"
+      - "scripts/organisation-view-check.cjs"
       - "scripts/notarization.mjs"
       - "scripts/packaged-boxd.mjs"
       - "scripts/release-check.mjs"
@@ -34,6 +35,7 @@ on:
       - "scripts/build-boxd.mjs"
       - "scripts/dist.mjs"
       - "scripts/onboarding-e2e.mjs"
+      - "scripts/organisation-view-check.cjs"
       - "scripts/notarization.mjs"
       - "scripts/packaged-boxd.mjs"
       - "scripts/release-check.mjs"
@@ -61,6 +63,8 @@ jobs:
       - name: Require the standard Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - run: npm run build
+      - name: Sign out inside an organisation's page, in the real app's windows
+        run: npx electron scripts/organisation-view-check.cjs
       - name: Install Chromium for release-check
         run: npx playwright-core install chromium
       - name: Build and ad-hoc sign Apple Silicon installers

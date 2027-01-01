@@ -81,4 +81,13 @@ function allowedRequest(url, origin) {
   return `${asHttp}//${parsed.host}` === origin;
 }
 
-module.exports = { PERSONAL, allowedRequest, countsFrom, installationList, readCounts };
+/**
+ * Whether a change in a view's cookies is the organisation's server signing the person out: it answered with the session
+ * cookie already expired (src/web/session.ts clearSessionCookie). A session written anew over the old one is "overwrite",
+ * and the one the shell puts there has no end of its own, so neither is taken for it.
+ */
+function signedOutBy(cookie, cause, removed) {
+  return removed === true && cookie?.name === SESSION_COOKIE && cause === "expired-overwrite";
+}
+
+module.exports = { PERSONAL, allowedRequest, countsFrom, installationList, readCounts, signedOutBy };

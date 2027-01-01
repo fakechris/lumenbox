@@ -49,6 +49,15 @@ function machineUseBlock(view) {
   box.appendChild(acts); view.appendChild(box);
 }
 
+/** The first level has read the installations again (installations-ui.ts): a list drawn here before one came or went is read again too. */
+function organisationsRead(list) {
+  if (!shellSet.connections) return;
+  var ids = function (rows) { return rows.map(function (one) { return one.id; }).sort().join(" "); };
+  if (ids(shellSet.connections) === ids(list.filter(function (one) { return one.kind === "organisation"; }))) return;
+  shellSet.connections = null;
+  if (next.view === "settings") render();
+}
+
 function renderOrganisationsPane(view) {
   var shell = appShell().organisations, box = el("section", "setting");
   if (!shell) { view.appendChild(el("p", "empty", t("ui.next.shell.appOnly"))); return; }

@@ -98,7 +98,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.recovery.operator-how": ["如果你是服务器操作员，输入操作员凭据即可直接打开目标页面：", "If you are the server operator, enter the operator credential to open this page directly:"],
   "page.recovery.operator-open": ["以操作员身份继续", "Continue as operator"],
   "page.recovery.login": ["前往登录", "Go to sign-in"],
-  "page.recovery.desktop": ["在 LumenBox 桌面应用中，切换到单机部署，打开设置 → 组织，断开此组织，然后用组织地址或管理员提供的新邀请链接重新加入。", "In the LumenBox desktop app, switch to your single-machine installation and open Settings → Organisations. Disconnect this organisation, then rejoin using its address or a fresh invite link from your admin."],
+  "page.recovery.desktop": ["在 LumenBox 桌面应用中，切换到单机部署，打开设置 → 组织，退出此组织，然后用组织地址或管理员提供的新邀请链接重新加入。", "In the LumenBox desktop app, switch to your single-machine installation and open Settings → Organisations. Sign out of this organisation, then rejoin using its address or a fresh invite link from your admin."],
   // A sign-in this installation does not know yet.
   "page.not-linked.title": ["这个{channel}账号还没有链接到本安装", "This {channel} account is not linked to this installation yet"],
   "page.not-linked.your-id": ["你的 id：", "Your id: "],

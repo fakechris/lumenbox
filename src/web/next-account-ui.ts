@@ -7,6 +7,15 @@
  * `POST /api/logout` and lands on `/login`. Beside the card, the icon that connects a phone
  * (next-phone-code-ui.ts). `me.signOut` is the server's answer to whether there is anything to sign out
  * of: a personal installation opened on its own computer has nobody else to be, so neither is offered.
+ *
+ * In the desktop app the accounts are the installations the app is signed in to. The personal page lists them from the
+ * first level (installations-ui.ts) and adds one in Settings; an organisation's page knows of itself alone, so it offers
+ * signing out of itself, and the first level beside it is where another is chosen. Signing out there is the same
+ * `POST /api/logout`: the organisation's server ends the session in that view, and the app, which sees the server do it
+ * (electron/installation-views.cjs), forgets the connection. An app from before it did that says nothing of it in its
+ * name, and is not offered it.
+ *
+ * Signing out asks first only where something goes with it: an organisation in the app, or drafts kept in this browser.
  */
 import { NEXT_PHONE_CODE_BUTTON, NEXT_PHONE_CODE_CSS, NEXT_PHONE_CODE_JS } from "./next-phone-code-ui.ts";
 
@@ -43,6 +52,12 @@ html[data-theme="dark"] .acct-av { color: #0f1218; }
 .acct-act:hover { background: var(--rail); }
 .acct-act.danger { color: var(--bad); }
 .acct-act.danger:hover { background: var(--bad-soft); }
+.acct-ask { width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 18px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface); color: var(--text); }
+.acct-ask::backdrop { background: rgba(0, 0, 0, .18); }
+.acct-ask h2 { margin: 0 0 8px; font-size: 15px; font-weight: 650; }
+.acct-ask p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.acct-ask .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 @media (min-width: 721px) {
 body[data-side-collapsed="1"] .acct-btn { justify-content: center; padding: 6px; }
 body[data-side-collapsed="1"] .acct-btn .acct-meta, body[data-side-collapsed="1"] .acct-btn .acct-chev { display: none; }
@@ -105,11 +120,43 @@ function accountSwitch(principalId) {
   });
 }
 
-function accountLogout(payload) {
+/** An organisation's page in the desktop app, and whether that app takes signing out there as leaving the organisation. */
+function inOrganisationView() { return navigator.userAgent.indexOf("LumenBoxOrgView/") !== -1; }
+function appLeaves() { return navigator.userAgent.indexOf("LumenBoxLeave/") !== -1; }
+
+/** Whose drafts go with a sign-out: that person's, or "" for everybody's. */
+function accountLeaving(payload) {
+  var me = settings.me || {};
+  return payload.scope === "current" ? me.principalId || me.identity || "operator" : payload.principalId || "";
+}
+
+/** Signing out as it is asked for: at once where nothing goes with it, and otherwise after saying what does. */
+function accountSignOut(payload) {
   closeAccountMenu();
-  var me = settings.me || {}, leaving = !payload || payload.scope === "current" ? me.principalId || me.identity || "operator" : payload.principalId || "";
-  postJson("/api/logout", payload || { scope: "current" }).then(function (res) {
+  var app = inOrganisationView(), drafts = typeof draftsUnsent === "function" ? draftsUnsent(accountLeaving(payload)) : 0;
+  if (!app && !drafts) { accountLogout(payload); return; }
+  var dialog = el("dialog", "acct-ask"), title = el("h2", "", app ? "{{ui.account.leave-ask}}" : "{{ui.account.sign-out-ask}}");
+  var acts = el("div", "acts"), keep = el("button", "act", "{{ui.next.act.cancel}}"), out = el("button", "act-danger", "{{ui.account.sign-out}}");
+  dialog.id = "acct-ask"; title.id = "acct-ask-title"; dialog.setAttribute("aria-labelledby", title.id);
+  dialog.appendChild(title);
+  if (app) dialog.appendChild(el("p", "", "{{ui.account.leave-note}}"));
+  if (drafts) dialog.appendChild(el("p", "", t("ui.account.drafts-lost", { n: drafts })));
+  keep.type = "button"; out.type = "button"; out.setAttribute("data-acct-confirm", "1");
+  keep.addEventListener("click", function () { dialog.close(); });
+  out.addEventListener("click", function () { dialog.close(); accountLogout(payload); });
+  dialog.addEventListener("click", function (event) { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", function () { dialog.remove(); });
+  acts.appendChild(keep); acts.appendChild(out); dialog.appendChild(acts);
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+function accountLogout(payload) {
+  var leaving = accountLeaving(payload);
+  postJson("/api/logout", payload).then(function (res) {
     if (typeof draftsForget === "function") draftsForget(leaving);
+    // The app has seen the server end this session, and takes this page away itself: the sign-in page would open a window.
+    if (res && res.signedOut && inOrganisationView()) return;
     if (res && res.signedOut) {
       notifyAccountChange();
       location.href = res.redirect && res.redirect.indexOf("/gateway/") === 0 ? res.redirect : accountLoginUrl("");
@@ -122,6 +169,28 @@ function accountLogout(payload) {
   }).catch(function (error) {
     toast(error && error.message ? error.message : "{{ui.account.logout-failed}}");
   });
+}
+
+/** In the desktop app's personal page: the installations it is signed in to, and adding one. Nothing in a browser. */
+function appAccounts(menu) {
+  if (!(window.lumenboxShell || {}).organisations) return;
+  var held = window.installRail ? window.installRail.entries() : [];
+  menu.appendChild(el("div", "acct-sec", "{{ui.account.signed-in-accounts}}"));
+  held.forEach(function (one) {
+    var row = el("div", "acct-item"), pick = el("button", "acct-pick"), meta = el("span", "acct-meta"), name = one.kind === "personal" ? "{{ui.installations.personal}}" : one.name;
+    pick.type = "button"; pick.setAttribute("role", "menuitem"); pick.setAttribute("data-install-account", one.id); pick.setAttribute("data-active", one.selected ? "1" : "0");
+    pick.appendChild(el("span", "acct-av", name.slice(0, 1).toUpperCase()));
+    meta.appendChild(el("span", "acct-name", name));
+    meta.appendChild(el("span", "acct-role", (one.person ? one.person + " · " : "") + accountRoleText(one)));
+    pick.appendChild(meta);
+    if (one.selected) { var check = el("span", "acct-check", "✓"); check.setAttribute("aria-hidden", "true"); pick.appendChild(check); }
+    pick.addEventListener("click", function () { closeAccountMenu(); if (!one.selected) window.installRail.choose(one.id); });
+    row.appendChild(pick); menu.appendChild(row);
+  });
+  var add = el("button", "acct-act", "{{ui.account.add-organisation}}");
+  add.type = "button"; add.setAttribute("role", "menuitem"); add.setAttribute("data-acct-add-organisation", "1");
+  add.addEventListener("click", function () { closeAccountMenu(); openSettingsPane("organisations"); });
+  menu.appendChild(add); menu.appendChild(el("div", "acct-sep"));
 }
 
 function renderAccount() {
@@ -139,8 +208,8 @@ function renderAccount() {
 
   var accounts = Array.isArray(me.accounts) ? me.accounts : [];
   menu.textContent = "";
-  // Inside the desktop app an organisation is left, and another joined, in the app's own settings.
-  var inApp = navigator.userAgent.indexOf("LumenBoxOrgView/") !== -1, signsOut = me.signOut !== false && !inApp;
+  var inApp = inOrganisationView(), signsOut = me.signOut !== false && (!inApp || (appLeaves() && me.authMode !== "gateway"));
+  appAccounts(menu);
   if (accounts.length > 0 && !inApp) {
     menu.appendChild(el("div", "acct-sec", "{{ui.account.signed-in-accounts}}"));
     accounts.forEach(function (acct) {
@@ -173,7 +242,7 @@ function renderAccount() {
         rm.setAttribute("aria-label", "{{ui.account.sign-out}}");
         rm.addEventListener("click", function (event) {
           event.stopPropagation();
-          accountLogout({ principalId: acct.principalId });
+          accountSignOut({ principalId: acct.principalId });
         });
         row.appendChild(rm);
       }
@@ -198,21 +267,23 @@ function renderAccount() {
   });
   if (!signsOut) return;
   menu.appendChild(el("div", "acct-sep"));
-  var addBtn = el("button", "acct-act", "{{ui.account.switch-person}}");
-  addBtn.type = "button";
-  addBtn.setAttribute("role", "menuitem");
-  addBtn.setAttribute("data-acct-add", "1");
-  addBtn.addEventListener("click", function () {
-    closeAccountMenu();
-    location.href = me.authMode === "gateway" ? "/gateway/logout" : accountLoginUrl("add=1");
-  });
-  menu.appendChild(addBtn);
+  if (!inApp) {
+    var addBtn = el("button", "acct-act", "{{ui.account.add}}");
+    addBtn.type = "button";
+    addBtn.setAttribute("role", "menuitem");
+    addBtn.setAttribute("data-acct-add", "1");
+    addBtn.addEventListener("click", function () {
+      closeAccountMenu();
+      location.href = me.authMode === "gateway" ? "/gateway/logout" : accountLoginUrl("add=1");
+    });
+    menu.appendChild(addBtn);
+  }
 
   var outBtn = el("button", "acct-act danger", "{{ui.account.sign-out}}");
   outBtn.type = "button";
   outBtn.setAttribute("role", "menuitem");
   outBtn.setAttribute("data-acct-logout", "1");
-  outBtn.addEventListener("click", function () { accountLogout({ scope: "current" }); });
+  outBtn.addEventListener("click", function () { accountSignOut({ scope: "current" }); });
   menu.appendChild(outBtn);
 
   if (accounts.length > 1) {
@@ -220,7 +291,7 @@ function renderAccount() {
     outAll.type = "button";
     outAll.setAttribute("role", "menuitem");
     outAll.setAttribute("data-acct-logout-all", "1");
-    outAll.addEventListener("click", function () { accountLogout({ scope: "all" }); });
+    outAll.addEventListener("click", function () { accountSignOut({ scope: "all" }); });
     menu.appendChild(outAll);
   }
 }
