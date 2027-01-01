@@ -11,7 +11,7 @@ import { envNumber } from "./desktop-resources.ts";
 import type { ChildProcess } from "node:child_process";
 import { scopedSpawn, stopSupervisor } from "./scope-supervisor.ts";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, writeSync } from "node:fs";
+import fs, { mkdirSync, openSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { JobLimitError } from "./job-limits.ts";
 import { killTree } from "./process-tree.ts";
@@ -112,6 +112,15 @@ export class BoundedOutput {
   /** Where everything went, once there was more of it than fits in a tool result. */
   private spoolPath: string | undefined;
   private spool: number | undefined;
+  private spoolFailed = false;
+
+  private append(fd: number, chunk: Buffer): void {
+    for (let offset = 0; offset < chunk.length;) {
+      const count = fs.writeSync(fd, chunk.subarray(offset));
+      if (!count) throw Error("No progress writing command output");
+      offset += count;
+    }
+  }
 
   /**
    * @param spoolDir where to keep the full output when it outgrows the cap. Absent
@@ -135,31 +144,24 @@ export class BoundedOutput {
     if (this.spool !== undefined || this.spoolDir === undefined || this.spoolName === undefined) {
       return;
     }
-    try {
-      mkdirSync(this.spoolDir, { recursive: true });
-      const path = join(this.spoolDir, this.spoolName);
-      this.spool = openSync(path, "w");
-      this.spoolPath = path;
-      for (const chunk of this.chunks) writeSync(this.spool, chunk);
-    } catch {
-      // No spool is the old behaviour, not a failed command: the truncation notice
-      // then simply has no path to offer.
-      this.spool = undefined;
-      this.spoolPath = undefined;
-    }
+    if (this.dropped) throw Error("Earlier command output was already discarded");
+    mkdirSync(this.spoolDir, { recursive: true });
+    const path = join(this.spoolDir, this.spoolName);
+    this.spool = openSync(path, "w");
+    this.spoolPath = path;
+    for (const chunk of this.chunks) this.append(this.spool, chunk);
   }
 
   push(chunk: Buffer): void {
     this.seen += chunk.length;
-    // Large but not yet lossy: the file starts here, because the host will trim this
-    // result long before the daemon drops any of it.
-    if (this.seen > SPILL_AT_BYTES) this.openSpool();
-    if (this.spool !== undefined) {
+    if (!this.spoolFailed && this.seen > SPILL_AT_BYTES) {
       try {
-        writeSync(this.spool, chunk);
+        this.openSpool();
+        if (this.spool !== undefined) this.append(this.spool, chunk);
       } catch {
-        // A spool that stops accepting writes stops being complete; the notice still
-        // points at what did land, which beats pointing at nothing.
+        // Reopening could lose the prefix. A failed copy never affects command execution.
+        this.spoolFailed = true;
+        this.close();
       }
     }
 
@@ -178,9 +180,9 @@ export class BoundedOutput {
   close(): void {
     if (this.spool === undefined) return;
     try {
-      closeSync(this.spool);
+      fs.closeSync(this.spool);
     } catch {
-      // Nothing useful to do; the bytes that were flushed are still there.
+      this.spoolFailed = true;
     }
     this.spool = undefined;
   }
@@ -201,7 +203,7 @@ export class BoundedOutput {
     // something — because the trimming that loses most output happens upstream, and a
     // result that arrives whole here can still reach the model in pieces. It goes
     // last, which is where the host's own middle-truncation keeps it.
-    const where =
+    const where = this.spoolFailed ? `\n\n[full output unavailable: failed to save ${label}]` :
       this.spoolPath === undefined
         ? ""
         : `\n\n[${SPILL_MARKER} ${this.spoolPath} — all ${this.seen} bytes of ${label}]`;
