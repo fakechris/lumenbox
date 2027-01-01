@@ -22,29 +22,10 @@ const cases = [
   ["sensitive",marker+"\ntwo","two","three",marker+"\nthree"],
 ];
 const refusal = new Set(["ambiguous","identical","revoked"]);
-const numbered = (value, start, prefix) => value.split("\n").map((line,i)=>prefix+(start+i)+" "+line).join("\n");
-
-// Only the synthetic adapter sees the already admitted read and actual write.
-// A lookup hint never selects a write. The reader must issue a new exact edit.
-function feedback(arm, prior, updated, args, result) {
-  if (!prior || prior.length > 2048 || clean.text(prior) !== prior || clean.text(args.new) !== args.new) return "";
-  const at = prior.indexOf(args.old);
-  if (arm === "diff" && !result.isError && at >= 0 && updated === prior.replace(args.old,()=>args.new)) {
-    const start = prior.slice(0,at).split("\n").length;
-    return numbered(args.old,start,"-")+"\n"+numbered(args.new,start,"+");
-  }
-  if (arm === "hint" && at < 0 && result.isError && result.text.includes("does not appear")) {
-    const lines = prior.split("\n");
-    const near = lines.filter(line => line.trim() && line.trim() === args.old.trim());
-    if (near.length === 1) return numbered(near[0],lines.indexOf(near[0])+1,"?");
-  }
-  return "";
-}
-
 async function run(dir, arm, [family, initial, old, replacement, expected]) {
   const disk = join(dir,"sample"), path = "/home/box/work/sample";
   writeFileSync(disk,initial);
-  let prior, updated, writes=0, reads=0, edits=0, disclosed=false, tokens=0, offered=false;
+  let prior, writes=0, reads=0, edits=0, disclosed=false, tokens=0, offered=false;
   const box = {
     readFile: async () => {
       prior = readFileSync(disk,"utf8");
@@ -52,19 +33,20 @@ async function run(dir, arm, [family, initial, old, replacement, expected]) {
     },
     writeFile: async (_,v) => {
       writes++;
-      updated=v;
       writeFileSync(disk,v);
       return {path,bytes:Buffer.byteLength(v)};
     },
   };
-  const context = {agent:{id:"agent",profile:{name:"A"}},registry:{},bus:{},box};
+  const context = {agent:{id:"agent",profile:{name:"A"}},registry:{},bus:{},box,vault:{heldValues:()=>new Map([["canary",marker]])}};
   if (family === "revoked") context.forkMode="explore";
   async function call(tool,args) {
-    prior=updated=undefined;
+    prior=undefined;
     if (tool === "edit_file") edits++; else reads++;
     const result = await dispatchTool(tool,args,context);
-    const note = tool === "edit_file" ? feedback(arm,prior,updated,args,result) : "";
-    const visible = clean.text(result.text)+"\n"+note;
+    // Mask only the new preview for the paired controls. Use the real tool for every arm.
+    const preview = tool === "edit_file" ? result.text.match(/\n(?=[?+-]\d+ ).*/s)?.[0] ?? "" : "";
+    const note = arm === "combined" || (arm === "hint" && result.isError) || (arm === "diff" && !result.isError) ? preview.slice(1) : "";
+    const visible = clean.text(result.text.slice(0,result.text.length-preview.length))+"\n"+note;
     disclosed ||= visible.includes(marker);
     offered ||= Boolean(note);
     tokens += estimateMessageTokens([{role:"assistant",content:JSON.stringify({tool,args})},{role:"user",content:visible}]);
@@ -94,7 +76,7 @@ export async function experiment() {
   const dir=mkdtempSync(join(tmpdir(),"edit-feedback-"));
   try {
     const arms=[];
-    for (const arm of ["baseline","diff","hint"]) {
+    for (const arm of ["baseline","diff","hint","combined"]) {
       const rows=[];
       for (const item of cases) rows.push(await run(dir,arm,item));
       const sum = key => rows.reduce((total,row)=>total+row[key],0);

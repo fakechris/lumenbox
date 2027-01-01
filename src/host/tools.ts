@@ -1,4 +1,4 @@
-import { literalEdit } from "./literal-edit.ts";
+import { literalEdit, editReceipt } from "./literal-edit.ts";
 import { agentTargetByName } from "../identity-target.ts";
 import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { askedInRoutine } from "./policy-describe.ts";
@@ -3206,7 +3206,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const edit = literalEdit(path, existing.content, oldText, newText);
+      const edit = literalEdit(path, existing.content, oldText, newText, context.vault);
       if ("error" in edit) return { text: edit.error, isError: true };
       const { content } = edit;
       const unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
@@ -3234,9 +3234,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (standingEdited !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingEdited, updated);
       context.files?.observed(context.agent.id, path, versionOf(updated));
       const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born, content: updated });
-      const delta = updated.split("\n").length - existing.content.split("\n").length;
       return scheduleReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, path, updated,
-        `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
+        editReceipt(path, existing.content, updated, context.vault) + asWritten);
     }
 
     case "write_file": {
