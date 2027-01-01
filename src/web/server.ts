@@ -3217,6 +3217,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const audit = agentAudit(adminAct, adminActRefused, caller.userId === undefined && webIdentity === undefined, req.socket, registry, log);
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
+      const labsPerson = () => personOf() ?? (options.desktop && principals.installation().mode === "single-machine" ? principals.installation().ownerId : undefined);
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
       const taskBy = (task?: Task, ending = false) => taskActor(task, personOf(), callerRole, principals, registry, ending);
       /** Why this caller may not drive agents, or not this agent; undefined when they may. */
@@ -3642,7 +3643,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "GET /api/me") {
-          const principal = chatPerson();
+          const principal = chatPerson(), labsPersonId = labsPerson();
           if (caller.userId !== undefined && principal) autoBoxes.arrive(principal, tr("ui.personal.defaultName", localeOf(req, url), { name: principal.name }));
           send(res, 200, {
             identity: caller.userId ?? null, principalId: caller.userId === undefined ? null : principal?.id,
@@ -3652,7 +3653,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             role: callerRole,
             ...(duties().length ? { delegatedAdmin: true } : {}),
             // How this person arranges the list, wherever they open it from (INV-121).
-            ...labs.flags(personOf()), historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
+            labsPersonId, ...labs.flags(labsPersonId), historyLab: !!labs.pin(labsPersonId), preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
             ...accountView(req.headers.cookie, accountDeps, gatewayCaller.userId !== undefined),
           });
@@ -3674,7 +3675,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (feature) {
             const key = feature + "Lab", enabled = body[key];
             principals.reload();
-            const id = personOf();
+            const id = labsPerson();
             if (!id || id !== body.person) { send(res, 403, apiError("sign-in-needed")); return; }
             if (typeof enabled !== "boolean" || Object.keys(body).length !== 2) { send(res, 400, apiError("value-required")); return; }
             if (enabled && refusedRole("driver", currentCallerRole())) return;

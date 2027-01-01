@@ -19,10 +19,10 @@ const ORIGINAL = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
 const restore = () => { for (const key of KEYS) { if (ORIGINAL[key] === undefined) delete process.env[key]; else process.env[key] = ORIGINAL[key]; } };
 
 /** A real server on a temporary home with exactly `env` of the settings a level is read from; an organisation's roster, so people can be invited. */
-async function serve(t: TestContext, options: { host?: string; token?: string; prepare?: (home: string) => void; loginFetch?: typeof fetch }, env: Env = {}) {
+async function serve(t: TestContext, options: { desktop?: boolean; host?: string; token?: string; prepare?: (home: string) => void; loginFetch?: typeof fetch }, env: Env = {}) {
   const { startWebServer } = await import("./server.ts");
   const home = tempDir("agentbox-exposure-");
-  enableTestInvites(home);
+  if (!options.desktop) enableTestInvites(home);
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, env, { AGENTBOX_HOME: home });
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
@@ -32,7 +32,7 @@ async function serve(t: TestContext, options: { host?: string; token?: string; p
   let stop: (() => void) | undefined;
   // The settings stay for the test: the server reads some of them on each request.
   t.after(() => { stop?.(); restore(); rmSync(home, { recursive: true, force: true }); });
-  stop = await startWebServer({ port: 0, host: options.host ?? "127.0.0.1", ...(options.token !== undefined ? { token: options.token } : {}), useBox: false, ...(options.loginFetch !== undefined ? { loginFetch: options.loginFetch } : {}), onLog: line => logs.push(line), onReady: url => { base = url.replace("0.0.0.0", "127.0.0.1"); } });
+  stop = await startWebServer({ port: 0, ...(options.desktop ? { desktop: true } : {}), host: options.host ?? "127.0.0.1", ...(options.token !== undefined ? { token: options.token } : {}), useBox: false, ...(options.loginFetch !== undefined ? { loginFetch: options.loginFetch } : {}), onLog: line => logs.push(line), onReady: url => { base = url.replace("0.0.0.0", "127.0.0.1"); } });
   const get = (path: string, headers: Record<string, string> = {}) => fetch(base + path, { headers, redirect: "manual" });
   /** A person invited by the operator's machine credential and signed in with the code: their Set-Cookie line. */
   const signIn = async (name: string, role: string, operator: Record<string, string>) => {
@@ -388,4 +388,28 @@ test("Labs changes only the signed-in person's choice and rejects stale account 
   assert.equal((await me(b)).historyLab, false);
   assert.equal((await change(a, false)).status, 200);
   assert.equal((await me(a)).historyLab, false);
+});
+
+test("the desktop owner can read and disable seeded Labs without impersonating an organisation operator", async t => {
+  const headers = { authorization: "Bearer owner-test", "content-type": "application/json" };
+  const { get, base } = await serve(t, { desktop: true, token: "owner-test", prepare: home => rmSync(join(home, "principals.json")) });
+  const read = async () => await (await get("/api/me", headers)).json() as Record<string, unknown>;
+  const me = await read();
+  assert.equal(me.principalId, null);
+  assert.equal(me.labsPersonId, "local:owner");
+  assert.equal(me.historyLab, true);
+  assert.equal(me.contextLab, true);
+  const change = (person: string) => fetch(base + "/api/me/preferences", { method: "POST", headers, body: JSON.stringify({ person, historyLab: false }) });
+  assert.equal((await change("other")).status, 403);
+  assert.equal((await change("local:owner")).status, 200);
+  assert.equal((await read()).historyLab, false);
+});
+
+test("an organisation operator cannot change the desktop owner's Labs", async t => {
+  const { get, base } = await serve(t, { token: "org-test" });
+  const headers = { authorization: "Bearer org-test", "content-type": "application/json" };
+  const me = await (await get("/api/me", headers)).json() as Record<string, unknown>;
+  assert.equal(me.labsPersonId, undefined);
+  assert.equal((await fetch(base + "/api/me/preferences", { method: "POST", headers,
+    body: JSON.stringify({ person: "local:owner", historyLab: true }) })).status, 403);
 });
