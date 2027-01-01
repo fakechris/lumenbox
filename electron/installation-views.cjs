@@ -12,6 +12,11 @@
  * Selecting the personal installation hides the views; a view stays loaded while the window does,
  * so switching back is instant.
  *
+ * Signing out inside an organisation's page (next-account-ui.ts) ends the connection as well. The page
+ * cannot ask the shell for anything, and need not: the organisation's server takes the session cookie out of
+ * that view, which no script of the page can do, and the shell sees it go. So the one thing an
+ * organisation can have the shell forget is itself.
+ *
  * The counts beside each organisation are read here, by the shell, with the token
  * (installations.cjs readCounts) and handed to the personal page as numbers.
  */
@@ -20,7 +25,7 @@ const { randomBytes } = require("node:crypto");
 const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
 const { JoinRefused, SESSION_COOKIE, signInAgain, signInPathOf } = require("./organisations.cjs");
-const { PERSONAL, allowedRequest, installationList, readCounts } = require("./installations.cjs");
+const { PERSONAL, allowedRequest, installationList, readCounts, signedOutBy } = require("./installations.cjs");
 
 /**
  * How often an organisation's counts are read while the app runs. They also feed the dock badge
@@ -39,7 +44,7 @@ const RAIL_CSS_PX = 76;
  * `onCounts(organisations)` hears every finished count read: the organisation entries of the
  * first level (ids, names, numbers — installations.cjs installationList), never a token.
  */
-function installationViews({ store, traceSends, mainWindow, openOutside, signIn, log, onCounts = () => {}, onOtherPerson = () => {} }) {
+function installationViews({ store, traceSends, mainWindow, openOutside, signIn, log, onCounts = () => {}, onOtherPerson = () => {}, onSignedOut = () => {} }) {
   /** connection id → { view, origin } for the window they were made in. */
   const views = new Map();
   const counts = new Map();
@@ -94,6 +99,7 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
     });
     const keepSession = value => ses.cookies.set({ url: record.origin, name: SESSION_COOKIE, value, path: "/", httpOnly: true, secure: record.origin.startsWith("https:"), sameSite: "lax" });
     await keepSession(token);
+    ses.cookies.on("changed", (_event, cookie, cause, removed) => { if (signedOutBy(cookie, cause, removed)) onSignedOut(record.id); });
     const view = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } });
     if (traceSends && record.origin.startsWith("https:")) {
       const trace = require("./ui-auth.cjs").sendHeaders(record.origin, true, ses.webRequest);
@@ -103,7 +109,7 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
         callback({ requestHeaders: headers });
       });
     }
-    view.webContents.setUserAgent(`${view.webContents.getUserAgent()} LumenBoxOrgView/1`);
+    view.webContents.setUserAgent(`${view.webContents.getUserAgent()} LumenBoxOrgView/1 LumenBoxLeave/1`);
     view.webContents.setWindowOpenHandler(({ url }) => windowOpenAction(url, record.origin, openOutside));
     // Signing in again (connecting a phone asks for a recent sign-in): in the sign-in window, then back to what asked.
     let signingIn = false;

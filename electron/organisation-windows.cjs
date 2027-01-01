@@ -83,6 +83,16 @@ function organisationWindows({ signIn = signInWindow, store, views, personalOrig
     return { removed };
   }
 
+  /** An organisation signed the person out in its own page: the connection goes as it does from Settings, and the window shows the personal installation. */
+  async function signedOut(id) {
+    try {
+      const { removed } = await disconnect(id);
+      if (!removed) return;
+      onConnectionsChanged();
+    } catch (error) { log(`organisations: ${id} signed out, and its connection is still here: ${error.message}`); }
+    await views.show("personal").catch(error => log(`organisations: ${error.message}`));
+  }
+
   /**
    * The bridge's calls — four for connections, two for the first level (INV-1691) — answered only for the personal page in the main window: an
    * organisation's page, or anything a link navigated the main window to, gets nothing.
@@ -113,7 +123,7 @@ function organisationWindows({ signIn = signInWindow, store, views, personalOrig
     ipcMain.handle("installations:select", reply((id, rail) => views.select(String(id), Number(rail))));
   }
 
-  return { join, openConnection, disconnect, handle };
+  return { join, openConnection, disconnect, signedOut, handle };
 }
 
 module.exports = { organisationWindows, signInWindow };

@@ -108,9 +108,9 @@ organisation's server under the organisation's records.
 - **An organisation is a connection, not a process.** Joining one stores its name, its address
   and the person's identity there. Nothing is started locally for it. The session token the
   organisation issued is kept in the operating system's keychain (macOS Keychain first) — never
-  in page storage (`localStorage`), and never under `~/.agentbox`. Leaving an organisation
-  deletes the connection and its token on this computer; the organisation's Admins revoke it on
-  theirs (INV-1690).
+  in page storage (`localStorage`), and never under `~/.agentbox`. Leaving an organisation,
+  by signing out in its own page or in the app's Settings, deletes the connection and its token on
+  this computer; the organisation's Admins revoke it on theirs (INV-1690).
 - **One identity per connection.** A person who is the Owner at home and a driver at work is two
   Principals in two rosters, with nothing linking them. Each installation's two gates (docs/22
   §0) decide only about its own Principals.

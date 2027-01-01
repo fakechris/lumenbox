@@ -83,12 +83,12 @@ function fakeDom() {
   return { document, body, all };
 }
 
-async function runRail(shellList: Entry[], personal: { state: unknown; attention: unknown }) {
+async function runRail(shellList: Entry[], personal: { state: unknown; attention: unknown }, more: object = {}) {
   const dom = fakeDom();
   const fetched: string[] = [];
   const selected: [string, number][] = [];
   const window: Record<string, unknown> = {
-    lumenboxShell: { installations: { list: async () => ({ installations: shellList }), select: async (id: string, rail: number) => { selected.push([id, rail]); return { selected: id }; } } },
+    lumenboxShell: { installations: { list: async () => ({ installations: shellList }), select: async (id: string, rail: number) => { selected.push([id, rail]); return { selected: id }; } }, ...more },
   };
   const fetchDouble = async (route: string) => { fetched.push(route); return new Response(JSON.stringify(route === "/api/state" ? personal.state : personal.attention)); };
   new Function("window", "document", "fetch", "setInterval", localizeScript(INSTALLATIONS_JS, "en"))(window, dom.document, fetchDouble, () => 0);
@@ -106,7 +106,7 @@ test("the rail draws each installation with its role and its own counts; the per
   const { dom, rail, fetched, selected } = await runRail(list, { state: { agents: [{ facts: { unreadCount: 1 } }] }, attention: { mine: [], theirs: [] } });
   assert.ok(dom.body.classes.has("has-rail"), "shown once an organisation is joined");
   assert.deepEqual([...new Set(fetched)].sort(), ["/api/attention", "/api/state"], "relative routes: the personal page asks only its own server");
-  const buttons = rail.children;
+  const buttons = rail.children.filter(b => b.attrs["data-install"]);
   assert.deepEqual(buttons.map(b => b.attrs["data-install"]), ["personal", "org-a", "org-b"]);
   const text = (b: (typeof buttons)[number]) => dom.all(b).map(n => n.text).filter(Boolean);
   assert.deepEqual(text(buttons[0]!), ["P", "Personal", "Owner", "1 unread"]);
@@ -117,6 +117,17 @@ test("the rail draws each installation with its role and its own counts; the per
   buttons[1]!.onclick!();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(selected, [["org-a", 76]], "selecting asks the shell, with the column's width");
+});
+
+test("the column ends in adding one more organisation, which the personal page does in its Settings", async () => {
+  const list: Entry[] = [{ id: "personal", kind: "personal", role: "owner", selected: false }, { id: "org-a", kind: "organisation", name: "Acme", role: "admin", selected: true }];
+  const { rail, selected, window } = await runRail(list, { state: { agents: [] }, attention: { mine: [] } }, { organisations: {} });
+  const opened: string[] = [];
+  window.openSettingsPane = (pane: string) => opened.push(pane);
+  const more = rail.children.at(-1)!;
+  assert.equal(more.attrs.title, "Add an organisation");
+  more.onclick!();
+  assert.deepEqual([selected, opened], [[["personal", 76]], ["organisations"]]);
 });
 
 test("with no organisation the first level is not drawn: a column of one says nothing (INV-1691)", async () => {
