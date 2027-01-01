@@ -14,14 +14,17 @@
  *
  * **With a pairing code.** A signed-in page — after a sign-in in the last ten minutes (recent-sign-in.ts)
  * — shows a QR code holding a code that works once, for two minutes, and signs the device in as that
- * person. It always goes from a signed-in screen to the phone, never the other way (docs/110 §4).
+ * person. It always goes from a signed-in screen to the phone, never the other way (docs/110 §4). A phone may
+ * first read what a code is (`lookAtPairing`), which spends nothing.
  *
  * Everything here is in memory and kept as hashes: a restart ends sign-ins in progress, which then start
- * again; nothing here outlives ten minutes anyway.
+ * again; nothing here outlives ten minutes anyway, but why a pairing code stopped working, kept an hour
+ * (mobile-relay/ended-codes.ts).
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isLoopbackPeer } from "../egress/loopback.ts";
+import { type CodeLook, codeHash, EndedCodes } from "../mobile-relay/ended-codes.ts";
 
 export const START_TTL_MS = 10 * 60_000;
 export const CODE_TTL_MS = 60_000;
@@ -44,7 +47,6 @@ export interface PairingFor {
 
 interface Start { providerId: string; challenge: string; redirectUri: string; state?: string; at: number; taken: boolean; finished: boolean }
 
-const hashOf = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 
 /**
@@ -74,14 +76,17 @@ export class DeviceSignIns {
   private readonly starts = new Map<string, Start>();
   private readonly codes = new Map<string, { start: Start; outcome: DoorOutcome; at: number }>();
   private readonly pairings = new Map<string, { pairing: PairingFor; at: number }>();
+  private readonly ended: EndedCodes;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now) { this.ended = new EndedCodes(now); }
+
+  private endPairing(key: string, why: "used" | "expired"): void { this.pairings.delete(key); this.ended.note(key, why); }
 
   private sweep(): void {
     const now = this.now();
     for (const [key, start] of this.starts) if (now - start.at > START_TTL_MS) this.starts.delete(key);
     for (const [key, code] of this.codes) if (now - code.at > CODE_TTL_MS) this.codes.delete(key);
-    for (const [key, pairing] of this.pairings) if (now - pairing.at > PAIRING_TTL_MS) this.pairings.delete(key);
+    for (const [key, pairing] of this.pairings) if (now - pairing.at > PAIRING_TTL_MS) this.endPairing(key, "expired");
     // A flood of starts nobody finishes must not become memory: the oldest go first.
     for (const map of [this.starts, this.codes, this.pairings] as Map<string, unknown>[]) for (const key of map.keys()) { if (map.size <= MAX_PENDING) break; map.delete(key); }
   }
@@ -112,14 +117,14 @@ export class DeviceSignIns {
     const state: Record<string, string> = start.state !== undefined ? { state: start.state } : {};
     if (outcome.kind === "refused") return withParams(start.redirectUri, { error: "access_denied", error_description: outcome.why, ...state });
     const code = secret();
-    this.codes.set(hashOf(code), { start, outcome, at: this.now() });
+    this.codes.set(codeHash(code), { start, outcome, at: this.now() });
     return withParams(start.redirectUri, { code, ...state });
   }
 
   /** A code and its verifier: who the sign-in let in, once; undefined for anything else (and the code is spent all the same). */
   exchange(code: string, verifier: string, check: { providerId?: string; redirectUri: string }): (DoorOutcome & { providerId: string }) | undefined {
     this.sweep();
-    const key = hashOf(code), found = this.codes.get(key);
+    const key = codeHash(code), found = this.codes.get(key);
     if (found === undefined) return undefined;
     this.codes.delete(key);
     const challenge = Buffer.from(createHash("sha256").update(verifier, "ascii").digest("base64url")), expected = Buffer.from(found.start.challenge);
@@ -134,7 +139,7 @@ export class DeviceSignIns {
   showPairing(pairing: PairingFor): { code: string; expiresAt: number } {
     this.sweep();
     const code = secret();
-    this.pairings.set(hashOf(code), { pairing, at: this.now() });
+    this.pairings.set(codeHash(code), { pairing, at: this.now() });
     return { code, expiresAt: this.now() + PAIRING_TTL_MS };
   }
 
@@ -145,16 +150,23 @@ export class DeviceSignIns {
   dropFor(ids: readonly string[], signInOnly: boolean): void {
     const ends = (who: { principalId: string; identity: string; via?: "sign-in" | "person" }) =>
       (ids.includes(who.identity) && who.via !== "person") || (!signInOnly && ids.includes(who.principalId));
-    for (const [key, { pairing }] of this.pairings) if (ends(pairing)) this.pairings.delete(key);
+    for (const [key, { pairing }] of this.pairings) if (ends(pairing)) this.endPairing(key, "expired");
     for (const [key, { outcome }] of this.codes) if (outcome.kind === "person" && ends({ ...outcome, via: "sign-in" })) this.codes.delete(key);
   }
 
   /** Who a pairing code signs in as, once; undefined when it is not one, was used, or is over. */
   pair(code: string): PairingFor | undefined {
     this.sweep();
-    const key = hashOf(code), found = this.pairings.get(key);
+    const key = codeHash(code), found = this.pairings.get(key);
     if (found === undefined) return undefined;
-    this.pairings.delete(key);
+    this.endPairing(key, "used");
     return found.pairing;
+  }
+
+  /** What a pairing code is, without spending it: whose it is and until when, or why it does not work. */
+  lookAtPairing(code: string): CodeLook<PairingFor> {
+    this.sweep();
+    const key = codeHash(code), found = this.pairings.get(key);
+    return found === undefined ? { status: this.ended.why(key) ?? "unknown" } : { status: "ready", holder: found.pairing, expiresAt: found.at + PAIRING_TTL_MS };
   }
 }

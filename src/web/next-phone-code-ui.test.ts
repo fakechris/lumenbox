@@ -16,7 +16,7 @@ function panels() {
   const document = { hidden: false, addEventListener: () => {} };
   const context: Record<string, any> = vm.createContext({
     phones: { panel: null }, settings: { me: { name: "Dee" } }, document, $: () => null, getJson: ask, postJson: ask, URL,
-    location: { href: "http://127.0.0.1/" }, Date: { now: () => state.now, parse: (text: string) => Number(text) }, Promise, Math,
+    location: { href: "http://127.0.0.1/" }, Date: { now: () => state.now, parse: Date.parse }, Promise, Math,
     setTimeout: (run: () => void, ms: number) => state.timers.push({ run, at: state.now + ms, ms }), clearTimeout: (id: number) => { if (id) state.timers[id - 1] = { run: () => {}, at: Infinity, ms: 0 }; },
   });
   vm.runInContext(NEXT_PHONE_CODE_JS, context);
@@ -31,7 +31,7 @@ function panels() {
     if (got instanceof Error) one.refuse(got); else one.settle(got);
     await new Promise(done => setImmediate(done));
   };
-  const code = () => answer("/api/devices/pairing", { link: "lumenbox://pair#x", expiresAt: String(state.now + 120_000) });
+  const code = () => answer("/api/devices/pairing", { link: "lumenbox://pair#x", expiresAt: new Date(state.now + 120_000).toISOString() });
   /** Time goes on to the next thing the panel set for itself, polls aside. */
   const next = () => {
     const due = state.timers.filter(timer => timer.at < Infinity && timer.ms !== 2500).sort((a, b) => a.at - b.at)[0]!;

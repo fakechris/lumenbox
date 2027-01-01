@@ -8,6 +8,7 @@
 import { createPublicKey } from "node:crypto";
 import type { Locale } from "../../i18n/locale.ts";
 import type { DeviceSignInInput, DeviceStore, DeviceView, IssuedTokens } from "../device-credentials.ts";
+import type { CodeLook } from "../../mobile-relay/ended-codes.ts";
 import { type DoorOutcome, isAppRedirect, type PairingFor } from "../device-sign-in.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
 import type { Call } from "./frame.ts";
@@ -29,6 +30,8 @@ export interface DeviceAuth {
   start(input: { providerId: string; codeChallenge: string; redirectUri: string; state?: string }): { authorizationUrl: string; expiresAt: number } | undefined;
   exchange(code: string, verifier: string, check: { providerId?: string; redirectUri: string }): (DoorOutcome & { providerId: string }) | undefined;
   pair(code: string): PairingFor | undefined;
+  /** What a pairing code is, without spending it (pairing-code.ts). */
+  lookAtPairing(code: string): CodeLook<PairingFor>;
   /** Whether a device's sign-in is still its person's: they are on the roster, and the sign-in it came from is still one of theirs. */
   holds(holder: Holder): boolean;
   signIn(input: DeviceSignInInput): { device: DeviceView; tokens: IssuedTokens };

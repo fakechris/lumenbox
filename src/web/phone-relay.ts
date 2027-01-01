@@ -39,6 +39,7 @@ import { PHONE_QR_MAX_BYTES, qrSvg } from "./qr.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import type { TokenRecord } from "./token-ledger.ts";
 import {
+  type CodeLook,
   type DuplexRelayStream,
   type HostMuxHandlers,
   isCanonicalX25519PublicKey,
@@ -72,7 +73,11 @@ export interface PhoneRelayDeps {
   relayConfigRevision?: number;
   home: string;
   /** The client API's device store, its `holds`, and what lets go of a device's streams and desktops (mount.ts `relayDevices`). */
-  devices: { store: DeviceStore; holds(holder: DeviceHolder): boolean; ended(): void };
+  devices: {
+    store: DeviceStore; holds(holder: DeviceHolder): boolean; ended(): void;
+    /** What a phone that scanned a code is told before it pairs: `POST /auth/pair/describe`'s own answer (client-api/pairing-code.ts). */
+    describe(look: CodeLook<PairingFor>): Readonly<Record<string, unknown>>;
+  };
   /** The client API's frame: answers a request under `/api/v1`, false for any other path. */
   handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean>;
   /** The server itself, for a read-only desktop: the upgrade on this socket is answered by its own desktop gate. */
@@ -264,6 +269,7 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
     routeId: identity.routeId,
     hostKeypair: identity.keypair,
     offerManager: offers,
+    describeOffer: (look: CodeLook<unknown>) => deps.devices.describe(look as CodeLook<PairingFor>),
     deviceStore: phones,
     handlers,
     getDirectCandidates: () => (currentDirectUrls.length > 0 ? { revision: candidateRevision, urls: currentDirectUrls } : undefined),

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.35",
+    "version": "1.36",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Cacheable reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` except the uncached `message-export` read accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -3012,6 +3012,127 @@
             "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
             "x-error-codes": [
               "api-idempotency-conflict"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.\n`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "api-rate-limited",
+              "sign-in-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/pair/describe": {
+      "post": {
+        "operationId": "describePairingCode",
+        "summary": "What a scanned pairing code is, without spending it",
+        "description": "For the page between scanning a code and signing in: which installation, whose account and how long is left, or why the code does not work. A code that does not work is an answer, not an error. The code still works after it, once, for `POST /auth/pair`; ask again when that answers `pairing-code-invalid`, for which of the three it was. A code this server never showed counts as a sign-in try. A server without this operation (`GET /meta`, `capabilities`) is paired with as before.\n\nNo credential needed.",
+        "tags": [
+          "stable"
+        ],
+        "security": [],
+        "x-scope": "none",
+        "x-tier": "stable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingCodeQuestion"
+              }
+            }
+          }
+        },
+        "x-secret-answer": true,
+        "responses": {
+          "200": {
+            "description": "What a scanned pairing code is, for the page that asks the person to confirm. `ready`: the installation, whose account it signs in to and how long it still works. `expired` and `used`: the installation, whose page can show a new one. `unknown`: nothing more. A Mac answers the same fields inside the pairing channel (docs/110 §3.2.1). Show a status you do not know as a code that does not work.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "`no-store`: the answer or the request holds a secret.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeDescription"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
             ],
             "headers": {
               "X-Request-Id": {
@@ -14447,6 +14568,65 @@
           "platform"
         ],
         "additionalProperties": false
+      },
+      "PairingCodeQuestion": {
+        "type": "object",
+        "description": "A scanned pairing code, to be told what it is. Nothing is spent.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code from the QR code.",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "PairingCodeDescription": {
+        "type": "object",
+        "description": "What a scanned pairing code is, for the page that asks the person to confirm. `ready`: the installation, whose account it signs in to and how long it still works. `expired` and `used`: the installation, whose page can show a new one. `unknown`: nothing more. A Mac answers the same fields inside the pairing channel (docs/110 §3.2.1). Show a status you do not know as a code that does not work.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`ready`: it works now. `expired`: its two minutes are over, or the sign-in it was shown from is. `used`: a phone used it already. `unknown`: not a code this installation showed in the last hour, or since it started.",
+            "x-extensible-enum": [
+              "ready",
+              "expired",
+              "used",
+              "unknown"
+            ]
+          },
+          "installation": {
+            "$ref": "#/components/schemas/Installation"
+          },
+          "account": {
+            "type": "object",
+            "description": "Whose account the code signs in to.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The person's name as the installation shows it."
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "description": "How long the code still works, in whole seconds: count down from this, not from the phone's own clock."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the code stops working."
+          }
+        },
+        "required": [
+          "status"
+        ]
       },
       "TokenRefresh": {
         "type": "object",

@@ -4,7 +4,7 @@
  * same bytes. Exported into the contract package by scripts/contract-package.mjs and replayed by
  * its check; noise.test.ts reads the official vectors from here, so they have one home.
  *
- * Five sets:
+ * Six sets:
  * - **cacophony**: the Noise specification's own vectors for the two protocols the relay speaks,
  *   unmodified (their prologue is "John Galt"), from rweather/noise-c's tests/vector/cacophony.txt.
  * - **relay**: the same two protocols with this relay's prologue `lumenbox-relay/1` and the payloads
@@ -21,6 +21,8 @@
  *   the order sent, with what it decrypts to.
  * - **installation id**: a personal installation's `Meta.installation.id` from the host public key
  *   (INV-2751), so a phone can check the id against the key it pinned.
+ * - **pairing code**: the NK handshake in which a phone asks what a scanned code is, and the answer. In a
+ *   file of its own: an app counts the handshakes of the relay set.
  */
 import { createHash } from "node:crypto";
 import {
@@ -150,6 +152,17 @@ export function relayVectors(): HandshakeVector[] {
     // A reconnect sends no payload; the Mac admits the device with its id and scopes (connectors.ts `ik_hello`).
     handshake("IK", ["", JSON.stringify({ deviceId: "dev-0001", scopes: ["agents:read", "work:read", "chat:read", "chat:write"] })], transport).vector,
   ];
+}
+
+/** A phone asks what the code it scanned is, and the Mac answers (client-api/pairing-code.ts): the pairing's own channel and keys, no transport after. */
+export function pairingCodeVectors(): HandshakeVector[] {
+  const installation = { mode: "single-machine", id: installationIdVectors().vectors[0]!.installationId, name: "Ana's Mac" };
+  return [
+    { status: "ready", installation, account: { name: "Ana" }, expiresInSeconds: 97, expiresAt: "2027-01-01T00:02:00Z" },
+    { status: "expired", installation },
+    { status: "used", installation },
+    { status: "unknown" },
+  ].map(answer => handshake("NK", [JSON.stringify({ describe: true, pairSecret: b64u(fill(0x77)) }), JSON.stringify(answer)], []).vector);
 }
 
 /** The relay IK session pair the mux vectors run over (a fresh one each call: the same keys give the same session). */

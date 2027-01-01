@@ -1,0 +1,13 @@
+{
+  "status": "ready",
+  "installation": {
+    "mode": "organisation",
+    "id": "box_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tg",
+    "name": "box.example.test"
+  },
+  "account": {
+    "name": "Dee"
+  },
+  "expiresInSeconds": 119,
+  "expiresAt": "2026-11-28T10:02:00Z"
+}

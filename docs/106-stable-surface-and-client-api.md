@@ -102,7 +102,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Area | Operations | Scope needed |
 |---|---|---|
 | Discovery | `GET /meta`, `GET /me` | any |
-| Auth & devices | `GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange` (PKCE `S256`), `POST /auth/pair`, `POST /auth/refresh`, `POST /auth/logout`; `GET /devices`, `DELETE /devices/{id}`; `PUT /devices/self/push`, `DELETE /devices/self/push` | any for `/auth/*`; `devices:manage` (own devices) |
+| Auth & devices | `GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange` (PKCE `S256`), `POST /auth/pair/describe`, `POST /auth/pair`, `POST /auth/refresh`, `POST /auth/logout`; `GET /devices`, `DELETE /devices/{id}`; `PUT /devices/self/push`, `DELETE /devices/self/push` | any for `/auth/*`; `devices:manage` (own devices) |
 | Agents | `GET /agents`, `GET /agents/{id}`; `GET /boxes` (the boxes the person holds, each with its state and how many `/inbox` items wait on them in it) | `agents:read` |
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
@@ -416,8 +416,8 @@ hand-written `clients/codegen/fixtures` with it).
 **Device credentials (INV-2214, part 1).** `src/web/device-credentials.ts` (the store, `devices.json`),
 `src/web/device-sign-in.ts` (starts, codes and pairing codes, in memory), `client-api/auth.ts` (the
 operations), `src/web/device-routes.ts` and Settings → Mine → Phones (the page's half). Operations:
-`GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange`, `POST /auth/pair`,
-`POST /auth/refresh` (no credential; the last three take one in the body), `POST /auth/logout` (a
+`GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange`, `POST /auth/pair/describe`,
+`POST /auth/pair`, `POST /auth/refresh` (no credential; the last four take one in the body), `POST /auth/logout` (a
 device credential), `GET /devices` and `DELETE /devices/{id}` (`devices:manage`). What was decided here
 that §4 and docs/110 left open:
 
@@ -442,6 +442,16 @@ that §4 and docs/110 left open:
   `lumenbox://pair#server=<public origin>&code=<code>` (the fragment, so nothing on the way logs it):
   two minutes, once, signing the phone in as the person who showed it. Showing one needs a recent
   sign-in (below) and the public address; it is recorded (`pairing-shown`).
+- **What a scanned code is** (1.36, `client-api/pairing-code.ts`): `POST /auth/pair/describe` takes the
+  code and spends nothing. `ready` comes with the installation as `/meta` names it, the account's name
+  and the seconds left; `expired` (its two minutes, or the sign-in it was shown from, are over) and
+  `used` with the installation alone; `unknown` with nothing. The checks are the server's, so a phone's
+  confirmation page only shows the answer. Why a code stopped is kept as a hash, in memory, for an hour
+  (`mobile-relay/ended-codes.ts`); after that, or a restart, it is `unknown`. Only an `unknown` code is a
+  sign-in try. `POST /auth/pair` still answers `pairing-code-invalid` for all three, so an app built
+  before this reads what it always did; a newer one asks again for which it was. An older server has no
+  `describePairingCode` in `/meta`'s `capabilities`: the app pairs as before. A personal installation
+  gives the same answer inside the pairing channel (docs/110 §3.2.1).
 - **Tokens**: an access token `lbxd_` + 64 hex, fifteen minutes; a refresh token `lbxr_` + 64 hex,
   thirty days from its issue, and never past a year from the device's sign-in. **One family per
   device sign-in**: a family revoked is the device ended. Stored as SHA-256 only (`devices.json`,
@@ -794,7 +804,9 @@ shape A) tells them apart by `Meta.installation.id` and shows `Meta.installation
   `null` goes back to the default; kept in `installation-name.json`). The id never changes with it.
 - **The pairing answer does not carry the id.** A phone pairing with a personal installation already holds
   `hostPub` from the QR code, and the id is a function of it; an organisation's `/meta` is readable before
-  sign-in. A field in the pairing answer would only repeat what the phone has.
+  sign-in. A field in the pairing answer would only repeat what the phone has. The answer to "what is
+  this code?" (`POST /auth/pair/describe`, and its like in the pairing channel) does carry `installation`:
+  it fills a page read before pairing, where a name is the point.
 
 **The boxes a person holds (INV-2752, 1.20).** `client-api/boxes.ts`, `client-api/schema-boxes.ts`. docs/123 §4: a phone
 groups by box and switches between them. What was decided here:

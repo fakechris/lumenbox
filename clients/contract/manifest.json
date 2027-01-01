@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.35.30",
-  "api": "1.35",
+  "version": "1.36.31",
+  "api": "1.36",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "ebca7e28f19b63080d0049478404f4db0282a8a93062beefd21bbaa1d56261d6",
-      "bytes": 649147
+      "sha256": "306357e192c8df118f2a873c15f16f5ef6f110ad4c75fd43b57c43cca49775d2",
+      "bytes": 656152
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -135,6 +135,24 @@
       "source": "examples/responses/deleteDevice.json, as a newer server",
       "sha256": "35c4db33cbe4bca9fd14e3b81402c1b95d8f34f44525310ad40f9029bb14c232",
       "bytes": 166
+    },
+    {
+      "path": "examples/responses/describePairingCode.json",
+      "role": "response",
+      "operationId": "describePairingCode",
+      "schema": "PairingCodeDescription",
+      "source": "contract test",
+      "sha256": "3ce66f22faf1d2b3425abb6eebaa30381bff1be2efa9976e1f10d79f516b6854",
+      "bytes": 266
+    },
+    {
+      "path": "examples/forward-compat/describePairingCode.json",
+      "role": "forward-compat",
+      "operationId": "describePairingCode",
+      "schema": "PairingCodeDescription",
+      "source": "examples/responses/describePairingCode.json, as a newer server",
+      "sha256": "736127813387e42390206c9e964d6cf240231d63d33a7ff94dd69848277e43f2",
+      "bytes": 565
     },
     {
       "path": "examples/responses/desktopClipboard.json",
@@ -376,8 +394,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "95a7cd9e275babaab19dbd856e69fe9d740a97a68519bd49f11398f5a2918156",
-      "bytes": 1631
+      "sha256": "d75c5bd2ca5c209670f3740270e3f1e8f032e300ea4a3a619a49f56581fec05e",
+      "bytes": 1657
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -385,8 +403,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "527d72d77090014ea11fb1cc26cc9fe4d4aef8bca4bb0fa03ff2359010e092c6",
-      "bytes": 1924
+      "sha256": "89e43143f00bc6df4e6f78767f53098493f551efd52ee15c74c4d988c39c547e",
+      "bytes": 1950
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -1679,6 +1697,12 @@
       "role": "vectors",
       "sha256": "342ab7c51db71ad8e3f0852d56b61b685367c12ef3cfee22dbade1b361f7ba35",
       "bytes": 5224
+    },
+    {
+      "path": "vectors/pairing-code.json",
+      "role": "vectors",
+      "sha256": "881ea98ceced231892eccea98da68c2d3ef81c25c9ed6d7d8b8df792cdf4d8be",
+      "bytes": 7015
     },
     {
       "path": "vectors/records.json",

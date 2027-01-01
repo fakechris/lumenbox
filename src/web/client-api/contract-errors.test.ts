@@ -34,7 +34,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const busy: { token?: string; from: string } = { from: box.fresh() };
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
-    startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
+    startOAuth: "state", exchangeOAuthCode: "code", describePairingCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
     startSidechat: "text", sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
     startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items", recoverInboxReply: "recoveryToken",
   };
