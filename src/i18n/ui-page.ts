@@ -15,7 +15,7 @@ export const UI_PAGE: Record<string, readonly [zh: string, en: string]> = {
   "ui.account.sign-out-ask": ["退出登录？", "Sign out?"],
   "ui.account.leave-ask": ["退出这个组织？", "Sign out of this organisation?"],
   "ui.account.leave-note": ["它会从本机的 LumenBox 里移除，你会回到“个人”。组织里的内容不受影响。", "It is removed from LumenBox on this computer, and you go back to Personal. Nothing in the organisation changes."],
-  "ui.account.drafts-lost": ["会删掉 {n} 条没发出的草稿。", "Unsent drafts that will be deleted: {n}"],
+  "ui.account.drafts-lost": ["会删掉{n}条没发出的草稿。", "Unsent drafts that will be deleted: {n}"],
   "ui.login.add-another-account-hint": ["使用其他人的邀请码或企业账号登录，当前已登录的账户会保留以便随时切换。", "Sign in with another person's invite code or corporate account; your current accounts stay signed in for quick switching."],
   "ui.login.an-admin-gives-you-a": ["请输入管理员发给你的一次性邀请码。", "Enter the one-time code your administrator gave you."],
   "ui.login.back-to-app": ["← 返回工作台", "← Back to workspace"],
