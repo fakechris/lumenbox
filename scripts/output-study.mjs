@@ -19,9 +19,9 @@ const elapsed = start => Math.round((performance.now()-start)*100)/100;
 // Keep the daemon's actual notice and retrieval pointer unchanged.
 function observe(stdout, bytes, home, arm) {
   const start = performance.now();
-  const cap=MAX_OUTPUT_BYTES, front=Math.floor(cap/3);
-  if (arm==="ends" && bytes.length>cap) {
-    stdout=bytes.slice(0,front)+bytes.slice(-(cap-front))+stdout.slice(cap);
+  // Replay the legacy prefix-only daemon for the control. The other arm is live code.
+  if (arm==="baseline" && bytes.length>MAX_OUTPUT_BYTES) {
+    stdout=bytes.slice(0,MAX_OUTPUT_BYTES)+"\n\n[stdout truncated: "+(bytes.length-MAX_OUTPUT_BYTES)+" more bytes]"+stdout.slice(stdout.lastIndexOf("\n\n[full output kept:"));
   }
   const text = formatExec({stdout,stderr:"",exit_code:1,timed_out:false});
   const entry={kind:"blocks",blocks:[{type:"tool_result",tool_use_id:arm,content:text}]};
@@ -92,7 +92,7 @@ export async function boxStudy() {
   const result=execFileSync("docker",["run","--rm","--pull","never","--network","none","--user","box","-e","AGENTBOX_WORK_DIR=/tmp",
     "--entrypoint","node","-i","agentbox/box:latest","--input-type=module"],{input:bundle.outputFiles[0].contents,encoding:"utf8",timeout:30000});
   const facts=JSON.parse(result);
-  assert.ok(facts.complete && facts.expired && facts.timeout && facts.head && facts.survived && facts.stopped);
+  assert.ok(facts.complete && facts.expired && facts.timeout && facts.head && facts.tail && facts.survived && facts.stopped);
   return facts;
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
