@@ -14,13 +14,17 @@ export async function personRoute(
   const view = () => ({ principal, name: who?.name ?? "the operator", fields: [...PERSON_FIELDS], entries: people.live(principal), rendered: people.render(principal, who?.name ?? "the operator") ?? "" });
   if (route === "GET /api/person") return { status: 200, body: view() };
   const body = await deps.readJson();
-  if (route === "POST /api/person/retract") {
-    if (!people.retract(principal, String(body.id ?? ""), who?.id ?? "operator")) return { status: 404, body: apiError("person-line-unknown") };
+  try {
+    if (route === "POST /api/person/retract") {
+      if (!people.retract(principal, String(body.id ?? ""), who?.id ?? "operator")) return { status: 404, body: apiError("person-line-unknown") };
+      return { status: 200, body: view() };
+    }
+    if (!isPersonField(body.field)) return { status: 400, body: apiError("person-field", { fields: PERSON_FIELDS.join(", ") }) };
+    const expiresAt = typeof body.expiresAt === "string" && !Number.isNaN(Date.parse(body.expiresAt)) ? new Date(body.expiresAt).toISOString() : undefined;
+    const entry = people.add(principal, { field: body.field, text: String(body.text ?? ""), source: "person", ...(expiresAt !== undefined ? { expiresAt } : {}) });
+    if (entry === undefined) return { status: 400, body: apiError("person-nothing-to-add") };
     return { status: 200, body: view() };
+  } catch {
+    return { status: 500, body: apiError("person-write-failed") };
   }
-  if (!isPersonField(body.field)) return { status: 400, body: apiError("person-field", { fields: PERSON_FIELDS.join(", ") }) };
-  const expiresAt = typeof body.expiresAt === "string" && !Number.isNaN(Date.parse(body.expiresAt)) ? new Date(body.expiresAt).toISOString() : undefined;
-  const entry = people.add(principal, { field: body.field, text: String(body.text ?? ""), source: "person", ...(expiresAt !== undefined ? { expiresAt } : {}) });
-  if (entry === undefined) return { status: 400, body: apiError("person-nothing-to-add") };
-  return { status: 200, body: view() };
 }

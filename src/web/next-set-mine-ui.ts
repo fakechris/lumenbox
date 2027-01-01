@@ -140,22 +140,23 @@ function standingBlock() {
 function labSetting(name) {
   var key = name + "Lab";
   var me = settings.me || {}, box = el("section", "setting"), label = el("label", "fact"), tick = el("input");
-  var canStart = me.principalId && (me.role === "driver" || me.role === "admin");
+  var labPerson = me.labsPersonId || me.principalId;
+  var canStart = labPerson && (me.role === "driver" || me.role === "admin");
   tick.type = "checkbox"; tick.dataset[key] = "1"; tick.checked = me[key] === true;
-  tick.indeterminate = !!me.principalId && me[key] === null;
-  tick.disabled = tick.indeterminate || !me.principalId || (!canStart && !tick.checked) || !!mine.savingLab;
+  tick.indeterminate = !!labPerson && me[key] === null;
+  tick.disabled = tick.indeterminate || !labPerson || (!canStart && !tick.checked) || !!mine.savingLab;
   tick.addEventListener("change", function () {
     if (mine.savingLab || settings.me !== me) { render(); return; }
     mine.savingLab = true; tick.disabled = true;
     function finish() { mine.savingLab = false; if (next.view === "settings") render(); }
     function take(got) {
-      if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = got[key] === true;
+      if (settings.me && (settings.me.labsPersonId || settings.me.principalId) === labPerson) settings.me[key] = got[key] === true;
     }
-    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { [key]: tick.checked, person: me.principalId }), {
+    writeLatest(slotIn(settings, "homeSlot"), postJson("/api/me/preferences", { [key]: tick.checked, person: labPerson }), {
       // Other homeSlot writers update different fields. Only one Labs write can be in flight.
       again: rereadRole, done: function (got) { take(got); finish(); },
       failed: function (error) {
-        if (settings.me && settings.me.principalId === me.principalId) settings.me[key] = null;
+        if (settings.me && (settings.me.labsPersonId || settings.me.principalId) === labPerson) settings.me[key] = null;
         finish(); rereadRole(); failed(error);
       }
     });

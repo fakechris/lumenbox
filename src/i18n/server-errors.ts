@@ -315,6 +315,7 @@ export const SERVER_ERRORS = {
   "err.sandbox-owner-changed": ["沙盒归属已变化，请刷新后重试。", "The sandbox owner has changed. Refresh before trying again."],
   "err.org-role-conflict": ["成员或角色已变化，请刷新后重试。", "Refresh the member list and check the role."],
   "err.last-admin": ["不能移除、降级或全部登出最后一位管理员：先让另一个人成为管理员。", "The last admin can't be removed, demoted or signed out everywhere: make someone else an admin first."],
+  "err.person-write-failed": ["未能保存个人资料，请重试。", "Could not save your profile. Please try again."],
   "err.person-line-unknown": ["没有这一条", "No such line"],
   "err.person-field": ["field 必须是{fields}之一", "field must be one of {fields}"],
   "err.person-nothing-to-add": ["没有可添加的内容：为空，或已经记录过了", "Nothing to add: empty, or already on the record"],

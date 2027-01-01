@@ -862,6 +862,7 @@ function selectView(view, pane, beside) {
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
+  if (view === "settings" && (!settings.pane || settings.pane === "mine") && typeof mine !== "undefined" && mine.person !== null) loadMine();
   if (settings.pane === "audit") invalidateAudit();
   if (settings.pane === "skills" && typeof skillsUi !== "undefined") skillsUi.data = null; // read as it is now, each time it is opened
   if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);

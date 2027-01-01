@@ -78,8 +78,28 @@ export const STEPS = [
       const before = await totals(), original = await mainUsage();
       await main.fill("SC-DRAFT");
       const source = page.locator("#view [data-side-point]").filter({ hasText: "SC-ALPHA" }).first();
-      await source.hover({ timeout: 5000 });
-      await source.getByRole("button", {name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      // A redraw can replace the hovered message before its actions become clickable.
+      // Reacquire hover only before the click. Never repeat the action itself.
+      async function branch(message, label) {
+        const button = message.getByRole("button", { name: c.t("ui.next.msg.branch") });
+        const end = Date.now() + 5000;
+        do {
+          await message.hover({ timeout: Math.max(1, end - Date.now()) });
+          // Check that the same visible button survives the hover reflow.
+          const stable = await button.evaluateAll(async nodes => {
+            if (nodes.length !== 1) return false;
+            const node = nodes[0], start = node.getBoundingClientRect();
+            await new Promise(resolve => setTimeout(resolve, 250));
+            const end = node.getBoundingClientRect();
+            return node.isConnected && start.width > 0 && start.x === end.x && start.y === end.y && end.width === start.width;
+          });
+          if (!stable) continue;
+          await button.click({ timeout: Math.max(1, end - Date.now()) });
+          return;
+        } while (Date.now() < end);
+        throw new Error("Branch action did not appear on " + label);
+      }
+      await branch(source, "original message");
       for (const [question, answer] of [["SC-ASK", "SC-FIRST"], ["SC-ASK again", "SC-SECOND"]]) {
         // Simulate a second client submitting the identical admission while the first reply is outstanding.
         const duplicate = page.waitForRequest(r => r.url().endsWith("/api/prompt") && r.method() === "POST")
@@ -134,16 +154,14 @@ export const STEPS = [
       if (all.calls !== after.calls + memory.calls || all.tokens !== after.tokens + memory.tokens || all.hit !== used.cache.share)
         throw new Error("usage does not reconcile with the independent memory calls");
       const assistant = page.locator("#view .msg[data-side-point]").first();
-      await assistant.hover();
-      await assistant.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await branch(assistant, "answer");
       await input.fill("SC-ASK from answer");
       await input.press("Enter");
       await page.locator("#screen-body").getByText("SC-FIRST",{exact:true}).first().waitFor({timeout:8000});
       const second = new URL(page.url()).searchParams.get("session");
       if (second === side || !second || await page.locator("#screen-body").getByText("SC-SECOND",{exact:true}).count()) throw new Error("assistant branch shared the other thread");
       await page.locator("#screen-body .beside-back").click();
-      await source.hover();
-      await source.getByRole("button",{name:c.t("ui.next.msg.branch")}).click({timeout:5000});
+      await branch(source, "original message after return");
       await input.fill("SC-SLOW");
       await input.press("Enter");
       const stop = page.locator("#screen-say").getByRole("button",{name:c.t("ui.next.chat.stop"),exact:true});
@@ -3312,7 +3330,12 @@ export const STEPS = [
       // where it was, and the chip marked for as long as it is open.
       const pane = c.page.locator("#screen-body .fork-pane"), steps = c.page.locator("#screen-body .thread .fold");
       // The middle gets narrower when the right side opens, so its lines wrap again: the place is what is on screen, not a number of pixels.
-      const chipAt = () => chip.evaluate(node => Math.round(node.getBoundingClientRect().top - document.getElementById("view").getBoundingClientRect().top));
+      // Resolve and measure in one browser task. A detached chip has top 0, so a
+      // second protocol round trip can report minus the view offset as its position.
+      const chipAt = () => chip.evaluateAll(nodes => {
+        if (nodes.length !== 1 || !nodes[0].getClientRects().length) throw new Error("Expected one rendered worker chip");
+        return Math.round(nodes[0].getBoundingClientRect().top - document.getElementById("view").getBoundingClientRect().top);
+      });
       // Scrolled to and the page has heard of it: a redraw in the very frame of the scroll still follows the end.
       await waitUntil("the run's card in view, the end left", async () => {
         await chip.evaluate(node => node.scrollIntoView({ block: "center" })); await c.page.waitForTimeout(200);
@@ -4362,7 +4385,7 @@ export const STEPS = [
       await c.page.locator('[data-drawer-tab="config"]').click();
       await c.page.locator('[data-nav="settings"]').click();
       await c.page.locator(".settings-stage-head").waitFor({ state: "visible" });
-      c.settingsReadable = await c.page.locator(".settings-stage-head p").evaluate(node => node.clientWidth >= 160);
+      c.settingsReadable = await c.page.evaluate(() => document.querySelector(".settings-stage-head p")?.clientWidth >= 160);
       await c.open();
     },
     expect: async c => [
