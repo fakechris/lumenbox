@@ -32,16 +32,16 @@ async function shell() {
   const add = (name: string) => store.add({ origin: `https://${name}.example`, name, identity: "web:dee", person: "Dee", role: "driver" }, `token-${name}`);
   const gone = await add("acme"), kept = await add("beta");
   const windows = organisationWindows({ store, personalOrigin: "http://127.0.0.1:7777", parentWindow: () => null, openOutside: () => {}, log: (line: string) => did.push(line), onConnectionsChanged: () => did.push("changed"),
-    views: { close: (id: string) => did.push(`close ${id}`), show: async (id: string) => { did.push(`show ${id}`); }, refreshCounts: async () => {} } });
+    views: { close: (id: string) => did.push(`close ${id}`), redraw: async () => { did.push("redraw"); }, refreshCounts: async () => {} } });
   return { keychain, store, did, gone, kept, windows };
 }
 
-test("signed out there, the view, the token and the record go, the other organisation stays, and the personal installation is shown", async () => {
+test("signed out there, the view, the token and the record go, the other organisation stays, and nothing is chosen for the person", async () => {
   const { keychain, store, did, gone, kept, windows } = await shell();
   await windows.signedOut(gone.id);
   assert.deepEqual(store.list().map(one => one.id), [kept.id]);
   assert.deepEqual([...keychain.items.values()], ["token-beta"]);
-  assert.deepEqual(did, [`close ${gone.id}`, `organisations: left ${gone.id}`, "changed", "show personal"]);
+  assert.deepEqual(did, [`close ${gone.id}`, `organisations: left ${gone.id}`, "changed", "redraw"]);
   await windows.signedOut(gone.id);
   assert.equal(did.filter(one => one === "changed").length, 1, "a connection already gone changes nothing more");
 });
@@ -52,5 +52,6 @@ test("a keychain that refuses is logged, and the connection stays in the list to
   await windows.signedOut(gone.id);
   assert.equal(store.list().length, 2);
   assert.ok(did.some(line => line.includes("keychain locked")));
-  assert.equal(did.at(-1), "show personal", "the view is closed either way, and the window shows what is left");
+  assert.equal(did[0], `close ${gone.id}`);
+  assert.equal(did.at(-1), "redraw", "the view is closed either way, and the column shows what is left");
 });

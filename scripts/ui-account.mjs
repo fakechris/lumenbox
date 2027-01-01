@@ -31,8 +31,8 @@ async function installation(organisation) {
 }
 
 const WORDS = {
-  en: { add: "Add account", addOrg: "Add an organisation", out: "Sign out", ask: "Sign out?", leave: "Sign out of this organisation?", drafts: "deleted: 2", organisations: "Organisations" },
-  zh: { add: "添加账号", addOrg: "添加组织", out: "退出登录", ask: "退出登录？", leave: "退出这个组织？", drafts: "2 条", organisations: "组织" },
+  en: { add: "Add account", addOrg: "Add an organisation", out: "Sign out", ask: "Sign out?", leave: "Sign out of this organisation?", drafts: "deleted: 2", one: "deleted: 1", organisations: "Organisations" },
+  zh: { add: "添加账号", addOrg: "添加组织", out: "退出登录", ask: "退出登录？", leave: "退出这个组织？", drafts: "2 条", one: "1 条", organisations: "组织" },
 };
 const VIEW = "Mozilla/5.0 Chrome/138.0.0.0 Electron/38.0.0 Safari/537.36 LumenBoxOrgView/1";
 const SIZES = [[1280, 860], [390, 844]];
@@ -83,6 +83,13 @@ try {
       await at.ask.waitFor({ state: "detached" });
       assert.ok(await at.session(), "cancelling leaves the person signed in");
       await at.page.evaluate(() => draftsForget("dee"));
+      // No room to keep what is being written: it is only in the page, and would go with it all the same.
+      await at.page.evaluate(() => { const set = Storage.prototype.setItem; window.roomAgain = () => { Storage.prototype.setItem = set; }; Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; setChatDraft("elsewhere", "only here"); });
+      await at.menu();
+      await at.page.locator("[data-acct-logout]").click();
+      assert.ok((await at.inside("the question", at.ask)).includes(words.one), "a draft that could not be kept is counted too");
+      await at.ask.locator("button").first().click();
+      await at.page.evaluate(() => { window.roomAgain(); setChatDraft("elsewhere", ""); });
       await at.menu();
       await at.page.locator("[data-acct-logout]").click();
       await at.page.waitForURL(url => url.pathname === "/login");

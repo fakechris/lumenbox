@@ -25,23 +25,25 @@ async function until(what, ask) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
+const children = [];
 /** One organisation in a process of its own, and a member signed in to it. */
 async function organisation(token) {
   const child = spawn("node", ["--experimental-transform-types", path.join(__dirname, "../src/cli.ts"), "web", "--port", "0", "--no-box", "--token", token], {
     env: { ...process.env, HOME: home, AGENTBOX_HOME: path.join(home, "org"), AGENTBOX_SCHEDULER: "0", NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "", origin;
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { out += chunk; origin ??= / on (http:\/\/127\.0\.0\.1:\d+)\b/.exec(out)?.[1]; });
+  children.push(child);
   await until("the organisation's server", () => { assert.equal(child.exitCode, null, out); return origin; });
   const post = (route, body, headers = { authorization: `Bearer ${token}` }) => fetch(origin + route, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
   assert.equal((await post("/api/people/invite-policy", { enabled: true })).status, 200);
   const { code } = await (await post("/api/channels/invite", { role: "driver" })).json();
   const cookie = (await post("/api/login", { code, name: "Ana" }, {})).headers.getSetCookie().find(line => line.startsWith("agentbox_who="));
-  return { child, origin, session: cookie.split(";")[0].slice("agentbox_who=".length) };
+  return { origin, session: cookie.split(";")[0].slice("agentbox_who=".length) };
 }
 
 async function check() {
-  const org = await organisation("organisation-view-check");
   try {
+    const org = await organisation("organisation-view-check");
     const keychain = memoryKeychain(), log = line => console.log(line);
     const store = connectionStore({ file: path.join(home, "organisations.json"), keychain });
     const who = await readOrganisation(org.origin, org.session);
@@ -62,7 +64,7 @@ async function check() {
     assert.equal(keychain.items.size, 0);
     assert.deepEqual(asked, [], "no sign-in window was asked for");
     console.log("organisation view: signed out in its page, and the app forgot it");
-  } finally { org.child.kill(); }
+  } finally { for (const child of children) child.kill(); }
 }
 
 app.whenReady().then(check).then(() => 0, error => { console.error(error); return 1; })

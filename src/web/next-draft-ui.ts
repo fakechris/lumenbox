@@ -73,6 +73,15 @@ function draftKeep(key, sending) {
   }
 }
 
+/** How many conversations hold something that person wrote and did not send: in this browser, or only in this page where there was no room to keep it. "" is everybody's. */
+function draftsUnsent(owner) {
+  var mine = draftOwner(), slots = new Set(draftSlotsHeld(draftSlots(owner)));
+  if (mine && chatComposer.restored === mine && (!owner || owner === mine)) Array.from(chatComposer.drafts.keys()).concat(chatComposer.key).forEach(function (key) {
+    if (key && (chatDraft(key).trim() || chatComposer.quotes.get(key))) slots.add(draftSlots(mine) + key);
+  });
+  return slots.size;
+}
+
 /** One slot's draft, or null for what is not one, or is too old to be about anything. */
 function draftIn(text) {
   var kept = null; try { kept = JSON.parse(text || "null"); } catch (error) {}

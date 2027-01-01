@@ -83,14 +83,14 @@ function organisationWindows({ signIn = signInWindow, store, views, personalOrig
     return { removed };
   }
 
-  /** An organisation signed the person out in its own page: the connection goes as it does from Settings, and the window shows the personal installation. */
+  /** An organisation signed the person out in its own page: the connection goes as it does from Settings. Closing its view showed the personal installation at once; whatever was chosen while the keychain was asked stays. */
   async function signedOut(id) {
     try {
       const { removed } = await disconnect(id);
       if (!removed) return;
       onConnectionsChanged();
     } catch (error) { log(`organisations: ${id} signed out, and its connection is still here: ${error.message}`); }
-    await views.show("personal").catch(error => log(`organisations: ${error.message}`));
+    await views.redraw();
   }
 
   /**

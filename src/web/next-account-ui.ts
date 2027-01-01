@@ -133,7 +133,7 @@ function accountLeaving(payload) {
 /** Signing out as it is asked for: at once where nothing goes with it, and otherwise after saying what does. */
 function accountSignOut(payload) {
   closeAccountMenu();
-  var app = inOrganisationView(), drafts = typeof draftSlotsHeld === "function" ? draftSlotsHeld(draftSlots(accountLeaving(payload))).length : 0;
+  var app = inOrganisationView(), drafts = typeof draftsUnsent === "function" ? draftsUnsent(accountLeaving(payload)) : 0;
   if (!app && !drafts) { accountLogout(payload); return; }
   var dialog = el("dialog", "acct-ask"), title = el("h2", "", app ? "{{ui.account.leave-ask}}" : "{{ui.account.sign-out-ask}}");
   var acts = el("div", "acts"), keep = el("button", "act", "{{ui.next.act.cancel}}"), out = el("button", "act-danger", "{{ui.account.sign-out}}");

@@ -165,11 +165,16 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
    */
   async function show(id) {
     const answer = await select(String(id));
-    const win = attachedTo;
-    if (!win || win.isDestroyed()) return answer;
-    const redraw = () => win.webContents.executeJavaScript("window.installRail && window.installRail.refresh()").catch(() => {});
-    if (win.webContents.isLoading()) win.webContents.once("did-finish-load", redraw); else await redraw();
+    await redraw();
     return answer;
+  }
+
+  /** Has the page's column read the installations again, and mark the one shown. */
+  async function redraw() {
+    const win = attachedTo;
+    if (!win || win.isDestroyed()) return;
+    const read = () => win.webContents.executeJavaScript("window.installRail && window.installRail.refresh()").catch(() => {});
+    if (win.webContents.isLoading()) win.webContents.once("did-finish-load", read); else await read();
   }
 
   /** Forgets one organisation's view and counts (on disconnect). */
@@ -181,7 +186,7 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
       views.delete(id);
     }
     counts.delete(id);
-    if (selected === id) { selected = PERSONAL; layout(); }
+    if (selected === id) { selected = PERSONAL; layout(); if (attachedTo && !attachedTo.isDestroyed()) attachedTo.webContents.focus(); }
     onCounts(organisations());
   }
 
@@ -211,7 +216,7 @@ function installationViews({ store, traceSends, mainWindow, openOutside, signIn,
     timer.unref?.();
   }
 
-  return { select, show, close, list, organisations, refreshCounts, start, views, get selected() { return selected; } };
+  return { select, show, redraw, close, list, organisations, refreshCounts, start, views, get selected() { return selected; } };
 }
 
 module.exports = { installationViews };
