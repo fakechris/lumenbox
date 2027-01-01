@@ -22,13 +22,14 @@ import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, t
 import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_OPERATION, NOTIFICATION_SCHEMAS } from "./schema-push.ts";
 
 export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH_LEVELS } from "./schema-push.ts";
-import { type Param, cursor, idParam, limit } from "./schema-types.ts";
+import { DEVICE_PLATFORMS, type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
 import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { SEND_SCHEMAS, SIDECHAT_OPERATION } from "./schema-send.ts";
+import { JOIN_WAIT_OPERATION, SIGN_IN_SCHEMAS } from "./schema-sign-in.ts";
 import { PAIRING_CODE_OPERATION, PAIRING_CODE_SCHEMAS } from "./schema-pairing-code.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { REPLY_OPERATIONS, REPLY_SCHEMAS } from "./schema-reply.ts";
@@ -39,11 +40,11 @@ import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
 import { RECEIPT_KINDS } from "../../host/person-word.ts";
 import { REJECT_REASON_MAX } from "../../host/outbox-drafts.ts";
 
-export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
+export { CREDENTIAL_KINDS, DEVICE_PLATFORMS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 36;
+export const API_REVISION = 37;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -83,8 +84,6 @@ export const OUTBOX_DRAFT_KINDS = ["message", "publish", "submit", "email", "oth
 export const CHANGE_OPS = ["upsert", "delete"] as const;
 /** The organisation sign-in channels a device signs in through (docs/109): the door types with a web sign-in (src/web/sign-in.ts). */
 export const PROVIDER_TYPES = ["dingtalk", "feishu"] as const;
-export const SIGN_IN_STATUSES = ["authenticated", "asked_to_join"] as const;
-export const DEVICE_PLATFORMS = ["ios", "android", "macos", "windows", "linux"] as const;
 export const DEVICE_SIGN_IN_METHODS = ["oauth", "pairing"] as const;
 
 // --- errors: errors.ts, re-exported here ----------------------------------------------------
@@ -305,6 +304,7 @@ export const SCHEMAS = {
     stepUpPublicKey: text("As in `OAuthExchange`.", { maxLength: 400, pattern: "^[A-Za-z0-9_-]+$" }),
   }, ["code", "deviceName", "platform"]),
   ...PAIRING_CODE_SCHEMAS,
+  ...SIGN_IN_SCHEMAS,
   TokenRefresh: request("A device's refresh token, for a new pair.", {
     refreshToken: text("The refresh token (`lbxr_…`) the device holds now.", { maxLength: 200 }),
   }, ["refreshToken"]),
@@ -321,15 +321,6 @@ export const SCHEMAS = {
     refreshTokenExpiresAt: time("When the refresh token stops if it is not used: thirty days, and never past a year from the sign-in."),
     scopes: list(known("A scope.", SCOPE_NAMES), "What the credential may be used for."),
   }, ["deviceId", "tokenType", "accessToken", "expiresInSeconds", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "scopes"]),
-  DeviceSignIn: object([
-    "The end of a device's sign-in. `authenticated`: `tokens` and `me` are present, and the person's own computer is on its way if they have none yet.",
-    "`asked_to_join`: the person is not let in yet; their request is with the organisation's Admins, `message` says so, and no credential is issued.",
-  ].join(" "), {
-    status: known("`authenticated` or `asked_to_join`.", SIGN_IN_STATUSES),
-    tokens: ref("DeviceTokens"),
-    me: ref("Me"),
-    message: text("For `asked_to_join`: what to tell the person, in the request's language."),
-  }, ["status"]),
   Device: object("One of the person's signed-in devices.", {
     id: text("The device's id."),
     name: text("What it was called when it signed in."),
@@ -780,9 +771,10 @@ export const OPERATIONS = [
     description: [
       "The code and the PKCE verifier for a device credential. An activated person is `authenticated`: the answer has the device's tokens and `me`, and",
       "their own computer is made now if they are owed one and have none. A person the organisation has not let in yet is `asked_to_join`:",
-      "their request waits for an Admin and no credential is issued. A code that does not work counts as a sign-in try.",
+      "their request waits for an Admin and no credential is issued; with `wait`, `POST /auth/join/check` finishes the sign-in later. A code that does not work counts as a sign-in try.",
     ].join(" "),
   },
+  JOIN_WAIT_OPERATION,
   PAIRING_CODE_OPERATION,
   {
     operationId: "pairDevice", method: "POST", path: "/auth/pair", auth: "none", tier: "stable", response: "DeviceSignIn", requestBody: "DevicePairing",

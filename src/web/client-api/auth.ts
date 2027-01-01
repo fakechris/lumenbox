@@ -10,6 +10,7 @@ import type { Locale } from "../../i18n/locale.ts";
 import type { DeviceSignInInput, DeviceStore, DeviceView, IssuedTokens } from "../device-credentials.ts";
 import type { CodeLook } from "../../mobile-relay/ended-codes.ts";
 import { type DoorOutcome, isAppRedirect, type PairingFor } from "../device-sign-in.ts";
+import { CHECK_AGAIN_SECONDS, type JoinWaits } from "../join-waits.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
@@ -45,6 +46,8 @@ export interface DeviceAuth {
   arrived(personId: string, locale: Locale): void;
   /** What a person whose request waits for an Admin is told, in this language. */
   askedWords(locale: Locale): string;
+  /** Phones that go in by themselves once an Admin lets their person in (join-waits.ts). Absent: they sign in again. */
+  waits?: Pick<JoinWaits, "begin" | "check"> | undefined;
 }
 
 export function listAuthProviders(call: Call) {
@@ -101,13 +104,33 @@ function signedIn(call: Call, holder: Holder & { signedInAt?: string }, method: 
   return { status: "authenticated", tokens: tokensOf(made.tokens, new Date()), me: meOf({ ...call, caller: { credential, person } }) };
 }
 
+/** Their request is with the Admins; with a wait, the phone asks again by itself. */
+function askedToJoin(call: Call, token: string | undefined) {
+  return {
+    status: "asked_to_join", message: call.deps.devices.askedWords(call.locale),
+    ...(token !== undefined ? { wait: { token, checkAgainInSeconds: CHECK_AGAIN_SECONDS } } : {}),
+  };
+}
+
 export function exchangeOAuthCode(call: Call) {
   const body = call.body as { code: string; codeVerifier: string; provider?: string; redirectUri: string };
   deviceOf(call.body); // a malformed device description is refused before the code is spent
   const outcome = call.deps.devices.exchange(body.code, body.codeVerifier, { ...(body.provider !== undefined ? { providerId: body.provider } : {}), redirectUri: body.redirectUri });
   if (outcome === undefined || outcome.kind === "refused") { call.signInFailed("auth-code"); return refuse("auth-code-invalid"); }
-  if (outcome.kind === "asked") return { status: "asked_to_join", message: call.deps.devices.askedWords(call.locale) };
+  if (outcome.kind === "asked") return askedToJoin(call, call.deps.devices.waits?.begin(outcome));
   return signedIn(call, { principalId: outcome.principalId, identity: outcome.identity, via: "sign-in" }, "oauth", outcome.providerId);
+}
+
+/** `POST /auth/join/check`: whether the person this phone waits for was let in. If so, this is the end of their sign-in. */
+export function checkJoinRequest(call: Call) {
+  const token = String(call.body.waitToken);
+  deviceOf(call.body); // a malformed device description is refused before the wait is spent
+  const found = call.deps.devices.waits?.check(token) ?? { state: "unknown" as const };
+  // A guess is a sign-in try; a wait that was one of ours is not a guess.
+  if (found.state === "unknown") call.signInFailed("wait-token");
+  if (found.state === "unknown" || found.state === "ended") return refuse("join-wait-over");
+  if (found.state === "asked") return askedToJoin(call, token);
+  return signedIn(call, { principalId: found.principalId, identity: found.identity, via: "sign-in" }, "oauth", found.providerId);
 }
 
 export function pairDevice(call: Call) {

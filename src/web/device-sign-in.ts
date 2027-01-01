@@ -34,7 +34,7 @@ const MAX_PENDING = 10_000;
 /** Who the vendor's answer let in, or did not. */
 export type DoorOutcome =
   | { kind: "person"; principalId: string; identity: string }
-  | { kind: "asked"; name: string }
+  | { kind: "asked"; identity: string }
   | { kind: "refused"; why: "not-a-member" | "not-linked" | "vendor-refused" };
 
 /** Who a pairing code signs in as: the person who showed it, and the sign-in they showed it from. */

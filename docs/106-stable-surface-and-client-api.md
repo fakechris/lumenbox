@@ -103,7 +103,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Area | Operations | Scope needed |
 |---|---|---|
 | Discovery | `GET /meta`, `GET /me` | any |
-| Auth & devices | `GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange` (PKCE `S256`), `POST /auth/pair/describe`, `POST /auth/pair`, `POST /auth/refresh`, `POST /auth/logout`; `GET /devices`, `DELETE /devices/{id}`; `PUT /devices/self/push`, `DELETE /devices/self/push` | any for `/auth/*`; `devices:manage` (own devices) |
+| Auth & devices | `GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange` (PKCE `S256`), `POST /auth/join/check`, `POST /auth/pair/describe`, `POST /auth/pair`, `POST /auth/refresh`, `POST /auth/logout`; `GET /devices`, `DELETE /devices/{id}`; `PUT /devices/self/push`, `DELETE /devices/self/push` | any for `/auth/*`; `devices:manage` (own devices) |
 | Agents | `GET /agents`, `GET /agents/{id}`; `GET /boxes` (the boxes the person holds, each with its state and how many `/inbox` items wait on them in it) | `agents:read` |
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
@@ -417,8 +417,8 @@ hand-written `clients/codegen/fixtures` with it).
 **Device credentials (INV-2214, part 1).** `src/web/device-credentials.ts` (the store, `devices.json`),
 `src/web/device-sign-in.ts` (starts, codes and pairing codes, in memory), `client-api/auth.ts` (the
 operations), `src/web/device-routes.ts` and Settings → Mine → Phones (the page's half). Operations:
-`GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange`, `POST /auth/pair/describe`,
-`POST /auth/pair`, `POST /auth/refresh` (no credential; the last four take one in the body), `POST /auth/logout` (a
+`GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange`, `POST /auth/join/check`,
+`POST /auth/pair/describe`, `POST /auth/pair`, `POST /auth/refresh` (no credential; the last five take one in the body), `POST /auth/logout` (a
 device credential), `GET /devices` and `DELETE /devices/{id}` (`devices:manage`). What was decided here
 that §4 and docs/110 left open:
 
@@ -439,6 +439,18 @@ that §4 and docs/110 left open:
   word), with no credential; their request is with the Admins as on the page. Outside the
   organisation, not linked, or the vendor failing: the browser goes back to the app with
   `error=access_denied` and `error_description` (`not-a-member`, `not-linked`, `vendor-refused`).
+- **Waiting for an Admin** (1.37, `src/web/join-waits.ts`): `asked_to_join` also carries
+  `wait: { token, checkAgainInSeconds }`. `POST /auth/join/check` with the token answers `asked_to_join`
+  again while the request is with the Admins, and the finished sign-in, tokens and all, once the person
+  was let in: the phone goes in by itself. Every judgement is the server's, from the roster at that
+  moment; the app only asks again, every five seconds while its page is open and when it is opened
+  again. The token proves the sign-in just made (`<door>:<subject>`) and admits nobody: a check from
+  somebody not let in gets nothing. It works once, for seven days; it is over sooner when the request
+  is dismissed, the door is given another app or organisation, or the person's access ends. All of those
+  answer `join-wait-over`, and the person signs in again. Kept as a hash in `join-waits.json`, so a
+  restart ends no wait. An older server sends no `wait`, nor does the public pilot: there the person
+  signs in again, as before. Nothing wakes the phone when the app is closed; the channel's own message
+  (*your assistant is ready*) tells the person.
 - **Pairing**: *Connect a phone*, the icon beside the account, shows a QR code holding
   `lumenbox://pair#server=<public origin>&code=<code>` (the fragment, so nothing on the way logs it):
   two minutes, once, signing the phone in as the person who showed it. Showing one needs a recent

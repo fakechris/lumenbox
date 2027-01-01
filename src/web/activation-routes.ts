@@ -19,13 +19,14 @@
  *   snapshot of the moment, so what was done and what the audit says cannot differ.
  */
 
-import { departmentScope, departmentTree, holdReason, type Activation, type Activations, activationRole, type DirectoryPersonState } from "../host/activations.ts";
+import { departmentScope, departmentTree, holdReason, type Activation, type Activations, activationRole, type DirectoryPersonState, sourceKey } from "../host/activations.ts";
 import type { Directories, DirectorySnapshot, DirectorySource } from "../host/directory.ts";
 import type { Principal, Principals, Role } from "../host/principals.ts";
 import { enrol, type Enrolled } from "../host/enrolment.ts";
 import type { DirectoryCredentials } from "../channels/directory-sources.ts";
 import { apiError } from "./api-error.ts";
 import { estimateOf, progress, retryBoxes, type OnboardingDeps } from "./activation-progress.ts";
+import type { JoinStanding } from "./join-waits.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -81,6 +82,21 @@ export function admission(deps: AdmissionDeps) {
     if (stateOf(source, subject) === "active") return "refused";
     if (activations.request(source, { subject, name })) deps.log(`asked to join: ${identity} (${name}) signed in via ${channelId} and is not activated`);
     return "asked";
+  }
+
+  /** Which app and organisation this door signs people in with now: a subject means one person only within it. */
+  const sourceOfDoor = (channelId: string): string | undefined => { const source = deps.credentials(channelId)?.source; return source === undefined ? undefined : sourceKey(source); };
+
+  /**
+   * Where somebody who signed in on a phone and asked to join stands now (join-waits.ts). Asking changes nothing but
+   * what `admit` writes down at any sign-in. Activated and not yet on the roster, which a moment or a crash can leave
+   * behind, is still waiting; a request an Admin dismissed, or a person who left since, is not.
+   */
+  function standing(channelId: string, subject: string): JoinStanding {
+    if (admit(channelId, subject, subject, false) === "admitted") return { state: "admitted", principalId: principals.resolve(`${channelId}:${subject}`).id };
+    const source = deps.credentials(channelId)?.source;
+    const state = source === undefined || principals.installation().mode === "single-machine" ? undefined : stateOf(source, subject);
+    return { state: state === "asked" || state === "active" ? "asked" : "ended" };
   }
 
   /**
@@ -254,7 +270,7 @@ export function admission(deps: AdmissionDeps) {
     }
   }
 
-  return { admit, knocked, activatePerson, approveRequest, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
+  return { admit, standing, sourceOfDoor, knocked, activatePerson, approveRequest, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
 }
 
 export interface ActivationRouteDeps extends AdmissionDeps {

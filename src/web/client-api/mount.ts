@@ -25,6 +25,7 @@ import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, type DeviceHolder, DeviceStore } from "../device-credentials.ts";
 import { DeviceSignIns, type PairingFor } from "../device-sign-in.ts";
+import { type JoinDesk, JoinWaits } from "../join-waits.ts";
 import type { CodeLook } from "../../mobile-relay/ended-codes.ts";
 import { installationOf, pairingCodeOf } from "./pairing-code.ts";
 import { ownerMark, reachOf } from "../reach.ts";
@@ -59,6 +60,8 @@ import { parseAppRedirects } from "../app-redirects.ts";
 export const CLIENT_API_IDEMPOTENCY = "client-api-idempotency.jsonl";
 /** Devices' credentials, as hashes (device-credentials.ts). */
 export const DEVICES_FILE = "devices.json";
+/** Phones waiting for an Admin to let their person in, as hashes (join-waits.ts). */
+export const JOIN_WAITS_FILE = "join-waits.json";
 
 /** The pause as the client API reads and takes it: the server's own, bound, and the ledger the page's Pause writes to. */
 const pauseAccess = (from: { agents: Pick<AgentPauses, "pauseOf" | "pause" | "resume">; record: WriteAdminAct }): AgentPauseAccess => ({
@@ -101,6 +104,8 @@ export function mountClientApi(server: {
   publicUrl(): string | undefined;
   /** A person signed in on a device: their own computer, if they are owed one (auto-personal-box.ts `arrive`). */
   arrived(personId: string, locale: Locale): void;
+  /** Where somebody who asked to join from a phone stands now (activation-routes.ts). Absent: their phone signs in again. */
+  joins?: JoinDesk;
   /** Open desktops let go of anybody whose access ended (open-desktops.ts). */
   desktops: { recheck(): void };
   /** What waits on people and how each is answered: the page's own paths (decisions.ts, approval-answer.ts, outbox-answer.ts, secret-requests.ts). */
@@ -222,6 +227,7 @@ export function mountClientApi(server: {
   let pilot: ReturnType<typeof pilotApi> | undefined;
   const devices = new DeviceStore(join(server.home, DEVICES_FILE), server.log, server.recordToken, undefined, server.recordMint);
   const signIns = new DeviceSignIns();
+  const waits = server.joins === undefined ? undefined : new JoinWaits(join(server.home, JOIN_WAITS_FILE), server.joins, server.log);
   /** A device's sign-in is its person's while they are on the roster and, made from a sign-in, that sign-in is still one of theirs. */
   const holds = (holder: { principalId: string; identity: string; via: "sign-in" | "person" }): boolean => {
     principals.reload();
@@ -256,6 +262,7 @@ export function mountClientApi(server: {
     ended: () => ended(),
     arrived: server.arrived,
     askedWords: locale => tr("device.asked-to-join", locale),
+    waits,
   };
   const { decisions } = server;
   const membersAnswerSecrets = () => principals.installation().mode === "organisation";
@@ -434,6 +441,7 @@ export function mountClientApi(server: {
     endAccess(ids: readonly string[], signInOnly: boolean, by: string): void {
       devices.endFor(ids, signInOnly, by);
       signIns.dropFor(ids, signInOnly);
+      waits?.dropFor([...ids, ...(signInOnly ? [] : ids.flatMap(id => principals.byId(id)?.identities ?? []))]);
       pilot?.pending.dropFor(ids, signInOnly);
       ended();
     },

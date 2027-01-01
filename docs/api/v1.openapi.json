@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.36",
+    "version": "1.37",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Cacheable reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` except the uncached reads `exportMessages` and `describePairingCode` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -2909,7 +2909,7 @@
       "post": {
         "operationId": "exchangeOAuthCode",
         "summary": "Finish a device's sign-in: the code for a device credential",
-        "description": "The code and the PKCE verifier for a device credential. An activated person is `authenticated`: the answer has the device's tokens and `me`, and their own computer is made now if they are owed one and have none. A person the organisation has not let in yet is `asked_to_join`: their request waits for an Admin and no credential is issued. A code that does not work counts as a sign-in try.\n\nNo credential needed.",
+        "description": "The code and the PKCE verifier for a device credential. An activated person is `authenticated`: the answer has the device's tokens and `me`, and their own computer is made now if they are owed one and have none. A person the organisation has not let in yet is `asked_to_join`: their request waits for an Admin and no credential is issued; with `wait`, `POST /auth/join/check` finishes the sign-in later. A code that does not work counts as a sign-in try.\n\nNo credential needed.",
         "tags": [
           "stable"
         ],
@@ -2991,6 +2991,161 @@
             "description": "`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
             "x-error-codes": [
               "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "x-error-codes": [
+              "api-idempotency-conflict"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.\n`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "api-rate-limited",
+              "sign-in-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/join/check": {
+      "post": {
+        "operationId": "checkJoinRequest",
+        "summary": "Whether an Admin let this device's person in, and the end of its sign-in if so",
+        "description": "For a device whose sign-in was answered `asked_to_join` with a `wait`. Still with the Admins: `asked_to_join` again, with the same `wait`. Let in: `authenticated`, with the device's tokens and `me` as `POST /auth/oauth/exchange` answers them, and the wait is spent. Send each check with its own `Idempotency-Key` and a retry with the same one, so a lost answer is not a lost sign-in. `join-wait-over`: the request is no longer waiting and the person was not let in, the wait is over seven days old or spent, or the channel signs people in to something else now; the person signs in again. A token this server never gave counts as a sign-in try.\n\nNo credential needed.",
+        "tags": [
+          "stable"
+        ],
+        "security": [],
+        "x-scope": "none",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 30 seconds answers the first answer (held in memory only: the answer or the request holds a secret)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinCheck"
+              }
+            }
+          }
+        },
+        "x-secret-answer": true,
+        "responses": {
+          "200": {
+            "description": "The end of a device's sign-in. `authenticated`: `tokens` and `me` are present, and the person's own computer is on its way if they have none yet. `asked_to_join`: the person is not let in yet; their request is with the organisation's Admins, `message` says so, and no credential is issued.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "`no-store`: the answer or the request holds a secret.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceSignIn"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.\n`join-wait-over`: This wait for an Admin is over: the request is no longer waiting, seven days passed, the channel changed, or the token is not one of this server's. Sign in again.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid",
+              "join-wait-over"
             ],
             "headers": {
               "X-Request-Id": {
@@ -13486,6 +13641,7 @@
               "auth-provider-unknown",
               "auth-redirect-invalid",
               "auth-code-invalid",
+              "join-wait-over",
               "pairing-code-invalid",
               "refresh-superseded",
               "device-credential-needed",
@@ -14628,6 +14784,99 @@
           "status"
         ]
       },
+      "DeviceSignIn": {
+        "type": "object",
+        "description": "The end of a device's sign-in. `authenticated`: `tokens` and `me` are present, and the person's own computer is on its way if they have none yet. `asked_to_join`: the person is not let in yet; their request is with the organisation's Admins, `message` says so, and no credential is issued.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`authenticated` or `asked_to_join`.",
+            "x-extensible-enum": [
+              "authenticated",
+              "asked_to_join"
+            ]
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/DeviceTokens"
+          },
+          "me": {
+            "$ref": "#/components/schemas/Me"
+          },
+          "message": {
+            "type": "string",
+            "description": "For `asked_to_join`: what to tell the person, in the request's language."
+          },
+          "wait": {
+            "$ref": "#/components/schemas/JoinWait"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "JoinWait": {
+        "type": "object",
+        "description": "For `asked_to_join`: what lets this device finish its sign-in once an Admin lets the person in, without signing in again. Absent from a server that does not offer it, and then the person signs in again. Keep it as you keep a refresh token.",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "`lbxw_…`, for `POST /auth/join/check`. It proves the sign-in just made and lets nobody in by itself."
+          },
+          "checkAgainInSeconds": {
+            "type": "integer",
+            "description": "How long to wait between two checks while the page that waits is open. Check at once when the app is opened again."
+          }
+        },
+        "required": [
+          "token",
+          "checkAgainInSeconds"
+        ]
+      },
+      "JoinCheck": {
+        "type": "object",
+        "description": "A wait for an Admin, to be told whether the person was let in.",
+        "properties": {
+          "waitToken": {
+            "type": "string",
+            "description": "`wait.token` from the last answer.",
+            "maxLength": 200
+          },
+          "deviceName": {
+            "type": "string",
+            "description": "What the person calls this device.",
+            "maxLength": 60
+          },
+          "platform": {
+            "type": "string",
+            "description": "The device's system.",
+            "x-extensible-enum": [
+              "ios",
+              "android",
+              "macos",
+              "windows",
+              "linux"
+            ]
+          },
+          "stepUpKeyId": {
+            "type": "string",
+            "description": "As in `OAuthExchange`.",
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+          },
+          "stepUpPublicKey": {
+            "type": "string",
+            "description": "As in `OAuthExchange`.",
+            "maxLength": 400,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "waitToken",
+          "deviceName",
+          "platform"
+        ],
+        "additionalProperties": false
+      },
       "TokenRefresh": {
         "type": "object",
         "description": "A device's refresh token, for a new pair.",
@@ -14710,33 +14959,6 @@
           "refreshToken",
           "refreshTokenExpiresAt",
           "scopes"
-        ]
-      },
-      "DeviceSignIn": {
-        "type": "object",
-        "description": "The end of a device's sign-in. `authenticated`: `tokens` and `me` are present, and the person's own computer is on its way if they have none yet. `asked_to_join`: the person is not let in yet; their request is with the organisation's Admins, `message` says so, and no credential is issued.",
-        "properties": {
-          "status": {
-            "type": "string",
-            "description": "`authenticated` or `asked_to_join`.",
-            "x-extensible-enum": [
-              "authenticated",
-              "asked_to_join"
-            ]
-          },
-          "tokens": {
-            "$ref": "#/components/schemas/DeviceTokens"
-          },
-          "me": {
-            "$ref": "#/components/schemas/Me"
-          },
-          "message": {
-            "type": "string",
-            "description": "For `asked_to_join`: what to tell the person, in the request's language."
-          }
-        },
-        "required": [
-          "status"
         ]
       },
       "Device": {

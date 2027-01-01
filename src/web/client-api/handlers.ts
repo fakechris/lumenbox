@@ -6,7 +6,7 @@
 
 import { getAgent, listAgents, pauseAgent, resumeAgent } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
-import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
+import { checkJoinRequest, deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
 import { messageTarget, sidechatTarget, startSidechat, sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages, markConversationRead, readableMessages } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
@@ -29,7 +29,7 @@ import { API_VERSION, OPERATIONS, type Operation } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
   listAgents, getAgent, pauseAgent, resumeAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
-  listAuthProviders, startOAuth, exchangeOAuthCode, describePairingCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
+  listAuthProviders, startOAuth, exchangeOAuthCode, checkJoinRequest, describePairingCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),

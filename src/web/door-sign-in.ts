@@ -340,7 +340,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       if (admitted !== "admitted") deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
       if (admitted !== "admitted" && pending.device !== undefined) {
         deps.log(`device sign-in: ${identity} via ${channelId} is not ${admitted === "asked" ? "activated" : "linked"}`);
-        backToApp(admitted === "asked" ? { kind: "asked", name: vouched.name ?? vouched.subject } : { kind: "refused", why: "not-linked" });
+        backToApp(admitted === "asked" ? { kind: "asked", identity } : { kind: "refused", why: "not-linked" });
         return;
       }
       if (admitted !== "admitted") {

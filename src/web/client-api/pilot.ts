@@ -50,6 +50,7 @@ export function pilotApi(deps: ClientApiDeps, devices: DeviceStore, binding: Pil
       exchange: (code, verifier, check) => active() ? pending.exchange(code, verifier, check) : undefined,
       signIn: input => devices.signIn({ ...input, pilotAudience: audience }),
       refresh: token => devices.refresh(token, holds),
+      waits: undefined, // a pilot's phone signs in again once it is let in
     },
   }, { operations: pilotOperations, handlers: { ...HANDLERS, getMeta: call => metaOf(call, pilotOperations) } });
   return { ...api, pending, holds };

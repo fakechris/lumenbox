@@ -251,7 +251,8 @@ below.
      organisation's DingTalk or Feishu channel (docs/109), and exchanges the code at
      `POST /api/v1/auth/oauth/exchange` for a **device credential**. An activated member lands on
      their personal box and agent (docs/109 §2–3); an unactivated member receives the structured
-     `asked_to_join` state.
+     `asked_to_join` state, and the phone goes in by itself once an Admin approves
+     (`POST /api/v1/auth/join/check`, docs/106 §8.1).
    - *Desktop-to-phone QR pairing (secondary):* a signed-in web or desktop session displays a
      two-minute one-time pairing QR bound to that Principal. Pairing always flows from an already
      authenticated screen to the phone, never the reverse without explicit risk confirmation and
@@ -292,7 +293,7 @@ below.
      last thirty days from issue and never past a year from the sign-in. The step-up key is registered
      at the exchange or the pairing (`stepUpKeyId`, `stepUpPublicKey`: P-256 SPKI). Organisation pairing
      is `lumenbox://pair#server=<origin>&code=<code>`, shown after a sign-in in the last ten minutes.
-     `POST /api/v1/auth/pair/describe` says whose it is before it is spent; neither app asks it yet.
+     `POST /api/v1/auth/pair/describe` says whose it is before it is spent.
    - *As built (INV-2214 part 2, docs/106 §8.1):* the step-up key is the P-256 key registered at sign-in;
      the app creates it to need the person's biometrics for every use (iOS: Secure Enclave with
      `.biometryCurrentSet`; Android: StrongBox/TEE, user authentication for every use, invalidated by a
