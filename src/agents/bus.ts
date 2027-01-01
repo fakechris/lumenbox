@@ -547,7 +547,7 @@ export class AgentBus {
    * Taken messages are marked started in the durable inbox exactly as a drain marks
    * them: whoever consumes a message owns that bookkeeping.
    */
-  takeSteering(agentId: string, conversation: string, record?: (messages: readonly InboundMessage[]) => void): InboundMessage[] {
+  takeSteering(agentId: string, conversation: string, record?: (messages: readonly InboundMessage[]) => void, opening?: WorkStamp): InboundMessage[] {
     const queue = this.pending.get(agentId) ?? [];
     const taken = queue.filter(
       message =>
@@ -558,7 +558,7 @@ export class AgentBus {
         canShareTurn(message, this.active.get(workerKey(agentId, conversation)))))
     );
     if (taken.length === 0) return [];
-    const work = this.workAttention?.begin(agentId, conversation, taken);
+    const work = this.workAttention?.begin(agentId, conversation, taken, opening);
     if (work) for (const message of taken) message.work = work;
     this.heard?.note(agentId, conversation, taken, id => this.registry.has(id));
     record?.(taken);

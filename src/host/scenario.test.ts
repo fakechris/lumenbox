@@ -8567,3 +8567,36 @@ test("taking another task does not change which automatic card the reply closes"
   });
   run.cleanup();
 });
+
+for (const answer of [true, false]) test(`a person steering a report reader gets a settled ${answer ? "answer" : "retry notice"}`, async () => {
+  const focus = new WorkAttention();
+  let steer: (() => void) | undefined;
+  let steered = 0, notices = 0;
+  const episode = await runEpisode({
+    workAttention: focus, team: [{ name: "Front" }], says: [],
+    onEvent: e => { if (e.type === "text" && e.hostNotice) notices++; },
+    onBusEvent: e => { if (e.type === "steered") steered++; },
+    script: () => {
+      if (steer) {
+        steer();
+        steer = undefined;
+        return { call: "ReadHistory", input: { conversation: "main" } };
+      }
+      return answer ? { say: "The total is four." } : undefined;
+    },
+    drive: async ({ bus, frontId }) => {
+      const work = focus.begin(frontId, "main", [{ id: "request", admissionKind: "person", fromId: "user", fromName: "user", text: "Check totals", priority: false, receivedAt: "" }])!;
+      focus.settle(work, "waiting", "Awaiting checks", "dependency", "answered");
+      steer = () => { bus.sendFromUser(frontId, "What was the total?", fixtureAdmission()); };
+      bus.sendFromUser(frontId, "Four items", fixtureAdmission({ synthetic: true, work, resumeOf: { id: "reader", attempt: 1, workId: work.id } }));
+      await bus.wake(frontId);
+      await bus.idle();
+    },
+  });
+  try {
+    assert.equal(steered, 1);
+    const current = focus.byId("request")!;
+    assert.equal(current.wait ?? current.status, answer ? "answered" : "empty_output");
+    assert.equal(notices, answer ? 0 : 1);
+  } finally { episode.cleanup(); }
+});

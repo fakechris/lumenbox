@@ -434,9 +434,16 @@ export class WorkAttention {
   }
   private readonly readers = new ReadingTurns();
   /** Only a drained human message can claim or amend foreground work. */
-  begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
+  begin(agent: string, conversation: string, messages: readonly InboundMessage[], opening?: WorkStamp): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
       first = humans[0];
+    const claim = (next: CurrentWork) => {
+      this.current.set(keyOf(agent, conversation), next);
+      this.roots.set(next.id, next);
+      this.save();
+      if (opening && sameRequest(next, opening)) this.readers.close(opening);
+      return this.stamp(next);
+    };
     if (first?.work) {
       if (!humans.every(message => message.work?.id === first.work!.id && this.admittedPerson(agent, conversation, message)))
         throw new Error("The admitted root is no longer executable");
@@ -455,10 +462,7 @@ export class WorkAttention {
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
       if (asksToContinue(first)) this.dropRefusals(next);
-      this.roots.set(next.id, next);
-      this.current.set(keyOf(agent, conversation), next);
-      this.save();
-      return this.stamp(next);
+      return claim(next);
     }
     if (!first) {
       const related = messages.map(m => m.work).find(stamp => stamp && this.valid(stamp, agent));
@@ -504,10 +508,7 @@ export class WorkAttention {
           awaiting: [],
         };
     if (asksToContinue(first)) this.dropRefusals(next);
-    this.current.set(keyOf(agent, conversation), next);
-    this.roots.set(next.id, next);
-    this.save();
-    return this.stamp(next);
+    return claim(next);
   }
   /** Explicit resumption may propose an alternative without restoring an unoffered tool. */
   private dropRefusals(work: CurrentWork): void {

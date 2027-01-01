@@ -2149,7 +2149,7 @@ ${outcome.text}`;
         ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
-    });
+    }, work);
     if (steered.length > 0) {
       recall?.stop(); worker?.stop(); adviceLab?.stop();
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
