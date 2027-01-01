@@ -148,7 +148,7 @@ export function ensureOwner(path: string, codePath: string, options: { desktop: 
       bootstrap: { disabled: true },
       principals: [{ id: OWNER_ID, name, role: "admin", identities: [], anchors: [] }],
     });
-    if (fresh && !existsSync(join(home, "labs"))) new PersonalLabs(home).seed(OWNER_ID, true);
+    if (fresh && !existsSync(join(dirname(codePath), "labs"))) new PersonalLabs(dirname(codePath)).seed(OWNER_ID, true);
     // After the roster says closed: a crash between the two leaves a dead code, never a live one.
     if (typeof bootstrap?.hash === "string") rmSync(codePath, { force: true });
     return people.length || typeof bootstrap?.hash === "string" ? "created-on-upgrade" : "created";

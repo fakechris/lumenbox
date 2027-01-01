@@ -182,8 +182,10 @@ export class Principals {
   /** Ids the file gives to more than one person. Whose records they are cannot be proven, so they name nobody (INV-3418). */
   private twice = new Set<string>();
 
+  private readonly path: string;
+  private readonly labs: PersonalLabs;
   constructor(
-    private readonly path: string = principalsPath(),
+    path?: string,
     options: {
       /**
        * The current incarnation of the channel an identity belongs to, by prefix.
@@ -197,6 +199,8 @@ export class Principals {
       changed?: () => void;
     } = {}
   ) {
+    this.path = path ?? principalsPath();
+    this.labs = new PersonalLabs(path === undefined ? agentboxHome() : dirname(path));
     this.incarnationOf = options.incarnationOf ?? (() => 1);
     this.warn = options.warn ?? (line => console.error(`[principals] ${line}`));
     this.changed = options.changed ?? (() => {});
@@ -539,9 +543,8 @@ export class Principals {
     }
     this.persist(file);
     if (file.labsVersion === 1) {
-      const labs = new PersonalLabs(dirname(this.path));
       for (const person of cleaned) {
-        if (!held.has(person.id) && person.role !== "viewer") labs.seed(person.id, false);
+        if (!held.has(person.id) && person.role !== "viewer") this.labs.seed(person.id, false);
       }
     }
     });

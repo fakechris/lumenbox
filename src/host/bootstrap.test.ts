@@ -94,3 +94,28 @@ test("a crashed lock holder cannot strand bootstrap after restart", async () => 
     } finally { child.kill("SIGKILL"); }
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("a separate roster location cannot change the Labs home, and directory reactivation respects off", async () => {
+  const {PersonalLabs} = await import("./personal-labs.ts");
+  const home = tempDir("labs-home-"), roster = tempDir("labs-roster-");
+  const path = join(roster,"principals.json"), code = join(home,"bootstrap-code");
+  const bootstrap = new BootstrapAdmins(path,code);
+  bootstrap.ensure();
+  assert.ok(bootstrap.redeem(readFileSync(code,"utf8").trim(),"feishu:a","Admin",1));
+  const labs = new PersonalLabs(home);
+  const person = new Principals(path).list()[0]!.id;
+  assert.ok(labs.pin(person,"context"));
+  assert.equal(new PersonalLabs(roster).pin(person,"context"), undefined);
+  const next = tempDir("labs-directory-");
+  const directory = new BootstrapAdmins(join(next,"principals.json"),join(next,"bootstrap-code"));
+  directory.ensure();
+  const people = new Principals(join(next,"principals.json"));
+  const driver = {id:"driver",name:"Driver",role:"driver" as const,identities:["feishu:d"]};
+  people.save([driver]);
+  const prefs = new PersonalLabs(next);
+  assert.ok(prefs.pin("driver","context"));
+  prefs.set("driver",false,"context");
+  people.save([]);
+  people.save([driver]);
+  assert.equal(prefs.pin("driver","context"),undefined);
+});

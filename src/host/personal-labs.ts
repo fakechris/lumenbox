@@ -66,12 +66,13 @@ export class PersonalLabs {
   set(person: string, enabled: boolean, name: Feature = "history") {
     if (!person) throw Error("Missing person");
     const file = this.file(person, name);
-    if (!enabled) return rmSync(file, { force: true });
-    if (this.pin(person, name)) return;
+    // Directory reactivation can restore the same person ID. An explicit off
+    // must survive removal from the roster and cannot be mistaken for first use.
+    if (enabled && this.pin(person, name)) return;
     mkdirSync(join(this.home, "labs"), { recursive: true, mode: 0o700 });
     const temp = file + "." + randomUUID();
     try {
-      writeFileSync(temp, name + "-v1:" + randomUUID(), { mode: 0o600, flag: "wx" });
+      writeFileSync(temp, enabled ? name + "-v1:" + randomUUID() : "off", { mode: 0o600, flag: "wx" });
       renameSync(temp, file);
     } finally {
       rmSync(temp, { force: true });

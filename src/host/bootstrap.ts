@@ -43,7 +43,7 @@ export class BootstrapAdmins {
       writeFileSync(temp, `${code}\n`, { mode: 0o600 });
       renameSync(temp, this.codePath);
       chmodSync(this.codePath, 0o600);
-      const fresh = readOrg(this.path) === undefined && !existsSync(join(dirname(this.path), "labs"));
+      const fresh = readOrg(this.path) === undefined && !existsSync(join(dirname(this.codePath), "labs"));
       write(this.path, { ...roster, ...(fresh ? { labsVersion: 1 } : {}), bootstrap: { hash: digest(code), expiresAt: now + TTL } });
       return true;
     });
@@ -61,7 +61,7 @@ export class BootstrapAdmins {
       const id = newPersonId();
       write(this.path, { ...(roster.labsVersion === 1 ? { labsVersion: 1 } : {}), principals: [{ id, name: name.trim().slice(0, 60), role: "admin", identities: [{ identity, incarnation }] }],
         bootstrap: { disabled: true, redeemedAt: now, redeemedBy: identity } });
-      if (roster.labsVersion === 1) new PersonalLabs(dirname(this.path)).seed(id, false);
+      if (roster.labsVersion === 1) new PersonalLabs(dirname(this.codePath)).seed(id, false);
       // A crash before deletion leaves an unusable code, never a second admin path.
       rmSync(this.codePath, { force: true });
       return true;
