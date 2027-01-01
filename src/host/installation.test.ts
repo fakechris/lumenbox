@@ -226,3 +226,20 @@ test("an explicitly provisioned organisation database protects an empty desktop 
     assert.equal(new Principals(path).list().length, 0);
   } finally { databaseAt(home)?.close(); }
 });
+
+test("only a newly created owner gets personal defaults, and a restart preserves opt-outs", async () => {
+  const { PersonalLabs } = await import("./personal-labs.ts");
+  for (const state of ["fresh", "legacy", "unwritable"]) {
+    const dir = tempDir("lab-owner-"), path = join(dir, "principals.json"), code = join(dir, "bootstrap-code");
+    if (state === "legacy") writeFileSync(path, '{"principals":[]}');
+    if (state === "unwritable") writeFileSync(join(dir, "labs"), "unavailable");
+    const labs = new PersonalLabs(dir);
+    assert.equal(ensureOwner(path, code, { desktop: true }), "created");
+    for (const name of ["history", "advice", "context", "dispatch", "recall"] as const) {
+      assert.equal(!!labs.pin(OWNER_ID, name), state === "fresh" && name !== "recall", name);
+    }
+    if (state === "fresh") labs.set(OWNER_ID, false);
+    ensureOwner(path, code, { desktop: true });
+    assert.equal(new PersonalLabs(dir).pin(OWNER_ID), undefined);
+  }
+});

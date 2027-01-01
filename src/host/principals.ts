@@ -41,7 +41,8 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { PersonalLabs } from "./personal-labs.ts";
 import { agentboxHome } from "../config.ts";
 
 /**
@@ -114,6 +115,7 @@ interface StoredPrincipal {
 
 interface PrincipalsFile {
   contacts?: ChannelContact[];
+  labsVersion?: number;
   bootstrap?: Record<string, unknown>;
   /** Owner or Admin (INV-1685): written by installation.ts, carried unchanged by every save here. */
   installation?: unknown;
@@ -512,6 +514,7 @@ export class Principals {
     const bootstrap = previousFile?.bootstrap ?? (previousFile?.principals?.length ? { disabled: true } : undefined);
     const contacts = (previousFile?.contacts ?? []).filter(row => !claimed.has(row.identity));
     const file: PrincipalsFile = {
+      ...(previousFile?.labsVersion === 1 ? { labsVersion: 1 } : {}),
       ...(contacts.length ? { contacts } : {}),
       ...(previousFile?.installation !== undefined ? { installation: previousFile.installation } : {}),
       ...(cleaned.length ? { bootstrap: { disabled: true, ...(bootstrap?.redeemedAt !== undefined ? { redeemedAt: bootstrap.redeemedAt, redeemedBy: bootstrap.redeemedBy } : {}) } } : bootstrap ? { bootstrap } : {}),
@@ -535,6 +538,12 @@ export class Principals {
       }
     }
     this.persist(file);
+    if (file.labsVersion === 1) {
+      const labs = new PersonalLabs(dirname(this.path));
+      for (const person of cleaned) {
+        if (!held.has(person.id) && person.role !== "viewer") labs.seed(person.id, false);
+      }
+    }
     });
   }
 

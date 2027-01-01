@@ -28,6 +28,11 @@ test("bootstrap is single-use, atomic with the first admin, private on disk and 
     const result = await Promise.all(["alice", "bob"].map(async subject => restarted.redeem(code, `feishu:${subject}`, subject, 1)));
     assert.equal(result.filter(Boolean).length, 1);
     assert.equal(new Principals(path).list().length, 1);
+    const { PersonalLabs } = await import("./personal-labs.ts");
+    const labs = new PersonalLabs(home), admin = new Principals(path).list()[0]!.id;
+    assert.ok(labs.pin(admin, "advice") && labs.pin(admin, "context") && labs.pin(admin, "dispatch"));
+    assert.equal(labs.pin(admin), undefined);
+    assert.equal(labs.pin(admin, "recall"), undefined);
     assert.equal(new Principals(path).list()[0]!.role, "admin");
     assert.equal(new BootstrapAdmins(path, codePath).redeem(code, "feishu:eve", "Eve", 1), false);
     const principals = new Principals(path);
