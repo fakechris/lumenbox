@@ -7,7 +7,7 @@ export const UI_PHONES: Record<string, readonly [string, string]> = {
   "ui.next.mine.phones": ["手机", "Phones"],
   "ui.next.mine.phonesNote": ["用 LumenBox 手机应用扫码，手机就以你的身份登录。手机丢了就在这里移除：它会立刻退出登录，并清除保存的内容。", "Scan the code with the LumenBox phone app and the phone signs in as you. If a phone is lost, remove it here: it is signed out at once and wipes what it kept."],
   "ui.next.mine.lanOff": ["局域网直连已关闭。请让手机和本机连接同一可信 Wi-Fi。", "Local access is off. Connect both devices to the same trusted Wi-Fi."],
-  "ui.next.mine.lanAsk": ["请让手机和电脑连同一个可信的 Wi-Fi，扫码的手机会以你的身份登录。开启后一直有效，可在 设置 → 我的 → 手机与设备 里关闭。", "Connect the phone and this computer to the same trusted Wi-Fi; the phone that scans signs in as you. This stays on until you turn it off in Settings → Mine → Phones & devices."],
+  "ui.next.mine.lanAsk": ["请让手机和本机连同一个可信的 Wi-Fi，扫码的手机会以你的身份登录。开启后一直有效，可在 设置 → 我的 → 手机与设备 里关闭。", "Connect the phone and this computer to the same trusted Wi-Fi; the phone that scans signs in as you. This stays on until you turn it off in Settings → Mine → Phones & devices."],
   "ui.next.mine.lanEnable": ["开启局域网直连并显示二维码", "Enable local access and show QR code"],
   "ui.next.mine.lanOn": ["局域网直连已开启。请在同一可信 Wi-Fi 下扫码，保持本机唤醒并允许本地网络访问。", "Local access is on. Scan on the same trusted Wi-Fi. Keep this computer awake and allow local network access."],
   "ui.next.mine.lanDisable": ["关闭局域网直连", "Turn off local access"],

@@ -84,7 +84,7 @@ test("what the cut took can be asked for again, by the call that produced it", a
     assert.ok(!back.isError, back.text.slice(0, 200));
     const parsed = parseReadOutcome(back.text);
     assert.equal(parsed?.completeness, "clipped", "still bounded: being read back is not an exemption");
-    assert.match(back.text, /browser_read returned this at 2026-/);
+    assert.match(back.text, /browser_read returned this at \d{4}-\d{2}-\d{2}T/);
     assert.match(back.text, /from 0 to \d+ exclusive of \d+, output limit reached/);
     assert.match(back.text, /the page went on at some length/);
     // No host path is handed over.
