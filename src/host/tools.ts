@@ -24,6 +24,7 @@ import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
 import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
 import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
+import { shellTimeout, shellTimeoutSchema } from "./shell-timeout.ts";
 import { formatExec } from "./exec-format.ts";
 import type { TellContext } from "./tell.ts";
 import { ensureService, needsServiceValidation } from "./box-service.ts";
@@ -986,10 +987,7 @@ export function buildTools(
               type: "string",
               description: "Directory to run in. Defaults to the box home directory.",
             },
-            timeout_ms: {
-              type: "integer",
-              description: "Kill the command after this long. Default 120000; never more than 600000.",
-            },
+            timeout_ms: shellTimeoutSchema,
             background: {
               type: "boolean", description: "Start a job. Routines wait for its exit unless service is set.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
@@ -2590,6 +2588,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "bash": {
+      const timeoutMs = shellTimeout(input);
+      if (typeof timeoutMs === "string") return { text: timeoutMs, isError: true, outcome: "refused" };
       // Attributed before it runs: a write attempt into a skill is the fact that matters, whether or not the command then succeeded.
       const command = String(input.command ?? "");
       const wrote = context.skillProvenance?.noteCommand({ command, agentId: context.agent.id, agentName: context.agent.profile.name, skills: skillsOf(context) }) ?? [];
@@ -2631,7 +2631,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       context.signal?.throwIfAborted();
       const running = box.exec(taskCommand(command, context, gated), {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
-        timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
+        timeoutMs,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
         // Isolated commands must not source saved shell state.
         session: gated.offline ? undefined : `${context.agent.id}/${context.conversation ?? MAIN_CONVERSATION}`,
@@ -2680,7 +2680,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}),
         });
       }
-      const shown = (result.still_running && context.jobWatch && routineOwner(context)?.execution ? routineJobWait + "\n" : "") + formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
+      const shown = (result.still_running && context.jobWatch && routineOwner(context)?.execution ? routineJobWait + "\n" : "") + formatExec(result, timeoutMs, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
       return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""),
