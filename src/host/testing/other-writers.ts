@@ -32,7 +32,7 @@ export const otherWriters = new Map<string, string>([
   ["boxd/job-service.ts", "createWriteStream:2 renameSync writeFileSync"],
   ["boxd/log-retention.ts", "writeFileSync"],
   ["boxd/main.ts", "writeFile:2"],
-  ["boxd/shell-service.ts", "writeSync:2"],
+  ["boxd/shell-service.ts", "writeSync"],
   ["boxd/teach-service.ts", "appendLine renameSync:3 writeFileSync:3"],
   ["boxd/token-store.ts", "renameSync writeFileSync"],
   ["boxd/upload-part.ts", "rename"],
