@@ -59,7 +59,7 @@ export function formatExec(
           `asked for was not applied. For longer work, start it detached and poll it.`
         : applied !== undefined
           ? ` after ${applied}ms`
-          : "";
+          : " (the Box did not report the applied time limit)";
     parts.push(`[command timed out and was killed${capped}]`);
   }
   if (result.still_running === undefined) parts.push(`exit code: ${result.exit_code}`);

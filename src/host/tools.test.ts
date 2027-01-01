@@ -1496,3 +1496,43 @@ test("desktop confirmation binds the operation and its inputs in one policy call
     else process.env.AGENTBOX_JEV_COMPUTER_GUARD = previous;
   }
 });
+
+test("foreground shell converts explicit seconds once and never starts a conflicting command", async () => {
+  const seen: (number | undefined)[] = [];
+  const context = {
+    agent: {id:"a1", profile:{name:"Ada"}}, registry:{}, bus:{},
+    box: {exec: async (_command: string, options: {timeoutMs?:number}) => {
+      seen.push(options.timeoutMs);
+      return {stdout:"",stderr:"",exit_code:137,timed_out:true,
+        timeout_ms: options.timeoutMs && Math.min(options.timeoutMs,600000)};
+    }},
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const run = (args: object) => dispatchTool("bash", {command:"echo ok", ...args}, context);
+  for (const args of [{timeoutSeconds:1,timeout_ms:1},{timeout_seconds:2,timeoutSeconds:1},
+    {timeout_ms:1.5},{timeoutSeconds:0.0001},{timeout_seconds:"1"},{timeoutSeconds:0},{timeout_ms:-1},
+    {timeoutSeconds:Infinity},{timeout_ms:2**31},{timeout_seconds:1e20}]) {
+    const result = await run(args);
+    assert.ok(result.isError);
+    assert.match(result.text,/not started.*timeout_ms/);
+  }
+  assert.equal(seen.length,0);
+  assert.match((await run({timeoutSeconds:1.001})).text,/after 1001ms/);
+  await run({timeout_seconds:2,timeout_ms:2000,timeoutSeconds:2});
+  await run({timeout_ms:10});
+  assert.match((await run({timeout_seconds:900})).text,/600000ms.*900000ms/);
+  assert.match((await run({})).text,/did not report/);
+  assert.deepEqual(seen,[1001,2000,10,900000,undefined]);
+});
+
+test("a corrected timeout reaches the real shell with the same units through a wrapper", async () => {
+  const {runShell} = await import("../boxd/shell-service.ts");
+  const context = {
+    agent: {id:"a1",profile:{name:"Ada"}}, registry:{}, bus:{},
+    box:{exec:(command:string, options:{timeoutMs?:number}) => runShell({command,timeout_ms:options.timeoutMs})},
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  for (const command of ["sleep 2","sh -c 'sleep 2'"]) {
+    const result = await dispatchTool("bash",{command,timeout_seconds:0.1},context);
+    assert.equal(result.processStatus,"timeout");
+    assert.match(result.text,/after 100ms/);
+  }
+});
