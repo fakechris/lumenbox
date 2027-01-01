@@ -159,6 +159,13 @@ test("a sign-in through a door: the start is taken once, its code works once, wi
   const lateCode = codeOf(sign.finish(late.id, { kind: "asked", identity: "ding:bob" }));
   clock.ms += CODE_TTL_MS + 1;
   assert.equal(sign.exchange(lateCode, verifier, { redirectUri: "lumenbox://oauth/callback?keep=1" }), undefined, "a minute");
+  const declined = begin(); sign.take(declined.id);
+  const declinedCode = codeOf(sign.finish(declined.id, { kind: "asked", identity: "ding:bob" }));
+  const other = begin(); sign.take(other.id);
+  const otherCode = codeOf(sign.finish(other.id, { kind: "asked", identity: "ding:cy" }));
+  sign.dropAsked(["ding:bob"]);
+  assert.equal(sign.exchange(declinedCode, verifier, { redirectUri: "lumenbox://oauth/callback?keep=1" }), undefined, "turned down before the phone fetched its wait: it begins none");
+  assert.equal(sign.exchange(otherCode, verifier, { redirectUri: "lumenbox://oauth/callback?keep=1" })?.kind, "asked");
   const slow = begin();
   clock.ms += START_TTL_MS + 1;
   assert.equal(sign.take(slow.id), undefined, "a start lasts ten minutes");

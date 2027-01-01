@@ -938,8 +938,9 @@ hours and when it was said; it goes when the device ends, and when the gateway a
 
 `join-waits.json` (docs/106 §8.1, mode 0600, replaced whole on each change) is state: for each phone
 waiting for an Admin to let its person in, the SHA-256 of its wait token, the door, the identity the
-sign-in proved, which app and organisation the door had then, and when. A wait is removed when it is
-spent or over, seven days at most. A lost file costs those phones another sign-in. Not in `audit
+sign-in proved, which app and organisation the door had then, and when. A wait lets nobody in
+after seven days; its line goes when it is spent, and one that is over goes at its next check or when
+another wait begins. A lost file costs those phones another sign-in. Not in `audit
 export`: `activations.jsonl` has the request and who decided it, `tokens.jsonl` the device that came of it.
 
 Two more files the host keeps for its boxes are state, not records: `box-pins.json` — for each

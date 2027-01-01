@@ -56,7 +56,7 @@ test("a wait ends with the request, after seven days, with the door's app and wi
 test("a request turned down ends its waits then and there: asking again or an approval later brings none back", () => {
   const path = join(tempDir("join-waits-"), "join-waits.json"), world = office(path), waits = world.open();
   const old = ask(waits, bob)!, quiet = ask(waits, bob)!, other = ask(waits, cy)!;
-  waits.turnedDown("ding", "bob"); // the phones are closed, and nobody asks
+  waits.turnedDown("ding:bob"); // the phones are closed, and nobody asks
   const again = ask(waits, bob)!;
   assert.deepEqual(waits.check(old), { state: "ended" }, "the person's new request is not this phone's");
   world.standing.set("bob", { state: "admitted", principalId: "p-bob" });
@@ -64,6 +64,19 @@ test("a request turned down ends its waits then and there: asking again or an ap
   assert.deepEqual(restarted.check(quiet), { state: "ended" }, "let in later, and after a restart");
   assert.equal(restarted.check(again).state, "admitted");
   assert.equal(restarted.check(other).state, "asked");
+});
+
+test("an ended wait that cannot be written down takes the file with it, so a restart brings none back", () => {
+  const path = join(tempDir("join-waits-"), "join-waits.json"), world = office(path), waits = world.open();
+  const declined = ask(waits, bob)!, other = ask(waits, cy)!;
+  mkdirSync(`${path}.partial`);
+  waits.turnedDown("ding:bob");
+  world.standing.set("bob", { state: "admitted", principalId: "p-bob" });
+  assert.equal(world.open().check(declined).state, "unknown");
+  assert.match(world.logs.at(-1)!, /file was removed/);
+  rmSync(`${path}.partial`, { recursive: true });
+  ask(waits, cy);
+  assert.equal(world.open().check(other).state, "asked", "the next save writes the others again");
 });
 
 test("one person keeps five waits, and a file that cannot be used costs only the convenience", () => {

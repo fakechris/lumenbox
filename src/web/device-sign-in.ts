@@ -153,6 +153,12 @@ export class DeviceSignIns {
       (ids.includes(who.identity) && who.via !== "person") || (!signInOnly && ids.includes(who.principalId));
     for (const [key, { pairing }] of this.pairings) if (ends(pairing)) this.endPairing(key, "expired");
     for (const [key, { outcome }] of this.codes) if (outcome.kind === "person" && ends({ ...outcome, via: "sign-in" })) this.codes.delete(key);
+    this.dropAsked(ids);
+  }
+
+  /** These identities' requests to join are over: a code that would still begin a wait for one (join-waits.ts) stops now. */
+  dropAsked(identities: readonly string[]): void {
+    for (const [key, { outcome }] of this.codes) if (outcome.kind === "asked" && identities.includes(outcome.identity)) this.codes.delete(key);
   }
 
   /** Who a pairing code signs in as, once; undefined when it is not one, was used, or is over. */

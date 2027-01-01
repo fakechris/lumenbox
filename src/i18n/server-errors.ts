@@ -443,7 +443,7 @@ export const SERVER_ERRORS = {
   "err.auth-provider-unknown": ["这里没有这个登录方式，请重新选择。", "This way to sign in is not available here. Choose another."],
   "err.auth-redirect-invalid": ["redirectUri 必须是应用自己的地址：lumenbox: 开头，或桌面客户端的 http://127.0.0.1:端口。", "redirectUri must be the app's own address: a lumenbox: address, or http://127.0.0.1:<port> for a desktop client."],
   "err.auth-code-invalid": ["这次登录已失效，请重新登录。", "This sign-in is no longer valid. Sign in again."],
-  "err.join-wait-over": ["这次等待已经结束。请重新登录：已经批准的话会直接进入，否则会再次提交申请。", "This wait is over. Sign in again: if you were let in you go straight in, and if not your request is sent again."],
+  "err.join-wait-over": ["这次等待已经结束，请重新登录。如果这种登录方式不能用了，请联系管理员。", "This wait is over. Sign in again. If you can no longer sign in this way, ask an admin."],
   "err.pairing-code-invalid": ["这个二维码已失效，请换一个新的再扫。", "This QR code no longer works. Show a new one and scan that."],
   "err.refresh-superseded": ["这个刷新令牌刚在30秒内用过，设备已拿到新的令牌，什么都没有被吊销。", "This refresh token was used in the last 30 seconds: the device has the new pair, and nothing was ended."],
   "err.device-credential-needed": ["只有设备凭据能这样退出登录或接收推送；个人令牌和服务令牌请在页面上吊销，它们不会收到推送。", "Only a device credential signs itself out this way or is woken by push; revoke a personal or service token on the page — it is never woken."],

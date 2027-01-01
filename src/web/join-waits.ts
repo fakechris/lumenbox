@@ -17,7 +17,7 @@
  * costs the convenience: the phone signs in again, as before there were waits.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 export const WAIT_PREFIX = "lbxw_";
 export const WAIT_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -74,6 +74,20 @@ export class JoinWaits {
     renameSync(partial, this.path);
   }
 
+  /**
+   * Waits ended, which a restart must not bring back. Where that cannot be written the whole file goes: the other phones
+   * wait on until a restart, or until the next save writes them again. Never in the way of what else ends with an access.
+   */
+  private saveEnded(): void {
+    try { this.save(); } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      try {
+        if (this.path !== undefined) rmSync(this.path, { force: true });
+        this.log(`join waits: not written (${why}), so the file was removed; phones that wait for an Admin sign in again after a restart`);
+      } catch { this.log(`join waits: an ended wait is still on disk (${why})`); }
+    }
+  }
+
   private over(wait: StoredWait): boolean { return this.now() - wait.at >= WAIT_TTL_MS; }
 
   /** A wait begins: the token is in the answer and nowhere else. Undefined when it cannot be kept; the person then signs in again once they are let in. */
@@ -108,11 +122,11 @@ export class JoinWaits {
   }
 
   /** An Admin turned this request down: its waits are over now, and each phone is told so when it asks. */
-  turnedDown(providerId: string, subject: string): void {
-    const ended = [...this.waits.values()].filter(wait => wait.identity === `${providerId}:${subject}`);
+  turnedDown(identity: string): void {
+    const ended = [...this.waits.values()].filter(wait => wait.identity === identity);
     if (ended.length === 0) return;
     for (const wait of ended) this.waits.set(wait.hash, { ...wait, turnedDown: true });
-    try { this.save(); } catch (error) { this.log(`join waits: a request turned down is not written down (${error instanceof Error ? error.message : String(error)})`); }
+    this.saveEnded();
   }
 
   /** These sign-ins' access ended: a wait of theirs must not make a device afterwards. */
@@ -120,7 +134,6 @@ export class JoinWaits {
     const gone = [...this.waits.values()].filter(wait => identities.includes(wait.identity));
     if (gone.length === 0) return;
     for (const wait of gone) this.waits.delete(wait.hash);
-    // Never in the way of what else ends with the access: this server has let go of them either way.
-    try { this.save(); } catch (error) { this.log(`join waits: an ended wait is still on disk (${error instanceof Error ? error.message : String(error)})`); }
+    this.saveEnded();
   }
 }
