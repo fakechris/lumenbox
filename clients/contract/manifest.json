@@ -1583,8 +1583,8 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "17f855499fc72b6fe5877f6a02b02443b66a2957e0f8b0a379a52801ab5990b4",
-      "bytes": 167
+      "sha256": "20bed7a31e410e732d8f94acfe43c0a361e357d357e0c6806cdd33d352d68373",
+      "bytes": 161
     },
     {
       "path": "examples/errors/refresh-superseded.json",

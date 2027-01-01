@@ -3001,7 +3001,7 @@
   "contract/examples/errors/join-wait-over.json": "5d2b7fac5b2e05e4782df55af021e457141f806b2c76fa8c870cd3f759ce7b0b",
   "contract/examples/errors/link-expired.json": "34871dbdf0d6fcbd1ae3cd91f5baaf86f3e665d728a8745b4de053480935b371",
   "contract/examples/errors/model-not-configured.json": "5b37ca470085f93313741aedfd39d5a0e1b4f00ae33a39e1e23f724c12a668f3",
-  "contract/examples/errors/pairing-code-invalid.json": "17f855499fc72b6fe5877f6a02b02443b66a2957e0f8b0a379a52801ab5990b4",
+  "contract/examples/errors/pairing-code-invalid.json": "20bed7a31e410e732d8f94acfe43c0a361e357d357e0c6806cdd33d352d68373",
   "contract/examples/errors/refresh-superseded.json": "d57fdfee0db359f3fe85f14402e2f23023f0ccdb54c5892f6f44bb98db9de733",
   "contract/examples/errors/reply-recovery-refused.json": "08f7198d3cb223b69358f9bebedd993ab7fedd06ba8762870846f070b3fb8cf6",
   "contract/examples/errors/sign-in-limited.json": "8e164e67cea7f36e162493cad0ed258fab691cfb0ac7ccde9fbf2f2de32897ba",
