@@ -4833,3 +4833,40 @@ test("restored evidence stays visible across small follow-ups without repeated r
     cleanup();
   }
 });
+
+test("parallel image results retain source order when the second download finishes first", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({name:"Ada"});
+    const bus = new TestBus(registry, async () => {});
+    const paths = ["left", "right"].map(side => "/home/box/work/" + side + "/same.png");
+    const {box} = stubBox();
+    const finished: string[] = [];
+    let release!: () => void;
+    const downloaded = new Promise<void>(resolve => { release = resolve; });
+    const png = (n:number) => Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,n]).toString("base64");
+    Object.assign(box, {downloadFile: async (path:string) => {
+      if (path === paths[0]) await downloaded;
+      else release();
+      finished.push(path);
+      return {path, base64:png(paths.indexOf(path))};
+    }});
+    const capture: Capture = {params:[]};
+    const {client} = stubClient([message(paths.map((path,i)=>toolUseBlock("read_file",{path},"pic"+i)), "tool_use"),
+      message([textBlock("Compared.")])], capture);
+    await runTurn(ada, [{id:"images",fromId:"user",fromName:"user",text:"Compare",priority:false,receivedAt:""}],
+      new AbortController().signal,{client,registry,bus,box,resolution:undefined});
+    assert.deepEqual(finished,[paths[1],paths[0]]);
+    const results = capture.params.at(-1)!.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(b => b.type === "tool_result");
+    assert.equal(results.length,2);
+    for (const [i,result] of results.entries()) {
+      assert.equal(result.tool_use_id,"pic"+i);
+      assert.ok(Array.isArray(result.content));
+      const [file,label,image] = result.content;
+      assert.ok(file?.type==="text" && file.text.includes(paths[i]!));
+      assert.ok(label?.type==="text" && label.text===`Image ${i+1} from tool result ${i+1}`);
+      assert.ok(image?.type==="image" && image.source.type==="base64" && image.source.data===png(i));
+    }
+  } finally { cleanup(); }
+});
