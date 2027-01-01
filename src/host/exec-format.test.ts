@@ -16,3 +16,14 @@ test("a finished command reads as before; one still running names its job first 
   assert.match(stillRunningNote({ job_id: "job-1", pid: 1, log_path: "/l" }, 10_000, "wake"), /do not wait for it or poll it/);
   assert.match(stillRunningNote({ job_id: "job-1", pid: 1, log_path: "/l" }, 10_000, "record"), /next turn opens with a note/);
 });
+
+test("both previews retain diagnostics and legacy truncation notices without damaging Unicode or ordinary CRLF", () => {
+  const progress = "building\r\n1%\r9%\r100%\r\nwarning\rfailed\n";
+  const stdout = progress + "😀".repeat(12000) + "ERR\n[full output kept: /log]";
+  const stderr = "start" + "😀".repeat(7000) + "[stderr truncated: 99 more bytes]";
+  const view = formatExec({ stdout, stderr, timed_out: false, exit_code: 1 });
+  assert.ok(view.includes("building\r\n100%\r\nwarning\rfailed\n"));
+  assert.ok(view.includes("ERR\n[full output kept: /log]"));
+  assert.ok(view.endsWith("[stderr truncated: 99 more bytes]"));
+  assert.equal(Buffer.from(view).toString(), view);
+});

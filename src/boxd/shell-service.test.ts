@@ -173,7 +173,7 @@ test("output is capped as it arrives, not after the whole stream is held", () =>
   assert.equal(output.retained() + output.discarded(), 64 * 1024 * 1024, "every byte is accounted for");
 
   const text = output.toString("stdout");
-  assert.match(text, /\[stdout truncated: \d+ more bytes\]/);
+  assert.match(text, /\[stdout truncated: \d+ bytes omitted from middle\]/);
   assert.ok(text.length < MAX_OUTPUT_BYTES + 200);
 
   // Under the cap nothing is dropped and nothing is appended.
@@ -397,4 +397,19 @@ test("a command past its foreground window runs on as a job, with what it said s
   const plain = await runShell({ command: "echo whole", foreground_ms: 50, timeout_ms: 5_000 });
   assert.equal(plain.still_running, undefined);
   assert.match(plain.stdout, /whole/);
+});
+
+test("wrapped previews retain real stream ends without splitting UTF-8 or altering the spool", () => {
+  const dir = tempDir("preview-");
+  try {
+    const out = new BoundedOutput(dir, "stream");
+    const data = Buffer.from("首" + "😀甲".repeat(950000) + "末尾错误");
+    for (let i = 0; i < data.length; i += 8191) out.push(data.subarray(i, i + 8191));
+    out.close();
+    const preview = out.toString("stderr");
+    assert.ok(preview.startsWith("首") && preview.includes("末尾错误"));
+    assert.ok(!preview.includes("�"));
+    assert.deepEqual(readFileSync(join(dir, "stream")), data);
+    assert.equal(out.retained() + out.discarded(), data.length);
+  } finally { rmSync(dir, {recursive:true, force:true}); }
 });

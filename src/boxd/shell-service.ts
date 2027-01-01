@@ -7,6 +7,7 @@
  * why the box should never be given credentials you would not hand to the model.
  */
 
+import { StringDecoder } from "node:string_decoder";
 import { envNumber } from "./desktop-resources.ts";
 import type { ChildProcess } from "node:child_process";
 import { scopedSpawn, stopSupervisor } from "./scope-supervisor.ts";
@@ -100,11 +101,12 @@ export const SPILL_AT_BYTES = envNumber("BOXD_SPILL_AT_BYTES", DURABLE_RESULT_CH
  * allowance and kill the daemon before it had anything to return, which reads as the box crashing
  * rather than as a command producing too much output.
  *
- * The head is kept, which is what the cap always did. Whether the *tail* would be more useful for a
- * failing build is a real question and a separate one; this only stops the daemon dying.
+ * Once full, the first third stays fixed and the rest is a circular buffer.
+ * The spool takes the original bytes before the preview can overwrite them.
  */
 export class BoundedOutput {
-  private readonly chunks: Buffer[] = [];
+  private bytes = Buffer.alloc(0);
+  private cursor = 0;
   private kept = 0;
   private dropped = 0;
   /** Everything the command wrote, including what neither the cap nor the host will show. */
@@ -149,7 +151,7 @@ export class BoundedOutput {
     const path = join(this.spoolDir, this.spoolName);
     this.spool = openSync(path, "w");
     this.spoolPath = path;
-    for (const chunk of this.chunks) this.append(this.spool, chunk);
+    this.append(this.spool, this.bytes.subarray(0, this.kept));
   }
 
   push(chunk: Buffer): void {
@@ -165,15 +167,20 @@ export class BoundedOutput {
       }
     }
 
-    const room = MAX_OUTPUT_BYTES - this.kept;
-    if (room <= 0) {
-      this.dropped += chunk.length;
-      return;
+    if (this.seen > this.bytes.length && this.bytes.length < MAX_OUTPUT_BYTES) {
+      const next = Buffer.allocUnsafe(Math.min(MAX_OUTPUT_BYTES, Math.max(this.seen, 1024, this.bytes.length * 2)));
+      this.bytes.copy(next, 0, 0, this.kept);
+      this.bytes = next;
     }
-    const take = chunk.length <= room ? chunk : chunk.subarray(0, room);
-    this.chunks.push(take);
-    this.kept += take.length;
-    this.dropped += chunk.length - take.length;
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (this.cursor === MAX_OUTPUT_BYTES) this.cursor = Math.floor(MAX_OUTPUT_BYTES / 3);
+      const n = chunk.copy(this.bytes, this.cursor, offset);
+      this.cursor += n;
+      offset += n;
+    }
+    this.kept = Math.min(this.seen, MAX_OUTPUT_BYTES);
+    this.dropped = this.seen - this.kept;
   }
 
   /** Closes the spool. Safe to call when there never was one. */
@@ -198,7 +205,7 @@ export class BoundedOutput {
   }
 
   toString(label: string): string {
-    const text = Buffer.concat(this.chunks).toString("utf8");
+
     // The pointer rides whenever a file exists, not only when the daemon dropped
     // something — because the trimming that loses most output happens upstream, and a
     // result that arrives whole here can still reach the model in pieces. It goes
@@ -207,8 +214,16 @@ export class BoundedOutput {
       this.spoolPath === undefined
         ? ""
         : `\n\n[${SPILL_MARKER} ${this.spoolPath} — all ${this.seen} bytes of ${label}]`;
-    if (this.dropped === 0) return `${text}${where}`;
-    return `${text}\n\n[${label} truncated: ${this.dropped} more bytes]${where}`;
+    if (this.dropped === 0) return this.bytes.toString("utf8", 0, this.kept) + where;
+    const front = Math.floor(MAX_OUTPUT_BYTES / 3);
+    const tail = Buffer.concat([this.bytes.subarray(this.cursor), this.bytes.subarray(front, this.cursor)]);
+    // Do not manufacture replacement characters at either side of a UTF-8 cut.
+    const head = new StringDecoder("utf8").write(this.bytes.subarray(0, front));
+    let start = 0;
+    while (start < 3 && (tail[start]! & 0xc0) === 0x80) start++;
+    const omitted = this.dropped + start + Math.max(0, front - Buffer.byteLength(head));
+    return head + "\n[… middle omitted …]\n" + tail.toString("utf8", start) +
+      `\n\n[${label} truncated: ${omitted} bytes omitted from middle]${where}`;
   }
 }
 

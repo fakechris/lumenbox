@@ -8,11 +8,16 @@
 import type { JobStartedResult } from "../protocol/index.ts";
 import type { OnEnd } from "./job-end.ts";
 
-/** Keeps both ends of a long text, the middle noted as omitted — the same cut the tool results use. */
+/** Collapse only complete lines of bare percentage redraws. Raw spools stay intact. */
 function truncate(text: string, max: number): string {
+  if (text.includes("\r")) {
+    text = text.replace(/(^|\n)(?:\r?(?:100|\d{1,2})%\r)((?:(?:100|\d{1,2})%\r)*)(100|\d{1,2})%(?=\r?\n|$)/g, "$1$3%");
+  }
   if (text.length <= max) return text;
-  const half = Math.floor(max / 2);
-  return `${text.slice(0, half)}\n\n... [${text.length - max} characters omitted] ...\n\n${text.slice(text.length - half)}`;
+  let front = Math.floor(max / 3), back = text.length - (max - front);
+  if (/[\uD800-\uDBFF]/.test(text[front - 1]!)) front--;
+  if (/[\uDC00-\uDFFF]/.test(text[back]!)) back++;
+  return `${text.slice(0, front)}\n\n... [${back - front} characters omitted] ...\n\n${text.slice(back)}`;
 }
 
 export function stillRunningNote(job: JobStartedResult, foregroundMs: number, onEnd: OnEnd = "wake_on_failure"): string {
