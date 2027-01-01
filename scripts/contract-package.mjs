@@ -16,6 +16,7 @@
  *                                           these without failing and shows `.other(raw)`.
  *   vectors/noise-cacophony.json          the Noise specification's NK and IK vectors
  *   vectors/noise-relay.json              NK pairing and IK reconnect with prologue `lumenbox-relay/1`
+ *   vectors/pairing-code.json             a phone asking what a scanned code is, and the Mac's four answers
  *   vectors/records.json                  chunk framing at the 65,509-byte boundary, and records to refuse
  *   vectors/mux.json                      a multiplexed exchange whose flow control runs out of window
  *   vectors/installation-id.json          a personal installation's `Meta.installation.id` from its host public key
@@ -46,7 +47,7 @@ import { hermeticEnv } from "./test-env.mjs";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const PACKAGE_DIR = "clients/contract";
 /** Raise with any change to what the package holds; the surface ratchet refuses a change without it. */
-export const PACKAGE_REVISION = 30;
+export const PACKAGE_REVISION = 31;
 const OPENAPI = "docs/api/v1.openapi.json";
 const CAPTURED_FROM = ["src/web/client-api/contract.test.ts", "src/web/client-api/contract-errors.test.ts", "src/web/client-api/conversations.test.ts"];
 
@@ -245,6 +246,7 @@ export async function buildPackage(captured, root = ROOT) {
 
   add("vectors/noise-cacophony.json", json({ about: "The Noise specification's vectors (Revision 34), unmodified. messages[0..1] the handshake; then transport, initiator → responder at even indexes.", vectors: vectors.CACOPHONY_VECTORS }), { role: "vectors" });
   add("vectors/noise-relay.json", json({ about: "This relay's handshakes from fixed keys, prologue lumenbox-relay/1 (hex of its UTF-8): NK pairing with the pair_hello / pair_ready payloads, IK reconnect with an empty payload and the admission; two transport messages each way.", vectors: vectors.relayVectors() }), { role: "vectors" });
+  add("vectors/pairing-code.json", json({ about: "A phone asks a Mac what a scanned code is, without spending it: the NK handshake of a pairing, with { describe, pairSecret } in pair_hello and a PairingCodeDescription (openapi/v1.openapi.json) in pair_ready; one per status. No transport message follows.", vectors: vectors.pairingCodeVectors() }), { role: "vectors" });
   add("vectors/records.json", json({ about: "Chunk framing under a fixed key from nonce 0: plaintext chunk kind(1) flags(1) totalLength(u32 BE) streamId(u32 BE) data(<= maxChunkData); wire (u16 BE length || ciphertext)+. flags: 1 first, 2 final. A large plaintext is byte i = i mod 251.", ...vectors.recordVectors() }), { role: "vectors" });
   add("vectors/installation-id.json", json({ about: "A personal installation's Meta.installation.id: \"key_\" + base64url(first 16 bytes of SHA-256(UTF-8 domain || 32-byte host public key)). hostPub is base64url, as the pairing QR code's fragment carries it.", ...vectors.installationIdVectors() }), { role: "vectors" });
   add("vectors/mux.json", json({ about: "A phone's and a host's multiplexer over the IK session of noise-relay.json (each direction's transport cipher from nonce 0), window 16 bytes: every wire record in the order sent, and what it decrypts to.", ...(await vectors.muxVectors()) }), { role: "vectors" });
@@ -305,7 +307,12 @@ export async function checkPackage(dir = join(ROOT, PACKAGE_DIR), root = ROOT) {
   const vectors = await import(pathToFileURL(join(root, "src/mobile-relay/contract-vectors.ts")).href);
   // What the apps vendor is the file on disk: that is what is replayed, not this tree's rebuild of it.
   const read = path => JSON.parse(existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : built.get(path));
-  for (const vector of [...read("vectors/noise-cacophony.json").vectors, ...read("vectors/noise-relay.json").vectors]) out.push(...vectors.replayHandshake(vector));
+  for (const vector of [...read("vectors/noise-cacophony.json").vectors, ...read("vectors/noise-relay.json").vectors, ...read("vectors/pairing-code.json").vectors]) out.push(...vectors.replayHandshake(vector));
+  // And what the Mac says in the channel is the same answer as the operation's.
+  for (const vector of read("vectors/pairing-code.json").vectors) {
+    const answer = JSON.parse(Buffer.from(vector.messages[1].payload, "hex").toString("utf8"));
+    for (const problem of problems(doc, { $ref: "#/components/schemas/PairingCodeDescription" }, answer, true)) out.push(`vectors/pairing-code.json: ${problem}`);
+  }
   out.push(...vectors.replayRecords(read("vectors/records.json")));
   out.push(...(await vectors.replayMux(read("vectors/mux.json"))));
   out.push(...vectors.replayInstallationIds(read("vectors/installation-id.json")));

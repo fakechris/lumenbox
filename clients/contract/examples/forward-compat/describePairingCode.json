@@ -1,0 +1,22 @@
+{
+  "status": "added-later",
+  "installation": {
+    "mode": "added-later",
+    "id": "box_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tg",
+    "name": "box.example.test",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "account": {
+    "name": "Dee",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "expiresInSeconds": 119,
+  "expiresAt": "2026-11-28T10:02:00Z",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

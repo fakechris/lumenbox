@@ -25,6 +25,8 @@ import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, type DeviceHolder, DeviceStore } from "../device-credentials.ts";
 import { DeviceSignIns, type PairingFor } from "../device-sign-in.ts";
+import type { CodeLook } from "../../mobile-relay/ended-codes.ts";
+import { installationOf, pairingCodeOf } from "./pairing-code.ts";
 import { ownerMark, reachOf } from "../reach.ts";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { McpTokenStore } from "../mcp-tokens.ts";
@@ -244,6 +246,7 @@ export function mountClientApi(server: {
     },
     exchange: (code, verifier, check) => signIns.exchange(code, verifier, check),
     pair: code => signIns.pair(code),
+    lookAtPairing: code => signIns.lookAtPairing(code),
     holds,
     signIn: input => devices.signIn(input),
     credentialOf: token => { const found = devices.clientFor(token, holds); return "credential" in found ? found.credential : undefined; },
@@ -420,7 +423,10 @@ export function mountClientApi(server: {
       remove: (id: string, by: string, may: (device: { principalId: string }) => boolean) => { const done = devices.remove(id, "removed", by, may); if (done) ended(); return done; },
     },
     /** The relay's half (phone-relay.ts, INV-2327): a phone paired in personal mode is a device of this store, judged by the same `holds`. */
-    relayDevices: { store: devices, holds: privateDevice, ended },
+    relayDevices: {
+      store: devices, holds: privateDevice, ended,
+      describe: (look: CodeLook<PairingFor>) => pairingCodeOf(look, { installation: () => installationOf(deps), person: deps.person, holds: privateDevice }),
+    },
     /**
      * Somebody's access ended — a directory sync's *left*, an Admin removing them, a sign-out everywhere: their
      * devices end now (`signInOnly`: only those made from these sign-ins), and their open streams and desktops close.

@@ -16,6 +16,7 @@ import {
   startNkInitiator,
   type X25519Keypair,
 } from "./noise.ts";
+import type { CodeLook } from "./ended-codes.ts";
 import {
   fromBase64Url,
   type PairedDeviceRecord,
@@ -37,6 +38,8 @@ export interface HostConnectorOptions {
   readonly getDirectCandidates?: () => { readonly revision: number; readonly urls: readonly string[] } | undefined;
   readonly getRelayConfig?: () => { readonly revision: number; readonly relayUrl: string | null } | undefined;
   readonly offerManager: PairingOfferManager;
+  /** What a phone that scanned a code is told about it before it pairs (`describe` in its request); nothing is spent. Absent: such a request is refused. */
+  readonly describeOffer?: (look: CodeLook<unknown>) => Readonly<Record<string, unknown>>;
   readonly deviceStore: PairedDeviceStore;
   readonly handlers: HostMuxHandlers;
   readonly initialWindowBytes?: number;
@@ -121,7 +124,12 @@ function attachHostSessionAdmission(
             prologue: LUMENBOX_RELAY_PROLOGUE,
             responsePayload: (clientPayload) => {
               const req = parseObject(Buffer.from(clientPayload).toString("utf8"));
-              if (!req || typeof req.pairSecret !== "string" || typeof req.deviceStaticPub !== "string") {
+              // "What is this code?": answered in the channel, and the code still works after it. The envelope is `pair_hello`'s own,
+              // so an older relay carries it; an older Mac refuses it for having no `deviceStaticPub`, before it spends anything.
+              if (req?.describe === true && typeof req.pairSecret === "string" && req.deviceStaticPub === undefined && options.describeOffer) {
+                return Buffer.from(JSON.stringify(options.describeOffer(options.offerManager.look(fromBase64Url(req.pairSecret)))), "utf8");
+              }
+              if (!req || req.describe !== undefined || typeof req.pairSecret !== "string" || typeof req.deviceStaticPub !== "string") {
                 throw new NoiseError("invalid_pair_request", "Missing pairSecret or deviceStaticPub");
               }
               const redeemed = options.offerManager.redeem(fromBase64Url(req.pairSecret));
@@ -420,6 +428,58 @@ async function openClientTransportChannel(options: {
   return { ws, mode: "relay" };
 }
 
+/** One request to the Mac a QR code names and its answer, both inside a `Noise_NK` channel of their own. */
+async function askHost(offer: ParsedPairingOffer, request: Readonly<Record<string, unknown>>): Promise<{ answer: Record<string, unknown>; mode: "direct" | "relay" }> {
+  const { ws, mode } = await openClientTransportChannel({
+    directUrls: offer.directUrls,
+    relayUrl: offer.relayUrl,
+    routeId: offer.routeId,
+  });
+
+  try {
+    const { message1, state } = startNkInitiator({
+      responderStaticPublicKey: offer.hostPublicKey,
+      prologue: LUMENBOX_RELAY_PROLOGUE,
+      payload: Buffer.from(JSON.stringify(request), "utf8"),
+    });
+
+    const answer = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      let done = false;
+      ws.onText((text) => {
+        if (done) return;
+        try {
+          const env = parseObject(text);
+          if (env?.type !== "pair_ready" || typeof env.message !== "string" || !env.message) return;
+          done = true;
+          const { payload, session } = state.completeMessage2(fromBase64Url(env.message));
+          session.destroy();
+          const replyObj = parseObject(Buffer.from(payload).toString("utf8"));
+          if (!replyObj) throw new Error("Invalid pairing response payload");
+          resolve(replyObj);
+        } catch (err) {
+          done = true;
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+      ws.onClose((code, reason) => {
+        if (!done) {
+          done = true;
+          reject(new Error(`Pairing closed (${code}: ${reason})`));
+        }
+      });
+      ws.sendText(JSON.stringify({ type: "pair_hello", message: toBase64Url(message1) }));
+    });
+    return { answer, mode };
+  } finally {
+    ws.close(1000, "Pairing finished");
+  }
+}
+
+/** What a scanned QR code is, from the Mac that showed it, without spending it. Rejects when the Mac is older than the question: pair as before. */
+export async function describeOfferFromPhone(offer: ParsedPairingOffer): Promise<Record<string, unknown>> {
+  return (await askHost(offer, { describe: true, pairSecret: toBase64Url(offer.pairSecret) })).answer;
+}
+
 /**
  * Pairs a phone using a parsed `#fragment` QR offer (`Noise_NK`) and registers `deviceKeypair`.
  */
@@ -431,70 +491,16 @@ export async function pairPhoneWithOffer(options: {
   /** More for the host in the pairing request: a step-up key (`stepUpKeyId`, `stepUpPublicKey`, docs/110 §4). */
   extra?: Readonly<Record<string, string>>;
 }): Promise<{ deviceId: string; connId: string; scopes: string[]; mode: "direct" | "relay"; reply: Record<string, unknown> }> {
-  const { ws, mode } = await openClientTransportChannel({
-    directUrls: options.offer.directUrls,
-    relayUrl: options.offer.relayUrl,
-    routeId: options.offer.routeId,
+  const { answer: reply, mode } = await askHost(options.offer, {
+    ...options.extra,
+    pairSecret: toBase64Url(options.offer.pairSecret),
+    deviceStaticPub: toBase64Url(options.deviceKeypair.publicKey),
+    deviceName: options.deviceName,
+    platform: options.platform,
   });
-
-  try {
-    const reqJson = Buffer.from(
-      JSON.stringify({
-        ...options.extra,
-        pairSecret: toBase64Url(options.offer.pairSecret),
-        deviceStaticPub: toBase64Url(options.deviceKeypair.publicKey),
-        deviceName: options.deviceName,
-        platform: options.platform,
-      }),
-      "utf8",
-    );
-    const { message1, state } = startNkInitiator({
-      responderStaticPublicKey: options.offer.hostPublicKey,
-      prologue: LUMENBOX_RELAY_PROLOGUE,
-      payload: reqJson,
-    });
-
-    const reply = await new Promise<{ deviceId: string; connId: string; scopes: string[]; reply: Record<string, unknown> }>(
-      (resolve, reject) => {
-        let done = false;
-        ws.onText((text) => {
-          if (done) return;
-          try {
-            const env = parseObject(text);
-            if (env?.type !== "pair_ready" || typeof env.message !== "string" || !env.message) return;
-            done = true;
-            const { payload, session } = state.completeMessage2(fromBase64Url(env.message));
-            session.destroy();
-            const replyObj = parseObject(Buffer.from(payload).toString("utf8"));
-            if (!replyObj || typeof replyObj.deviceId !== "string" || typeof replyObj.connId !== "string") {
-              throw new Error("Invalid pairing response payload");
-            }
-            resolve({
-              deviceId: replyObj.deviceId,
-              connId: replyObj.connId,
-              scopes: Array.isArray(replyObj.scopes)
-                ? replyObj.scopes.filter((s): s is string => typeof s === "string")
-                : [],
-              reply: replyObj,
-            });
-          } catch (err) {
-            done = true;
-            reject(err instanceof Error ? err : new Error(String(err)));
-          }
-        });
-        ws.onClose((code, reason) => {
-          if (!done) {
-            done = true;
-            reject(new Error(`Pairing closed (${code}: ${reason})`));
-          }
-        });
-        ws.sendText(JSON.stringify({ type: "pair_hello", message: toBase64Url(message1) }));
-      },
-    );
-    return { ...reply, mode };
-  } finally {
-    ws.close(1000, "Pairing finished");
-  }
+  if (typeof reply.deviceId !== "string" || typeof reply.connId !== "string") throw new Error("Invalid pairing response payload");
+  const scopes = Array.isArray(reply.scopes) ? reply.scopes.filter((s): s is string => typeof s === "string") : [];
+  return { deviceId: reply.deviceId, connId: reply.connId, scopes, mode, reply };
 }
 
 export interface ConnectedPhoneSession {

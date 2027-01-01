@@ -29,6 +29,7 @@ import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { SEND_SCHEMAS, SIDECHAT_OPERATION } from "./schema-send.ts";
+import { PAIRING_CODE_OPERATION, PAIRING_CODE_SCHEMAS } from "./schema-pairing-code.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { REPLY_OPERATIONS, REPLY_SCHEMAS } from "./schema-reply.ts";
 import { AGENT_UNREAD_FIELDS, CONVERSATION_UNREAD_FIELDS, UNREAD_OPERATIONS, UNREAD_SCHEMAS } from "./schema-unread.ts";
@@ -42,7 +43,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 35;
+export const API_REVISION = 36;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -303,6 +304,7 @@ export const SCHEMAS = {
     stepUpKeyId: text("As in `OAuthExchange`.", { maxLength: 100, pattern: "^[A-Za-z0-9._:-]{1,100}$" }),
     stepUpPublicKey: text("As in `OAuthExchange`.", { maxLength: 400, pattern: "^[A-Za-z0-9_-]+$" }),
   }, ["code", "deviceName", "platform"]),
+  ...PAIRING_CODE_SCHEMAS,
   TokenRefresh: request("A device's refresh token, for a new pair.", {
     refreshToken: text("The refresh token (`lbxr_…`) the device holds now.", { maxLength: 200 }),
   }, ["refreshToken"]),
@@ -781,6 +783,7 @@ export const OPERATIONS = [
       "their request waits for an Admin and no credential is issued. A code that does not work counts as a sign-in try.",
     ].join(" "),
   },
+  PAIRING_CODE_OPERATION,
   {
     operationId: "pairDevice", method: "POST", path: "/auth/pair", auth: "none", tier: "stable", response: "DeviceSignIn", requestBody: "DevicePairing",
     secret: true, signIn: true, errors: ["pairing-code-invalid", "access-removed", "sign-in-limited"],

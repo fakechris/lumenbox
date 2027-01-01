@@ -74,6 +74,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "Meta": { try decode(Components.Schemas.Meta.self, $0) },
     "Notification": { try decode(Components.Schemas.Notification.self, $0) },
     "OAuthStarted": { try decode(Components.Schemas.OAuthStarted.self, $0) },
+    "PairingCodeDescription": { try decode(Components.Schemas.PairingCodeDescription.self, $0) },
     "Routine": { try decode(Components.Schemas.Routine.self, $0) },
     "RoutinePage": { try decode(Components.Schemas.RoutinePage.self, $0) },
     "RoutineRunPage": { try decode(Components.Schemas.RoutineRunPage.self, $0) },

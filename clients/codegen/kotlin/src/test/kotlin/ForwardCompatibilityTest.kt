@@ -47,6 +47,7 @@ import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.generated.models.PairingCodeDescription
 import com.lumenopen.lumenbox.generated.models.Routine
 import com.lumenopen.lumenbox.generated.models.RoutinePage
 import com.lumenopen.lumenbox.generated.models.RoutineRunPage
@@ -119,6 +120,7 @@ class ForwardCompatibilityTest {
         "Meta" to Meta.serializer(),
         "Notification" to Notification.serializer(),
         "OAuthStarted" to OAuthStarted.serializer(),
+        "PairingCodeDescription" to PairingCodeDescription.serializer(),
         "Routine" to Routine.serializer(),
         "RoutinePage" to RoutinePage.serializer(),
         "RoutineRunPage" to RoutineRunPage.serializer(),

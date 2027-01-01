@@ -7,6 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { type CodeLook, codeHash, EndedCodes, type EndedWhy } from "./ended-codes.ts";
 import {
   generateX25519Keypair,
   isCanonicalX25519PublicKey,
@@ -137,6 +138,8 @@ export interface ParsedPairingOffer {
 
 interface StoredOffer {
   readonly secret: Buffer;
+  /** Of the whole `pairSecret` as the QR code carries it. */
+  readonly hash: string;
   readonly expiresAtMs: number;
   readonly holder: unknown;
 }
@@ -147,21 +150,29 @@ interface StoredOffer {
  */
 export class PairingOfferManager {
   private readonly offers = new Map<string, StoredOffer>();
+  private readonly ended: EndedCodes;
   private readonly ttlMs: number;
   private readonly now: () => number;
 
   constructor(options?: { ttlMs?: number; now?: () => number }) {
     this.ttlMs = options?.ttlMs ?? DEFAULT_PAIR_OFFER_TTL_MS;
     this.now = options?.now ?? (() => Date.now());
+    this.ended = new EndedCodes(this.now);
   }
 
   private pruneExpired(nowMs: number): void {
     for (const [id, offer] of this.offers) {
       if (offer.expiresAtMs <= nowMs) {
-        offer.secret.fill(0);
-        this.offers.delete(id);
+        this.end(id, offer, "expired");
       }
     }
+  }
+
+  /** The offer is over: its secret is wiped, and only why, beside its hash, is kept for a phone that scans it late. */
+  private end(id: string, offer: StoredOffer, why: EndedWhy): void {
+    this.ended.note(offer.hash, why, why === "expired" ? offer.expiresAtMs : undefined);
+    offer.secret.fill(0);
+    this.offers.delete(id);
   }
 
   mintOffer(input: {
@@ -178,7 +189,7 @@ export class PairingOfferManager {
     const secret = randomBytes(32);
     const secretWithId = Buffer.concat([Buffer.from(offerId, "utf8"), Buffer.from(":"), secret]);
     const expiresAtMs = nowMs + this.ttlMs;
-    this.offers.set(offerId, { secret, expiresAtMs, holder: input.holder });
+    this.offers.set(offerId, { secret, hash: codeHash(secretWithId), expiresAtMs, holder: input.holder });
 
     const params = new URLSearchParams();
     params.set("hostPub", toBase64Url(input.hostPublicKey));
@@ -200,20 +211,31 @@ export class PairingOfferManager {
 
   /** Spends the secret, once, in its time: whom its offer was minted for; undefined when it is not one, was used, or is over. */
   redeem(pairSecretBytes: Uint8Array): { holder: unknown } | undefined {
+    const live = this.live(pairSecretBytes);
+    if (live === undefined) return undefined;
+    this.end(live.id, live.offer, "used");
+    return { holder: live.offer.holder };
+  }
+
+  /** What the secret is, without spending it: a phone reads this before the person confirms (docs/110 §3.2.1). */
+  look(pairSecretBytes: Uint8Array): CodeLook<unknown> {
+    const live = this.live(pairSecretBytes);
+    if (live !== undefined) return { status: "ready", holder: live.offer.holder, expiresAt: live.offer.expiresAtMs };
+    return { status: this.ended.why(codeHash(pairSecretBytes)) ?? "unknown" };
+  }
+
+  private live(pairSecretBytes: Uint8Array): { id: string; offer: StoredOffer } | undefined {
     const nowMs = this.now();
     this.pruneExpired(nowMs);
     const decoded = Buffer.from(pairSecretBytes).toString("utf8");
     const sep = decoded.indexOf(":");
     if (sep <= 0) return undefined;
-    const offerId = decoded.slice(0, sep);
+    const id = decoded.slice(0, sep);
     const candidate = Buffer.from(pairSecretBytes).subarray(sep + 1);
-    const stored = this.offers.get(offerId);
-    if (!stored || stored.expiresAtMs <= nowMs) return undefined;
-    if (candidate.byteLength !== stored.secret.byteLength) return undefined;
-    if (!timingSafeEqual(candidate, stored.secret)) return undefined;
-    stored.secret.fill(0);
-    this.offers.delete(offerId);
-    return { holder: stored.holder };
+    const offer = this.offers.get(id);
+    if (!offer || offer.expiresAtMs <= nowMs) return undefined;
+    if (candidate.byteLength !== offer.secret.byteLength) return undefined;
+    return timingSafeEqual(candidate, offer.secret) ? { id, offer } : undefined;
   }
 }
 

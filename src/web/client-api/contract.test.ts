@@ -546,8 +546,19 @@ test("a phone signs in through the organisation's door with PKCE or a page's pai
   assert.match(shown.qrSvg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/);
   assert.match(shown.link, /^lumenbox:\/\/pair#server=https%3A%2F%2Fbox\.example\.test&code=[A-Za-z0-9_-]{43}$/);
   assert.ok(Date.parse(shown.expiresAt) - Date.now() <= 120_000, "two minutes");
+  // What a scanned code is, before the person confirms: asked twice, it still works; then why it does not.
+  type Described = { status: string; installation?: { mode: string; id: string; name: string }; account?: { name: string }; expiresInSeconds?: number; expiresAt?: string };
+  const describe = (code: string) => json<Described>(post("describePairingCode", { code }));
+  const here = (await json<{ installation: Described["installation"] }>(box.call(op("getMeta")))).installation;
+  for (const time of ["first", "again"]) {
+    const ready = await describe(shown.code);
+    assert.deepEqual(ready, { status: "ready", installation: here, account: { name: "Dee" }, expiresInSeconds: ready.expiresInSeconds, expiresAt: shown.expiresAt.replace(/\.\d{3}Z$/, "Z") }, time);
+    assert.ok(ready.expiresInSeconds! > 60 && ready.expiresInSeconds! <= 120, String(ready.expiresInSeconds));
+  }
   const paired = await json<{ tokens: Tokens }>(post("pairDevice", { code: shown.code, deviceName: "Dee's tablet", platform: "ios" }));
   await assertRefusal(await post("pairDevice", { code: shown.code, deviceName: "again", platform: "ios" }), "pairing-code-invalid", "once");
+  assert.deepEqual(await describe(shown.code), { status: "used" }, "a code that is over names neither the organisation nor the account");
+  assert.deepEqual(await describe("never-shown-here"), { status: "unknown" });
 
   // Dee's devices; the one asking is marked.
   const listed = await json<{ items: { id: string; signInMethod: string; current: boolean }[] }>(box.call(op("listDevices"), { token: paired.tokens.accessToken }));
@@ -589,6 +600,7 @@ test("a phone signs in through the organisation's door with PKCE or a page's pai
   assert.equal((await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "dee" }) })).status, 200);
   await assertRefusal(await box.call(op("getMe"), { token: fourth.tokens.accessToken }), "access-removed", "a removed person's device");
   await assertRefusal(await post("pairDevice", { code: shownBefore.code, deviceName: "late", platform: "ios" }), "pairing-code-invalid", "a code shown before the removal makes no device after it");
+  assert.deepEqual(await describe(shownBefore.code), { status: "expired" }, "and says it is over, not whose it was or where");
 
   // On the record: who signed in which device, each rotation, each end and why — and no token anywhere.
   const ledger = readFileSync(join(box.home, "tokens.jsonl"), "utf8"), lines = ledger.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);

@@ -434,6 +434,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   recoverInboxReply: { action: "discard", recoveryToken: "0".repeat(64) },
   startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
   exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },
+  describePairingCode: { code: "no-such-code" },
   pairDevice: { code: "no-such-code", deviceName: "Phone", platform: "ios" },
   refreshDeviceToken: { refreshToken: `lbxr_${"0".repeat(64)}` },
   decideApproval: { decision: "deny", reason: "no" },
@@ -472,6 +473,7 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
     const { code, verifier } = await box.doorCode("union-dee");
     return box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "android" } });
   },
+  describePairingCode: async box => box.call(box.op("describePairingCode"), { body: { code: (await box.pairingCode()).code } }),
   pairDevice: async box => box.call(box.op("pairDevice"), { body: { code: (await box.pairingCode()).code, deviceName: "Dee's tablet", platform: "ios" } }),
   refreshDeviceToken: async box => box.call(box.op("refreshDeviceToken"), { body: { refreshToken: (await box.phone()).tokens.refreshToken } }),
   signOutDevice: async box => box.call(box.op("signOutDevice"), { token: (await box.phone()).tokens.accessToken }),

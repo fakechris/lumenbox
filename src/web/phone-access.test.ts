@@ -25,7 +25,7 @@ test("only a desktop owner opts in; recover offline, pair once, restart, revoke 
   const start = (desktopLocal = true) => phoneAccess(undefined, {
     desktopLocal, home, installation: () => ({ mode: "single-machine", ownerId: "owner" }), publicUrl: () => undefined,
     networks: () => online ? [{ name: "test", address: "127.0.0.1", prefix: 8, allows: ip => ip === "127.0.0.1" }] : [],
-    devices: { store, holds: () => true, ended: () => {} }, record: () => {}, recordMint: () => {}, log: () => {},
+    devices: { store, holds: () => true, ended: () => {}, describe: look => ({ status: look.status }) }, record: () => {}, recordMint: () => {}, log: () => {},
     handle: async () => false, connection: () => {},
   });
   let access = await start(false);
@@ -99,7 +99,7 @@ test("LAN access follows IP changes, advertises mDNS, includes Tailscale/MagicDN
       mdnsEvents.push(entry);
       return { stop() { entry.stopped = true; } };
     },
-    devices: { store, holds: () => true, ended: () => {} },
+    devices: { store, holds: () => true, ended: () => {}, describe: look => ({ status: look.status }) },
     record: () => {},
     recordMint: () => {},
     log: () => {},
@@ -177,7 +177,7 @@ test("relay mode pushes direct_candidates on connect and on network changes so a
         : [],
     readMagicDns: async () => (hasTailscale ? "mac.tail1.ts.net" : undefined),
     mdns: () => ({ stop() {} }),
-    devices: { store, holds: () => true, ended: () => {} },
+    devices: { store, holds: () => true, ended: () => {}, describe: look => ({ status: look.status }) },
     record: () => {},
     recordMint: () => {},
     log: () => {},
@@ -275,7 +275,7 @@ test("desktop owner can set, validate, lock, and clear a custom relay URL live i
     },
     networks: () => [{ name: "en0", address: "127.0.0.1", prefix: 8, kind: "lan", allows: ip => ip === "127.0.0.1" }],
     mdns: () => ({ stop() {} }),
-    devices: { store, holds: () => true, ended: () => {} },
+    devices: { store, holds: () => true, ended: () => {}, describe: look => ({ status: look.status }) },
     record: () => {},
     recordMint: () => {},
     log: () => {},

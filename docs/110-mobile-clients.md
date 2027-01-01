@@ -181,6 +181,14 @@ reconnection**:
   access ending, refresh rotation and `access-removed` are the same for a phone paired through the
   relay as for one paired with an organisation. Pairing the same phone key again ends its earlier
   device. This replaces the separate `paired-devices.json` above: a concept has one home.
+- **What is this code?** Before pairing, a phone may open the same `Noise_NK` channel and send
+  `{ describe: true, pairSecret }`. The Mac answers in the channel with the fields of
+  `POST /api/v1/auth/pair/describe` (docs/106 §8.1): `status` `ready`, `expired`, `used` or `unknown`,
+  and only with `ready` also `installation`, `account` and the time left. Nothing is spent, and the phone
+  opens a new channel to pair. The envelope is still `pair_hello` / `pair_ready`, so a relay deployed
+  before this carries it. The request never holds `deviceStaticPub`: that is what makes an older Mac
+  refuse it (the channel closes) before it touches the secret, and the phone then pairs as before; a
+  Mac that knows the question refuses one that holds it. Vector: `vectors/pairing-code.json`.
 - **The channel is a transport, not a credential.** A `Noise_IK` session admits a key whose device
   is live and whose sign-in is still its person's; then every request in it carries
   `Authorization: Bearer lbxd_…` and is answered by the client API's frame (route table,
@@ -284,6 +292,7 @@ below.
      last thirty days from issue and never past a year from the sign-in. The step-up key is registered
      at the exchange or the pairing (`stepUpKeyId`, `stepUpPublicKey`: P-256 SPKI). Organisation pairing
      is `lumenbox://pair#server=<origin>&code=<code>`, shown after a sign-in in the last ten minutes.
+     `POST /api/v1/auth/pair/describe` says whose it is before it is spent; neither app asks it yet.
    - *As built (INV-2214 part 2, docs/106 §8.1):* the step-up key is the P-256 key registered at sign-in;
      the app creates it to need the person's biometrics for every use (iOS: Secure Enclave with
      `.biometryCurrentSet`; Android: StrongBox/TEE, user authentication for every use, invalidated by a
@@ -425,7 +434,8 @@ and checked by the suite (`scripts/contract-package.test.mjs`):
     10-byte header), 65,510 is two;
   - two records to refuse;
   - a whole multiplexed exchange whose 16-byte window runs out;
-  - a personal installation's `Meta.installation.id` from its host public key (INV-2751, §3.2.1).
+  - a personal installation's `Meta.installation.id` from its host public key (INV-2751, §3.2.1);
+  - a phone asking a Mac what a scanned code is, and the answer, as an NK handshake (§3.2.1).
 - `manifest.json`: the version and every file's role, schema and SHA-256.
 
 What varies between captures (ids, tokens, times, ports) is replaced by stand-ins of the same

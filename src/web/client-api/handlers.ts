@@ -22,13 +22,14 @@ import { cancelFork, getFork, listConversationForks, listWorkForks } from "./for
 import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, requireRunLink, updateRoutine } from "./ledgers.ts";
 import { listSkills, listTemplates, startConversation, startTarget } from "./start.ts";
 import { meOf } from "./me.ts";
+import { describePairingCode, installationOf } from "./pairing-code.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
 import { getChanges, streamEvents } from "./sync.ts";
 import { API_VERSION, OPERATIONS, type Operation } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
   listAgents, getAgent, pauseAgent, resumeAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
-  listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
+  listAuthProviders, startOAuth, exchangeOAuthCode, describePairingCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),
@@ -56,12 +57,11 @@ export const HANDLERS: Handlers = {
 };
 
 export function metaOf({ deps }: Call, operations: readonly Operation[]) {
-  const which = deps.installation?.();
   return {
     api: API_VERSION,
     server: deps.version,
     build: { version: deps.version, commit: deps.buildCommit || "unknown" },
-    installation: { mode: deps.installationMode(), ...(which !== undefined ? { id: which.id, name: which.name } : {}) },
+    installation: installationOf(deps),
     capabilities: operations.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
     preview: operations.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),
   };

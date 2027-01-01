@@ -10,7 +10,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer } from "../mobile-relay/index.ts";
+import { type ConnectedPhoneSession, connectPhoneIk, describeOfferFromPhone, generateX25519Keypair, installationIdOf, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer } from "../mobile-relay/index.ts";
 import { pairingRelay, relayAddressOf } from "./phone-relay.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { fakeBox } from "./client-api/testing/fakes.ts";
@@ -92,7 +92,19 @@ test("a phone pairs through the relay and every /api/v1 request it sends there i
   const { relay, base, page, shown, sandbox } = await installation(t);
   assert.match(shown.link, /^lumenbox:\/\/pair#hostPub=[\w-]+&relay=[^&]+&route=host_[\w-]+&pairSecret=[\w-]+$/, "the secret is in the fragment");
   assert.ok(shown.qrSvg.startsWith("<svg"));
+  // What the code is, from the Mac itself, before the person confirms: asked twice, it still pairs; then why it does not.
+  const scanned = { ...parsePairingOfferUri(shown.link), directUrls: [] };
+  const name = ((await page("/api/installation")).data.identity as { name: string }).name;
+  const here = { mode: "single-machine", id: installationIdOf(scanned.hostPublicKey), name };
+  for (const time of ["first", "again"]) {
+    const ready = await describeOfferFromPhone(scanned);
+    assert.deepEqual(ready, { status: "ready", installation: here, account: { name: "Owner" }, expiresInSeconds: ready.expiresInSeconds, expiresAt: shown.expiresAt.replace(/\.\d{3}Z$/, "Z") }, time);
+    assert.ok((ready.expiresInSeconds as number) > 60 && (ready.expiresInSeconds as number) <= 120, String(ready.expiresInSeconds));
+  }
+  assert.deepEqual(((await page("/api/devices")).data.devices as unknown[]), [], "asking signs nobody in");
   const a = await pairPhone(page, "Chris iPhone", shown.link);
+  assert.deepEqual(await describeOfferFromPhone(scanned), { status: "used" }, "a code that is over names neither the Mac nor the account");
+  assert.deepEqual(await describeOfferFromPhone({ ...scanned, pairSecret: Buffer.from("no:such-code") }), { status: "unknown" });
   // The code works once.
   await assert.rejects(pairPhoneWithOffer({ offer: a.offer, deviceKeypair: generateX25519Keypair(), deviceName: "again", platform: "ios" }));
   const b = await pairPhone(page, "Chris iPad");
