@@ -2,7 +2,7 @@ import { personMessage } from "../agents/work-attention.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { PersonalHistory } from "./history-request.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** One installation, one roster person. A pin identifies an opt-in, never grants access. */
@@ -11,6 +11,20 @@ export type Experiment = typeof experiments[number];
 type Feature = Experiment | "history";
 export class PersonalLabs {
   constructor(private readonly home: string) {}
+
+  /** Called once under the roster lock when creating a person on a new installation.
+   * Never reconstruct preferences on login, reload or after an interrupted setup. */
+  seed(person: string, personal: boolean) {
+    const defaults: Feature[] = ["context", "dispatch", "advice"];
+    if (personal) defaults.push("history");
+    for (const name of defaults) {
+      try {
+        if (!lstatSync(this.file(person, name), { throwIfNoEntry: false })) this.set(person, true, name);
+      } catch {
+        // An unavailable preference store must not prevent sign-in. Missing pins stay off.
+      }
+    }
+  }
 
   private file(person: string, name: Feature) {
     return join(this.home, "labs", createHash("sha256").update(person).digest("hex") + "." + name);
@@ -52,12 +66,13 @@ export class PersonalLabs {
   set(person: string, enabled: boolean, name: Feature = "history") {
     if (!person) throw Error("Missing person");
     const file = this.file(person, name);
-    if (!enabled) return rmSync(file, { force: true });
-    if (this.pin(person, name)) return;
+    // Directory reactivation can restore the same person ID. An explicit off
+    // must survive removal from the roster and cannot be mistaken for first use.
+    if (enabled && this.pin(person, name)) return;
     mkdirSync(join(this.home, "labs"), { recursive: true, mode: 0o700 });
     const temp = file + "." + randomUUID();
     try {
-      writeFileSync(temp, name + "-v1:" + randomUUID(), { mode: 0o600, flag: "wx" });
+      writeFileSync(temp, enabled ? name + "-v1:" + randomUUID() : "off", { mode: 0o600, flag: "wx" });
       renameSync(temp, file);
     } finally {
       rmSync(temp, { force: true });

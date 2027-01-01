@@ -41,7 +41,8 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { PersonalLabs } from "./personal-labs.ts";
 import { agentboxHome } from "../config.ts";
 
 /**
@@ -114,6 +115,7 @@ interface StoredPrincipal {
 
 interface PrincipalsFile {
   contacts?: ChannelContact[];
+  labsVersion?: number;
   bootstrap?: Record<string, unknown>;
   /** Owner or Admin (INV-1685): written by installation.ts, carried unchanged by every save here. */
   installation?: unknown;
@@ -180,8 +182,10 @@ export class Principals {
   /** Ids the file gives to more than one person. Whose records they are cannot be proven, so they name nobody (INV-3418). */
   private twice = new Set<string>();
 
+  private readonly path: string;
+  private readonly labs: PersonalLabs;
   constructor(
-    private readonly path: string = principalsPath(),
+    path?: string,
     options: {
       /**
        * The current incarnation of the channel an identity belongs to, by prefix.
@@ -195,6 +199,8 @@ export class Principals {
       changed?: () => void;
     } = {}
   ) {
+    this.path = path ?? principalsPath();
+    this.labs = new PersonalLabs(path === undefined ? agentboxHome() : dirname(path));
     this.incarnationOf = options.incarnationOf ?? (() => 1);
     this.warn = options.warn ?? (line => console.error(`[principals] ${line}`));
     this.changed = options.changed ?? (() => {});
@@ -512,6 +518,7 @@ export class Principals {
     const bootstrap = previousFile?.bootstrap ?? (previousFile?.principals?.length ? { disabled: true } : undefined);
     const contacts = (previousFile?.contacts ?? []).filter(row => !claimed.has(row.identity));
     const file: PrincipalsFile = {
+      ...(previousFile?.labsVersion === 1 ? { labsVersion: 1 } : {}),
       ...(contacts.length ? { contacts } : {}),
       ...(previousFile?.installation !== undefined ? { installation: previousFile.installation } : {}),
       ...(cleaned.length ? { bootstrap: { disabled: true, ...(bootstrap?.redeemedAt !== undefined ? { redeemedAt: bootstrap.redeemedAt, redeemedBy: bootstrap.redeemedBy } : {}) } } : bootstrap ? { bootstrap } : {}),
@@ -535,6 +542,11 @@ export class Principals {
       }
     }
     this.persist(file);
+    if (file.labsVersion === 1) {
+      for (const person of cleaned) {
+        if (!held.has(person.id) && person.role !== "viewer") this.labs.seed(person.id, false);
+      }
+    }
     });
   }
 

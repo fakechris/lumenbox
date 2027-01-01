@@ -1,3 +1,4 @@
+import { PersonalLabs } from "./personal-labs.ts";
 import { readOrg, writeOrg } from "./org-db.ts";
 /**
  * Owner and Admin: what kind of installation this is (INV-1685, docs/22 §1a).
@@ -128,6 +129,7 @@ function writeRoster(path: string, value: RosterFile): void {
 export function ensureOwner(path: string, codePath: string, options: { desktop: boolean; name?: string; now?: number; channels?: ReadonlyMap<string, number> }): OwnerOutcome {
   if (!options.desktop) return "server";
   return withRosterLock(path, () => {
+    const fresh = readOrg(path) === undefined;
     const roster = readRoster(path);
     const people = roster.principals ?? [];
     if (roster.installation !== undefined) return people.length ? "not-empty" : "closed";
@@ -146,6 +148,7 @@ export function ensureOwner(path: string, codePath: string, options: { desktop: 
       bootstrap: { disabled: true },
       principals: [{ id: OWNER_ID, name, role: "admin", identities: [], anchors: [] }],
     });
+    if (fresh && !existsSync(join(dirname(codePath), "labs"))) new PersonalLabs(dirname(codePath)).seed(OWNER_ID, true);
     // After the roster says closed: a crash between the two leaves a dead code, never a live one.
     if (typeof bootstrap?.hash === "string") rmSync(codePath, { force: true });
     return people.length || typeof bootstrap?.hash === "string" ? "created-on-upgrade" : "created";

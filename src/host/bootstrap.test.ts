@@ -28,6 +28,11 @@ test("bootstrap is single-use, atomic with the first admin, private on disk and 
     const result = await Promise.all(["alice", "bob"].map(async subject => restarted.redeem(code, `feishu:${subject}`, subject, 1)));
     assert.equal(result.filter(Boolean).length, 1);
     assert.equal(new Principals(path).list().length, 1);
+    const { PersonalLabs } = await import("./personal-labs.ts");
+    const labs = new PersonalLabs(home), admin = new Principals(path).list()[0]!.id;
+    assert.ok(labs.pin(admin, "advice") && labs.pin(admin, "context") && labs.pin(admin, "dispatch"));
+    assert.equal(labs.pin(admin), undefined);
+    assert.equal(labs.pin(admin, "recall"), undefined);
     assert.equal(new Principals(path).list()[0]!.role, "admin");
     assert.equal(new BootstrapAdmins(path, codePath).redeem(code, "feishu:eve", "Eve", 1), false);
     const principals = new Principals(path);
@@ -88,4 +93,29 @@ test("a crashed lock holder cannot strand bootstrap after restart", async () => 
       assert.equal(new BootstrapAdmins(path, codePath).redeem(code, "feishu:a", "A", 1), true);
     } finally { child.kill("SIGKILL"); }
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a separate roster location cannot change the Labs home, and directory reactivation respects off", async () => {
+  const {PersonalLabs} = await import("./personal-labs.ts");
+  const home = tempDir("labs-home-"), roster = tempDir("labs-roster-");
+  const path = join(roster,"principals.json"), code = join(home,"bootstrap-code");
+  const bootstrap = new BootstrapAdmins(path,code);
+  bootstrap.ensure();
+  assert.ok(bootstrap.redeem(readFileSync(code,"utf8").trim(),"feishu:a","Admin",1));
+  const labs = new PersonalLabs(home);
+  const person = new Principals(path).list()[0]!.id;
+  assert.ok(labs.pin(person,"context"));
+  assert.equal(new PersonalLabs(roster).pin(person,"context"), undefined);
+  const next = tempDir("labs-directory-");
+  const directory = new BootstrapAdmins(join(next,"principals.json"),join(next,"bootstrap-code"));
+  directory.ensure();
+  const people = new Principals(join(next,"principals.json"));
+  const driver = {id:"driver",name:"Driver",role:"driver" as const,identities:["feishu:d"]};
+  people.save([driver]);
+  const prefs = new PersonalLabs(next);
+  assert.ok(prefs.pin("driver","context"));
+  prefs.set("driver",false,"context");
+  people.save([]);
+  people.save([driver]);
+  assert.equal(prefs.pin("driver","context"),undefined);
 });

@@ -363,7 +363,7 @@ test("local: a page on another site cannot change anything either, and the page 
 });
 
 test("Labs changes only the signed-in person's choice and rejects stale account writes", async t => {
-  const { get, base, signIn } = await serve(t, { token: "lab-test" });
+  const { get, base, signIn } = await serve(t, { token: "lab-test", prepare: home => rmSync(join(home, "principals.json")) });
   const login = async (name: string) => (await signIn(name, "driver", { authorization: "Bearer lab-test" })).split(";")[0]!;
   const a = await login("Ari"), b = await login("Bo");
   const me = async (cookie: string) => await (await get("/api/me", { cookie })).json() as { principalId: string; historyLab: boolean; contextLab: boolean };
@@ -378,10 +378,12 @@ test("Labs changes only the signed-in person's choice and rejects stale account 
   assert.equal((await me(a)).historyLab, false);
   assert.equal((await change(a, true)).status, 200);
   assert.equal((await change(b, false)).status, 403);
+  assert.equal((await me(a)).contextLab, true);
   const compact = await fetch(base + "/api/me/preferences", { method: "POST", headers: { cookie: a, "content-type": "application/json" },
-    body: JSON.stringify({ person, contextLab: true }) });
-  assert.deepEqual(await compact.json(), { contextLab: true });
-  assert.equal((await me(b)).contextLab, false);
+    body: JSON.stringify({ person, contextLab: false }) });
+  assert.deepEqual(await compact.json(), { contextLab: false });
+  assert.equal((await me(a)).contextLab, false);
+  assert.equal((await me(b)).contextLab, true);
   assert.equal((await me(a)).historyLab, true);
   assert.equal((await me(b)).historyLab, false);
   assert.equal((await change(a, false)).status, 200);

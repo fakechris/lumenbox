@@ -1,3 +1,5 @@
+import { PersonalLabs } from "./personal-labs.ts";
+import { dirname, join } from "node:path";
 import { readOrg, writeOrg } from "./org-db.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +7,7 @@ import { newPersonId } from "./principals.ts";
 import { withRosterLock } from "./roster-lock.ts";
 
 interface BootstrapState { hash?: string; expiresAt?: number; disabled?: boolean; redeemedAt?: number; redeemedBy?: string }
-interface Roster { principals: unknown[]; bootstrap?: BootstrapState }
+interface Roster { labsVersion?: number; principals: unknown[]; bootstrap?: BootstrapState }
 const TTL = 24 * 60 * 60 * 1000;
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
 function read(path: string): Roster {
@@ -41,7 +43,8 @@ export class BootstrapAdmins {
       writeFileSync(temp, `${code}\n`, { mode: 0o600 });
       renameSync(temp, this.codePath);
       chmodSync(this.codePath, 0o600);
-      write(this.path, { ...roster, bootstrap: { hash: digest(code), expiresAt: now + TTL } });
+      const fresh = readOrg(this.path) === undefined && !existsSync(join(dirname(this.codePath), "labs"));
+      write(this.path, { ...roster, ...(fresh ? { labsVersion: 1 } : {}), bootstrap: { hash: digest(code), expiresAt: now + TTL } });
       return true;
     });
   }
@@ -55,8 +58,10 @@ export class BootstrapAdmins {
     return withRosterLock(this.path, () => {
       const roster = read(this.path);
       if (!live(roster, now) || roster.bootstrap!.hash !== digest(code) || !identity || !name.trim() || !Number.isSafeInteger(incarnation) || incarnation < 1) return false;
-      write(this.path, { principals: [{ id: newPersonId(), name: name.trim().slice(0, 60), role: "admin", identities: [{ identity, incarnation }] }],
+      const id = newPersonId();
+      write(this.path, { ...(roster.labsVersion === 1 ? { labsVersion: 1 } : {}), principals: [{ id, name: name.trim().slice(0, 60), role: "admin", identities: [{ identity, incarnation }] }],
         bootstrap: { disabled: true, redeemedAt: now, redeemedBy: identity } });
+      if (roster.labsVersion === 1) new PersonalLabs(dirname(this.codePath)).seed(id, false);
       // A crash before deletion leaves an unusable code, never a second admin path.
       rmSync(this.codePath, { force: true });
       return true;
