@@ -17,7 +17,7 @@ export const PAIRING_CODE_SCHEMAS = {
   ].join(" "), {
     status: known([
       "`ready`: it works now.", "`expired`: its two minutes are over, or the sign-in it was shown from is.", "`used`: a phone used it already.",
-      "`unknown`: not a code this installation showed in the last hour, or since it started.",
+      "`unknown`: neither live nor remembered: not shown here, over for more than an hour, or from before a restart.",
     ].join(" "), PAIRING_CODE_STATUSES),
     installation: ref("Installation"),
     account: object("Whose account the code signs in to.", { name: text("The person's name as the installation shows it.") }, ["name"]),

@@ -24,7 +24,7 @@ export const CONVENTIONS = [
   "- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.",
   "- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.",
   "- Cacheable reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.",
-  "- Every `POST` except the uncached `message-export` read accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —",
+  "- Every `POST` except the uncached reads `exportMessages` and `describePairingCode` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —",
   "  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).",
   "- 429 carries `Retry-After` in seconds.",
   "- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.",

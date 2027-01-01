@@ -1,7 +1,7 @@
 /**
  * Why a QR code no longer works, for a while after it stopped: a phone that scans a code already used, or one
  * whose two minutes are over, is told which, instead of one refusal for every code that is not live. Kept as
- * hashes, in memory, for an hour, and never more than `MAX_ENDED` of them; past that the code is unknown, like
+ * hashes, in memory, for an hour from when it stopped, and never more than `MAX_ENDED` of them; past that the code is unknown, like
  * one this installation never showed. Both kinds of code remember here: an organisation's sign-in code
  * (web/device-sign-in.ts) and a personal installation's pairing secret (pairing.ts).
  */
@@ -24,10 +24,12 @@ export class EndedCodes {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  note(hash: string, why: EndedWhy): void {
+  /** `at`: when it stopped, which for an expired code is its expiry, not the later moment somebody looked. */
+  note(hash: string, why: EndedWhy, at: number = this.now()): void {
     const now = this.now();
-    for (const [key, { at }] of this.codes) { if (now - at <= ENDED_CODE_TTL_MS && this.codes.size < MAX_ENDED) break; this.codes.delete(key); }
-    this.codes.set(hash, { why, at: now });
+    if (now - at > ENDED_CODE_TTL_MS) return;
+    for (const [key, ended] of this.codes) { if (now - ended.at <= ENDED_CODE_TTL_MS && this.codes.size < MAX_ENDED) break; this.codes.delete(key); }
+    this.codes.set(hash, { why, at });
   }
 
   why(hash: string): EndedWhy | undefined {

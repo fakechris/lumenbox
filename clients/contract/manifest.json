@@ -7,8 +7,8 @@
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "306357e192c8df118f2a873c15f16f5ef6f110ad4c75fd43b57c43cca49775d2",
-      "bytes": 656152
+      "sha256": "e5632f014924a654146ed19a23c5fc737fc738eb367773e170786a7787e4cd04",
+      "bytes": 656203
     },
     {
       "path": "examples/responses/allowInboxItems.json",

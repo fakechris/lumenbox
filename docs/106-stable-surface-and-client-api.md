@@ -85,7 +85,8 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
   - Lists: `?limit=` (≤100) and `?cursor=`; the answer is `{ items, nextCursor }`.
   - Errors: `{ code, error, requestId }`. `code` is from the existing stable error codes
     (INV-1686) and is what a program reads; `error` is a sentence in the reader's language.
-  - Every `POST` accepts `Idempotency-Key`; a repeat within 24 hours returns the first answer.
+  - Every `POST` accepts `Idempotency-Key`; a repeat within 24 hours returns the first answer. Two are reads
+    with a body and answer afresh each time: `exportMessages` and `describePairingCode`.
   - `429` with `Retry-After`; `ETag` / `If-None-Match` on reads, so a phone polls cheaply.
   - A client ignores fields it does not know and treats an enum value or discriminated union kind
     it does not know as "other" (rendering the summary sentence and pointing to the web or desktop

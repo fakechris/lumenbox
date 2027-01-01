@@ -170,7 +170,7 @@ export class PairingOfferManager {
 
   /** The offer is over: its secret is wiped, and only why, beside its hash, is kept for a phone that scans it late. */
   private end(id: string, offer: StoredOffer, why: EndedWhy): void {
-    this.ended.note(offer.hash, why);
+    this.ended.note(offer.hash, why, why === "expired" ? offer.expiresAtMs : undefined);
     offer.secret.fill(0);
     this.offers.delete(id);
   }

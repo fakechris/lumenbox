@@ -41,6 +41,12 @@ test("a look at a code spends nothing, and tells used, expired and unknown apart
     assert.deepEqual([look(near).status, look(Buffer.from("never-shown")).status, look(live).status], ["unknown", "unknown", "ready"], name);
     now += ENDED_CODE_TTL_MS + 1;
     assert.deepEqual([look(code), look(late)], [{ status: "unknown" }, { status: "unknown" }], `${name}: remembered for an hour`);
+    // The hour runs from the expiry, whether or not anybody looked before it was over.
+    for (const [after, status] of [[ENDED_CODE_TTL_MS, "expired"], [ENDED_CODE_TTL_MS + 1, "unknown"]] as const) {
+      const idle = show();
+      now += ttl + after;
+      assert.deepEqual(look(idle), { status }, `${name}: first looked at ${after} ms after it expired`);
+    }
   }
 });
 

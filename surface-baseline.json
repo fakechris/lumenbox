@@ -3115,7 +3115,7 @@
   "contract/examples/responses/testDevicePush.json": "b128a432eaccc550eb5941ff53ee5050737a7f2419095ae045a72746b1ae8040",
   "contract/examples/responses/updateRoutine.json": "da1b2a72aad01786c7308bf17122afbee9d7622016a7ded9326410a584ea5079",
   "contract/examples/responses/uploadFile.json": "5b58f387432692abccebf0f258ba92dd6323faae0e3a0177ebfe9d027753a1e7",
-  "contract/openapi/v1.openapi.json": "306357e192c8df118f2a873c15f16f5ef6f110ad4c75fd43b57c43cca49775d2",
+  "contract/openapi/v1.openapi.json": "e5632f014924a654146ed19a23c5fc737fc738eb367773e170786a7787e4cd04",
   "contract/vectors/installation-id.json": "252a711083cdaddd86968bdf01b8130ae5c3ab919b6ec9cc51c9ea9f65b86dd7",
   "contract/vectors/mux.json": "9eae0022e7e166fe96d1e11fe112d0daf6fea48fae6437de6bc1403ac12bddc3",
   "contract/vectors/noise-cacophony.json": "ed4be0b068b9910b1f671802bcbc43b6e97ab36cfd12143c10b367032a20e70d",
