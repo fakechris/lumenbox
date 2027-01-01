@@ -486,7 +486,7 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.organisations.why-not-https": ["组织地址必须是 https。", "An organisation's address must be https."],
   "ui.organisations.why-not-lumenbox": ["这个地址上不是 LumenBox 组织。", "That address is not a LumenBox organisation."],
   "ui.organisations.why-not-signed-in": ["组织没有认出这次登录，请重试。", "The organisation did not recognise the sign-in; try again."],
-  "ui.organisations.why-personal-installation": ["这是某个人电脑上的个人版，不是组织。请向管理员要组织的地址。", "That is somebody’s personal LumenBox, not an organisation. Ask your admin for the organisation’s address."],
+  "ui.organisations.why-personal-installation": ["这是某个人的个人版，不是组织。请向管理员要组织的地址。", "That is somebody’s personal LumenBox, not an organisation. Ask your admin for the organisation’s address."],
   "ui.organisations.why-unreachable": ["连不上这个地址。", "That address did not answer."],
   "ui.organisations.you-are": ["你是", "you are"],
   "ui.outbox.agent-case": ["智能体的理由：", "The agent's case:"],
