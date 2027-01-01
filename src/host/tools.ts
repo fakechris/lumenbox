@@ -1,3 +1,4 @@
+import { literalEdit } from "./literal-edit.ts";
 import { agentTargetByName } from "../identity-target.ts";
 import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { askedInRoutine } from "./policy-describe.ts";
@@ -3177,12 +3178,14 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     case "edit_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const oldText = String(input.old ?? "");
-      const newText = String(input.new ?? "");
-      if (oldText === "") {
-        return { text: "`old` is what to replace; it cannot be empty.", isError: true };
+      const { old: oldText, new: newText } = input;
+      if (typeof oldText !== "string" || oldText === "") {
+        return { text: "Supply `old` as non-empty text to replace.", isError: true };
       }
 
+      if (typeof newText !== "string") {
+        return { text: "Supply `new` as text. Use an empty string to delete the match.", isError: true };
+      }
       let existing: Awaited<ReturnType<typeof box.readFile>>;
       try {
         existing = await box.readFile(path);
@@ -3203,26 +3206,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const occurrences = existing.content.split(oldText).length - 1;
-      if (occurrences === 0) {
-        return {
-          text:
-            `That text does not appear in ${path}. It must match exactly, including ` +
-            `whitespace and indentation — read the file and copy the lines rather than ` +
-            `retyping them.`,
-          isError: true,
-        };
-      }
-      if (occurrences > 1) {
-        return {
-          text:
-            `That text appears ${occurrences} times in ${path}, so it does not say which one ` +
-            `you meant. Nothing was written. Include the surrounding lines until it is unique.`,
-          isError: true,
-        };
-      }
-
-      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      const edit = literalEdit(path, existing.content, oldText, newText);
+      if ("error" in edit) return { text: edit.error, isError: true };
+      const { content } = edit;
+      const unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
       if (unindexed !== undefined) return unindexed;
       const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
