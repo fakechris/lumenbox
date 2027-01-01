@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: design-review
-     updated: 2026-12-28
+     updated: 2027-01-01
 -->
 # 设计哲学与评审指南 · Design principles for autonomous work
 
@@ -11,6 +11,7 @@
 
 [设计纲领](89-thesis.zh.md)（[English](89-thesis.md)）解释了分层的由来。本页供写需求、改代码和验收时使用。
 具体规则以链接的现行规范为准。评审时选一个真实目标，沿着接手、执行、交付、恢复走一遍，再验证一次越权会怎样。
+形式化验收从用户可观察的承诺列出性质，每条性质都要有一个故意违反它的错误变体，并验证检查器能按预期抓住它。
 
 ## 在哪里使用这些原则
 

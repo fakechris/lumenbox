@@ -2450,6 +2450,49 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
+test("an empty follow-up on two late fork reports cannot issue a retry notice for the person's reply", async () => {
+  const tasks = new TaskStore(null);
+  const disposition = () => {
+    const state = tasks.list().find(task => task.workRoot?.automatic)?.workRoot?.state;
+    return [state?.status, state?.wait, state?.onDrain];
+  };
+  let sent = false, followup = false;
+  let release!: () => void;
+  const answered = new Promise<void>(resolve => { release = resolve; });
+  let prior: ReturnType<typeof disposition> | undefined;
+  const notices: string[] = [];
+  const episode = await runEpisode({
+    tasks, team: [{ name: "Front" }], says: ["Give me the summary and check the figures independently."],
+    onBusEvent: e => {
+      if (e.type === "turn_ended" && sent && !prior) {
+        prior = disposition();
+        release();
+      }
+    },
+    onEvent: e => { if (e.type === "text" && e.hostNotice) notices.push(e.hostNotice); },
+    script: async ({ system, round }) => {
+      if (/You are a fork/.test(system)) {
+        await answered;
+        return { say: 'Checked the figures.\nHANDOFF: {"status":"done"}' };
+      }
+      if (sent) { followup = true; return undefined; }
+      if (round === 0) return { call: "Fork", input: { briefs: ["check the figures", "check the units"], background: true } };
+      sent = true;
+      return { say: "The total is 42." };
+    },
+  });
+  try {
+    assert.ok(followup, "a separate result turn ran");
+    assert.deepEqual(prior, ["waiting", "dependency", "answered"]);
+    assert.deepEqual(disposition(), prior);
+    const history = episode.registry.readTranscript(episode.registry.resolve("Front").id) as TranscriptEntry[];
+    assert.ok(history.some(e => "text" in e && e.text === "The total is 42."));
+    assert.equal(new Set(history.flatMap(e => "forkReceipts" in e ? (e.forkReceipts ?? []).map(r => r.id) : [])).size, 2);
+    assert.deepEqual(notices, []);
+    assert.ok(!history.some(e => "hostNotice" in e && e.hostNotice));
+  } finally { episode.cleanup(); }
+});
+
 test("an explore fork can read but gets no shell or unverified MCP operations", async () => {
   const root = tempDir("inv2612-explore-scenario-");
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
@@ -8504,4 +8547,56 @@ for (const asks of ["an approval", "a secret"] as const) test(`a goal continuati
     },
   });
   result.cleanup(); rmSync(dir, { recursive: true, force: true });
+});
+
+test("taking another task does not change which automatic card the reply closes", async () => {
+  const tasks = new TaskStore(null);
+  let other = "";
+  const run = await runEpisode({
+    team: [{ name: "Ada" }], tasks, says: [],
+    script: ({ round }) => round === 0 ? { call: "Tasks", input: { action: "take", id: other } } : { say: "I checked the figures." },
+    drive: async ({ frontId, say }) => {
+      other = tasks.create({ title: "Check tomorrow's figures", requester: "person" })!.id;
+      await say("Check today's figures, then take the task for tomorrow.");
+      assert.equal(tasks.get(other)?.assigneeId, frontId);
+      assert.equal(tasks.get(other)?.status, "doing");
+      const original = tasks.list().find(task => task.workRoot?.automatic);
+      assert.equal(original?.workRoot?.state.status, "answered");
+      assert.equal(original?.status, "done");
+    },
+  });
+  run.cleanup();
+});
+
+for (const answer of [true, false]) test(`a person steering a report reader gets a settled ${answer ? "answer" : "retry notice"}`, async () => {
+  const focus = new WorkAttention();
+  let steer: (() => void) | undefined;
+  let steered = 0, notices = 0;
+  const episode = await runEpisode({
+    workAttention: focus, team: [{ name: "Front" }], says: [],
+    onEvent: e => { if (e.type === "text" && e.hostNotice) notices++; },
+    onBusEvent: e => { if (e.type === "steered") steered++; },
+    script: () => {
+      if (steer) {
+        steer();
+        steer = undefined;
+        return { call: "ReadHistory", input: { conversation: "main" } };
+      }
+      return answer ? { say: "The total is four." } : undefined;
+    },
+    drive: async ({ bus, frontId }) => {
+      const work = focus.begin(frontId, "main", [{ id: "request", admissionKind: "person", fromId: "user", fromName: "user", text: "Check totals", priority: false, receivedAt: "" }])!;
+      focus.settle(work, "waiting", "Awaiting checks", "dependency", "answered");
+      steer = () => { bus.sendFromUser(frontId, "What was the total?", fixtureAdmission()); };
+      bus.sendFromUser(frontId, "Four items", fixtureAdmission({ synthetic: true, work, resumeOf: { id: "reader", attempt: 1, workId: work.id } }));
+      await bus.wake(frontId);
+      await bus.idle();
+    },
+  });
+  try {
+    assert.equal(steered, 1);
+    const current = focus.byId("request")!;
+    assert.equal(current.wait ?? current.status, answer ? "answered" : "empty_output");
+    assert.equal(notices, answer ? 0 : 1);
+  } finally { episode.cleanup(); }
 });

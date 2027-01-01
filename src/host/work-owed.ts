@@ -16,8 +16,8 @@
  * that forgets to ask is exactly what this is for, a sweep (`WaitingSweep`) finds any work left in that state and
  * ends it, on its second look so that something on its way has time to land.
  */
-import { cardDone, requestOutcome } from "./request-settlement.ts";
-import type { CurrentWork, WorkStamp, WorkWait } from "../agents/work-attention.ts";
+import { cardDone, settleDrainedWork, NOTHING_OWED } from "./request-settlement.ts";
+import type { CurrentWork, WorkStamp, WorkAttention } from "../agents/work-attention.ts";
 import type { OpenFork } from "./pending-work.ts";
 import { unreadReports } from "./fork-report.ts";
 import { closesWithTurn } from "./task-attention.ts";
@@ -130,11 +130,10 @@ export async function settleWork(
 }
 
 export interface WaitingWorld extends OwedWorld {
-  attention: {
+  attention: Pick<WorkAttention, "settle"> & {
     all(): CurrentWork[];
     byId(id: string): CurrentWork | undefined;
     get(agent: string, conversation: string): CurrentWork | undefined;
-    settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait): void;
   };
   /** Whether a turn holds the owner's conversation now. */
   active(agentId: string, conversation: string): boolean;
@@ -145,7 +144,7 @@ export interface WaitingWorld extends OwedWorld {
 }
 
 /** Said of a work that ended because what it waited for ended without a message. */
-export const NOTHING_OWED = "what it waited for ended without a message";
+export { NOTHING_OWED };
 
 export type Reconsidered = "returned" | "ended" | "owed" | "running" | "not-waiting";
 
@@ -174,14 +173,10 @@ export function reconsider(world: WaitingWorld, workId: string, now: Date = new 
   // A done card's request is settled in the card's own record, by the reading every entrance shares; the bus reads it in from there.
   const done = doneCardOf(world, work);
   if (done !== undefined) return world.tasks!.endDoneRequest?.(done.id) === true ? "ended" : "not-waiting";
-  if (work.onDrain !== "answered") {
-    const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
-      confirmation: false, requested: work.onDrain === "continue" }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);
-    world.attention.settle(work, result.status, result.reason, result.wait);
+  if (!settleDrainedWork(world.attention, work, now, () => work.taskId ? world.tasks?.get(work.taskId) : undefined)) {
     world.wake(work.owner);
     return "returned";
   }
-  world.attention.settle(work, "answered", NOTHING_OWED);
   // The card says why, where a person reads what became of the request: on its history and so in the feed.
   const card = work.taskId === undefined ? undefined : world.tasks?.get(work.taskId);
   if (card !== undefined && card.status !== "done" && card.status !== "dropped") world.tasks!.update(card.id, { note: `ended: ${NOTHING_OWED}` }, "host", undefined, now);

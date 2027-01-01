@@ -2035,7 +2035,7 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
     // A final message with no text: thinking blocks only, an empty content array, a model that
     // stopped without narrating it. From the person's side an unreported version of this is "I asked
     // and nothing happened" — indistinguishable from a hang, a crash, or being ignored.
-    const { client } = stubClient([message([])], capture);
+    const { client } = stubClient([message([]), message([])], capture);
     const home = tempDir("agentbox-empty-");
     const usage = new UsageLog(join(home, "usage.jsonl"));
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
@@ -2043,7 +2043,7 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
     const events: { type: string; delta?: string }[] = [];
     await runTurn(
       ada,
-      [{ id: "m-test", fromId: "user", fromName: "user", text: "do it", priority: false, receivedAt: "" }],
+      [{ id: "m-test", admissionKind: "person", fromId: "user", fromName: "user", text: "do it", priority: false, receivedAt: "" }],
       new AbortController().signal,
       {
         client,

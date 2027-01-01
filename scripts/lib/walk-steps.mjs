@@ -1163,7 +1163,7 @@ export const STEPS = [
     name: "a missing reply stays a localized host notice after reload",
     act: async c => { await c.send(c.w.modelEmpty); await c.idle(); },
     expect: async (c, seen) => [
-      ...want(has(seen.receipts, c.t("ui.next.chat.ended.empty")), "missing localized empty reply notice"),
+      ...want(seen.receipts.filter(line => inc(line, c.t("ui.next.chat.ended.empty"))).length === 1, "one unanswered request must have exactly one localized retry notice"),
       ...want(!seen.bubbles.some(b => inc(b.text, c.t("ui.next.chat.ended.empty"))), "host notice appeared as an answer"),
     ],
     needs: 0,

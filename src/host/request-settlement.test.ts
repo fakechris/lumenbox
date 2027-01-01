@@ -5,7 +5,7 @@ import { WorkAttention, type CurrentWork } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { newPursuit } from "./goal-mode.ts";
 import { TaskStore, type Task } from "./tasks.ts";
-import { dispatchablePursuit, requestOutcome, requestWait, type RequestFacts } from "./request-settlement.ts";
+import { jobAvailabilityChanged, settleWorkTurn, dispatchablePursuit, requestOutcome, requestWait, type RequestFacts } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { workWait } from "./work-reading.ts";
 import { owedTo, owedCount, reconsider } from "./work-owed.ts";
@@ -297,4 +297,81 @@ for (const requested of bits) test("restart and quiet dependency drain preserve 
   assert.equal(dispatchablePursuit(tasks.get(task.id)!), requested);
   assert.notEqual(tasks.get(task.id)?.status, "done");
   assert.equal(tasks.get(task.id)?.workRoot?.state.onDrain, undefined);
+});
+
+test("the work boundary can issue one retry notice only to a waiting person after successful settlement", () => {
+  const message = { fromId: "user", fromName: "user", admissionKind: "person" as const, text: "check", priority: false, id: "ask", receivedAt: "" };
+  for (const origin of ["person", "internal", "joined", "stale", "cancelled", "member", "confirmation", "dependency", "person with dependency", "store failure"]) {
+    const attention = new WorkAttention();
+    const stamp = attention.begin("a", "main", [message])!;
+    const internal = { ...message, id: "return", admissionKind: "host" as const, synthetic: true, work: stamp };
+    if (origin === "cancelled") attention.cancel(stamp, "person", "stop");
+    if (origin === "store failure") attention.settle = () => { throw new Error("write failed"); };
+    const settle = () => settleWorkTurn({
+      attention, stamp: origin === "stale" ? { ...stamp, generation: stamp.generation + 1 } : stamp,
+      agent: origin === "member" ? "b" : "a", conversation: "main", chinese: false, how: "empty_output",
+      inputs: origin === "joined" ? [internal, message] : ["internal", "dependency"].includes(origin) ? [internal] : [message],
+      facts: () => ({ ...facts, how: "empty_output", confirmation: origin === "confirmation", owed: origin.endsWith("dependency") }),
+      register: () => false, read: () => undefined,
+    });
+    if (origin === "store failure") { assert.throws(settle, /write failed/); continue; }
+    assert.equal(!!settle().notice, ["person", "joined"].includes(origin), origin);
+    assert.equal(settle().notice, undefined, "replay: " + origin);
+    const after = attention.byId(stamp.id);
+    if (origin === "person with dependency") assert.deepEqual([after?.wait, after?.onDrain], ["dependency", "reassess"]);
+    if (origin === "internal" || origin === "dependency") assert.equal(after?.status, "running");
+    if (origin === "cancelled") assert.equal(after?.status, "cancelled");
+  }
+});
+
+test("an unsolicited turn has no failure verdict, including at restart and when dependencies drain", () => {
+  for (const how of ["empty_output", "failed", "aborted", "silent", "unknown"]) {
+    const path = join(tempDir("work-reader-"), "tasks.jsonl");
+    const store = new TaskStore(path);
+    const task = store.create({ title: "check", requester: "person", assigneeId: "a", conversation: "main",
+      workRoot: { automatic: true, state: { ...root, status: "waiting", wait: "dependency", onDrain: "answered" } } })!;
+    const load = (tasks: TaskStore) => new WorkAttention(undefined, () => 1, tasks.workRoots);
+    const attention = load(store);
+    const before = attention.byId(root.id)!;
+    const check = (reader: WorkAttention) => {
+      const current = reader.byId(root.id)!;
+      assert.deepEqual([current.status, current.wait, current.onDrain], ["waiting", "dependency", "answered"], how);
+    };
+    for (const fromId of ["system", "peer", "user"]) {
+      const input = { id: "event", text: "report", fromId, fromName: fromId, priority: false, receivedAt: "", synthetic: true, work: before };
+      const stamp = attention.begin("a", "main", [input])!;
+      assert.ok(stamp);
+      check(load(new TaskStore(path)));
+      const result = settleWorkTurn({ stamp, attention, agent: "a", conversation: "main", inputs: [input], how, chinese: true,
+        category: "unknown", read: () => store.get(task.id), register: () => assert.fail(), facts: () => assert.fail("no new decision") });
+      assert.deepEqual(result, {});
+      attention.interruptedTurn(stamp, "bus fallback");
+      check(attention);
+    }
+    const tasks = new TaskStore(path), restored = load(tasks);
+    check(restored);
+    assert.equal(requestWait(tasks.get(task.id)!), "dependency");
+    assert.equal(reconsider({ tasks, attention: restored, active: () => false, approvals: () => [], queued: () => 0,
+      ledger: () => [], wake: () => {}, log: () => {} }, root.id), "ended");
+    assert.equal(load(new TaskStore(path)).byId(root.id)?.status, "answered");
+  }
+});
+
+test("a reader can settle after the job box recovers, but cannot overwrite a new decision", () => {
+  for (const confirmed of bits) {
+    const attention = new WorkAttention();
+    const message = { fromId: "user", fromName: "user", text: "check", id: "work", receivedAt: "", priority: false };
+    const work = attention.begin("a", "main", [{ ...message, admissionKind: "person" }])!;
+    attention.settle(work, "waiting", "awaiting check", "dependency");
+    jobAvailabilityChanged(attention, work, "a", false);
+    const input = { ...message, id: "reader", synthetic: true, work };
+    const stamp = attention.begin("a", "main", [input])!;
+    assert.equal(attention.byId(work.id)?.wait, "capability");
+    jobAvailabilityChanged(attention, work, "a", true);
+    if (confirmed) attention.settle(work, "waiting", "Confirm?", "confirmation");
+    settleWorkTurn({ attention, stamp, agent: "a", conversation: "main", inputs: [input], how: "done", chinese: false,
+      facts: () => ({ ...facts, how: "done", unfinished: false, owed: true }), read: () => undefined, register: () => false });
+    const current = attention.byId(work.id)!;
+    assert.deepEqual([current.wait, current.onDrain], confirmed ? ["confirmation", undefined] : ["dependency", "answered"]);
+  }
 });

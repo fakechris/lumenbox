@@ -18,7 +18,7 @@ export function settleLeftRunning(attention: WorkAttention | undefined, agentId:
   try {
     if (attention === undefined || stamp === undefined || stamp.owner !== agentId) return outcome;
     const why = outcome.how === "failed" ? `the turn could not start: ${outcome.error}` : outcome.how === "not_started" ? outcome.reason : `the turn ended as ${outcome.how} before it settled this request`;
-    attention.finishRunning(stamp, "waiting", why.slice(0, 300), "interrupted");
+    attention.interruptedTurn(stamp, why);
     return outcome;
   } catch (error) {
     return outcome.how === "failed" ? outcome : failed(error);

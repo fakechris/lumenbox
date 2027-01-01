@@ -1,3 +1,4 @@
+import { jobAvailabilityChanged } from "./request-settlement.ts";
 import { resultScope } from "./derived-execution.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
@@ -36,7 +37,7 @@ export function waitingWorldOf(host: WatchHost): WaitingWorld | undefined {
 }
 
 /** Said of a work whose job runs on a computer that cannot be asked about it: the reading a person gets is the one for a missing tool or computer. */
-export const COMPUTER_OUT_OF_REACH = "required tool unavailable: Bash";
+export { COMPUTER_OUT_OF_REACH } from "./request-settlement.ts";
 
 /** How the minute's look is started: given what to run, it runs it every minute with the time. A test hands in its own and calls it. */
 export type MinuteTick = (run: (now: Date) => void) => void;
@@ -81,13 +82,7 @@ function watchOwed(host: WatchHost, rewatch: () => void, tick: MinuteTick): (wor
  * own note of what is unavailable. When the box answers again the work waits for related work as before.
  */
 function readReach(host: WatchHost, job: { work?: WorkStamp; agentId: string }, reachable: boolean): void {
-  const attention = host.bus.workAttention, stamp = job.work, root = stamp === undefined ? undefined : attention?.byId(stamp.id);
-  if (attention === undefined || stamp === undefined || root === undefined) return;
-  const waitingOnJobBox = root.unavailable?.some(block => block.participant === job.agentId && block.tool === "Bash");
-  attention.capability(stamp, job.agentId, "Bash", reachable);
-  if (root.status !== "waiting") return;
-  if (!reachable && root.wait === "dependency") attention.settle(stamp, "waiting", COMPUTER_OUT_OF_REACH, "capability");
-  else if (reachable && root.wait === "capability" && waitingOnJobBox && !attention.byId(stamp.id)?.unavailable?.length) attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  if (host.bus.workAttention && job.work) jobAvailabilityChanged(host.bus.workAttention, job.work, job.agentId, reachable);
 }
 
 export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],

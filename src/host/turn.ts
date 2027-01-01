@@ -1,6 +1,5 @@
 import { appendUserNudge, labelToolImages } from "./request-content.ts";
 import { historyRequest } from "./history-request.ts";
-import { tr } from "../i18n/messages.ts";
 import type { TranscriptEntry } from "./transcript-entry.ts";
 export type { TranscriptEntry } from "./transcript-entry.ts";
 import { branchMessages, isSidechat } from "../web/sidechat.ts";
@@ -17,7 +16,7 @@ import { turnRoster } from "./turn-roster.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer, unavailableMessage, type NotOffered } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
-import { requestOutcome } from "./request-settlement.ts";
+import { settleWorkTurn } from "./request-settlement.ts";
 import { noticeHistory, personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
@@ -83,7 +82,7 @@ import {
   type RoundRecord,
 } from "./progress.ts";
 import {
-  decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
+  decideRetry, classifyFailure, modelConnectionFailed,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { meteredTokens, cacheKnown, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
@@ -1268,6 +1267,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   };
   /** The person's answers this turn was given, at its start or spoken into it: marked with how it ended (INV-3423). */
   const answersGiven = inbound.flatMap(message => message.answers ?? []);
+  const boundaryInputs = [...inbound];
   const finish = (how: string, category?: string, thrown?: unknown) => {
     if (ended) return;
     ended = true; deps.turns?.ending(turnId, how); // turn-closing.ts
@@ -1282,27 +1282,35 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     // A later turn of the same task — a retry, a continuation, the person saying carry on — is that work going on: by the task
     // this turn was for, never by what anybody wrote.
     if (taskId !== undefined && !answersGiven.some(answer => answer.taskId === taskId)) deps.tasks?.workWentOn(taskId, turnId, endWord(outcome));
-    if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
-      const current = bus.workAttention.byId(work.id)!;
-      const read = () => deps.tasks?.get(current.taskId ?? "");
-      const carrier = read();
-      const unfinished = planHolds(current, goal !== undefined, registry.readDurableState(agent.id, conversation).todos,
-        (carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done") || answeredAndRun(carrier) ? undefined : carrier, conversation);
-      const owed = owedTo(owedWorldOf(deps), current, workId);
-      const decision = requestOutcome({
-        work: current, how: keptForPerson ? "aborted" : waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed), // kept only: interrupted, not over (person-stops.ts)
-        confirmation: confirmationPending, lacking: blockedCapability ?? current.unavailable?.[0]?.tool,
-        owed: owedCount(owed) > 0, unfinished, now: Date.now(),
-        requested: quietGoal || (nextStep === "continue" && how === "done" && !signal.aborted),
-      }, read, () => !goal && !audit && !isolated && deps.continueAcrossBudget?.({
+    const read = (current: { taskId?: string }) => deps.tasks?.get(current.taskId ?? "");
+    const resolution = settleWorkTurn({
+      attention: bus.workAttention, stamp: work, agent: agent.id, conversation, inputs: boundaryInputs, cued, how, error: thrown, category, chinese, read,
+      facts: current => {
+        const carrier = read(current);
+        const unfinished = planHolds(current, goal !== undefined, registry.readDurableState(agent.id, conversation).todos,
+          (carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done") || answeredAndRun(carrier) ? undefined : carrier, conversation);
+        const owed = owedTo(owedWorldOf(deps), current, workId);
+        return {
+          how: keptForPerson ? "aborted" : waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed), // kept only: interrupted, not over (person-stops.ts)
+          confirmation: confirmationPending, lacking: blockedCapability ?? current.unavailable?.[0]?.tool,
+          owed: owedCount(owed) > 0, unfinished, now: Date.now(),
+          requested: quietGoal || (nextStep === "continue" && how === "done" && !signal.aborted),
+        };
+      },
+      register: current => !goal && !audit && !isolated && deps.continueAcrossBudget?.({
         taskId: current.taskId, workId: current.id, agentId: agent.id, conversation, turnId, requested: true,
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
-      }) === true);
-      const settled = bus.workAttention.finishRunning(work, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined);
-      // Only a committed answer closes the card. ShowUI waits for a press (INV-1822).
-      const card = settled && decision.status === "answered" && !toolsUsedThisTurn.has("ShowUI") ? read() : undefined;
-      if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
+      }) === true,
+    });
+    if (resolution.notice) {
+      const { text, hostNotice } = resolution.notice;
+      try {
+        registry.appendTranscript(agent.id, { role: "assistant", ...resolution.notice, host: true, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        if (hostNotice) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text, hostNotice });
+      } catch { console.error("[turn] could not record failure notice"); }
     }
+    const card = resolution.answered && !toolsUsedThisTurn.has("ShowUI") ? read(resolution.answered) : undefined;
+    if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     deps.tasks?.progress.close(progressContext);
     // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure, { outcome, workId, ...(taskId !== undefined ? { taskId } : {}) });
@@ -2007,10 +2015,10 @@ ${outcome.text}`;
     const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
     if (person) stoppedBy = "person";
     try {
-      if (person || category !== undefined) {
+      if (person) {
         registry.appendTranscript(agent.id, {
-          role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
-          ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
+          role: "assistant", text: STOPPED_REASON,
+          at, turnId, executionId, attempt, textThrough,
         } satisfies TranscriptEntry, conversation);
       }
     } catch { /* keep ending the turn */ }
@@ -2141,7 +2149,7 @@ ${outcome.text}`;
         ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
-    });
+    }, work);
     if (steered.length > 0) {
       recall?.stop(); worker?.stop(); adviceLab?.stop();
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
@@ -2152,6 +2160,7 @@ ${outcome.text}`;
         silenceOffered = false;
       }
       deps.usage?.sources.join(turnId, steered);
+      boundaryInputs.push(...steered);
       sends.join(steered);
       delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
       const steer = turnOpener(steered, "steering");
@@ -2848,14 +2857,6 @@ ${outcome.text}`;
         finish("silent");
         return;
       }
-      const silent = tr("ui.next.chat.ended.empty", chinese ? "zh" : "en");
-      registry.appendTranscript(agent.id, {
-        role: "assistant",
-        text: silent, hostNotice: "empty_output",
-        at: new Date().toISOString(),
-        turnId, executionId, attempt, textThrough,
-        host: true,
-      } satisfies TranscriptEntry, conversation);
       deps.usage?.noteAnomaly({
         anomaly: "empty_output",
         agentId: agent.id,
@@ -2867,7 +2868,6 @@ ${outcome.text}`;
         turnId,
         conversation,
       });
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: silent, hostNotice: "empty_output" });
       console.error(`[turn] ${agent.profile.name}: empty_output — ended with no text on round ${round}`);
       finish("empty_output");
       return;

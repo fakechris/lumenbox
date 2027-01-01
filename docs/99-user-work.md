@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-12-14
+     updated: 2027-01-01
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -100,6 +100,15 @@ A stale wake cannot authorise a later revision of the same request. When a turn 
 unfinished plan and no registration, `handoff` requires explicit continuation. A turn stopped by
 a limit with no registration waits in `execution` and can accept an ordinary follow-up. Child reports
 without a verdict go back to the parent for assessment. Acceptance remains a separate decision.
+
+The host routes turn endings, released cards, completed dependencies, job availability
+and channel dispatch waits through `request-settlement.ts` (INV-4020). Only Work can
+issue a retry notice. An owner must first commit the disposition for that request.
+An empty execution stays in diagnostics. A pending question, scheduled wake or outstanding
+dependency retains its own reason. Opening an internal result turn preserves the prior
+disposition. An empty, failed or interrupted reading leaves that decision intact.
+The execution record alone cannot prove that the evidence was assessed. A person who received no reply can still need a retry notice even if a
+connection loss before the first tool released the conversation.
 
 Today the same facts are spread over `Task.status`, the root's `status` and `wait`, the pursuit's
 `status`, the delivery record, the check plans and the request states, and `taskStage` reconciles

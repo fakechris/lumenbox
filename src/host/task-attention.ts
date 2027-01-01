@@ -1,3 +1,4 @@
+import { settleReleasedCard } from "./request-settlement.ts";
 /** Task execution custody has one rule, shared with context switching. */
 import { contextTaskBlockers } from "./context-recovery.ts";
 import type { Task, TaskStore } from "./tasks.ts";
@@ -58,10 +59,7 @@ export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   if (work?.taskId !== task.id) return;
   // A stopped card's own request is stopped with it, in the root's word for that: the two records may not say different
   // things (docs/99 §4), and what was still queued for it is revoked rather than run later.
-  const last = task.history.at(-1);
-  if (stopped !== undefined && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
-  else if (task.status === "dropped" && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, last?.by ?? "host", last?.note ?? "stopped on the board");
-  else bus.workAttention!.settle(work, "answered");
+  settleReleasedCard(bus.workAttention!, work, task, task.history.at(-1));
   void bus.wake(task.assigneeId);
 }
 

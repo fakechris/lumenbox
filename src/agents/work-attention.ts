@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { afterRestart, mayReportLostNotice, transition } from "./work-transition.ts";
+import { ReadingTurns, afterRestart, mayReportLostNotice, transition } from "./work-transition.ts";
 import { adopt, closeDelegations, delegate, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
@@ -432,10 +432,18 @@ export class WorkAttention {
       work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.terminations.has(id)) return;
     return work;
   }
+  private readonly readers = new ReadingTurns();
   /** Only a drained human message can claim or amend foreground work. */
-  begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
+  begin(agent: string, conversation: string, messages: readonly InboundMessage[], opening?: WorkStamp): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
       first = humans[0];
+    const claim = (next: CurrentWork) => {
+      this.current.set(keyOf(agent, conversation), next);
+      this.roots.set(next.id, next);
+      this.save();
+      if (opening && sameRequest(next, opening)) this.readers.close(opening);
+      return this.stamp(next);
+    };
     if (first?.work) {
       if (!humans.every(message => message.work?.id === first.work!.id && this.admittedPerson(agent, conversation, message)))
         throw new Error("The admitted root is no longer executable");
@@ -454,14 +462,17 @@ export class WorkAttention {
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
       if (asksToContinue(first)) this.dropRefusals(next);
-      this.roots.set(next.id, next);
-      this.current.set(keyOf(agent, conversation), next);
-      this.save();
-      return this.stamp(next);
+      return claim(next);
     }
     if (!first) {
       const related = messages.map(m => m.work).find(stamp => stamp && this.valid(stamp, agent));
-      if (related?.owner === agent && related.conversation === conversation) this.settle(related, "running");
+      if (related?.owner === agent && related.conversation === conversation) {
+        const current = this.live(related);
+        if (current && this.readers.preserves(current) && !messages.some(m => m.resumeOf?.personCanAnswer || m.goal)) {
+          return this.readers.open(this.stamp(current), current);
+        }
+        this.settle(related, "running");
+      }
       return related;
     }
     const previous = this.get(agent, conversation);
@@ -497,10 +508,7 @@ export class WorkAttention {
           awaiting: [],
         };
     if (asksToContinue(first)) this.dropRefusals(next);
-    this.current.set(keyOf(agent, conversation), next);
-    this.roots.set(next.id, next);
-    this.save();
-    return this.stamp(next);
+    return claim(next);
   }
   /** Explicit resumption may propose an alternative without restoring an unoffered tool. */
   private dropRefusals(work: CurrentWork): void {
@@ -633,11 +641,11 @@ export class WorkAttention {
    * admitted, it is the awaited answer, and the running turn reads it at its next round boundary.
    * A teammate's message about anything else still waits for a turn of its own.
    */
-  awaitedResult(agent: string, conversation: string, message: InboundMessage): boolean {
+  awaitedResult(agent: string, conversation: string, message: InboundMessage, activeId: string | undefined): boolean {
     const work = message.work,
       current = this.get(agent, conversation);
     return (
-      !!work && !!current && current.status === "running" && current.id === work.id && work.owner === agent &&
+      !!work && !!current && activeId === current.id && current.id === work.id && work.owner === agent &&
       work.conversation === conversation && message.fromId !== "user" && this.eligible(agent, conversation, message)
     );
   }
@@ -698,10 +706,16 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
+  /** The bus can report that an execution never settled, never choose a disposition. */
+  interruptedTurn(stamp: WorkStamp, reason: string): void {
+    if (this.readers.close(stamp)) return;
+    this.finishRunning(stamp, "waiting", reason.slice(0, 300), "interrupted");
+  }
   /** Only an owner still running this task may settle a turn or close its card. */
   finishRunning(stamp: WorkStamp, status: "answered" | "waiting", reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): boolean {
     const current = this.live(stamp);
-    if (current?.status !== "running" || !sameRequest(current, stamp)) return false;
+    if (!current || !sameRequest(current, stamp)) return false;
+    if (!this.readers.maySettle(stamp, current)) return false;
     this.settle(stamp, status, reason, wait, onDrain);
     return true;
   }
