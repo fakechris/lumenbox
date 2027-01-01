@@ -445,8 +445,8 @@ that §4 and docs/110 left open:
   sign-in (below) and the public address; it is recorded (`pairing-shown`).
 - **What a scanned code is** (1.36, `client-api/pairing-code.ts`): `POST /auth/pair/describe` takes the
   code and spends nothing. `ready` comes with the installation as `/meta` names it, the account's name
-  and the seconds left; `expired` (its two minutes, or the sign-in it was shown from, are over) and
-  `used` with the installation alone; `unknown` with nothing. The checks are the server's, so a phone's
+  and the seconds left. `expired` (its two minutes, or the sign-in it was shown from, are over), `used`
+  and `unknown` come alone: a code that no longer works names nobody and no organisation. The checks are the server's, so a phone's
   confirmation page only shows the answer. Why a code stopped is kept as a hash, in memory, for an hour
   (`mobile-relay/ended-codes.ts`); after that, or a restart, it is `unknown`. Only an `unknown` code is a
   sign-in try. `POST /auth/pair` still answers `pairing-code-invalid` for all three, so an app built
@@ -806,8 +806,8 @@ shape A) tells them apart by `Meta.installation.id` and shows `Meta.installation
 - **The pairing answer does not carry the id.** A phone pairing with a personal installation already holds
   `hostPub` from the QR code, and the id is a function of it; an organisation's `/meta` is readable before
   sign-in. A field in the pairing answer would only repeat what the phone has. The answer to "what is
-  this code?" (`POST /auth/pair/describe`, and its like in the pairing channel) does carry `installation`:
-  it fills a page read before pairing, where a name is the point.
+  this code?" (`POST /auth/pair/describe`, and its like in the pairing channel) does carry `installation`
+  while the code works: it fills a page read before pairing, where a name is the point.
 
 **The boxes a person holds (INV-2752, 1.20).** `client-api/boxes.ts`, `client-api/schema-boxes.ts`. docs/123 §4: a phone
 groups by box and switches between them. What was decided here:

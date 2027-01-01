@@ -86,7 +86,7 @@ export class DeviceSignIns {
     const now = this.now();
     for (const [key, start] of this.starts) if (now - start.at > START_TTL_MS) this.starts.delete(key);
     for (const [key, code] of this.codes) if (now - code.at > CODE_TTL_MS) this.codes.delete(key);
-    for (const [key, pairing] of this.pairings) if (now - pairing.at > PAIRING_TTL_MS) this.endPairing(key, "expired", pairing.at + PAIRING_TTL_MS);
+    for (const [key, pairing] of this.pairings) if (now - pairing.at >= PAIRING_TTL_MS) this.endPairing(key, "expired", pairing.at + PAIRING_TTL_MS);
     // A flood of starts nobody finishes must not become memory: the oldest go first.
     for (const map of [this.starts, this.codes, this.pairings] as Map<string, unknown>[]) for (const key of map.keys()) { if (map.size <= MAX_PENDING) break; map.delete(key); }
   }

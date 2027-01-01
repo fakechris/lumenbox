@@ -159,8 +159,8 @@ export function pairingCodeVectors(): HandshakeVector[] {
   const installation = { mode: "single-machine", id: installationIdVectors().vectors[0]!.installationId, name: "Ana's Mac" };
   return [
     { status: "ready", installation, account: { name: "Ana" }, expiresInSeconds: 97, expiresAt: "2027-01-01T00:02:00Z" },
-    { status: "expired", installation },
-    { status: "used", installation },
+    { status: "expired" },
+    { status: "used" },
     { status: "unknown" },
   ].map(answer => handshake("NK", [JSON.stringify({ describe: true, pairSecret: b64u(fill(0x77)) }), JSON.stringify(answer)], []).vector);
 }

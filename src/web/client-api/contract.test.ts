@@ -557,8 +557,8 @@ test("a phone signs in through the organisation's door with PKCE or a page's pai
   }
   const paired = await json<{ tokens: Tokens }>(post("pairDevice", { code: shown.code, deviceName: "Dee's tablet", platform: "ios" }));
   await assertRefusal(await post("pairDevice", { code: shown.code, deviceName: "again", platform: "ios" }), "pairing-code-invalid", "once");
-  assert.deepEqual(await describe(shown.code), { status: "used", installation: here });
-  assert.deepEqual(await describe("never-shown-here"), { status: "unknown" }, "and nothing about the installation");
+  assert.deepEqual(await describe(shown.code), { status: "used" }, "a code that is over names neither the organisation nor the account");
+  assert.deepEqual(await describe("never-shown-here"), { status: "unknown" });
 
   // Dee's devices; the one asking is marked.
   const listed = await json<{ items: { id: string; signInMethod: string; current: boolean }[] }>(box.call(op("listDevices"), { token: paired.tokens.accessToken }));
@@ -600,7 +600,7 @@ test("a phone signs in through the organisation's door with PKCE or a page's pai
   assert.equal((await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "dee" }) })).status, 200);
   await assertRefusal(await box.call(op("getMe"), { token: fourth.tokens.accessToken }), "access-removed", "a removed person's device");
   await assertRefusal(await post("pairDevice", { code: shownBefore.code, deviceName: "late", platform: "ios" }), "pairing-code-invalid", "a code shown before the removal makes no device after it");
-  assert.deepEqual(await describe(shownBefore.code), { status: "expired", installation: here }, "and says it is over, not who showed it");
+  assert.deepEqual(await describe(shownBefore.code), { status: "expired" }, "and says it is over, not whose it was or where");
 
   // On the record: who signed in which device, each rotation, each end and why — and no token anywhere.
   const ledger = readFileSync(join(box.home, "tokens.jsonl"), "utf8"), lines = ledger.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);

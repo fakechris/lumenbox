@@ -103,8 +103,8 @@ test("a phone pairs through the relay and every /api/v1 request it sends there i
   }
   assert.deepEqual(((await page("/api/devices")).data.devices as unknown[]), [], "asking signs nobody in");
   const a = await pairPhone(page, "Chris iPhone", shown.link);
-  assert.deepEqual(await describeOfferFromPhone(scanned), { status: "used", installation: here });
-  assert.deepEqual(await describeOfferFromPhone({ ...scanned, pairSecret: Buffer.from("no:such-code") }), { status: "unknown" }, "and nothing about the Mac");
+  assert.deepEqual(await describeOfferFromPhone(scanned), { status: "used" }, "a code that is over names neither the Mac nor the account");
+  assert.deepEqual(await describeOfferFromPhone({ ...scanned, pairSecret: Buffer.from("no:such-code") }), { status: "unknown" });
   // The code works once.
   await assert.rejects(pairPhoneWithOffer({ offer: a.offer, deviceKeypair: generateX25519Keypair(), deviceName: "again", platform: "ios" }));
   const b = await pairPhone(page, "Chris iPad");

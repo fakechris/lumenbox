@@ -24,15 +24,13 @@ export function installationOf(deps: Pick<ClientApiDeps, "installation" | "insta
 }
 
 export function pairingCodeOf(look: CodeLook<PairingFor>, world: PairingCodeWorld, now = Date.now()) {
-  // A code nobody showed here is told nothing about here.
-  if (look.status === "unknown") return { status: look.status };
-  const installation = world.installation();
-  if (look.status !== "ready") return { status: look.status, installation };
+  // Only a code that works names anything: once it is over, whoever still holds it learns that it is over and nothing else.
+  if (look.status !== "ready") return { status: look.status };
   // The person was removed, or the sign-in taken from them, since the code was shown: pairing would be refused, so it is over already.
   const person = world.holds(look.holder) ? world.person(look.holder.principalId) : undefined;
-  if (person === undefined) return { status: "expired", installation };
+  if (person === undefined) return { status: "expired" };
   return {
-    status: "ready", installation, account: { name: person.name },
+    status: "ready", installation: world.installation(), account: { name: person.name },
     expiresInSeconds: Math.max(0, Math.floor((look.expiresAt - now) / 1000)), expiresAt: apiTime(new Date(look.expiresAt).toISOString()),
   };
 }

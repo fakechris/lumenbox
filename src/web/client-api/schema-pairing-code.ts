@@ -12,7 +12,7 @@ export const PAIRING_CODE_SCHEMAS = {
   }, ["code"]),
   PairingCodeDescription: object([
     "What a scanned pairing code is, for the page that asks the person to confirm. `ready`: the installation, whose account it signs in to and how",
-    "long it still works. `expired` and `used`: the installation, whose page can show a new one. `unknown`: nothing more. A Mac answers the same",
+    "long it still works. Any other status comes alone: a code that does not work names neither the installation nor the account. A Mac answers the same",
     "fields inside the pairing channel (docs/110 §3.2.1). Show a status you do not know as a code that does not work.",
   ].join(" "), {
     status: known([

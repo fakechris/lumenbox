@@ -31,7 +31,11 @@ test("a look at a code spends nothing, and tells used, expired and unknown apart
     assert.deepEqual(look(code), { status: "used" }, name);
     assert.equal(spend(code), undefined, `${name}: once`);
     const late = show();
-    now += ttl + 1;
+    now += ttl - 1;
+    assert.equal(look(late).status, "ready", name);
+    now += 1;
+    assert.deepEqual(look(late), { status: "expired" }, `${name}: over at its two minutes, not a moment later`);
+    now += 1;
     assert.deepEqual(look(late), { status: "expired" }, name);
     assert.equal(spend(late), undefined, name);
     assert.deepEqual(look(late), { status: "expired" }, `${name}: a try that came too late does not make it used`);
@@ -65,19 +69,18 @@ test("a code shown by somebody who signed out since is expired, and a flood of e
   assert.deepEqual([ended.why("h0"), ended.why("h1"), ended.why("h10000")], [undefined, "used", "used"]);
 });
 
-test("the answer: the installation, the account and the time left when it works; no account when it does not; nothing at all about a code not shown here", () => {
+test("the answer: the installation, the account and the time left while it works, and the status alone once it does not", () => {
   const installation = { mode: "organisation", id: "box-1", name: "Example" };
   let here = true;
   const world = { installation: () => installation, person: (id: string) => (id === "dee" ? { name: "Dee" } : undefined), holds: () => here };
   const at = Date.parse("2027-01-01T00:02:00Z"), ready: CodeLook<PairingFor> = { status: "ready", holder: DEE, expiresAt: at };
   assert.deepEqual(pairingCodeOf(ready, world, at - 61_900), { status: "ready", installation, account: { name: "Dee" }, expiresInSeconds: 61, expiresAt: "2027-01-01T00:02:00Z" }, "never more time than there is");
-  assert.deepEqual(pairingCodeOf({ status: "used" }, world), { status: "used", installation });
-  assert.deepEqual(pairingCodeOf({ status: "unknown" }, world), { status: "unknown" });
+  for (const status of ["used", "expired", "unknown"] as const) assert.deepEqual(pairingCodeOf({ status }, world), { status });
   // Removed since the code was shown: the pairing would be refused, so the code is over before the person confirms.
   here = false;
-  assert.deepEqual(pairingCodeOf(ready, world, at - 60_000), { status: "expired", installation });
+  assert.deepEqual(pairingCodeOf(ready, world, at - 60_000), { status: "expired" });
   here = true;
-  assert.deepEqual(pairingCodeOf({ ...ready, holder: { ...DEE, principalId: "gone" } }, world, at - 60_000), { status: "expired", installation });
+  assert.deepEqual(pairingCodeOf({ ...ready, holder: { ...DEE, principalId: "gone" } }, world, at - 60_000), { status: "expired" });
 });
 
 test("through the relay: a Mac older than the question refuses it and its code still pairs; a question with a phone's key in it is refused, and pairs nobody", async t => {

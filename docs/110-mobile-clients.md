@@ -184,7 +184,7 @@ reconnection**:
 - **What is this code?** Before pairing, a phone may open the same `Noise_NK` channel and send
   `{ describe: true, pairSecret }`. The Mac answers in the channel with the fields of
   `POST /api/v1/auth/pair/describe` (docs/106 §8.1): `status` `ready`, `expired`, `used` or `unknown`,
-  and as the status allows `installation`, `account` and the time left. Nothing is spent, and the phone
+  and only with `ready` also `installation`, `account` and the time left. Nothing is spent, and the phone
   opens a new channel to pair. The envelope is still `pair_hello` / `pair_ready`, so a relay deployed
   before this carries it. The request never holds `deviceStaticPub`: that is what makes an older Mac
   refuse it (the channel closes) before it touches the secret, and the phone then pairs as before; a

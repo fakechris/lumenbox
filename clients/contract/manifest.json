@@ -7,8 +7,8 @@
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "e5632f014924a654146ed19a23c5fc737fc738eb367773e170786a7787e4cd04",
-      "bytes": 656203
+      "sha256": "44fbd79815d05260b36df03d4ae81f305fe53b927fdee135eea58cd7a22f7278",
+      "bytes": 656219
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -1701,8 +1701,8 @@
     {
       "path": "vectors/pairing-code.json",
       "role": "vectors",
-      "sha256": "881ea98ceced231892eccea98da68c2d3ef81c25c9ed6d7d8b8df792cdf4d8be",
-      "bytes": 7015
+      "sha256": "bbbe63b73c43ea14e3108b4694f5ce5744d228583da5db4332e20908cdccc3c7",
+      "bytes": 6263
     },
     {
       "path": "vectors/records.json",
