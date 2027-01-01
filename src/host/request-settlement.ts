@@ -213,7 +213,7 @@ interface TurnBoundary {
 }
 
 type Resolution = {
-  answered?: true;
+  answered?: CurrentWork;
   notice?: { text: string; hostNotice?: WorkNotice };
 };
 
@@ -237,8 +237,8 @@ export function settleWorkTurn(t: TurnBoundary): Resolution {
     // person without a reply. Releasing custody is not evidence of delivery.
     if (decision.status === "answered") {
       if (direct && t.how === "failed" && facts.how === "done" && !cardDone(t.read(current), current))
-        return { answered: true, notice: { text: turnFailedNote(t.error, t.category) } };
-      return { answered: true };
+        return { answered: current, notice: { text: turnFailedNote(t.error, t.category) } };
+      return { answered: current };
     }
     if (t.how === "empty_output" && decision.wait !== "empty_output") return {};
   } else if (t.inputs.some(m => m.work)) return {};

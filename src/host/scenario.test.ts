@@ -8548,3 +8548,22 @@ for (const asks of ["an approval", "a secret"] as const) test(`a goal continuati
   });
   result.cleanup(); rmSync(dir, { recursive: true, force: true });
 });
+
+test("taking another task does not change which automatic card the reply closes", async () => {
+  const tasks = new TaskStore(null);
+  let other = "";
+  const run = await runEpisode({
+    team: [{ name: "Ada" }], tasks, says: [],
+    script: ({ round }) => round === 0 ? { call: "Tasks", input: { action: "take", id: other } } : { say: "I checked the figures." },
+    drive: async ({ frontId, say }) => {
+      other = tasks.create({ title: "Check tomorrow's figures", requester: "person" })!.id;
+      await say("Check today's figures, then take the task for tomorrow.");
+      assert.equal(tasks.get(other)?.assigneeId, frontId);
+      assert.equal(tasks.get(other)?.status, "doing");
+      const original = tasks.list().find(task => task.workRoot?.automatic);
+      assert.equal(original?.workRoot?.state.status, "answered");
+      assert.equal(original?.status, "done");
+    },
+  });
+  run.cleanup();
+});

@@ -5,7 +5,7 @@ import { WorkAttention, type CurrentWork } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { newPursuit } from "./goal-mode.ts";
 import { TaskStore, type Task } from "./tasks.ts";
-import { settleWorkTurn, dispatchablePursuit, requestOutcome, requestWait, type RequestFacts } from "./request-settlement.ts";
+import { jobAvailabilityChanged, settleWorkTurn, dispatchablePursuit, requestOutcome, requestWait, type RequestFacts } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { workWait } from "./work-reading.ts";
 import { owedTo, owedCount, reconsider } from "./work-owed.ts";
@@ -354,5 +354,24 @@ test("an unsolicited turn has no failure verdict, including at restart and when 
     assert.equal(reconsider({ tasks, attention: restored, active: () => false, approvals: () => [], queued: () => 0,
       ledger: () => [], wake: () => {}, log: () => {} }, root.id), "ended");
     assert.equal(load(new TaskStore(path)).byId(root.id)?.status, "answered");
+  }
+});
+
+test("a reader can settle after the job box recovers, but cannot overwrite a new decision", () => {
+  for (const confirmed of bits) {
+    const attention = new WorkAttention();
+    const message = { fromId: "user", fromName: "user", text: "check", id: "work", receivedAt: "", priority: false };
+    const work = attention.begin("a", "main", [{ ...message, admissionKind: "person" }])!;
+    attention.settle(work, "waiting", "awaiting check", "dependency");
+    jobAvailabilityChanged(attention, work, "a", false);
+    const input = { ...message, id: "reader", synthetic: true, work };
+    const stamp = attention.begin("a", "main", [input])!;
+    assert.equal(attention.byId(work.id)?.wait, "capability");
+    jobAvailabilityChanged(attention, work, "a", true);
+    if (confirmed) attention.settle(work, "waiting", "Confirm?", "confirmation");
+    settleWorkTurn({ attention, stamp, agent: "a", conversation: "main", inputs: [input], how: "done", chinese: false,
+      facts: () => ({ ...facts, how: "done", unfinished: false, owed: true }), read: () => undefined, register: () => false });
+    const current = attention.byId(work.id)!;
+    assert.deepEqual([current.wait, current.onDrain], confirmed ? ["confirmation", undefined] : ["dependency", "answered"]);
   }
 });

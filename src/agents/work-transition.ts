@@ -58,6 +58,9 @@ export class ReadingTurns {
     const prior = this.readers.get(stamp);
     if (!prior) return current.status === "running";
     this.close(stamp);
-    return current.status === "waiting" && current.wait === prior.wait && current.reason === prior.reason && current.onDrain === prior.onDrain;
+    if (current.status !== "waiting" || current.onDrain !== prior.onDrain) return false;
+    // Regaining the job box restores the same dependency without changing its disposition.
+    if (prior.wait === "capability" && current.wait === "dependency" && !current.unavailable?.length) return true;
+    return current.wait === prior.wait && current.reason === prior.reason;
   }
 }

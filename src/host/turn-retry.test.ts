@@ -221,3 +221,26 @@ test("an error the provider reports inside a stream that already answered 200 is
     cleanup();
   }
 });
+
+test("a broken failure notice does not replace a model error or skip turn closure", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const append = registry.appendTranscript.bind(registry);
+    let writes = 0;
+    const ends: string[] = [];
+    registry.appendTranscript = (id, entry, conversation) => {
+      if (entry && typeof entry === "object" && "role" in entry && entry.role === "assistant" && "host" in entry) {
+        writes++;
+        throw new Error("notice unavailable");
+      }
+      append(id, entry, conversation);
+    };
+    await assert.rejects(runTurn(ada, [{ id: "ask", fromId: "user", admissionKind: "person", fromName: "user", text: "check", priority: false, receivedAt: "" }],
+      new AbortController().signal, { registry, bus, box: undefined, resolution: undefined,
+        client: fakeModel(() => { throw new Error("model unavailable"); }), onEnd: end => ends.push(end.how) }), /model unavailable/);
+    assert.equal(writes, 1);
+    assert.deepEqual(ends, ["failed"]);
+  } finally { cleanup(); }
+});

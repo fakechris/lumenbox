@@ -1304,10 +1304,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     });
     if (resolution.notice) {
       const { text, hostNotice } = resolution.notice;
-      registry.appendTranscript(agent.id, { role: "assistant", ...resolution.notice, host: true, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
-      if (hostNotice) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text, hostNotice });
+      try {
+        registry.appendTranscript(agent.id, { role: "assistant", ...resolution.notice, host: true, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        if (hostNotice) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text, hostNotice });
+      } catch { console.error("[turn] could not record failure notice"); }
     }
-    const card = resolution.answered && work && !toolsUsedThisTurn.has("ShowUI") ? deps.tasks?.get(taskId ?? "") : undefined;
+    const card = resolution.answered && !toolsUsedThisTurn.has("ShowUI") ? read(resolution.answered) : undefined;
     if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     deps.tasks?.progress.close(progressContext);
     // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
