@@ -274,7 +274,8 @@ test("every error the document lists for an operation is provoked on it, and an 
       const anonymous = operation.auth === "none";
       if (!anonymous && busy.token === undefined) busy.token = (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
       const over = { from: busy.from, ...(anonymous ? {} : { token: busy.token }) };
-      const cheapest = box.op(anonymous ? "getMeta" : "getMe");
+      // What waiting phones repeat has its own count, which only it spends.
+      const cheapest = operation.repeats === true ? operation : box.op(anonymous ? "getMeta" : "getMe");
       // Not spent yet, or its window ended in between: spend it, and ask this operation again.
       for (let round = 0; round < 3; round += 1) {
         const answer = await box.call(operation, over);

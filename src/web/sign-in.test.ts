@@ -223,7 +223,7 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   assert.deepEqual(Object.keys(receipt).sort(), ["message", "status", "wait"]);
   assert.equal(receipt.status, "asked_to_join");
   assert.match(receipt.message, /admin/i);
-  assert.equal(receipt.wait.checkAgainInSeconds, 5);
+  assert.equal(receipt.wait.checkAgainInSeconds, 15);
   const check = (waitToken: string, key?: string) => fetch(`${base}/api/v1/auth/join/check`, {
     method: "POST", headers: { ...html, "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) },
     body: JSON.stringify({ waitToken, platform: "ios", deviceName: "Phone" }),
@@ -254,8 +254,10 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   const declined = await (await exchange(await native("ou_second"))).json();
   assert.equal(declined.status, "asked_to_join");
   assert.equal((await fetch(approvals + "/dismiss", { method: "POST", headers: adminHeaders, body: JSON.stringify({ channelId: "fixture", subject: "ou_second" }) })).status, 200);
-  assert.equal((await (await check(declined.wait.token)).json()).code, "join-wait-over");
-  assert.equal((await (await exchange(await native("ou_second"))).json()).status, "asked_to_join");
+  const again = await (await exchange(await native("ou_second"))).json();
+  assert.equal(again.status, "asked_to_join");
+  assert.equal((await (await check(declined.wait.token)).json()).code, "join-wait-over", "the request turned down, not the newer one");
+  assert.equal((await (await check(again.wait.token)).json()).status, "asked_to_join");
 
   const invite = async () => (await fetch(`${base}/api/channels/invite`, { method: "POST", headers: { authorization: "Bearer fixture", "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as Promise<{ code: string; link?: string; linkUnavailable?: string }>;
   assert.equal((await invite()).code, "invites-disabled");

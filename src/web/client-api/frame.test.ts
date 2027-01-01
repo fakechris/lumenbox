@@ -29,12 +29,13 @@ const OPS: Operation[] = [
   { operationId: "mintThing", method: "POST", path: "/secrets", auth: "credential", tier: "stable", response: "Meta", requestBody: "TokenRefresh", secret: true, summary: "", description: "" },
   { operationId: "answerThing", method: "POST", path: "/things/{id}/answer", auth: "credential", tier: "stable", response: "Meta", requestBody: "TokenRefresh", summary: "", description: "",
     pathParams: [{ name: "id", description: "", schema: { type: "string" } }] },
+  { operationId: "askAgain", method: "GET", path: "/again", auth: "none", repeats: true, tier: "stable", response: "Meta", summary: "", description: "" },
   { operationId: "breakThing", method: "GET", path: "/broken", auth: "none", tier: "stable", response: "Meta", summary: "", description: "" },
 ];
 
 async function frame(t: TestContext, handlers: Record<string, Handler>, clock: { ms: number } = { ms: Date.now() }, auth = {
   used: () => {}, refusal: undefined as "removed" | "expired" | undefined, role: "driver" as "admin" | "driver" | "viewer",
-}) {
+}, limits?: { credential: number; address: number; windowMs: number }) {
   const logs: string[] = [];
   const api = clientApi({
     world: { reachOf: () => ({ box: () => true, agent: () => true, task: () => true }), agents: () => [], tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
@@ -46,7 +47,7 @@ async function frame(t: TestContext, handlers: Record<string, Handler>, clock: {
     person: id => (id === "dee" ? { id, name: "Dee", role: auth.role } : undefined),
     installationMode: () => "organisation", version: "0.0.0", homeAgentOf: () => undefined,
     signIns: { blocked: () => undefined, failed: () => {}, succeeded: () => {} }, address: () => "127.0.0.1", devices: {} as never, decisions: {} as never, chat: {} as never, files: {} as never, desktops: {} as never, push: {} as never,
-    idempotency: new IdempotencyStore({ ttlMs: 24 * 60 * 60_000 }), secretIdempotency: new IdempotencyStore({ ttlMs: 30_000, now: () => clock.ms }), log: line => logs.push(line),
+    idempotency: new IdempotencyStore({ ttlMs: 24 * 60 * 60_000 }), secretIdempotency: new IdempotencyStore({ ttlMs: 30_000, now: () => clock.ms }), log: line => logs.push(line), ...(limits !== undefined ? { limits } : {}),
   }, { operations: OPS, handlers });
   const server = createServer((req, res) => { void api.handle(req, res, new URL(req.url ?? "/", "http://localhost")); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -184,6 +185,13 @@ test("a refused POST is refused again on its repeat; a handler that throws answe
   assert.ok(body.error.includes(body.requestId), "the words name the request, so a person can quote it");
   assert.ok(!JSON.stringify(body).includes("boom"), "what went wrong inside stays inside");
   assert.ok(box.logs.some(line => line.includes(body.requestId) && line.includes("boom")), "and is in the log under that id");
+});
+
+test("devices that ask again and again from one address use up their own limit, never what a colleague there signs in with", async t => {
+  const box = await frame(t, { askAgain: () => ({ ok: true }), breakThing: () => ({ ok: true }) }, undefined, undefined, { credential: 2, address: 2, windowMs: 60_000 });
+  const ask = async (path: string) => (await fetch(box.base + path)).status;
+  assert.deepEqual([await ask("/again"), await ask("/again"), await ask("/again")], [200, 200, 429]);
+  assert.deepEqual([await ask("/broken"), await ask("/broken"), await ask("/broken")], [200, 200, 429]);
 });
 
 test("a limit's windows: over the limit waits out its own window, and new keys push out the least recently used, never one still calling", () => {

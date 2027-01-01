@@ -24,7 +24,7 @@ import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, type DeviceHolder, DeviceStore } from "../device-credentials.ts";
-import { DeviceSignIns, type PairingFor } from "../device-sign-in.ts";
+import { DeviceSignIns, type DoorOutcome, type PairingFor } from "../device-sign-in.ts";
 import { type JoinDesk, JoinWaits } from "../join-waits.ts";
 import type { CodeLook } from "../../mobile-relay/ended-codes.ts";
 import { installationOf, pairingCodeOf } from "./pairing-code.ts";
@@ -415,7 +415,12 @@ export function mountClientApi(server: {
     desktopUpgrade: (pathname: string, search: string, remoteAddress: string) =>
       tickets.admit(pathname, search, remoteAddress.startsWith("relay:") ? remoteAddress.slice("relay:".length) : undefined, mayWatch, registry.box.id),
     /** The door's half of a device's sign-in (door-sign-in.ts). */
-    doorSignIn: { take: (id: string) => signIns.take(id), finish: (id: string, outcome: Parameters<DeviceSignIns["finish"]>[1]) => signIns.finish(id, outcome) },
+    doorSignIn: {
+      take: (id: string) => signIns.take(id),
+      finish: (id: string, outcome: DoorOutcome, providerId: string) => signIns.finish(id, outcome.kind === "asked" ? { ...outcome, source: server.joins?.source(providerId) } : outcome),
+    },
+    /** An Admin turned a request to join down: the phones that wait on it are told so, whatever is asked for or approved later. */
+    requestTurnedDown: (providerId: string, subject: string) => waits?.turnedDown(providerId, subject),
     /** The page's half (device-routes.ts): a pairing code to show, a person's devices, and ending one. */
     devices: {
       showPairing: (pairing: PairingFor, by: string) => {

@@ -34,7 +34,7 @@ export const SIGN_IN_SCHEMAS = {
 
 export const JOIN_WAIT_OPERATION = {
   operationId: "checkJoinRequest", method: "POST", path: "/auth/join/check", auth: "none", tier: "stable", response: "DeviceSignIn", requestBody: "JoinCheck",
-  secret: true, signIn: true, errors: ["join-wait-over", "sign-in-limited"],
+  secret: true, signIn: true, repeats: true, errors: ["join-wait-over", "sign-in-limited"],
   summary: "Whether an Admin let this device's person in, and the end of its sign-in if so",
   description: [
     "For a device whose sign-in was answered `asked_to_join` with a `wait`. Still with the Admins: `asked_to_join` again, with the same `wait`. Let in: `authenticated`,",

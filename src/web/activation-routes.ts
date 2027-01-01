@@ -282,6 +282,8 @@ export interface ActivationRouteDeps extends AdmissionDeps {
   callerId: () => string | undefined;
   doors: () => readonly { id: string; name: string; type: string }[];
   boxesHeld: (principalId: string) => number;
+  /** A request was turned down: whatever waits on it is over (join-waits.ts). */
+  turnedDown?: (channelId: string, subject: string) => void;
   /** The estimate before a department's press, the boxes' progress after, telling people again (activation-progress.ts). Absent: none of it. */
   onboarding?: OnboardingDeps;
 }
@@ -406,7 +408,8 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   }
 
   if (route === "POST /api/activations/dismiss") {
-    activations.dismiss(source, String(body.subject ?? ""), by);
+    const subject = String(body.subject ?? "");
+    if (activations.dismiss(source, subject, by)) deps.turnedDown?.(source.channelId, subject);
     return { status: 200, body: { ok: true } };
   }
 

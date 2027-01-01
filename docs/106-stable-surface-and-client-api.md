@@ -338,7 +338,8 @@ and a resource declared outside `schema.ts`.
 - **Unknown query parameters are refused** (`api-param-unknown`), so a typo or a filter this server
   does not have is said, not silently ignored. A newer client reads `meta.capabilities` first.
 - **Limits**: 600 requests a minute per credential, 120 per address for what needs none, answered
-  with `api-rate-limited` and `Retry-After`. A token that does not work is a sign-in try (R4, door
+  with `api-rate-limited` and `Retry-After`. `POST /auth/join/check`, which waiting phones repeat, has
+  120 per address of its own, so an office full of them takes nothing from a colleague's sign-in. A token that does not work is a sign-in try (R4, door
   `client-api`), limited and recorded in `sign-ins.jsonl` like the side door's.
 - **The revision rises with every addition**, and `npm run arch` holds it to that: an `api/…` item
   added without raising `API_REVISION` fails, and the revision never falls.
@@ -443,7 +444,7 @@ that §4 and docs/110 left open:
   `wait: { token, checkAgainInSeconds }`. `POST /auth/join/check` with the token answers `asked_to_join`
   again while the request is with the Admins, and the finished sign-in, tokens and all, once the person
   was let in: the phone goes in by itself. Every judgement is the server's, from the roster at that
-  moment; the app only asks again, every five seconds while its page is open and when it is opened
+  moment; the app only asks again, every 15 seconds while its page is open and when it is opened
   again. The token proves the sign-in just made (`<door>:<subject>`) and admits nobody: a check from
   somebody not let in gets nothing. It works once, for seven days; it is over sooner when the request
   is dismissed, the door is given another app or organisation, or the person's access ends. All of those

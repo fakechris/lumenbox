@@ -4588,7 +4588,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           record: adminAct });
         if (peopleReply !== undefined) { if (peopleReply.status !== 0) send(res, peopleReply.status, peopleReply.body); return; }
         const activationReply = await activationRoute(route, url.searchParams, { ...admissionDeps, admission: orgAdmission, refusedAdmin: refusedAdminNow, readJson: readBody,
-          callerId: () => caller.userId, doors: () => channelRecords, onboarding, boxesHeld: id => personalBoxesOf(registry.listBoxes(), id).length });
+          callerId: () => caller.userId, doors: () => channelRecords, onboarding, boxesHeld: id => personalBoxesOf(registry.listBoxes(), id).length, turnedDown: v1.requestTurnedDown });
         if (activationReply !== undefined) { if (activationReply.status !== 0) send(res, activationReply.status, activationReply.body); return; }
 
         // One click on a knock. The person is told on the channel they knocked from,

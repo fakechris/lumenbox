@@ -31,10 +31,10 @@ export const CODE_TTL_MS = 60_000;
 export const PAIRING_TTL_MS = 2 * 60_000;
 const MAX_PENDING = 10_000;
 
-/** Who the vendor's answer let in, or did not. */
+/** Who the vendor's answer let in, or did not. `source`: the app and organisation that signed them in, for a wait (join-waits.ts). */
 export type DoorOutcome =
   | { kind: "person"; principalId: string; identity: string }
-  | { kind: "asked"; identity: string }
+  | { kind: "asked"; identity: string; source?: string }
   | { kind: "refused"; why: "not-a-member" | "not-linked" | "vendor-refused" };
 
 /** Who a pairing code signs in as: the person who showed it, and the sign-in they showed it from. */

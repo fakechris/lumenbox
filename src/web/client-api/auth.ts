@@ -117,7 +117,7 @@ export function exchangeOAuthCode(call: Call) {
   deviceOf(call.body); // a malformed device description is refused before the code is spent
   const outcome = call.deps.devices.exchange(body.code, body.codeVerifier, { ...(body.provider !== undefined ? { providerId: body.provider } : {}), redirectUri: body.redirectUri });
   if (outcome === undefined || outcome.kind === "refused") { call.signInFailed("auth-code"); return refuse("auth-code-invalid"); }
-  if (outcome.kind === "asked") return askedToJoin(call, call.deps.devices.waits?.begin(outcome));
+  if (outcome.kind === "asked") return askedToJoin(call, call.deps.devices.waits?.begin({ ...outcome, source: outcome.source }));
   return signedIn(call, { principalId: outcome.principalId, identity: outcome.identity, via: "sign-in" }, "oauth", outcome.providerId);
 }
 

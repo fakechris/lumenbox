@@ -9,7 +9,8 @@
  *
  * A wait ends after seven days, when the door is given another app or organisation (the same subject there can be
  * somebody else), when the request is no longer waiting and the person was not let in, and when their access ends. Then
- * the phone is told that it is over, and its person signs in again.
+ * the phone is told that it is over, and its person signs in again. A request turned down ends the waits it had at that
+ * moment (`turnedDown`), not at the phone's next check: a later request or approval must not bring an old one back.
  *
  * Kept: `<home>/join-waits.json`, 0600, replaced whole, with the SHA-256 of each token and never the token. On disk
  * because an approval can take days and a restart must not end every wait. A file that cannot be read or written only
@@ -21,7 +22,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 export const WAIT_PREFIX = "lbxw_";
 export const WAIT_TTL_MS = 7 * 24 * 60 * 60_000;
 /** How long a phone with its page open waits between two checks. */
-export const CHECK_AGAIN_SECONDS = 5;
+export const CHECK_AGAIN_SECONDS = 15;
 const MAX_WAITS = 10_000;
 /** One person's phones: past this many, their oldest wait goes. */
 const MAX_PER_PERSON = 5;
@@ -38,7 +39,9 @@ export interface JoinDesk {
 
 /** Whose wait it is: the identity their sign-in proved. */
 export interface Waiting { providerId: string; identity: string }
-interface StoredWait extends Waiting { hash: string; source: string; at: number }
+/** A sign-in that asked to join, with the door's app and organisation at the moment it was made. */
+export interface AskedSignIn extends Waiting { source: string | undefined }
+interface StoredWait extends Waiting { hash: string; source: string; at: number; turnedDown?: true }
 
 /** `unknown`: no wait of ours, or one over for too long to be remembered. */
 export type WaitCheck = ({ state: "admitted"; principalId: string } & Waiting) | { state: "asked" } | { state: "ended" } | { state: "unknown" };
@@ -74,9 +77,9 @@ export class JoinWaits {
   private over(wait: StoredWait): boolean { return this.now() - wait.at >= WAIT_TTL_MS; }
 
   /** A wait begins: the token is in the answer and nowhere else. Undefined when it cannot be kept; the person then signs in again once they are let in. */
-  begin({ providerId, identity }: Waiting): string | undefined {
-    const source = this.desk.source(providerId);
-    if (source === undefined) return undefined;
+  begin({ providerId, identity, source }: AskedSignIn): string | undefined {
+    // The door was given another app since the sign-in: the identity it proved means nothing there.
+    if (source === undefined || source !== this.desk.source(providerId)) return undefined;
     for (const [hash, wait] of this.waits) if (this.over(wait)) this.waits.delete(hash);
     const theirs = [...this.waits.values()].filter(wait => wait.identity === identity);
     for (const wait of theirs.slice(0, Math.max(0, theirs.length - MAX_PER_PERSON + 1))) this.waits.delete(wait.hash);
@@ -96,12 +99,20 @@ export class JoinWaits {
     const hash = hashOf(token), wait = this.waits.get(hash);
     if (wait === undefined) return { state: "unknown" };
     const { providerId, identity } = wait;
-    const standing: JoinStanding = this.over(wait) || this.desk.source(providerId) !== wait.source ? { state: "ended" } : this.desk.standing(providerId, identity.slice(providerId.length + 1));
+    const standing: JoinStanding = wait.turnedDown === true || this.over(wait) || this.desk.source(providerId) !== wait.source ? { state: "ended" } : this.desk.standing(providerId, identity.slice(providerId.length + 1));
     if (standing.state === "asked") return standing;
     this.waits.delete(hash);
     // Before anything is made from it: a wait that cannot be written down as spent makes no device, and stands.
     try { this.save(); } catch (error) { this.waits.set(hash, wait); throw error; }
     return standing.state === "admitted" ? { ...standing, providerId, identity } : standing;
+  }
+
+  /** An Admin turned this request down: its waits are over now, and each phone is told so when it asks. */
+  turnedDown(providerId: string, subject: string): void {
+    const ended = [...this.waits.values()].filter(wait => wait.identity === `${providerId}:${subject}`);
+    if (ended.length === 0) return;
+    for (const wait of ended) this.waits.set(wait.hash, { ...wait, turnedDown: true });
+    try { this.save(); } catch (error) { this.log(`join waits: a request turned down is not written down (${error instanceof Error ? error.message : String(error)})`); }
   }
 
   /** These sign-ins' access ended: a wait of theirs must not make a device afterwards. */

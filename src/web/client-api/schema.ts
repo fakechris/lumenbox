@@ -649,6 +649,8 @@ export interface Operation {
   freshRead?: true;
   /** A credential is tried in the body: tries that do not work count against the sign-in limiter (docs/106 §5 R4). */
   signIn?: true;
+  /** Asked again and again by devices that wait: counted per address apart from the rest, so a room full of them is not in the way of anybody's sign-in. */
+  repeats?: true;
   /** Codes this operation answers beyond those every operation of its kind may (`commonErrors`). */
   errors?: ApiErrorCode[];
   /** Server-sent events: `response` is the schema of each event's data; no `ETag`. */
