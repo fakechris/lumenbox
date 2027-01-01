@@ -6,6 +6,7 @@
  * times and counts and stays on this machine.
  */
 
+import { receiptReader } from "./outcome-files.ts";
 import { currentForkChecks } from "./fork-check.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,7 +67,7 @@ function usageWindow(path: string): Pick<OutcomeInput, "usage" | "usageFromStart
 }
 
 /** Everything the report reads, from the files under `home`. Read only. */
-export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "toMs"> {
+export function readOutcomeInput(home: string, includeReceipts = true): Omit<OutcomeInput, "fromMs" | "toMs"> {
   // A torn event could have superseded an otherwise valid fork report.
   let damaged = false;
   const events = rowsOf<import("./fork-events.ts").ForkEvent>(join(home, "fork-events.jsonl"), () => { damaged = true; });
@@ -77,6 +78,7 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
   try { rates = (JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { rates?: Rates }).rates; } catch { /* no config, no rates: tokens are still counted */ }
   return {
     tasks: [...tasks.values()], ...usageWindow(join(home, "usage.jsonl")), ...(rates !== undefined ? { rates } : {}),
+    ...(includeReceipts ? { readReceipts: receiptReader(join(home, "tasks.jsonl"), ledgerLines(join(home, "activity.jsonl"), () => {})) } : {}),
     turns: auditRecords(join(home, "turns.jsonl"), "monthly", () => {}),
     verdicts: rowsOf<VerificationRecord>(join(home, "verifications.jsonl")),
     forkChecks: damaged ? [] : currentForkChecks(events),
@@ -84,8 +86,16 @@ export function readOutcomeInput(home: string): Omit<OutcomeInput, "fromMs" | "t
   };
 }
 
+function evidenceCells(row: WorkOutcome): string[] {
+  const evidence = row.deliveryEvidence;
+  if (!evidence) return [];
+  return [`answer ${evidence.answer}`, `attachments ${evidence.attachments}`,
+    ...evidence.files.map(file => `${file.source} turn ${file.turnId} version ${file.version ?? "?"} copy ${file.copy} comparison ${file.comparison}`)];
+}
+
 const cell = (row: WorkOutcome): string =>
   [row.taskId, row.startedAt.slice(0, 16), row.version ?? "?", row.kind, row.execution.is, row.verification.is, row.delivery.is, row.acceptance.is,
+    ...evidenceCells(row),
     `box ${row.boxImage}`, row.boxImages.some(image => image !== row.boxImage) ? `observed ${row.boxImages.join(",")}` : "",
     `asks ${row.asks ?? "?"}+${row.approvals}`, row.waitedMs === undefined ? "waited ?" : `waited ${Math.round(row.waitedMs / 60_000)}m`,
     row.tokens === undefined ? "tokens ?" : `tokens ${row.tokens}`, `cut ${row.interruptions}/resumed ${row.recoveries}`, row.labs.length > 0 ? `labs ${row.labs.join(",")}` : ""].filter(Boolean).join("  ");
@@ -101,13 +111,13 @@ export async function cmdOutcomes(args: string[], io: { home: string; out: (line
     i += 1;
   }
   const from = flags.get("from"), to = flags.get("to");
-  const found = workOutcomes({ ...readOutcomeInput(io.home), ...(from !== undefined ? { fromMs: Number(from) } : {}), ...(to !== undefined ? { toMs: Number(to) } : {}) });
+  const found = workOutcomes({ ...readOutcomeInput(io.home, flags.has("json") || flags.has("rows")), ...(from !== undefined ? { fromMs: Number(from) } : {}), ...(to !== undefined ? { toMs: Number(to) } : {}) });
   const report = outcomeReport(found);
   if (flags.has("json")) { io.out(JSON.stringify({ report, rows: found.rows }, null, 2)); return 0; }
   for (const line of renderOutcomes(report)) io.out(line);
   if (!flags.has("rows")) return 0;
   io.out("");
-  io.out("Each piece of work: task, began, version, kind, execution, check, delivery, the person, Box build, asks+approvals, waited, tokens, turns cut/resumed");
+  io.out("Each piece of work: task, began, version, kind, execution, check, delivery, the person, answer and file receipts, Box build, asks+approvals, waited, tokens, turns cut/resumed");
   for (const row of found.rows) io.out(`  ${cell(row)}`);
   return 0;
 }

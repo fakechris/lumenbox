@@ -20,6 +20,7 @@
  * A later Box connection cannot supply the image of a turn with no observation.
  */
 
+import type { DeliveryEvidence, FileTurn, receiptReader } from "./outcome-files.ts";
 import { imageStamp } from "../box/image-stamp.ts";
 import { wilsonInterval, type Interval } from "../evals/stats.ts";
 import { comparisonState } from "./delivery-evidence.ts";
@@ -53,6 +54,7 @@ export interface WorkOutcome {
   verification: Read<Verification>;
   delivery: Read<Delivery>;
   acceptance: Read<Acceptance>;
+  deliveryEvidence?: DeliveryEvidence;
   /** Times the work stopped to ask the person (its holder parked it with a question), and approvals it asked for. */
   asks?: number; approvals: number;
   /** How long it stood waiting for those answers. Absent when one of them has no end on record. */
@@ -75,6 +77,7 @@ export interface WorkOutcome {
 }
 
 export interface OutcomeInput {
+  readReceipts?: ReturnType<typeof receiptReader>;
   forkChecks?: readonly import("./fork-check.ts").ForkCheck[];
   tasks: readonly Task[];
   /** Lines of turns.jsonl, archives first. */
@@ -95,7 +98,7 @@ export interface OutcomeInput {
 /** Why a task with a root is not a row, counted: nothing is left out without a number. */
 export interface Skipped { notAPersons: number; unknownSource: number; proposals: number; unverifiedHistory: number; outsideWindow: number }
 
-interface TurnBegin { id: string; event: "begin"; at: string; workId?: string; attempt?: number; boxImage?: string; model?: string; build?: { version?: string } }
+interface TurnBegin extends FileTurn { event: "begin"; at: string; workId?: string; attempt?: number; boxImage?: string; model?: string; build?: { version?: string } }
 interface TurnEnd { id: string; event: "end"; at: string; how?: string; outcome?: { how?: string } }
 
 const parse = <T>(line: string): T | undefined => { try { return JSON.parse(line) as T; } catch { return undefined; } };
@@ -254,6 +257,11 @@ const tokensOf = (row: UsageRecord | UsageSum) => row.inputTokens + row.outputTo
 
 export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skipped: Skipped; unattributedApprovals: number } {
   const turns = turnsByWork(input.turns), approvals = approvalsByWork(input.policy);
+  const ambiguous = new Set<string>(), seen = new Set<string>();
+  if (input.readReceipts) for (const group of turns.values()) for (const { begin } of group) {
+    if (seen.has(begin.id)) ambiguous.add(begin.id);
+    seen.add(begin.id);
+  }
   // An agent is whoever holds work or made a model call: a name the records already carry, so no roster is opened.
   const agents = new Set<string>([...input.tasks.flatMap(task => task.assigneeId ?? []), ...input.usage.map(row => row.agentId)]);
   const isAgent = (id: string) => agents.has(id);
@@ -291,6 +299,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
       id: state.id, taskId: task.id, startedAt: new Date(started).toISOString(),
       kind: task.pursuit !== undefined && task.workRoot?.automatic !== true ? "goal" : task.brief?.fileDelivery || (task.deliverables ?? []).length > 0 ? "file" : task.brief?.adviceOnly ? "advice" : "request",
       execution: executionOf(task, mine), verification: verificationOf(task, input.verdicts, input.forkChecks), delivery: deliveryOf(task), acceptance: acceptanceOf(task, isAgent),
+      ...(input.readReceipts ? { deliveryEvidence: input.readReceipts(task, mine.flatMap(({ begin }) => ambiguous.has(begin.id) ? [] : [begin])) } : {}),
       ...(asked ? { asks: asked.length } : {}), approvals: approved.length, ...(waitedMs !== undefined ? { waitedMs } : {}),
       laterRequests: Math.max(0, (task.workRoot?.requests?.length ?? 1) - 1),
       // A turn with no end on record that another followed was lost with the process; the newest may simply be running.

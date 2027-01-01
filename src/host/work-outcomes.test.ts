@@ -1,3 +1,4 @@
+import { keyDir, sentFilesKey, writeSnapshot } from "./task-deliverables.ts";
 import { turnImage } from "./turn-box.ts";
 import { TurnLedger } from "./resume.ts";
 import { test } from "node:test";
@@ -305,4 +306,43 @@ test("the first Box build survives restart and stays separate from the app versi
   assert.deepEqual(["w1", "w2", "w3", "w4"].map(id => by.get(id)?.boxImage), [a, b, "none", "unknown"]);
   assert.deepEqual(by.get("w4")?.boxImages, [b]);
   assert.deepEqual(outcomeReport(found).byVersion.map(g => [g.name, g.works]), [["1", 4]]);
+});
+
+test("a reply, the exact copy still obtainable, and its content check are different observations", async t => {
+  const home = mkdtempSync(join(tmpdir(), "file-outcomes-")), board = join(home, "tasks.jsonl");
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const key = sentFilesKey(ADA, "main"), name = "private.txt";
+  const first = writeSnapshot(board, key, Buffer.from("one")), last = writeSnapshot(board, key, Buffer.from("two"));
+  const path = "/work/" + name;
+  const checked = { by: ADA, generation: 1, epoch: 0, artifact: { path, sha256: first }, status: "equal" };
+  writeSnapshot(board, "t2", Buffer.from("one"));
+  const item = { id: "d1", name, path, run: "b", sha256: first, size: 3, by: ADA, generation: 1, epoch: 0, at: at(2), note: "", comparisons: [checked] as never };
+  const tasks = [work(1, "answered", []), work(2, "answered", [], { deliverables: [item] }), work(3, "answered", [])];
+  writeFileSync(board, tasks.map(task => JSON.stringify({ kind: "task", task })).join("\n"));
+  const turns = [...turn("a", "w1", 1, "completed", { agentId: ADA }), ...turn("b", "w2", 5, "completed", { agentId: ADA }),
+    ...turn("c", "w3", 9, "completed")];
+  writeFileSync(join(home, "turns.jsonl"), turns.join("\n"));
+  const told = { type: "told", agentId: ADA, conversation: "main", turnId: "b", text: "private message", files: [{ name, sha256: first }] };
+  const activity = [
+    { ...told, turnId: "a", conversation: "elsewhere" }, { ...told, turnId: "a", agentId: "other" },
+    { ...told, turnId: "c" }, told, { ...told, files: [{ name, sha256: last }] },
+  ];
+  writeFileSync(join(home, "activity.jsonl"), activity.map(row => JSON.stringify(row)).join("\n") + "\n{torn");
+  const read = () => workOutcomes(readOutcomeInput(home)).rows;
+  const rows = read();
+  assert.deepEqual(read(), rows);
+  assert.equal(rows[0]!.delivery.is, "delivered");
+  assert.deepEqual(rows[0]!.deliveryEvidence, { answer: "recorded", attachments: "unknown", files: [] });
+  assert.equal(rows[2]!.deliveryEvidence?.attachments, "unknown", "an old turn with no sender cannot borrow a file");
+  assert.deepEqual(rows[1]!.deliveryEvidence!.files.map(f => [f.source, f.version, f.copy, f.comparison]), [
+    ["task", 1, "available", "equal"], ["conversation", 1, "available", "unverified"], ["conversation", 2, "available", "unverified"],
+  ]);
+  rmSync(join(keyDir(board, key), first));
+  assert.deepEqual(read()[1]!.deliveryEvidence!.files.map(f => f.copy), ["available", "unavailable", "available"]);
+  const out: string[] = [];
+  for (const flag of ["--json", "--rows"]) await cmdOutcomes([flag], { home, out: s => out.push(s), err: assert.fail });
+  assert.match(out.join("\n"), /version 1 copy unavailable comparison unverified/);
+  for (const secret of [name, first, last, "private message"]) assert.ok(!out.join("").includes(secret));
+  writeFileSync(join(home, "turns.jsonl"), [...turns, ...turn("b", "w1", 11, "completed", { agentId: ADA })].join("\n"));
+  assert.ok(read().every(row => row.deliveryEvidence?.attachments === "unknown"), "an ambiguous turn id does not establish ownership");
 });

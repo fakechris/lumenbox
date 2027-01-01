@@ -626,6 +626,16 @@ own record, and none stands in for another:
 | delivery | delivered, not delivered, unknown | a submission, a file handed over, the request recorded as answered; a failed channel |
 | the person | accepted, sent back, stopped, unknown | what the person did on the work, and only that |
 
+For each work item, `--rows` and `--json` also show delivery evidence. An answered
+root records an answer. Conversation attachments and task deliveries name the turn
+that produced their receipt. Only the owner's matching work and conversation count.
+Version numbers distinguish recorded byte digests within that row only. Two receipts
+can describe the same bytes. Availability means that the local copy can still be
+read and matches its digest. A content comparison needs separate evidence for
+that delivery. None proves that a person opened it or an external channel received it.
+Missing history, including an expired activity entry, leaves the attachment unknown.
+The delivery rate above keeps its original definition.
+
 A person who did nothing accepted nothing: work the host closed after a delivery, or that lapsed,
 reads `unknown`. A check nobody made reads `unverified`, never `passed`. A verdict given on an
 earlier version of the result says nothing about the current one.
