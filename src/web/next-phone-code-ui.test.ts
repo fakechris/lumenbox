@@ -89,6 +89,22 @@ test("a renewal still on its way at ten minutes does not leave the code before i
   assert.equal(page.last(), "paused");
 });
 
+test("a request left over from before the panel was put away does not replace the code asked for since", async () => {
+  const page = panels();
+  page.open();
+  await page.answer("/api/devices", { devices: [] });
+  const late = page.waiting["/api/devices/pairing"]!.shift()!;
+  page.next();
+  assert.equal(page.last(), "paused");
+  page.context.askPhoneCodeAgain();
+  await page.code();
+  assert.equal(page.last(), "code");
+  const renews = page.context.phones.panel.timer;
+  late.refuse(new Error("timed out"));
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual([page.last(), page.context.phones.panel.timer, page.state.timers[renews - 1]!.at < Infinity], ["code", renews, true]);
+});
+
 test("a code that arrives after the ten minutes is not shown, and a page out of sight puts its code away too", async () => {
   const page = panels();
   page.open();

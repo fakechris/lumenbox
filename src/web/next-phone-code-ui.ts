@@ -111,9 +111,11 @@ function askPhoneCode() {
   mine.timer = setTimeout(askPhoneCode, mine.until - Date.now());
   if (document.hidden) return; // shown again: the visibility listener asks
   mine.asking = true;
+  // Put away and asked for again, the panel may still owe an answer to the request before: only the last one counts.
+  var asked = mine.asked = (mine.asked || 0) + 1;
   postJson("/api/devices/pairing", {}).then(function (got) {
+    if (!samePhoneCode(mine) || mine.done || asked !== mine.asked) return;
     mine.asking = false;
-    if (!samePhoneCode(mine) || mine.done) return;
     if (Date.now() >= mine.until) { drawPhoneCode({ kind: "paused" }); return; }
     drawPhoneCode({ kind: "code", code: got });
     clearTimeout(mine.timer);
@@ -124,8 +126,8 @@ function askPhoneCode() {
     mine.watchUntil = Date.parse(got.expiresAt) + 5000;
     watchForPhone(mine);
   }, function (error) {
+    if (!samePhoneCode(mine) || mine.done || asked !== mine.asked) return;
     mine.asking = false;
-    if (!samePhoneCode(mine) || mine.done) return;
     clearTimeout(mine.timer);
     drawPhoneCode({ kind: "refused", error: error });
   });

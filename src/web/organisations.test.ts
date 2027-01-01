@@ -84,7 +84,7 @@ test("a sign-in an organisation's page asks for happens in the sign-in window, r
     old: { identity: "web:aa", principalId: "ana", name: "Ana", role: "driver" }, again: { identity: "ding:ana", principalId: "ana", name: "Ana", role: "admin" },
     bo: { identity: "ding:bo", principalId: "bo", name: "Bo", role: "admin" },
   };
-  const signIn = (token: string | undefined) => orgs.signInAgain({ store, record, path: asked, read: async (_origin, held) => people[held]!, signIn: async address => {
+  const signIn = (token: string | undefined) => orgs.signInAgain({ store, record, path: asked, read: async (_origin, held) => { const who = people[held]; if (!who) throw new Error("revoked"); return who; }, signIn: async address => {
     assert.deepEqual(address, { origin, path: asked });
     return token;
   } });
@@ -94,6 +94,12 @@ test("a sign-in an organisation's page asks for happens in the sign-in window, r
   assert.deepEqual(await signIn("again"), { token: "again", back: "/?connect=phone" });
   assert.equal(await store.token(record.id), "again");
   assert.deepEqual(store.list().map(one => [one.id, one.name, one.identity, one.role]), [[record.id, "Acme", "ding:ana", "admin"]]);
+  // The open view still holds the connection as it was joined. It is compared with the sign-in kept now, also once the kept token no longer says who it is.
+  const held = people["again"]!;
+  delete people["again"]; people["third"] = held;
+  assert.deepEqual(await signIn("third"), { token: "third", back: "/?connect=phone" });
+  await store.remove(record.id);
+  assert.equal(await signIn("third"), undefined, "left meanwhile: nothing to go back to");
 });
 
 test("a join and a leave made while the keychain is busy both stay, and one that fails stops none after it", async t => {

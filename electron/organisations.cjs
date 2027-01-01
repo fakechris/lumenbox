@@ -185,9 +185,11 @@ async function signInAgain({ store, record, path, signIn, read = readOrganisatio
   if (!token) return undefined;
   const before = await read(record.origin, await store.token(record.id)).catch(() => undefined);
   const now = await read(record.origin, token);
-  const same = now.identity === record.identity || (before?.principalId !== undefined && before.principalId === now.principalId);
+  const kept = store.get(record.id); // as it is now: signing in again may have changed it since the view was opened
+  if (!kept) return undefined;
+  const same = now.identity === kept.identity || (before?.principalId !== undefined && before.principalId === now.principalId);
   if (!same) return { other: now.name || now.identity };
-  await store.renew(record.id, { identity: now.identity, person: now.name, role: now.role }, token);
+  if (!await store.renew(record.id, { identity: now.identity, person: now.name, role: now.role }, token)) return undefined;
   return { token, back: returnPathOf(path, record.origin) };
 }
 
