@@ -105,10 +105,11 @@ export class PersonRecords {
   }
 
   private write(line: Line): void {
+    if (this.path !== undefined) {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendLine(this.path, JSON.stringify(line));
+    }
     this.apply(line);
-    if (this.path === undefined) return;
-    mkdirSync(dirname(this.path), { recursive: true });
-    appendLine(this.path, JSON.stringify(line));
   }
 
   /** Adds a line; the text is bounded, and the same text on the same field is not added twice. */

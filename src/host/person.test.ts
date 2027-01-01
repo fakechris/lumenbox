@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fieldOf, OPERATOR, PersonRecords } from "./person.ts";
 
@@ -62,4 +62,26 @@ test("a judged memory becomes a line for the person driving, under the field its
   assert.equal(fieldOf("喜欢看推理小说"), "interests");
   assert.equal(fieldOf("每天上午九点开始工作"), "habits");
   assert.equal(fieldOf("something else", true), "preferences");
+});
+
+test("failed profile appends leave additions and retractions retryable across restart", () => {
+  const root = tempDir("profile-retry-");
+  const path = join(root, "people.jsonl");
+  const people = new PersonRecords(path);
+  const input = { field: "preferences", text: "Use short titles.", source: "person" } as const;
+  mkdirSync(path);
+  assert.throws(() => people.add(OPERATOR, input));
+  assert.deepEqual(people.live(OPERATOR), []);
+  rmSync(path, { recursive: true });
+  const saved = people.add(OPERATOR, input)!;
+  assert.deepEqual(new PersonRecords(path).live(OPERATOR), [saved]);
+
+  renameSync(path, path + ".saved");
+  mkdirSync(path);
+  assert.throws(() => people.retract(OPERATOR, saved.id, OPERATOR));
+  assert.deepEqual(people.live(OPERATOR), [saved]);
+  rmSync(path, { recursive: true });
+  renameSync(path + ".saved", path);
+  assert.ok(people.retract(OPERATOR, saved.id, OPERATOR));
+  assert.deepEqual(new PersonRecords(path).live(OPERATOR), []);
 });
