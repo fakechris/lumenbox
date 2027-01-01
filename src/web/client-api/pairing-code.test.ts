@@ -54,6 +54,12 @@ test("a code shown by somebody who signed out since is expired, and a flood of e
   const signIns = new DeviceSignIns(), code = signIns.showPairing(DEE).code, other = signIns.showPairing({ ...DEE, principalId: "pat", identity: "ding:pat" }).code;
   signIns.dropFor([DEE.identity], true);
   assert.deepEqual([signIns.lookAtPairing(code).status, signIns.lookAtPairing(other).status], ["expired", "ready"]);
+  // A code already over when its person signs out ended at its own expiry, not at the sign-out.
+  let now = Date.parse("2027-01-01T00:00:00Z");
+  const idle = new DeviceSignIns(() => now), old = idle.showPairing(DEE).code;
+  now += PAIRING_TTL_MS + ENDED_CODE_TTL_MS + 1;
+  idle.dropFor([DEE.identity], true);
+  assert.equal(idle.lookAtPairing(old).status, "unknown");
   const ended = new EndedCodes();
   for (let i = 0; i <= 10_000; i += 1) ended.note(`h${i}`, "used");
   assert.deepEqual([ended.why("h0"), ended.why("h1"), ended.why("h10000")], [undefined, "used", "used"]);

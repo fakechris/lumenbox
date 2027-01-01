@@ -148,6 +148,7 @@ export class DeviceSignIns {
    * `signInOnly`, only those of these sign-ins. Otherwise a code shown a minute before a sign-out would still make a device.
    */
   dropFor(ids: readonly string[], signInOnly: boolean): void {
+    this.sweep(); // a code already over ended at its own expiry, not now
     const ends = (who: { principalId: string; identity: string; via?: "sign-in" | "person" }) =>
       (ids.includes(who.identity) && who.via !== "person") || (!signInOnly && ids.includes(who.principalId));
     for (const [key, { pairing }] of this.pairings) if (ends(pairing)) this.endPairing(key, "expired");
