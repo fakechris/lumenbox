@@ -326,6 +326,7 @@ test("a reply, the exact copy still obtainable, and its content check are differ
   const activity = [
     { ...told, turnId: "a", conversation: "elsewhere" }, { ...told, turnId: "a", agentId: "other" },
     { ...told, turnId: "c" }, told, { ...told, files: [{ name, sha256: last }] },
+    { ...told, files: [{ name, deliverable: { task: "t2", id: "d1" } }] },
   ];
   writeFileSync(join(home, "activity.jsonl"), activity.map(row => JSON.stringify(row)).join("\n") + "\n{torn");
   const read = () => workOutcomes(readOutcomeInput(home)).rows;
@@ -336,13 +337,16 @@ test("a reply, the exact copy still obtainable, and its content check are differ
   assert.equal(rows[2]!.deliveryEvidence?.attachments, "unknown", "an old turn with no sender cannot borrow a file");
   assert.deepEqual(rows[1]!.deliveryEvidence!.files.map(f => [f.source, f.version, f.copy, f.comparison]), [
     ["task", 1, "available", "equal"], ["conversation", 1, "available", "unverified"], ["conversation", 2, "available", "unverified"],
+    ["conversation", undefined, "unknown", "unverified"],
   ]);
   rmSync(join(keyDir(board, key), first));
-  assert.deepEqual(read()[1]!.deliveryEvidence!.files.map(f => f.copy), ["available", "unavailable", "available"]);
+  assert.deepEqual(read()[1]!.deliveryEvidence!.files.map(f => f.copy), ["available", "unavailable", "available", "unknown"]);
   const out: string[] = [];
   for (const flag of ["--json", "--rows"]) await cmdOutcomes([flag], { home, out: s => out.push(s), err: assert.fail });
   assert.match(out.join("\n"), /version 1 copy unavailable comparison unverified/);
   for (const secret of [name, first, last, "private message"]) assert.ok(!out.join("").includes(secret));
-  writeFileSync(join(home, "turns.jsonl"), [...turns, ...turn("b", "w1", 11, "completed", { agentId: ADA })].join("\n"));
-  assert.ok(read().every(row => row.deliveryEvidence?.attachments === "unknown"), "an ambiguous turn id does not establish ownership");
+  for (const workId of ["w1", undefined]) {
+    writeFileSync(join(home, "turns.jsonl"), [...turns, JSON.stringify({ event: "begin", id: "b", workId, agentId: ADA })].join("\n"));
+    assert.ok(read().every(row => row.deliveryEvidence?.attachments === "unknown"), "an ambiguous turn id does not establish ownership");
+  }
 });

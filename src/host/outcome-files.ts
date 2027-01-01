@@ -80,7 +80,7 @@ export function receiptReader(board: string, activity: Iterable<string>) {
           const ref = file.deliverable;
           const item = ref && ref.task === task.id && task.deliverables?.find(f => f.id === ref.id && f.by === owner &&
             f.sha256 === file.sha256 && f.run && mine.has(f.run));
-          if (ref && !item) continue;
+          // The Tell itself records the attachment even when its copy or board link is missing.
           files.push({ ...version(file), turnId, source: "conversation", copy: copy(board, sentFilesKey(owner, conversation), file),
             comparison: item ? comparison(task, item) : "unverified" });
         }

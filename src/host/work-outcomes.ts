@@ -111,19 +111,24 @@ function appendTo<T>(groups: Map<string, T[]>, key: string, value: T): void {
 }
 
 /** The turns of each piece of work, oldest first, each with how it ended when that is on record. */
-function turnsByWork(lines: Iterable<string>): Map<string, { begin: TurnBegin; end?: TurnEnd }[]> {
+function turnsByWork(lines: Iterable<string>) {
+  const seen = new Set<string>(), ambiguous = new Set<string>();
   const byId = new Map<string, { begin: TurnBegin; end?: TurnEnd }>(), byWork = new Map<string, { begin: TurnBegin; end?: TurnEnd }[]>();
   for (const line of lines) {
     if (line.trim() === "") continue;
     const row = parse<TurnBegin | TurnEnd>(line);
     if (!row || typeof row.id !== "string") continue;
-    if (row.event === "begin" && typeof row.workId === "string") {
+    if (row.event === "begin") {
+      // A legacy begin without attribution still makes this id ambiguous for a receipt.
+      if (seen.has(row.id)) ambiguous.add(row.id);
+      seen.add(row.id);
+      if (typeof row.workId !== "string") continue;
       const turn = { begin: row };
       byId.set(row.id, turn);
       appendTo(byWork, row.workId, turn);
     } else if (row.event === "end") { const turn = byId.get(row.id); if (turn) turn.end = row; }
   }
-  return byWork;
+  return { turns: byWork, ambiguous };
 }
 
 function executionOf(task: Task, turns: readonly { begin: TurnBegin; end?: TurnEnd }[]): Read<Execution> {
@@ -256,12 +261,7 @@ function approvalsByWork(policy: readonly PolicyEvent[]): Map<string, Wait[]> {
 const tokensOf = (row: UsageRecord | UsageSum) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
 
 export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skipped: Skipped; unattributedApprovals: number } {
-  const turns = turnsByWork(input.turns), approvals = approvalsByWork(input.policy);
-  const ambiguous = new Set<string>(), seen = new Set<string>();
-  if (input.readReceipts) for (const group of turns.values()) for (const { begin } of group) {
-    if (seen.has(begin.id)) ambiguous.add(begin.id);
-    seen.add(begin.id);
-  }
+  const { turns, ambiguous } = turnsByWork(input.turns), approvals = approvalsByWork(input.policy);
   // An agent is whoever holds work or made a model call: a name the records already carry, so no roster is opened.
   const agents = new Set<string>([...input.tasks.flatMap(task => task.assigneeId ?? []), ...input.usage.map(row => row.agentId)]);
   const isAgent = (id: string) => agents.has(id);
