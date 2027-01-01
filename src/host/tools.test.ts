@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTools, dispatchTool, elementsOutline, toolsInBox } from "./tools.ts";
 
-test("edit_file changes part of a file, and refuses the two ways it could change the wrong part", async () => {
+test("edit_file replaces one unambiguous literal and refuses ineffective or incomplete edits", async () => {
+  let writes = 0;
   const file = { path: "/home/box/work/app.py", content: "" };
   const box = {
     readFile: async () => ({
@@ -16,6 +17,7 @@ test("edit_file changes part of a file, and refuses the two ways it could change
       truncated: false,
     }),
     writeFile: async (_path: string, content: string) => {
+      writes++;
       file.content = content;
       return { path: file.path, bytes: content.length };
     },
@@ -52,6 +54,33 @@ test("edit_file changes part of a file, and refuses the two ways it could change
   assert.ok(ambiguous.isError);
   assert.match(ambiguous.text, /appears 2 times/);
   assert.equal(file.content, "a = 1\nb = 1\n", "and nothing was written");
+
+  // Overlapping matches are ambiguous too. Neither a refusal nor a no-op should touch the file.
+  file.content = "aaa";
+  const before = writes;
+  const overlap = await dispatchTool("edit_file", { path: file.path, old: "aa", new: "b" }, context);
+  assert.ok(overlap.isError);
+  assert.match(overlap.text, /appears 2 times/);
+  const unchanged = await dispatchTool("edit_file", { path: file.path, old: "aaa", new: "aaa" }, context);
+  assert.ok(unchanged.isError);
+  for (const args of [{ old: "aaa" }, { old: "aaa", new: null }, { old: "aaa", new: 1 }]) {
+    const invalid = await dispatchTool("edit_file", { path: file.path, ...args }, context);
+    assert.ok(invalid.isError);
+    assert.match(invalid.text, /new/);
+  }
+  assert.equal(writes, before);
+  assert.equal(file.content, "aaa");
+
+  // Correct the selection, then insert JavaScript replacement syntax as ordinary file contents.
+  const literal = "$& $$ $` $' $1";
+  const corrected = await dispatchTool("edit_file", { path: file.path, old: "aaa", new: "L:old:R" }, context);
+  assert.ok(!corrected.isError, corrected.text);
+  const inserted = await dispatchTool("edit_file", { path: file.path, old: "old", new: literal }, context);
+  assert.ok(!inserted.isError, inserted.text);
+  assert.equal(file.content, "L:" + literal + ":R");
+  const removed = await dispatchTool("edit_file", { path: file.path, old: literal, new: "" }, context);
+  assert.ok(!removed.isError, removed.text);
+  assert.equal(file.content, "L::R");
 
   // A file read only in part cannot be matched against honestly.
   const partial = {
