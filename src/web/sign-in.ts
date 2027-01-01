@@ -81,6 +81,25 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 }
 
+/** What a person calls a channel: the name an Admin gave it, or the vendor's while it still has the default one. */
+const channelLabel = (door: SignInDoor, locale: Locale) =>
+  door.name.toLowerCase() === door.type ? tr(`page.bootstrap.vendor-${door.type}`, locale) : door.name;
+
+/** One way to sign in again: straight to a channel (`channel`, as the person calls it), or the sign-in page. */
+export type SignInAgainWay = { href: string; channel?: string };
+
+/**
+ * Where somebody whose sign-in is too old signs in again and lands back on `next` (`sign-in-again`, recent-sign-in.ts):
+ * the channel this session came through, so that they return as the same person; else the ones they are linked to; else
+ * the sign-in page. `doorsOf` is the channel of each of their sign-ins, this session's first.
+ */
+export function signInAgainWays(doors: readonly SignInDoor[], doorsOf: readonly string[], next: string, locale: Locale): SignInAgainWay[] {
+  const query = "?next=" + encodeURIComponent(next);
+  const mine = doors.filter(door => doorsOf.includes(door.id)), same = mine.filter(door => door.id === doorsOf[0]);
+  const ways = (same.length ? same : mine).map(door => ({ href: `/auth/${encodeURIComponent(door.id)}${query}`, channel: channelLabel(door, locale) }));
+  return ways.length ? ways : [{ href: "/login" + query }];
+}
+
 /** The sign-in page with one "Sign in with <door>" button per door, above the invite-code form. */
 export function loginPageWithDoors(page: string, doors: readonly SignInDoor[], locale: Locale, next?: string, invitations = true): string {
   if (!invitations) {
@@ -89,10 +108,8 @@ export function loginPageWithDoors(page: string, doors: readonly SignInDoor[], l
   const query = next === undefined ? "" : "?next=" + encodeURIComponent(next);
   if (next !== undefined) page = page.replace('data-next=""', () => `data-next="${escapeHtml(next)}"`);
   if (doors.length === 0) return page.replace(SIGN_IN_DOORS_MARKER, invitations ? "" : `<p class="note">${escapeHtml(tr("page.login.no-channel", locale))}</p>`);
-  const channelLabel = (door: SignInDoor) =>
-    door.name.toLowerCase() === door.type ? tr(`page.bootstrap.vendor-${door.type}`, locale) : door.name;
   const buttons = doors
-    .map(door => `<a class="door" data-sign-in-door="${escapeHtml(door.id)}" href="/auth/${encodeURIComponent(door.id)}${query}">${escapeHtml(tr("page.login.with-channel", locale, { channel: channelLabel(door) }))}</a>`)
+    .map(door => `<a class="door" data-sign-in-door="${escapeHtml(door.id)}" href="/auth/${encodeURIComponent(door.id)}${query}">${escapeHtml(tr("page.login.with-channel", locale, { channel: channelLabel(door, locale) }))}</a>`)
     .join("");
   const alternative = invitations ? `<p class="note">${escapeHtml(tr("page.login.or-code", locale))}</p>` : "";
   return page.replace(SIGN_IN_DOORS_MARKER, `<div class="doors">${buttons}</div>${alternative}`);

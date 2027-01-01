@@ -124,8 +124,8 @@ import { desktopRouteOf } from "./desktop-path.ts";
 export { desktopRouteOf, desktopUpstreamPath } from "./desktop-path.ts";
 import { startPilot } from "./organisation-pilot.ts";
 import { doorSignInFor, doorSignInHandler, type DoorSignInDeps } from "./door-sign-in.ts";
-import { accountRoute, inviteLoginRoute, listBrowserAccounts, signInCookies } from "./account-routes.ts";
-import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
+import { accountRoute, accountView, inviteLoginRoute, signInCookies } from "./account-routes.ts";
+import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signInAgainWays, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { organisationDiscoveryQr } from "./organisation-discovery.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
@@ -3654,8 +3654,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // How this person arranges the list, wherever they open it from (INV-121).
             ...labs.flags(personOf()), historyLab: !!labs.pin(personOf()), preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
-            authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
-            accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
+            ...accountView(req.headers.cookie, accountDeps, gatewayCaller.userId !== undefined),
           });
           return;
         }
@@ -4236,6 +4235,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const clientTokens = await clientTokenRoute(route, { readJson: readBody, userId: caller.userId, role: callerRole, principals, tokens: mcpTokens, freshSignIn });
         if (clientTokens !== undefined) { if (route === "POST /api/client-tokens/revoke") v1.ended(); send(res, clientTokens.status, clientTokens.body); return; } // tokens for /api/v1; a revoked one's streams and desktops close
         const devicesReply = await deviceRoute(route, { readJson: readBody, userId: caller.userId, role: callerRole, principals, devices: v1.devices, freshSignIn, publicUrl: configuredPublicUrl,
+          signInAgain: next => signInAgainWays(webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), webIdentity === undefined ? [] : [webIdentity, ...principals.resolve(webIdentity).identities].map(doorOfIdentity), next, localeOf(req, url)),
           ...phones.pairing() });
         if (devicesReply !== undefined) { send(res, devicesReply.status, devicesReply.body); return; } // a person's phones (INV-2214)
         const relayReply = await phoneRelayRoute(route, { relay: phones.relay, role: callerRole, readJson: () => readJson(req) }); // the Mac going to sleep, told to phones (INV-2327)

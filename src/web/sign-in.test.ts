@@ -12,7 +12,7 @@ import { ADDRESS_BACKOFF, type SignInRecord } from "./sign-in-limits.ts";
 import { pilotNetwork } from "./organisation-pilot.ts";
 import { startWebServer } from "./server.ts";
 import { SESSION_COOKIE } from "./session.ts";
-import { invitationLink, loginPageWithDoors, SIGN_IN_DOORS_MARKER, webSignInDoors } from "./sign-in.ts";
+import { invitationLink, loginPageWithDoors, signInAgainWays, SIGN_IN_DOORS_MARKER, webSignInDoors } from "./sign-in.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -44,6 +44,11 @@ test("a door is offered only for a Feishu or DingTalk channel with its app set o
   assert.match(doors, /href="\/auth\/a%26b"/);
   assert.match(doors, /Sign in with &lt;Acme&gt;/);
   assert.match(loginPageWithDoors(page, [{ id: "feishu", name: "飞书", type: "feishu" }], "zh"), /用飞书登录/);
+  // Signing in again: the channel this session came through, else the ones the person is linked to, else the sign-in page.
+  const both = [{ id: "ding", name: "dingtalk", type: "dingtalk" as const }, { id: "lark", name: "Acme", type: "feishu" as const }];
+  assert.deepEqual(signInAgainWays(both, ["ding", "lark"], "/?connect=phone", "zh"), [{ href: "/auth/ding?next=%2F%3Fconnect%3Dphone", channel: "钉钉" }]);
+  assert.deepEqual(signInAgainWays(both, ["web", "lark"], "/", "en"), [{ href: "/auth/lark?next=%2F", channel: "Acme" }]);
+  assert.deepEqual(signInAgainWays(both, ["web"], "/?connect=phone", "en"), [{ href: "/login?next=%2F%3Fconnect%3Dphone" }]);
   assert.deepEqual(invitationLink("https://org.example/", "4F7KQZ"), { link: "https://org.example/login?code=4F7KQZ" });
   assert.deepEqual(invitationLink(undefined, "4F7KQZ"), { linkUnavailable: "public-url-unset" });
   assert.deepEqual(invitationLink(" ", "4F7KQZ"), { linkUnavailable: "public-url-unset" });
@@ -121,7 +126,7 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   const cookies = known.headers.getSetCookie().map(line => { const [pair] = line.split(";"); const at = pair!.indexOf("="); return { name: pair!.slice(0, at), value: pair!.slice(at + 1) }; });
   const token = orgs.sessionTokenIn(cookies);
   assert.ok(token, "the door's sign-in sets the session cookie the app's join window waits for");
-  assert.deepEqual(await orgs.readOrganisation(base, token), { identity: "fixture:ou_ana", name: "Ana", role: "admin" }, "and /api/me says who, and as what");
+  assert.deepEqual(await orgs.readOrganisation(base, token), { identity: "fixture:ou_ana", principalId: "p-ana", name: "Ana", role: "admin" }, "and /api/me says who, and as what");
 
   const html = { accept: "text/html", "accept-language": "en" };
   const memberLogin = async (path: string, cookie = "") => {
@@ -633,7 +638,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
   const cookies = known.headers.getSetCookie().map(line => { const [pair] = line.split(";"); const at = pair!.indexOf("="); return { name: pair!.slice(0, at), value: pair!.slice(at + 1) }; });
   const token = orgs.sessionTokenIn(cookies);
   assert.ok(token, "a linked employee gets the session");
-  assert.deepEqual(await orgs.readOrganisation(base, token), { identity: "ding:ana-staff", name: "Ana", role: "admin" }, "as the identity the DingTalk chat mints");
+  assert.deepEqual(await orgs.readOrganisation(base, token), { identity: "ding:ana-staff", principalId: "p-ana", name: "Ana", role: "admin" }, "as the identity the DingTalk chat mints");
 
   const offSite = await callback(await begin("https://evil.example/steal"), "union-ana");
   assert.equal(offSite.headers.get("location"), "/", "a return address off this origin goes through safeNext to /");

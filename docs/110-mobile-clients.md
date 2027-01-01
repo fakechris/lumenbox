@@ -113,7 +113,7 @@ reconnection**:
 
 - **Host identity.** On first enable of mobile access, the personal installation generates an
   X25519 static keypair (`~/.agentbox/relay-host-key.json`, mode `0600`).
-- **One-time QR pairing.** In the Mac app, *Connect a phone* mints a single-use 256-bit
+- **One-time QR pairing.** In the Mac app, *Connect a phone* (the icon beside the account) mints a single-use 256-bit
   `pairSecret` valid for 2 minutes and renders a QR URI whose sensitive parameters sit inside the
   URL `#fragment` (`lumenbox://pair#hostPub=<b64u>&relay=<wss>&route=<id>&pairSecret=<b64u>`), so
   no web server or relay ever receives the host public key or secret.
@@ -155,7 +155,7 @@ reconnection**:
   server connects out to the relay as it starts and again after any drop (`src/web/phone-relay.ts`).
   An organisation never uses this path.
 - **Local only.** With no relay or public address configured, access starts off. In the personal
-  desktop app, Settings → Mine → Phones → Connect a phone asks the owner before enabling an
+  desktop app, *Connect a phone* asks the owner once before enabling an
   encrypted listener restricted to the Mac's current private Wi-Fi/Ethernet subnets and Tailscale
   (`100.64.0.0/10` / MagicDNS). The web server stays on loopback. The Mac advertises `_lumenbox._tcp`
   over mDNS (`v=1`, `route=<routeId>`, `path=/direct`) and automatically follows LAN IP and Tailscale
@@ -168,7 +168,8 @@ reconnection**:
   sessions on connect and whenever the Mac's addresses change so phones can probe and upgrade from
   relay to direct `Noise_IK` without interrupting active work.
 - **Pairing is the sign-in.** *Connect a phone* (the same button and route as organisation pairing,
-  `POST /api/devices/pairing`, after a sign-in in the last ten minutes) shows
+  `POST /api/devices/pairing`, after a sign-in in the last ten minutes; an older one is answered
+  `sign-in-again` with `signIn`, the ways to sign in and come back to the code) shows
   `lumenbox://pair#hostPub=…&relay=…&route=…&pairSecret=…` instead of the organisation's
   `server=…&code=…`. The `Noise_NK` pairing redeems the secret once, within two minutes, and signs
   the phone in as the person who showed it — a device of the client API's own store

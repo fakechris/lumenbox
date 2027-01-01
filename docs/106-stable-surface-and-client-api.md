@@ -438,7 +438,7 @@ that §4 and docs/110 left open:
   word), with no credential; their request is with the Admins as on the page. Outside the
   organisation, not linked, or the vendor failing: the browser goes back to the app with
   `error=access_denied` and `error_description` (`not-a-member`, `not-linked`, `vendor-refused`).
-- **Pairing**: Settings → Mine → Phones shows a QR code holding
+- **Pairing**: *Connect a phone*, the icon beside the account, shows a QR code holding
   `lumenbox://pair#server=<public origin>&code=<code>` (the fragment, so nothing on the way logs it):
   two minutes, once, signing the phone in as the person who showed it. Showing one needs a recent
   sign-in (below) and the public address; it is recorded (`pairing-shown`).

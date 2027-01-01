@@ -655,13 +655,14 @@ test("a temporary goal stays, and a closed probe keeps a work root (INV-2827)", 
       workRoot: { state: { id: "w9", owner: "ada", conversation: "ops", generation: 1, epoch: 0, status: "waiting", wait: "interrupted", reason: "execution interrupted", messages: [], peers: [], awaiting: [] } },
     })!;
     store.update(rooted.id, { status: "dropped" }, "ada");
-    assert.equal(store.expireTemporary(new Date(at.getTime() + TEMPORARY_TTL_MS + 1)), 1);
+    const swept = new Date(at.getTime() + TEMPORARY_TTL_MS + 1);
+    assert.equal(store.expireTemporary(swept), 1);
     assert.equal(store.get(goal.id)?.status, "open");
     assert.equal(store.get(probe.id), undefined);
     assert.equal(store.get(rooted.id)?.status, "dropped");
     const marked = store.update(goal.id, { status: "done" }, "ada");
     assert.equal(marked?.task.status, "done");
-    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    const archive = readFileSync(archivePathFor(path, swept), "utf8");
     assert.match(archive, new RegExp(`"id":"${probe.id}"`));
     assert.doesNotMatch(archive, new RegExp(`"id":"${rooted.id}"`));
     assert.doesNotMatch(archive, new RegExp(`"id":"${goal.id}"`));

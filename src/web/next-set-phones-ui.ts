@@ -1,12 +1,11 @@
 /**
- * A person's phones, in Settings → Mine (INV-2214, docs/110 §4): connect one with a QR code the phone app
- * scans, see which are signed in, remove a lost one — it is signed out at once and wipes what it kept.
- * The QR code is shown only after a sign-in in the last ten minutes (recent-sign-in.ts); an older session is
- * told to sign in again, as minting a token is (INV-2318). Above the list, the name phones show for this installation,
+ * A person's phones, in Settings → Mine (INV-2214, docs/110 §4): see which are signed in, remove a lost
+ * one — it is signed out at once and wipes what it kept — and turn local access off. Connecting one is the
+ * panel the icon beside the account opens (next-phone-code-ui.ts); the button here opens the same. Above the list, the name phones show for this installation,
  * which the Owner or an Admin may change (INV-2751, installation-identity.ts).
  */
 export const NEXT_SET_PHONES_JS = `
-var phones = { devices: null, failed: "", pairing: null, again: "", timer: 0, identity: null, organisation: false, naming: false, relay: null, relayEditing: false, relayDraft: "", relayBusy: false, relayProblem: "" };
+var phones = { devices: null, failed: "", again: "", identity: null, organisation: false, naming: false, relay: null, relayEditing: false, relayDraft: "", relayBusy: false, relayProblem: "", panel: null };
 /** The platforms this page has a name for; one it does not know is shown as the server said it. */
 var KNOWN_PLATFORMS = ["ios", "android", "macos", "windows", "linux"];
 
@@ -17,7 +16,6 @@ function loadPhoneDevices() {
   }, function (error) {
     phones.devices = []; phones.failed = error.message || String(error);
     phones.needsPerson = error.data?.code === "token-needs-person";
-    if (phones.needsPerson) phones.pairing = null;
   })
     .then(function (outcome) { if (outcome !== "old" && next.view === "settings") render(); });
 }
@@ -91,7 +89,7 @@ function customRelaySection(box) {
         return;
       }
     }
-    phones.relayBusy = true; phones.relayProblem = ""; phones.pairing = null; render();
+    phones.relayBusy = true; phones.relayProblem = ""; render();
     postJson("/api/devices/relay", { url: url }).then(function (got) {
       phones.relayBusy = false; phones.relayEditing = false; phones.relayDraft = ""; phones.relay = got;
       loadPhones();
@@ -169,19 +167,10 @@ function phonesBlock() {
     phones.refreshTimer = setTimeout(function () {
       phones.refreshTimer = 0;
       if (next.view !== "settings" || settings.pane !== "mine" || mine.tab !== "devices") return;
-      if (!phones.relayBusy && !phones.relayEditing && !phones.naming && !phones.pairing) loadPhoneDevices();
+      if (!phones.relayBusy && !phones.relayEditing && !phones.naming) loadPhoneDevices();
     }, 5000);
   }
   if (phones.again) box.appendChild(signInAgainNotice(phones.again));
-  if (phones.pairing) {
-    // Shown for its two minutes, then taken away: the code in it works once and is stored nowhere it could be read back from.
-    var shown = el("div", "needbox"), image = el("img", "pair-qr");
-    image.src = "data:image/svg+xml;base64," + btoa(phones.pairing.qrSvg);
-    image.alt = t("ui.next.mine.pairAlt");
-    shown.appendChild(image);
-    shown.appendChild(el("p", "", t("ui.next.mine.pairNote", { minutes: 2 })));
-    box.appendChild(shown);
-  }
   if (phones.failed) {
     var retry = el("button", "act", t("ui.next.mine.phonesRetry"));
     retry.addEventListener("click", loadPhones);
@@ -202,64 +191,21 @@ function phonesBlock() {
     remove.addEventListener("click", function () { postJson("/api/devices/remove", { id: device.id }).then(loadPhones, failed); });
     line.appendChild(remove); box.appendChild(line);
   });
-  function problem(error) {
-    phones.busy = false; phones.pairing = null;
-    if (error.data && error.data.code === "sign-in-again") phones.again = error.message;
-    else phones.problem = error.message || String(error);
-    loadPhones(); render();
-  }
-  function checkPaired(code) {
-    if (phones.pairing !== code || next.view !== "settings") return;
-    getJson("/api/devices").then(function (got) {
-      if (phones.pairing !== code) return;
-      if (got.devices.some(function (device) { return !phones.devices.some(function (known) { return known.id === device.id; }); })) {
-        clearTimeout(phones.timer);
-        phones.pairing = null; phones.devices = got.devices; render();
-      } else setTimeout(function () { checkPaired(code); }, 2500);
-    }, function () { /* The expiry timer reloads the list. */ });
-  }
-  function requestCode() {
-    return postJson("/api/devices/pairing", {}).then(function (got) {
-      phones.busy = false; phones.pairing = got;
-      setTimeout(function () { checkPaired(got); }, 2500);
-      clearTimeout(phones.timer);
-      phones.timer = setTimeout(function () { phones.pairing = null; loadPhones(); }, Math.max(0, Date.parse(got.expiresAt) - Date.now()));
-      render();
-    });
-  }
-  function change(enabled) {
-    phones.busy = true; phones.confirm = false; phones.problem = ""; phones.again = ""; phones.pairing = null; render();
-    postJson("/api/devices/lan", { enabled: enabled }).then(function () {
-      phones.lan = enabled ? "on" : "off";
-      if (enabled) return requestCode();
-      phones.busy = false; render();
-    }).catch(problem);
-  }
   if (phones.problem) {
     var notice = el("p", "why", phones.problem);
     notice.setAttribute("role", "alert"); box.appendChild(notice);
   }
-  if (phones.confirm) {
-    box.appendChild(el("p", "why", t("ui.next.mine.lanAsk")));
-    var enable = el("button", "act-primary", t("ui.next.mine.lanEnable")), cancel = el("button", "act", t("ui.next.mine.cancelName"));
-    enable.addEventListener("click", function () { change(true); });
-    cancel.addEventListener("click", function () { phones.confirm = false; phones.problem = ""; render(); });
-    row.appendChild(enable); row.appendChild(cancel);
-  } else {
-    connect.disabled = !!phones.busy;
-    if (phones.problem || phones.lan === "offline") connect.textContent = t("ui.next.mine.phonesRetry");
-    connect.addEventListener("click", function () {
-      if (phones.lan === "off" || phones.lan === "offline") { phones.confirm = true; render(); return; }
-      phones.problem = ""; phones.again = ""; phones.busy = true; render();
-      requestCode().catch(problem);
+  connect.addEventListener("click", openPhoneCode);
+  row.appendChild(connect);
+  if (phones.lan === "on" || phones.lan === "offline") {
+    var disable = el("button", "act", t("ui.next.mine.lanDisable"));
+    disable.disabled = !!phones.busy;
+    disable.addEventListener("click", function () {
+      phones.busy = true; phones.problem = ""; render();
+      postJson("/api/devices/lan", { enabled: false }).then(function () { phones.lan = "off"; }, function (error) { phones.problem = error.message || String(error); })
+        .then(function () { phones.busy = false; loadPhones(); render(); });
     });
-    row.appendChild(connect);
-    if (phones.lan === "on" || phones.lan === "offline") {
-      var disable = el("button", "act", t("ui.next.mine.lanDisable"));
-      disable.disabled = !!phones.busy;
-      disable.addEventListener("click", function () { change(false); });
-      row.appendChild(disable);
-    }
+    row.appendChild(disable);
   }
   box.appendChild(row);
   return box;

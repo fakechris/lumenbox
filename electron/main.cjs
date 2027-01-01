@@ -604,7 +604,12 @@ function firstRunPage() {
 function startOrganisations(onConnectionsChanged) {
   const store = connectionStore({ file: path.join(app.getPath("userData"), "organisations.json"), keychain: systemKeychain() });
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
-  installations = installationViews({ store, traceSends: health.traceSends, mainWindow: () => mainWindow, openOutside, log, onCounts: organisations => signals.organisationsRead(organisations) });
+  installations = installationViews({ store, traceSends: health.traceSends, mainWindow: () => mainWindow, openOutside, signIn: measuredSignIn, log, onCounts: organisations => signals.organisationsRead(organisations),
+    onOtherPerson: ({ expected, other }) => {
+      const zh = app.getLocale().startsWith("zh"), options = { type: "info", message: zh ? `请用 ${expected} 的账号验证` : `Verify as ${expected}`,
+        detail: zh ? `刚才登录的是 ${other}。这里仍以 ${expected} 的身份打开。` : `${other} signed in just now. This organisation is still open as ${expected}.` };
+      void (mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+    } });
   const windows = organisationWindows({ signIn: measuredSignIn, store, views: installations, personalOrigin: new URL(PAGE).origin, parentWindow: () => mainWindow, openOutside, log, onConnectionsChanged });
   windows.handle(() => mainWindow?.webContents);
   installations.start();
