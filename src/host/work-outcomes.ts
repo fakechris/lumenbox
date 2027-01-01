@@ -20,6 +20,7 @@
  * A later Box connection cannot supply the image of a turn with no observation.
  */
 
+import type { DeliveryEvidence, FileTurn, receiptReader } from "./outcome-files.ts";
 import { imageStamp } from "../box/image-stamp.ts";
 import { wilsonInterval, type Interval } from "../evals/stats.ts";
 import { comparisonState } from "./delivery-evidence.ts";
@@ -53,6 +54,7 @@ export interface WorkOutcome {
   verification: Read<Verification>;
   delivery: Read<Delivery>;
   acceptance: Read<Acceptance>;
+  deliveryEvidence?: DeliveryEvidence;
   /** Times the work stopped to ask the person (its holder parked it with a question), and approvals it asked for. */
   asks?: number; approvals: number;
   /** How long it stood waiting for those answers. Absent when one of them has no end on record. */
@@ -75,6 +77,7 @@ export interface WorkOutcome {
 }
 
 export interface OutcomeInput {
+  readReceipts?: ReturnType<typeof receiptReader>;
   forkChecks?: readonly import("./fork-check.ts").ForkCheck[];
   tasks: readonly Task[];
   /** Lines of turns.jsonl, archives first. */
@@ -95,7 +98,7 @@ export interface OutcomeInput {
 /** Why a task with a root is not a row, counted: nothing is left out without a number. */
 export interface Skipped { notAPersons: number; unknownSource: number; proposals: number; unverifiedHistory: number; outsideWindow: number }
 
-interface TurnBegin { id: string; event: "begin"; at: string; workId?: string; attempt?: number; boxImage?: string; model?: string; build?: { version?: string } }
+interface TurnBegin extends FileTurn { event: "begin"; at: string; workId?: string; attempt?: number; boxImage?: string; model?: string; build?: { version?: string } }
 interface TurnEnd { id: string; event: "end"; at: string; how?: string; outcome?: { how?: string } }
 
 const parse = <T>(line: string): T | undefined => { try { return JSON.parse(line) as T; } catch { return undefined; } };
@@ -108,19 +111,24 @@ function appendTo<T>(groups: Map<string, T[]>, key: string, value: T): void {
 }
 
 /** The turns of each piece of work, oldest first, each with how it ended when that is on record. */
-function turnsByWork(lines: Iterable<string>): Map<string, { begin: TurnBegin; end?: TurnEnd }[]> {
+function turnsByWork(lines: Iterable<string>) {
+  const seen = new Set<string>(), ambiguous = new Set<string>();
   const byId = new Map<string, { begin: TurnBegin; end?: TurnEnd }>(), byWork = new Map<string, { begin: TurnBegin; end?: TurnEnd }[]>();
   for (const line of lines) {
     if (line.trim() === "") continue;
     const row = parse<TurnBegin | TurnEnd>(line);
     if (!row || typeof row.id !== "string") continue;
-    if (row.event === "begin" && typeof row.workId === "string") {
+    if (row.event === "begin") {
+      // A legacy begin without attribution still makes this id ambiguous for a receipt.
+      if (seen.has(row.id)) ambiguous.add(row.id);
+      seen.add(row.id);
+      if (typeof row.workId !== "string") continue;
       const turn = { begin: row };
       byId.set(row.id, turn);
       appendTo(byWork, row.workId, turn);
     } else if (row.event === "end") { const turn = byId.get(row.id); if (turn) turn.end = row; }
   }
-  return byWork;
+  return { turns: byWork, ambiguous };
 }
 
 function executionOf(task: Task, turns: readonly { begin: TurnBegin; end?: TurnEnd }[]): Read<Execution> {
@@ -253,7 +261,7 @@ function approvalsByWork(policy: readonly PolicyEvent[]): Map<string, Wait[]> {
 const tokensOf = (row: UsageRecord | UsageSum) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
 
 export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skipped: Skipped; unattributedApprovals: number } {
-  const turns = turnsByWork(input.turns), approvals = approvalsByWork(input.policy);
+  const { turns, ambiguous } = turnsByWork(input.turns), approvals = approvalsByWork(input.policy);
   // An agent is whoever holds work or made a model call: a name the records already carry, so no roster is opened.
   const agents = new Set<string>([...input.tasks.flatMap(task => task.assigneeId ?? []), ...input.usage.map(row => row.agentId)]);
   const isAgent = (id: string) => agents.has(id);
@@ -291,6 +299,7 @@ export function workOutcomes(input: OutcomeInput): { rows: WorkOutcome[]; skippe
       id: state.id, taskId: task.id, startedAt: new Date(started).toISOString(),
       kind: task.pursuit !== undefined && task.workRoot?.automatic !== true ? "goal" : task.brief?.fileDelivery || (task.deliverables ?? []).length > 0 ? "file" : task.brief?.adviceOnly ? "advice" : "request",
       execution: executionOf(task, mine), verification: verificationOf(task, input.verdicts, input.forkChecks), delivery: deliveryOf(task), acceptance: acceptanceOf(task, isAgent),
+      ...(input.readReceipts ? { deliveryEvidence: input.readReceipts(task, mine.flatMap(({ begin }) => ambiguous.has(begin.id) ? [] : [begin])) } : {}),
       ...(asked ? { asks: asked.length } : {}), approvals: approved.length, ...(waitedMs !== undefined ? { waitedMs } : {}),
       laterRequests: Math.max(0, (task.workRoot?.requests?.length ?? 1) - 1),
       // A turn with no end on record that another followed was lost with the process; the newest may simply be running.
