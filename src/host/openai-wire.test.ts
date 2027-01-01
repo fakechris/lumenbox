@@ -414,3 +414,26 @@ test("non-streaming requests propagate cancellation to fetch", async t => {
   await assert.rejects(client.messages.create({ model: "example", max_tokens: 32, messages: [{ role: "user", content: "hi" }] },
     { signal: controller.signal }), (error: unknown) => error === stopped);
 });
+
+test("tool images are numbered after filtering and stay next to their source across wire formats", async () => {
+  const {labelToolImages} = await import("./request-content.ts");
+  const {decorateToolOutcome,toolResultBlock} = await import("./tool-outcome.ts");
+  const {replaceRefusedImages} = await import("./image-refusal.ts");
+  const image = (data:string) => ({mediaType:"image/png" as const,data});
+  const blind = decorateToolOutcome({text:"preview", images:[image("BLIND")]}, "b", undefined, false);
+  const messages: Anthropic.MessageParam[] = [{role:"user",content:[
+    toolResultBlock("a",{text:"first",images:[image("AAAA"),image("BBBB")]}),
+    toolResultBlock("b",blind),
+    toolResultBlock("c",{text:"denied",isError:true}),
+    toolResultBlock("d",{text:"screenshot",images:[image("DDDD")]}),
+  ]}];
+  const projected = labelToolImages(messages);
+  assert.match(JSON.stringify(projected),/Image 2 from tool result 1.*BBBB.*cannot see images.*Image 3 from tool result 4.*DDDD/);
+  assert.doesNotMatch(JSON.stringify(messages),/BLIND|Image 1/);
+  const request = toOpenAIRequest({model:"example",max_tokens:100,messages:labelToolImages(messages,"openai")});
+  const body = JSON.stringify(request.messages.at(-1)?.content);
+  assert.match(body,/Image 1 from tool result 1.*AAAA.*Image 2 from tool result 1.*BBBB.*Image 3 from tool result 4.*DDDD/);
+  assert.equal(body.match(/Image \d/g)?.length,3);
+  assert.equal(replaceRefusedImages(messages,"unsupported"),3);
+  assert.doesNotMatch(JSON.stringify(labelToolImages(messages)),/Image \d|AAAA|BBBB|DDDD/);
+});

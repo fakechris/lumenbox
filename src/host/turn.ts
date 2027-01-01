@@ -1,3 +1,4 @@
+import { appendUserNudge, labelToolImages } from "./request-content.ts";
 import { historyRequest } from "./history-request.ts";
 import { tr } from "../i18n/messages.ts";
 import type { TranscriptEntry } from "./transcript-entry.ts";
@@ -1076,13 +1077,6 @@ export function historyToMessages(
   // degrade a turn, it ends every future turn for this agent, so the guarantee belongs at the point
   // the request is actually made.
   return mergeAdjacent(repairPairs(messages));
-}
-
-function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void {
-  const nudge: Anthropic.TextBlockParam = { type: "text", text };
-  const last = messages.at(-1);
-  if (last?.role !== "user") messages.push({ role: "user", content: [nudge] });
-  else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
 
 export { TurnAborted };
@@ -2311,7 +2305,7 @@ ${outcome.text}`;
         system,
         ...(schemas.length !== tools.length && answering.wire === "openai" ? { allowedToolNames: tools.map(t => t.name) } : {}),
         tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
-        messages: worker ? worker.request(messages, chinese) : recall ? recall.request(outgoing()) : outgoing(),
+        messages: labelToolImages(worker ? worker.request(messages, chinese) : recall ? recall.request(outgoing()) : outgoing(), answering.wire),
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
