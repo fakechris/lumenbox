@@ -9,6 +9,7 @@
  * way to notice.
  */
 
+import fs from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -22,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { BoundedOutput, MAX_OUTPUT_BYTES, MAX_TIMEOUT_MS, runShell } from "./shell-service.ts";
+import { BoundedOutput, SPILL_AT_BYTES, MAX_OUTPUT_BYTES, MAX_TIMEOUT_MS, runShell } from "./shell-service.ts";
 import { JobService } from "./job-service.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -240,6 +241,49 @@ test("output too big to show is kept on disk, and the notice says where", async 
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("only a complete spool gets a full-output receipt, even after a disk failure", (t) => {
+  const dir = tempDir("agentbox-spool-failure-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prefix = Buffer.alloc(SPILL_AT_BYTES, "x");
+  const write = fs.writeSync;
+  for (const mode of ["backfill", "later", "short", "zero", "close", "healthy"]) {
+    const out = new BoundedOutput(dir, mode);
+    out.push(prefix);
+    let writes = 0;
+    const close = fs.closeSync;
+    const closed: number[] = [];
+    const closer = t.mock.method(fs, "closeSync", (fd: number) => {
+      close(fd);
+      closed.push(fd);
+      if (mode === "close") throw Error("flush failed");
+    });
+    const writer = t.mock.method(fs, "writeSync", (fd: number, data: Buffer) => {
+      writes++;
+      if (mode === "backfill" || (mode === "later" && writes === 3)) throw Error("disk full");
+      if (mode === "zero") return 0;
+      return write(fd, mode === "short" ? data.subarray(0, 101) : data);
+    });
+    try {
+      for (const chunk of ["start", "middle", "end"]) out.push(Buffer.from(chunk));
+      out.close();
+      out.close();
+    } finally {
+      writer.mock.restore();
+      closer.mock.restore();
+    }
+    const preview = out.toString("stdout");
+    assert.ok(preview.includes("startmiddleend"), mode);
+    assert.equal(closed.length, 1, mode);
+    if (mode === "short" || mode === "healthy") {
+      assert.match(preview, /full output kept:/);
+      assert.equal(readFileSync(join(dir, mode), "utf8"), prefix.toString() + "startmiddleend");
+    } else {
+      assert.doesNotMatch(preview, /full output kept:/);
+      assert.match(preview, /full output unavailable/);
+    }
   }
 });
 
