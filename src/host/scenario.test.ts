@@ -2450,6 +2450,49 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
+test("an empty follow-up on two late fork reports cannot issue a retry notice for the person's reply", async () => {
+  const tasks = new TaskStore(null);
+  const disposition = () => {
+    const state = tasks.list().find(task => task.workRoot?.automatic)?.workRoot?.state;
+    return [state?.status, state?.wait, state?.onDrain];
+  };
+  let sent = false, followup = false;
+  let release!: () => void;
+  const answered = new Promise<void>(resolve => { release = resolve; });
+  let prior: ReturnType<typeof disposition> | undefined;
+  const notices: string[] = [];
+  const episode = await runEpisode({
+    tasks, team: [{ name: "Front" }], says: ["Give me the summary and check the figures independently."],
+    onBusEvent: e => {
+      if (e.type === "turn_ended" && sent && !prior) {
+        prior = disposition();
+        release();
+      }
+    },
+    onEvent: e => { if (e.type === "text" && e.hostNotice) notices.push(e.hostNotice); },
+    script: async ({ system, round }) => {
+      if (/You are a fork/.test(system)) {
+        await answered;
+        return { say: 'Checked the figures.\nHANDOFF: {"status":"done"}' };
+      }
+      if (sent) { followup = true; return undefined; }
+      if (round === 0) return { call: "Fork", input: { briefs: ["check the figures", "check the units"], background: true } };
+      sent = true;
+      return { say: "The total is 42." };
+    },
+  });
+  try {
+    assert.ok(followup, "a separate result turn ran");
+    assert.deepEqual(prior, ["waiting", "dependency", "answered"]);
+    assert.deepEqual(disposition(), prior);
+    const history = episode.registry.readTranscript(episode.registry.resolve("Front").id) as TranscriptEntry[];
+    assert.ok(history.some(e => "text" in e && e.text === "The total is 42."));
+    assert.equal(new Set(history.flatMap(e => "forkReceipts" in e ? (e.forkReceipts ?? []).map(r => r.id) : [])).size, 2);
+    assert.deepEqual(notices, []);
+    assert.ok(!history.some(e => "hostNotice" in e && e.hostNotice));
+  } finally { episode.cleanup(); }
+});
+
 test("an explore fork can read but gets no shell or unverified MCP operations", async () => {
   const root = tempDir("inv2612-explore-scenario-");
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));

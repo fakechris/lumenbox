@@ -80,7 +80,7 @@ test("a model connection timeout is retried to the limit, then the conversation 
     await assert.rejects(
       () => runTurn(
         ada,
-        [{ id: "m-test", fromId: "user", fromName: "user", text: "box在啊", priority: false, receivedAt: "" }],
+        [{ id: "m-test", admissionKind: "person", fromId: "user", fromName: "user", text: "box在啊", priority: false, receivedAt: "" }],
         new AbortController().signal,
         { client, registry, bus, box: undefined, resolution: undefined }
       ),

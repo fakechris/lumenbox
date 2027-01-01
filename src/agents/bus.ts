@@ -552,8 +552,8 @@ export class AgentBus {
     const taken = queue.filter(
       message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation && (
-          (this.active.has(workerKey(agentId, conversation)) && message.fromId !== SYSTEM_SENDER && this.registry.has(message.fromId) &&
-            this.workAttention?.awaitedResult(agentId, conversation, message) === true) || (isSteering(message) &&
+          (message.fromId !== SYSTEM_SENDER && this.registry.has(message.fromId) &&
+            this.workAttention?.awaitedResult(agentId, conversation, message, this.active.get(workerKey(agentId, conversation))?.workId) === true) || (isSteering(message) &&
         (!this.userWork || message.work?.id===this.active.get(workerKey(agentId,conversation))?.workId) &&
         canShareTurn(message, this.active.get(workerKey(agentId, conversation)))))
     );

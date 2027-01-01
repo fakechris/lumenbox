@@ -4,8 +4,11 @@
  * Only the board can prove a scheduled wake or an active continuation.
  * Model output, tool names, and other tasks in the conversation are not inputs.
  */
+import { tr } from "../i18n/messages.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
+import { turnFailedNote } from "./transient.ts";
 import { mandateState } from "./mandate.ts";
-import { sameRequest, WORK_WAITS, type CurrentWork, type WorkStamp, type WorkWait } from "../agents/work-attention.ts";
+import { personMessage, type WorkAttention, sameRequest, WORK_WAITS, type CurrentWork, type WorkStamp, type WorkWait } from "../agents/work-attention.ts";
 import { actedSince, openWait } from "./task-meaning.ts";
 import { dateWakesAssignee } from "./task-wakes.ts";
 import type { Task } from "./tasks.ts";
@@ -144,9 +147,9 @@ export function requestOutcome(f: RequestFacts, read: () => Task | undefined, re
   if (cardDone(read(), f.work)) return doneCardDecision(f.owed);
   if (f.confirmation || f.how === "waiting_confirmation") return waitFor("confirmation", "waiting for confirmation");
   if (f.lacking) return waitFor("capability", "required tool unavailable: " + f.lacking);
-  if (f.how === "failed" || f.how === "empty_output" || f.how === "model_auth_rejected") return waitFor(f.how, f.how);
+  if (f.how === "failed" || f.how === "model_auth_rejected") return waitFor(f.how, f.how);
   if (f.how === "aborted") return waitFor("interrupted", f.how);
-  if (f.how !== "done" && f.how !== "incomplete") return waitFor("execution", f.how);
+  if (f.how !== "done" && f.how !== "incomplete" && f.how !== "empty_output") return waitFor("execution", f.how);
   const immediate = f.requested || f.how === "incomplete";
   let source = registration(f.work, read(), f.now, immediate);
   if (source === "eligible" && f.unfinished && f.requested && f.how === "done" && register?.()) {
@@ -164,6 +167,7 @@ export function requestOutcome(f: RequestFacts, read: () => Task | undefined, re
   if (source !== "scheduled" && !f.unfinished && f.how === "done") return { status: "answered" };
   if (source === "scheduled") return waitFor("scheduled", "waiting for task date");
   if (source === "plan" && immediate) return waitFor("plan", "unfinished plan");
+  if (f.how === "empty_output") return waitFor("empty_output", f.how);
   if (f.how === "incomplete") return waitFor("execution", f.how);
   return waitFor("handoff", HANDOFF_REASON);
 }
@@ -186,4 +190,99 @@ export function requestWait(task: Carrier): WorkWait | undefined {
 export function restoredRequest(task: Carrier, state: CurrentWork): CurrentWork {
   const wait = requestWait(task);
   return wait && wait !== state.wait ? { ...state, wait, ...(wait === "handoff" ? { reason: HANDOFF_REASON } : {}) } : state;
+}
+
+/** Only a settled work boundary can mint a retry notice. Renderers consume it as a wire string. */
+declare const issued: unique symbol;
+export type WorkNotice = "empty_output" & { readonly [issued]: true };
+
+interface TurnBoundary {
+  attention?: WorkAttention;
+  stamp?: WorkStamp;
+  agent: string;
+  conversation: string;
+  inputs: readonly InboundMessage[];
+  cued?: boolean;
+  how: string;
+  error?: unknown;
+  category?: string;
+  chinese: boolean;
+  facts: (current: CurrentWork) => Omit<RequestFacts, "work">;
+  read: (current: CurrentWork) => Task | undefined;
+  register: (current: CurrentWork) => boolean;
+}
+
+type Resolution = {
+  answered?: true;
+  notice?: { text: string; hostNotice?: WorkNotice };
+};
+
+/** The execution reports what happened. Only the owner that won settlement can tell
+ * a waiting person to retry. An internal continuation owes assessment, not another
+ * human reply. Absent or stale stamps never fall back to the conversation's focus. */
+export function settleWorkTurn(t: TurnBoundary): Resolution {
+  const { attention, stamp, agent, conversation } = t;
+  const direct = t.cued === true || t.inputs.some(m => (personMessage(m) && m.addressed !== false) || m.resumeOf?.personCanAnswer === true);
+  // No verdict from an unsolicited reader. In particular, do not turn a
+  // missing assessment into a new request for the person to do anything.
+  if (!direct && !t.inputs.some(m => m.goal) && !["done", "incomplete", "waiting_confirmation"].includes(t.how)) return {};
+  if (stamp) {
+    if (!attention || stamp.owner !== agent || stamp.conversation !== conversation || !attention.valid(stamp, agent)) return {};
+    const current = attention.byId(stamp.id);
+    if (!current) return {};
+    const facts = t.facts(current);
+    const decision = requestOutcome({ ...facts, work: current, how: !direct && facts.how === "empty_output" ? "incomplete" : facts.how }, () => t.read(current), () => t.register(current));
+    if (!attention.finishRunning(stamp, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined)) return {};
+    // A pre-tool connection loss releases custody (waitHow) but leaves the
+    // person without a reply. Releasing custody is not evidence of delivery.
+    if (decision.status === "answered") {
+      if (direct && t.how === "failed" && facts.how === "done" && !cardDone(t.read(current), current))
+        return { answered: true, notice: { text: turnFailedNote(t.error, t.category) } };
+      return { answered: true };
+    }
+    if (t.how === "empty_output" && decision.wait !== "empty_output") return {};
+  } else if (t.inputs.some(m => m.work)) return {};
+  if (!direct) return {};
+  if (t.how === "empty_output") return {
+    notice: { text: tr("ui.next.chat.ended.empty", t.chinese ? "zh" : "en"), hostNotice: "empty_output" as WorkNotice },
+  };
+  if (t.how === "failed" && t.category !== undefined) return { notice: { text: turnFailedNote(t.error, t.category) } };
+  return {};
+}
+
+export const NOTHING_OWED = "what it waited for ended without a message";
+
+/** Only a prior committed answer permits closing on drain without another assessment. */
+export function settleDrainedWork(attention: Pick<WorkAttention, "settle">, work: CurrentWork, now: Date, read: () => Task | undefined): boolean {
+  if (work.onDrain !== "answered") {
+    const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
+      confirmation: false, requested: work.onDrain === "continue" }, read);
+    attention.settle(work, result.status, result.reason, result.wait);
+    return false;
+  }
+  attention.settle(work, "answered", NOTHING_OWED);
+  return true;
+}
+
+export const COMPUTER_OUT_OF_REACH = "required tool unavailable: Bash";
+export function jobAvailabilityChanged(attention: WorkAttention, stamp: WorkStamp, agentId: string, reachable: boolean): void {
+  const root = attention.byId(stamp.id);
+  if (root === undefined || !sameRequest(root, stamp)) return;
+  const waitingOnJobBox = root.unavailable?.some(block => block.participant === agentId && block.tool === "Bash");
+  attention.capability(stamp, agentId, "Bash", reachable);
+  if (root.status !== "waiting") return;
+  if (!reachable && root.wait === "dependency") attention.settle(stamp, "waiting", COMPUTER_OUT_OF_REACH, "capability");
+  else if (reachable && root.wait === "capability" && waitingOnJobBox && !attention.byId(stamp.id)?.unavailable?.length) attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+}
+
+export function awaitChannelDispatch(attention: WorkAttention, stamp: WorkStamp): void {
+  attention.settle(stamp, "waiting", "Awaiting channel dispatch", "execution");
+}
+
+export function settleReleasedCard(attention: WorkAttention, work: CurrentWork, task: Task, last: Task["history"][number] | undefined): void {
+  if (work.taskId !== task.id) return;
+  const stopped = task.mandate?.withdrawn;
+  if (stopped !== undefined && task.workRoot?.state.id === work.id) attention.cancel(work, stopped.by, stopped.reason);
+  else if (task.status === "dropped" && task.workRoot?.state.id === work.id) attention.cancel(work, last?.by ?? "host", last?.note ?? "stopped on the board");
+  else attention.settle(work, "answered");
 }

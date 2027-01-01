@@ -1,6 +1,6 @@
 /** Which facts a lost execution may change on the request that owned it. */
 import { adopt, closeDelegations, dropHolds } from "./delegations.ts";
-import type { CurrentWork, WorkWait } from "./work-attention.ts";
+import type { CurrentWork, WorkStamp, WorkWait } from "./work-attention.ts";
 
 const INTERRUPTED = "execution interrupted";
 
@@ -32,4 +32,32 @@ export function transition(work: CurrentWork, status: CurrentWork["status"], rea
   // Losing contact with a dependency affects availability, not whether the request was answered.
   work.onDrain = work.wait === "dependency" || work.wait === "capability" ? onDrain ?? work.onDrain : undefined;
   if (status === "answered") closeDelegations(work, "request-ended", new Date().toISOString());
+}
+
+export class ReadingTurns {
+  // A background reader borrows the existing disposition. Opening or losing
+  // that turn cannot erase the answer recorded on the request, even on restart.
+  private readonly readers = new WeakMap<WorkStamp, Pick<CurrentWork, "wait" | "reason" | "onDrain">>();
+
+  // With no disposition on drain the incoming result still owes the
+  // original answer. Its turn must own crash recovery like any first reply.
+  preserves(work: CurrentWork): boolean {
+    return work.status === "waiting" && (work.wait !== "dependency" || work.onDrain !== undefined);
+  }
+
+  open(stamp: WorkStamp, { wait, reason, onDrain }: CurrentWork): WorkStamp {
+    this.readers.set(stamp, { wait, reason, onDrain });
+    return stamp;
+  }
+
+  close(stamp: WorkStamp): boolean {
+    return this.readers.delete(stamp);
+  }
+
+  maySettle(stamp: WorkStamp, current: CurrentWork): boolean {
+    const prior = this.readers.get(stamp);
+    if (!prior) return current.status === "running";
+    this.close(stamp);
+    return current.status === "waiting" && current.wait === prior.wait && current.reason === prior.reason && current.onDrain === prior.onDrain;
+  }
 }

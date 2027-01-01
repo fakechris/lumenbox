@@ -1,5 +1,5 @@
 /** Durable root ownership lives on task snapshots; focus is a projection, not another task store. */
-import { restoredRequest } from "./request-settlement.ts";
+import { restoredRequest, awaitChannelDispatch } from "./request-settlement.ts";
 import { requestControls } from "./request-controls.ts";
 import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
@@ -211,7 +211,7 @@ export class TaskWorkRoots implements RootPersistence {
       taskBinding: { taskId, role: "executor" }, priority: false, receivedAt: new Date().toISOString(),
     }, focus);
     if ("how" in prepared) return prepared;
-    if (prepared.message.work) focus.settle(prepared.message.work, "waiting", "Awaiting channel dispatch", "execution");
+    if (prepared.message.work) awaitChannelDispatch(focus, prepared.message.work);
     return undefined;
   }
 
