@@ -160,15 +160,9 @@ async function budgetView(id){
     const button=action(r,save,b=>change(b,"agents/spend-limits",{id:agent,budgetMode:mode.value},name(agent)+" → "+mode.selectedOptions[0].text+"?"));
     button.disabled=true;mode.onchange=()=>{button.disabled=mode.value===x.budgetMode};
   }
-  if(limits.notices?.targets?.length)add(panel,"h2","{{ui.org.console.alerts}}");
-  for(const t of limits.notices?.targets||[]){
-    const r=row(t.person,t.door);
-    r.dataset.search=r.textContent;
-    const level=pick(r,[["all","{{ui.org.console.all-notices}}"],["limits","{{ui.org.console.limits-only}}"],["off","{{ui.org.console.off}}"]],t.person);
-    level.value=t.level;
-    const button=action(r,save,b=>change(b,"agents/spend-limits",{notice:{key:t.key,level:level.value}},t.person+" → "+level.selectedOptions[0].text+"?"));
-    button.disabled=true;level.onchange=()=>{button.disabled=level.value===t.level};
-  }
+  add(panel,"h2","{{ui.org.console.alerts}}");
+  add(panel,"p","{{ui.next.alerts.where}}");
+  link(panel,"{{ui.next.alerts.open}} ↗","/?view=settings&pane=mine&tab=notifications");
   apply();
 }
 async function assetView(id){

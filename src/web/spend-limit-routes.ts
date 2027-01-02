@@ -4,6 +4,7 @@ import { runtimeNotice } from "./runtime-notice.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
+import { ownAlertsRoute } from "./own-alerts-routes.ts";
 import type { BudgetMode, OperatingMode, SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
 import { apiError } from "./api-error.ts";
 
@@ -21,9 +22,11 @@ export function spendRoster(registry: Pick<AgentRegistry, "list" | "tryGet">, re
 export async function spendLimitRoute(
   route: string,
   limits: SpendLimits,
-  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; agentName?: (id: string) => string | undefined; record: WriteAdminAct },
-  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "view" | "runtime">
+  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; agentName?: (id: string) => string | undefined; record: WriteAdminAct; self?: string },
+  notices?: Pick<import("./admin-alerts.ts").AdminAlerts, "configure" | "own" | "view" | "runtime">
 ): Promise<{ status: number; body: unknown } | undefined> {
+  const own = notices && await ownAlertsRoute(route, notices, deps);
+  if (own) return own;
   if (route === "POST /api/admin/runtime-alerts") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     const body = await deps.readJson();
@@ -50,14 +53,6 @@ export async function spendLimitRoute(
   if (route !== "POST /api/agents/spend-limits") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: null };
   const body = await deps.readJson();
-  if (body.notice !== undefined) {
-    const change = body.notice as { key?: string; level?: "all" | "limits" | "off" } | null;
-    if (!notices || !change || typeof change.key !== "string" || !change.level || !["all", "limits", "off"].includes(change.level) ||
-        !notices.view().targets?.some(t => t.key === change.key)) return { status: 400, body: apiError("spend-operating-invalid") };
-    const refused = unrecorded(deps.record, { act: "spend.limits", subject: change.key, after: JSON.stringify({ notice: change.level }) });
-    if (refused) return refused;
-    return notices.configure(change.key, change.level) ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("spend-operating-invalid") };
-  }
   // The emergency ceiling (INV-3002): installation-wide, so no agent; a number sets a line, null or "" clears it.
   if (body.ceiling !== undefined && body.ceiling !== null && typeof body.ceiling === "object") {
     const asked = body.ceiling as Record<string, unknown>, next: { budgetTokens?: number | null; perAgentBudgetTokens?: number | null } = {};

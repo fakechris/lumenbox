@@ -125,6 +125,7 @@ function baseCtx(overrides: Record<string, unknown>) {
     agoText: () => "刚刚",
     clock: () => "12:00",
     isOrganisation: () => false,
+    canDriveAgents: () => true,
     clip: (s: string, n: number) => String(s || "").slice(0, n),
     selectOf: (opts: Array<[string, string]>, value: string) => {
       const s = el("select");
@@ -502,14 +503,14 @@ test("Mine pane separates personal experiments, pins skill links and surfaces pa
   assert.match(view.text(), /SKILL_LINK/);
   assert.match(view.text(), /mcp down/);
   const tabs = view.all().filter(n => n.dataset.mineTab);
-  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "tokens", "approvals", "labs"]);
-  assert.match(tabs[3]!.text(), /1/, "waiting consent badge shown on approvals tab");
+  assert.deepEqual(tabs.map(n => n.dataset.mineTab), ["profile", "devices", "notifications", "tokens", "approvals", "labs"]);
+  assert.match(tabs[4]!.text(), /1/, "waiting consent badge shown on approvals tab");
   assert.match(view.text(), /Ship clean UI/);
 
-  tabs[3]!.click();
+  tabs[4]!.click();
   assert.match(view.text(), /暂无长期批准/);
   vm.runInContext(NEXT_COMPOSER_JS, ctx);
-  tabs[4]!.click();
+  tabs[5]!.click();
   const tick = () => view.all().find(n => n.dataset.historyLab)!;
   assert.equal(tick().disabled, true);
   const sent: unknown[] = [];
@@ -534,6 +535,43 @@ test("Mine pane separates personal experiments, pins skill links and surfaces pa
   tick().handlers.get("change")!();
   await settle();
   assert.equal(vm.runInContext("settings.me.historyLab", ctx), true);
+});
+
+test("Mine: an Admin chooses which alerts reach them, a member has no such page, and a viewer has only their phones", async () => {
+  let view = new FakeNode("div"), role = "admin";
+  const posts: unknown[] = [], reads: string[] = [];
+  const chats = (level: string) => ({ chats: [{ key: "k1", door: "feishu", type: "feishu", level }] });
+  const ctx = vm.createContext(baseCtx({
+    next: { view: "settings", agents: {} }, settings: { pane: "mine", me: { role } },
+    canOperateInstallation: () => role === "admin", canDriveAgents: () => role !== "viewer",
+    recapSetting: () => null, phonesBlock: () => el("section", "setting", "PHONES"), myConsents: { data: null },
+    getJson: (path: string) => { reads.push(path); return Promise.resolve(path === "/api/me/alerts" ? chats("all") : path === "/api/person" ? { entries: [] } : {}); },
+    postJson: (path: string, body: unknown) => { posts.push([path, body]); return Promise.resolve(chats("off")); },
+    render: () => { view = new FakeNode("div"); vm.runInContext("renderMinePane(view)", Object.assign(ctx, { view })); },
+  }));
+  vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_MINE_JS, ctx);
+  const me = ctx.settings.me; ctx.settings.me = null; role = "";
+  ctx.render();
+  assert.equal(vm.runInContext("mine.tab", ctx), "profile", "before it is known who reads this, no tab is chosen for them");
+  ctx.settings.me = me; role = "admin";
+  ctx.render(); await settle();
+  const tabs = () => view.all().filter(n => n.dataset.mineTab).map(n => n.dataset.mineTab);
+  assert.ok(tabs().includes("notifications"));
+  view.all().find(n => n.dataset.mineTab === "notifications")!.click();
+  await settle(); ctx.render();
+  const choice = () => view.all().find(n => n.dataset.alertChat === "k1")!;
+  assert.equal(choice().value, "all");
+  choice().value = "off"; choice().handlers.get("change")!();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [["/api/me/alerts", { key: "k1", level: "off" }]]);
+  assert.equal(choice().value, "off");
+  role = "driver"; ctx.render();
+  assert.ok(!tabs().includes("notifications"));
+  assert.ok(!view.all().some(n => n.dataset.ownAlerts), "nor its contents, when the address still names them");
+  role = "viewer"; reads.length = 0; ctx.render(); await settle();
+  assert.deepEqual(tabs(), []);
+  assert.match(view.text(), /PHONES/);
+  assert.deepEqual(reads, [], "a viewer's page reads nothing it does not show");
 });
 
 test("Model pane renders 3 sub-tabs for admins, hides sub-tabs for drivers and surfaces aux read errors", async () => {
@@ -650,7 +688,7 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
     isOrganisation: () => boxSettings.setup?.edition === "organisation",
     settingsPanes: () => ["boxes", "machine", "mine"],
     boxesKnown: () => [{ id: "b1", name: "Sandbox 1", connected: true }],
-    mySandboxes: (x: object[]) => x.map(box => ({ ...box, state: "ready" })),
+    mySandboxes: (x: object[]) => [...x.map(box => ({ ...box, state: "ready", yours: true })), { id: "team", name: "Front desk", state: "ready", yours: false }],
     boxById: () => ({ version: "1.2.3", updateAvailable: true }),
     thisComputer: { view: { enabled: false, grants: [] } },
     getJson: (path: string) => {
@@ -678,7 +716,8 @@ test("Sandboxes removes unavailable Browser bridge card, uses sub-tabs and folds
   assert.ok(view.all().some(n => n.tag === "button" && n.dataset.devicesLayer === "sandboxes"), "keeps clickable sandboxes gateway button");
 
   const summary = view.all().find(n => n.dataset.devicesCard === "sandboxes")!.text();
-  for (const word of ["Sandbox 1", "可用", "1.2.3", "有可用更新", "管理沙盒"]) assert.ok(summary.includes(word), word);
+  for (const word of ["Sandbox 1", "可用", "1.2.3", "有可用更新", "管理沙盒", "我的沙盒"]) assert.ok(summary.includes(word), word);
+  assert.ok(!summary.includes("Front desk"), "a Team sandbox is everybody's, so not among one's own in an organisation");
   const folders = () => view.all().find(n => n.dataset.deviceCard === "this-computer")!.text();
   assert.match(folders(), /未授权文件夹，不影响沙盒运行/);
   assert.match(folders(), /查看本机文件夹权限/);

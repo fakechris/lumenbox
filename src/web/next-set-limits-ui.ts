@@ -70,20 +70,20 @@ function adminAlertDetail(id) {
   read();
 }
 
+/** Settings → Mine → Notifications, from a console panel too. */
+function openOwnAlerts() {
+  if (typeof orgEditor !== "undefined" && orgEditor) { leaveForApp({ view: "settings", pane: "mine", tab: "notifications" }); return; }
+  mine.tab = "notifications"; openSettingsPane("mine");
+}
+
+/** The alerts sent lately, and the way to one's own choice of them. */
 function adminAlertOptions(box, notices) {
   if (!notices) return;
   if (notices.unavailable) { box.appendChild(el("p", "why", t("ui.next.alerts.error"))); return; }
   box.appendChild(el("h3", "group", t("ui.next.alerts.title")));
-  box.appendChild(el("p", "why", t("ui.next.alerts.desc")));
-  notices.targets.forEach(function (target) {
-    var choice = selectOf([["all", t("ui.next.alerts.all")], ["limits", t("ui.next.alerts.limits")], ["off", t("ui.next.alerts.off")]], target.level);
-    choice.onchange = function () {
-      choice.disabled = true;
-      postJson("/api/agents/spend-limits", { notice: { key: target.key, level: choice.value } }, undefined, {keepEdits:true})
-        .then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
-    };
-    box.appendChild(labelled(target.person + " · " + target.door, choice));
-  });
+  var own = el("button", "act", t("ui.next.alerts.open"));
+  own.addEventListener("click", openOwnAlerts);
+  box.appendChild(el("p", "why", t("ui.next.alerts.where"))); box.appendChild(own);
   var feed = el("details", "fold");
   feed.appendChild(el("summary", "", t("ui.next.alerts.recent")));
   if (!notices.recent.length) feed.appendChild(el("p", "why", t("ui.next.alerts.empty")));

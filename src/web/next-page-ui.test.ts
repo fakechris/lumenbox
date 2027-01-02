@@ -1623,6 +1623,9 @@ test("member Settings opens connectors, skills, security and org topology in gro
     ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision", "appearance"],
     "personal driver omits organisation topology",
   );
+  settings.me.role = "viewer";
+  assert.deepEqual([...(settingPanes() as string[])], ["mine", "appearance"], "a viewer may connect a phone, so has the page that lists and removes it");
+  settings.me.role = "driver";
   org = true;
   const navigations: string[][] = [];
   const openSettingsPane = pageFunction("openSettingsPane", {
@@ -1639,8 +1642,9 @@ test("member Settings opens connectors, skills, security and org topology in gro
     renderMemberBoxesSummary: () => rendered.push("member-boxes"),
     renderMemberPermissionsSummary: () => rendered.push("member-permissions"),
   });
+  const settingsPaneAbout = pageFunction("settingsPaneAbout", { settings, canDriveAgents: () => settings.me.role !== "viewer", isOrganisation: () => org, t: String });
   const renderSettings = pageFunction("renderSettings", {
-    settings, settingsPanes: settingPanes, settingsShown: pageFunction("settingsShown", { settings, settingsPanes: settingPanes }), settingsGroupsFor, renderSettingsPaneContent,
+    settings, settingsPaneAbout, settingsPanes: settingPanes, settingsShown: pageFunction("settingsShown", { settings, settingsPanes: settingPanes }), settingsGroupsFor, renderSettingsPaneContent,
     $: () => ({ content: { cloneNode: () => fakeEl("div") } }),
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
     returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },
@@ -1669,10 +1673,9 @@ test("member Settings opens connectors, skills, security and org topology in gro
   assert.deepEqual(rendered, ["mine", "doors"]);
   settings.me.role = "viewer";
   openSettingsPane("model");
-  assert.deepEqual([...(settingPanes() as string[])], ["appearance"]);
   const viewer = fakeEl("div");
   renderSettings(viewer);
-  assert.equal(rendered.at(-1), "appearance", "a viewer only gets device preferences, even after losing access to Channels");
+  assert.equal(rendered.at(-1), "mine", "a viewer gets their phones and device preferences, even after losing access to Channels");
 });
 
 test("collapsible left sidebar persists manual toggle and auto-collapses in Settings (INV-2776)", () => {

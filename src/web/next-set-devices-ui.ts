@@ -110,13 +110,15 @@ function renderPhonesCard() {
 
 function renderDevicesLayeredWorkspace(view) {
   var known = typeof boxesKnown === "function" ? boxesKnown() : [];
-  var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known;
+  var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known, ownOnly = isOrganisation() && !(typeof orgEditor !== "undefined" && orgEditor);
+  // In an organisation Settings is about oneself: a Team sandbox is everybody's, so it is on the Sandboxes page and in the console, which draws this too and lists all.
+  if (ownOnly) sandboxes = sandboxes.filter(function (box) { return box.yours; });
 
   // Layer 1: Sandbox workspace gateway card (no naked button outside .setting)
   var gw = el("section", "setting"), gwHead = el("div", "setting-head"), gwLeft = el("div", "setting-head-left");
   gw.dataset.devicesCard = "sandboxes";
-  gwLeft.appendChild(el("h2", "group", t("ui.next.boxes.gatewayTitle")));
-  gwLeft.appendChild(el("span", "chip", t("ui.next.boxes.sandboxCount", { n: sandboxes.length })));
+  gwLeft.appendChild(el("h2", "group", t(ownOnly ? "ui.next.boxes.mineTitle" : "ui.next.boxes.gatewayTitle")));
+  gwLeft.appendChild(el("span", "chip", tCount("ui.next.boxes.sandboxCount", sandboxes.length)));
   gwHead.appendChild(gwLeft);
   var link = el("button", "act-primary", t("ui.next.boxes.manage"));
   link.dataset.devicesLayer = "sandboxes";
@@ -134,7 +136,9 @@ function renderDevicesLayeredWorkspace(view) {
     if (item && item.updateAvailable) row.appendChild(el("span", "chip", t("ui.next.boxes.updateAvailable")));
     gw.appendChild(row);
   });
+  if (ownOnly && !sandboxes.length) gw.appendChild(el("p", "empty", t("ui.next.boxes.mineNone")));
   gw.appendChild(el("p", "why", t("ui.next.boxes.gatewayDesc")));
+  if (ownOnly) gw.appendChild(el("p", "why", t("ui.next.boxes.mineDesc")));
   view.appendChild(gw);
 
   // Layer 2: My devices (This computer & Paired phones; expired unavailable Browser bridge card removed)

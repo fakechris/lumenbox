@@ -4,7 +4,7 @@
  * sees their own; none of it is the installation's.
  */
 export const NEXT_SET_MINE_JS = `
-var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson: false, error: "", issued: "", again: "", tab: "profile" };
+var mine = { person: null, tokens: null, policy: null, setup: null, needsPerson: false, error: "", issued: "", again: "", tab: "profile", alerts: { chats: null, error: "" } };
 var PERSON_FIELDS = ["responsibilities", "projects", "goals", "interests", "habits", "preferences"];
 
 function loadMine() {
@@ -167,7 +167,44 @@ function labSetting(name) {
   return box;
 }
 
+/** Which admin alerts reach this Admin, in each private chat of theirs; what another Admin gets is that Admin's choice. */
+function loadOwnAlerts() {
+  readLatest(slotIn(mine.alerts, "slot"), "/api/me/alerts", function (got) { mine.alerts.chats = got.chats; mine.alerts.error = ""; if (next.view === "settings") render(); },
+    function (error) { mine.alerts.error = (error && error.message) || String(error); if (next.view === "settings") render(); });
+}
+function ownAlertsBlock() {
+  var box = el("section", "setting"), head = el("div", "setting-head"), chats = mine.alerts.chats, slot = slotIn(mine.alerts, "slot");
+  box.dataset.ownAlerts = "1";
+  head.appendChild(el("h2", "group", t("ui.next.alerts.title"))); box.appendChild(head);
+  box.appendChild(el("p", "why", t("ui.next.alerts.desc")));
+  if (mine.alerts.error) {
+    var retry = el("button", "act", t("ui.next.system.retry"));
+    retry.addEventListener("click", function () { mine.alerts.error = ""; loadOwnAlerts(); });
+    box.appendChild(el("p", "setting-error", mine.alerts.error)); box.appendChild(retry);
+    return box;
+  }
+  if (chats === null) { box.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slot, "/api/me/alerts")) loadOwnAlerts(); return box; }
+  if (!chats.length) box.appendChild(el("p", "empty", t("ui.next.alerts.noChat")));
+  chats.forEach(function (chat) {
+    var brand = chat.type === "feishu" ? t("ui.next.chatChannels.brand.feishu") : chat.type === "dingtalk" ? t("ui.next.chatChannels.brand.dingtalk") : chat.type || chat.door;
+    var twice = chats.some(function (other) { return other !== chat && other.type === chat.type; });
+    var choice = selectOf([["all", t("ui.next.alerts.all")], ["limits", t("ui.next.alerts.limits")], ["off", t("ui.next.alerts.off")]], chat.level);
+    choice.dataset.alertChat = chat.key;
+    choice.addEventListener("change", function () {
+      choice.disabled = true;
+      writeLatest(slot, postJson("/api/me/alerts", { key: chat.key, level: choice.value }), {
+        whole: function (got) { mine.alerts.chats = got.chats; }, again: loadOwnAlerts,
+        done: function () { toast(t("ui.next.settings.saved2")); render(); }, failed: function (error) { failed(error); loadOwnAlerts(); },
+      });
+    });
+    box.appendChild(labelled(twice ? brand + " · " + chat.door : brand, choice));
+  });
+  return box;
+}
+
 function renderMinePane(view) {
+  if (!settings.me) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); return; } // who reads this is not known yet: no tab is chosen for them
+  if (!canDriveAgents()) { mine.tab = "devices"; view.appendChild(phonesBlock()); return; } // a viewer has no agents, tokens or approvals of their own
   if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!readAsking(slotIn(mine, "slot"), "mine")) loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "setting-error", t("ui.next.mine.partialFailed", { error: mine.error })));
   var linked = typeof skillLinkBlock === "function" ? skillLinkBlock() : null;
@@ -183,10 +220,12 @@ function renderMinePane(view) {
   [
     ["profile", t("ui.next.mine.tab.profile"), 0],
     ["devices", t("ui.next.mine.tab.devices"), 0],
+    ["notifications", t("ui.next.mine.tab.notifications"), 0],
     ["tokens", t("ui.next.mine.tab.tokens"), 0],
     ["approvals", t("ui.next.mine.tab.approvals"), waitingConsent],
     ["labs", t("ui.next.mine.tab.labs"), 0],
   ].forEach(function (entry) {
+    if (entry[0] === "notifications" && !canOperateInstallation()) return; // only Admins get alerts
     var btn = el("button", "seg", entry[1]);
     btn.dataset.mineTab = entry[0];
     btn.setAttribute("aria-pressed", String(active === entry[0]));
@@ -198,6 +237,7 @@ function renderMinePane(view) {
   var blocks = [];
   if (active === "profile") blocks = [aboutMeBlock(), recapSetting()];
   else if (active === "labs") blocks = ["history", "context", "dispatch", "recall", "advice"].map(labSetting);
+  else if (active === "notifications") blocks = canOperateInstallation() ? [ownAlertsBlock()] : [];
   else if (active === "devices") blocks = [phonesBlock()];
   else if (active === "tokens") blocks = [personalTokensBlock(), tokensBlock()];
   else {

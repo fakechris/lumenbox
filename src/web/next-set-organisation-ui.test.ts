@@ -77,7 +77,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
   });
   vm.runInContext(PAGE_READ_JS + "\n" + NEXT_SET_TOPOLOGY_JS + "\n" + NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
   const { renderSettings } = pageFunctions(["renderSettings", "settingsShown"], {
-    ...context, settingsPanes: () => ["boxes", "audit", "topology"],
+    ...context, settingsPaneAbout: String, settingsPanes: () => ["boxes", "audit", "topology"],
     $: () => ({ content: { cloneNode: () => new Node("div") } }),
     renderSettingsPaneContent: (stage: Node, key: string) => {
       const panes = { boxes: context.renderBoxesPane, audit: context.renderAuditPane, topology: context.renderTopologyPane };
