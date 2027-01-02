@@ -215,7 +215,9 @@ function pressNeedPill(shown) {
 function placeOf(item) {
   var place = item.place;
   if (!place) return null;
-  if (place.view === "settings") return { go: function () { openSettingsPane(place.pane); }, label: t("ui.next.inbox.go", { place: t("ui.pane." + place.pane) }) };
+  // A sandbox to update is the installation's: in an organisation the console has it, not the Admin's own Settings.
+  var tab = place.pane === "boxes" && typeof inOrganisationApp === "function" && inOrganisationApp() ? "environment" : undefined;
+  if (place.view === "settings") return { go: function () { openSettingsPane(place.pane, tab); }, label: t("ui.next.inbox.go", { place: t("ui.pane." + place.pane) }) };
   if (place.view === "auto") return { go: function () { auto.open = place.routine; auto.targetBox = place.boxId; auto.kind = ""; auto.runs = null; navigateView("auto"); }, label: t("ui.next.inbox.go", { place: t("ui.next.nav.auto") }) };
   if (place.view === "system") return canOperateInstallation() ? { go: function () { navigateView("system"); }, label: t("ui.next.inbox.go", { place: t("ui.next.side.system") }) } : null;
   if (place.view === "chat") return next.agents[place.agentId] ? { go: function () { openChat(place.agentId); }, label: t("ui.next.inbox.go", { place: agentName(place.agentId) }) } : null;

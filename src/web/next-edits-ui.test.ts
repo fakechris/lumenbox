@@ -512,7 +512,7 @@ test("a grouped limit keeps focus before typing and only acknowledges the submit
 test("somebody in the settings search stays in it, caret and all, when a read redraws the page before or while they type (INV-3905)", () => {
   const document = { activeElement: null as Node | null }, settings = { filter: "", pane: "" }, view = el("div");
   const page = pageFunctions([...EDITS, "renderSettings"], {
-    document, settings, t: String, URLSearchParams, location: { search: "" }, settingsPanes: () => ["machine"], settingsShown: () => "machine", canOperateInstallation: () => false,
+    document, settings, t: String, URLSearchParams, location: { search: "" }, settingsPaneAbout: String, settingsPanes: () => ["machine"], settingsShown: () => "machine", canOperateInstallation: () => false,
     renderSettingsPaneContent() {}, returnFromSettings: undefined, $: () => ({ content: { cloneNode: () => el("div") } }), render: () => render(),
     el(tag: string, cls: string, text: string) {
       const node = Object.assign(el(tag, cls, text), { selectionEnd: 0, setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; } });

@@ -15,6 +15,8 @@
 
 export const SERVER_ERRORS = {
   "err.org-budget-invalid": ["预算无效，请检查输入的数值。", "Invalid budget"],
+  "err.alerts-unreadable": ["无法读取或保存提醒设置。请稍后再试。", "The alert settings could not be read or saved. Try again later."],
+  "err.alerts-chat-gone": ["这个渠道已不在你的账号下。请刷新后再选。", "This chat is no longer one of yours. Refresh, then choose again."],
   "err.installation-renamed": ["名字刚被别人改过。已显示现在的名字，请核对后再改。", "Somebody else just changed the name. The name as it is now is shown; check it, then change it."],
   "err.org-budget-changed": ["预算已更改，请刷新后重新核对。", "Budget changed. Refresh and review."],
   "err.org-turn-changed": ["这次运行已变更或结束，请刷新后再试。", "Turn changed or unavailable"],

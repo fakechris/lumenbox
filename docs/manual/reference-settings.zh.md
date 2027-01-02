@@ -17,11 +17,11 @@
 |---|---|---|---|---|
 | `appearance` | 语言与外观 | 选择本机的界面语言和主题。 | — | — |
 | `model` | 模型 | 主模型供应商与密钥、联网搜索密钥、无人值守努力程度、备用供应商、决策模型，以及内置提示词规则。 | `provider`, `model`, `baseUrl`, `fallbackProviders`, `env` | `/api/config`, `/api/config/test`, `/api/config/models/minimax`, `/api/prompt-parts`, `/api/provider/fallbacks`, `/api/provider/rests`, `/api/jev`, `/api/long-work` |
-| `boxes` | 沙盒 | 沙盒概览与设备入口、区域与浏览器内网白名单、启动与镜像设置；组织部署还包含配额与节点管理。 | `boxImage`, `boxCpus`, `boxes`, `personalBoxQuota`, `personBoxQuotas`, `departmentBoxQuotas`, `hostExec`, `startupItem`, `upgradeHour` | `/api/box/up`, `/api/boxes`, `/api/quotas`, `/api/directories`, `/api/box/image`, `/api/nodes`, `/api/browser-sites`, `/api/browser-sessions` |
-| `doors` | 渠道 | 已连接的应用与 MCP 服务器、即时通讯渠道、OAuth 连接器，以及等待准入的联系人。 | `channelAllow` | `/api/channels`, `/api/connectors`, `/api/apps` |
+| `boxes` | 沙盒 | 沙盒概览与设备入口、区域与浏览器内网白名单，以及启动与镜像设置。 | `boxImage`, `boxCpus`, `boxes`, `personalBoxQuota`, `personBoxQuotas`, `departmentBoxQuotas`, `hostExec`, `startupItem`, `upgradeHour` | `/api/box/up`, `/api/boxes`, `/api/quotas`, `/api/directories`, `/api/box/image`, `/api/nodes`, `/api/browser-sites`, `/api/browser-sessions` |
+| `doors` | 渠道 | 已连接的应用与 MCP 服务器、即时通讯渠道和 OAuth 连接器。 | `channelAllow` | `/api/channels`, `/api/connectors`, `/api/apps` |
 | `team` | 团队 | 权限范围、密钥授权、成员与邀请、/api/v1 服务令牌、MCP 工具服务器，以及团队上限：暂停的智能体、推送额度、花费上限与预算、反复失败的定时任务与共享记忆审核。 | `mcpServers`, `teamMemoryReview` | `/api/scopes`, `/api/vault`, `/api/principals`, `/api/mcp`, `/api/extensions/reload`, `/api/agents/pauses`, `/api/agents/push-budget`, `/api/agents/spend-limits`, `/api/schedules/runs`, `/api/memory/team-review`, `/api/client-tokens` |
 | `audit` | 审计 | 给管理员：在同一处查看两类审计账本——跨账本的管理与权限操作时间线（支持按窗口导出可离线校验的审计包），以及沙盒内命令与焦点窗口的实时记录（xwatchdog）。 | — | `/api/audit`, `/api/audit/export`, `/api/xwatchdog/events` |
-| `mine` | 我的 | 你的个人档案、已连接的手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。 | — | `/api/devices`, `/api/devices/pairing`, `/api/devices/lan`, `/api/devices/remove`, `/api/mcp/tokens`, `/api/policy`, `/api/person`, `/api/client-tokens` |
+| `mine` | 我的 | 你的个人档案、已连接的手机、/api/v1 个人令牌与 MCP 令牌、长期批准、哪些提醒会发给你，以及智能体对你的了解。 | — | `/api/devices`, `/api/devices/pairing`, `/api/devices/lan`, `/api/devices/remove`, `/api/mcp/tokens`, `/api/policy`, `/api/person`, `/api/client-tokens`, `/api/me/alerts` |
 | `memory` | 记忆 | 每个智能体记住了什么、每条记忆的来源与修改删除，以及组织知识提议审核与条目纠错。 | — | `/api/memory`, `/api/org-knowledge`, `/api/memory/org/items` |
 | `supervision` | 监督 | 默认询问策略与已授权限总账；以及看门狗（停滞提醒）、目标监督者与模型评判校准。 | — | `/api/supervision`, `/api/calibration` |
 | `machine` | 本机 | 智能体能不能使用本机，以及给每个智能体连接的文件夹——只能在本机的 LumenBox 应用里连接、允许修改和断开，允许修改之前只读；从别的设备上能看到本机在不在线。在应用里还有这台机器的用途：个人的机器或个人 + 组织，靠加入或断开组织切换。 | — | `/api/this-computer` |
@@ -30,5 +30,5 @@
 | `organisations` | 组织 | 桌面应用在单机部署之外连接的组织：通过地址或邀请链接加入、打开或退出登录；令牌仅保存在系统钥匙串中。 | — | — |
 | `skills` | 技能与扩展 | 管理已安装的技能，添加扩展，审核草稿。 | — | `/api/extensions`, `/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts` |
 | `vault` | 凭据与密钥 | 安全保存网站登录凭据与接口密钥，供智能体在授权范围内使用且不在对话中暴露明文。 | — | `/api/secure-store`, `/api/vault` |
-| `topology` | 资源拓扑 | 组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图，管理员评估节点影响范围与交接。 | — | `/api/org-topology`, `/api/boxes` |
+| `topology` | 成员与沙盒 | 组织里有哪些人、他们使用哪些沙盒，以及这些沙盒在哪些机器上运行。 | — | `/api/org-topology`, `/api/boxes` |
 | `system` | 系统 | 运行状态与组件版本、用量与运行状况报表入口、未处理异常、外部事件接入账本、全局治理与机器进程诊断。 | — | `/api/state`, `/api/exceptions`, `/api/event-ledger`, `/api/usage-report`, `/api/health-report`, `/api/work-management`, `/api/tasks/archive`, `/api/diagnostics/resources` |

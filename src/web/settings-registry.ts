@@ -8,6 +8,8 @@ export interface SettingsPane {
   /** One sentence: what a person comes to this pane for. */
   about: string;
   aboutZh: string;
+  /** The sentence in an organisation, where Settings holds only the reader's own things (docs/138 §5.1); absent when it is the same. */
+  orgAbout?: readonly [zh: string, en: string];
   /** The `~/.agentbox/config.json` keys this pane edits; empty when it edits other stores. */
   config: readonly string[];
   /** The API routes the pane reads and writes. */
@@ -38,8 +40,9 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "boxes",
     title: "Sandboxes",
     titleZh: "沙盒",
-    about: "Sandbox overview, connected devices, region and allowed browser sites, startup and image settings, plus organisation quotas and enrolled nodes.",
-    aboutZh: "沙盒概览与设备入口、区域与浏览器内网白名单、启动与镜像设置；组织部署还包含配额与节点管理。",
+    about: "Sandbox overview, connected devices, region and allowed browser sites, and startup and image settings.",
+    aboutZh: "沙盒概览与设备入口、区域与浏览器内网白名单，以及启动与镜像设置。",
+    orgAbout: ["你自己的沙盒，以及连接到你账号的设备。", "Your own sandboxes, and the devices connected to your account."],
     config: ["boxImage", "boxCpus", "boxes", "personalBoxQuota", "personBoxQuotas", "departmentBoxQuotas", "hostExec", "startupItem", "upgradeHour"],
     apis: ["/api/box/up", "/api/boxes", "/api/quotas", "/api/directories", "/api/box/image", "/api/nodes", "/api/browser-sites", "/api/browser-sessions"],
   },
@@ -47,8 +50,9 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "doors",
     title: "Channels",
     titleZh: "渠道",
-    about: "Connected apps and MCP servers, IM chat channels, OAuth connectors, and people waiting for access.",
-    aboutZh: "已连接的应用与 MCP 服务器、即时通讯渠道、OAuth 连接器，以及等待准入的联系人。",
+    about: "Connected apps and MCP servers, IM chat channels, and OAuth connectors.",
+    aboutZh: "已连接的应用与 MCP 服务器、即时通讯渠道和 OAuth 连接器。",
+    orgAbout: ["你的智能体可以使用的应用，以及你和它们聊天用的工具。", "The apps your agents can use, and the chat tool you talk to them in."],
     config: ["channelAllow"],
     apis: ["/api/channels", "/api/connectors", "/api/apps"],
   },
@@ -75,10 +79,11 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "mine",
     title: "Mine",
     titleZh: "我的",
-    about: "Your personal profile, connected phones, personal /api/v1 and MCP tokens, standing approvals, shadow checks, and conversation recap preference.",
-    aboutZh: "你的个人档案、已连接的手机、/api/v1 个人令牌与 MCP 令牌、长期批准、策略试运行记录，以及智能体对你的了解。",
+    about: "Your personal profile, connected phones, personal /api/v1 and MCP tokens, standing approvals, which alerts reach you, and conversation recap preference.",
+    aboutZh: "你的个人档案、已连接的手机、/api/v1 个人令牌与 MCP 令牌、长期批准、哪些提醒会发给你，以及智能体对你的了解。",
+    orgAbout: ["智能体对你的了解、你的手机、个人令牌和长期批准。", "What agents know about you, your phones, your personal tokens and your standing approvals."],
     config: [],
-    apis: ["/api/devices", "/api/devices/pairing", "/api/devices/lan", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens"],
+    apis: ["/api/devices", "/api/devices/pairing", "/api/devices/lan", "/api/devices/remove", "/api/mcp/tokens", "/api/policy", "/api/person", "/api/client-tokens", "/api/me/alerts"],
   },
   {
     key: "memory",
@@ -86,6 +91,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     titleZh: "记忆",
     about: "What each agent remembers, where each memory came from, and organisation knowledge proposals and verified entries.",
     aboutZh: "每个智能体记住了什么、每条记忆的来源与修改删除，以及组织知识提议审核与条目纠错。",
+    orgAbout: ["你的智能体记住了什么、从哪里来，以及它们能查到的组织知识。", "What your agents remember and where it came from, and the organisation knowledge they can read."],
     config: [],
     apis: ["/api/memory", "/api/org-knowledge", "/api/memory/org/items"],
   },
@@ -95,6 +101,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     titleZh: "监督",
     about: "Default approval policy and authorized permissions ledger, plus the watchdog for stalled work, goal supervisors, and model-judge calibration.",
     aboutZh: "默认询问策略与已授权限总账；以及看门狗（停滞提醒）、目标监督者与模型评判校准。",
+    orgAbout: ["智能体什么时候先问你，以及你已经允许了什么。", "When your agents ask you first, and what you have already allowed."],
     config: [],
     apis: ["/api/supervision", "/api/calibration"],
   },
@@ -143,6 +150,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     titleZh: "技能与扩展",
     about: "Manage installed skills, add extensions and review drafts.",
     aboutZh: "管理已安装的技能，添加扩展，审核草稿。",
+    orgAbout: ["你安装的技能和扩展，以及你提交给组织的技能。", "The skills and extensions you installed, and the skills you submitted to the organisation."],
     config: [],
     apis: ["/api/extensions", "/api/skills/health", "/api/org-skills", "/api/teaching-drafts"],
   },
@@ -157,10 +165,10 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
   },
   {
     key: "topology",
-    title: "Topology",
-    titleZh: "资源拓扑",
-    about: "Organisation map of staff members, personal and team sandboxes, and compute machines, with admin blast-radius preview.",
-    aboutZh: "组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图，管理员评估节点影响范围与交接。",
+    title: "People and sandboxes",
+    titleZh: "成员与沙盒",
+    about: "Who is in the organisation, the sandboxes they work in, and the machines those run on.",
+    aboutZh: "组织里有哪些人、他们使用哪些沙盒，以及这些沙盒在哪些机器上运行。",
     config: [],
     apis: ["/api/org-topology", "/api/boxes"],
   },

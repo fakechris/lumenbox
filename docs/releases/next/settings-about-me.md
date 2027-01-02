@@ -1,0 +1,2 @@
+section: People
+In an organisation, Settings is now only about you, for an Admin as for a member. Sandboxes lists your own sandboxes; Team sandboxes stay on the Sandboxes page and in the admin console. Admins choose which alerts reach them under Mine → Notifications, and nobody sets another Admin's. Topology is now called People and sandboxes, here and in the console. Each page's description says only what you can do there, on a personal installation too. Somebody who may only view now has a page that lists the phones signed in as them, and can remove one.

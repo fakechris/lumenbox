@@ -531,6 +531,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/supervision/settings": { acts: ["supervision.settings"] },
   "POST /api/quotas": { acts: ["quota.default", "quota.person", "quota.department"], via: "web/admin-act.ts" },
   "POST /api/admin/runtime-alerts": { acts: ["runtime.notice"] },
+  "POST /api/me/alerts": { acts: ["alerts.level"], via: "web/own-alerts-routes.ts" },
   "POST /api/agents/spend-limits": { acts: ["spend.limits", "spend.operating", "spend.ceiling"] },
   "POST /api/agents/push-budget": { acts: ["spend.push-budget"] },
   "POST /api/long-work": { acts: ["spend.long-work"] },

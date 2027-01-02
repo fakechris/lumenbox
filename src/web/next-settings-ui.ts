@@ -21,7 +21,12 @@ function settingsPanes() {
     var member = typeof DRIVER_SETTINGS_PANES !== "undefined" ? DRIVER_SETTINGS_PANES.slice() : ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision"];
     return member.concat(["appearance"], org ? ["topology"] : [], extra);
   }
-  return ["appearance"];
+  return ["mine", "appearance"]; // a viewer may connect a phone, so they see and remove theirs here
+}
+/** What a page is for, for whoever reads it: in an organisation Settings holds only their own things, a viewer's fewest. */
+function settingsPaneAbout(key) {
+  if (key === "mine" && settings.me && !canDriveAgents()) return t("ui.next.mine.viewerAbout");
+  return t("ui.pane." + key + (isOrganisation() ? ".about.org" : ".about"));
 }
 
 function numberField(labelText, value, min, max) {
@@ -118,7 +123,7 @@ function renderSettings(view, sysStage) {
   var q = String(settings.filter || "").trim().toLowerCase();
   var matchesPane = function (key) {
     if (!q) return true;
-    return (t("ui.pane." + key) + " " + t("ui.pane." + key + ".about") + " " + key).toLowerCase().indexOf(q) >= 0;
+    return (t("ui.pane." + key) + " " + settingsPaneAbout(key) + " " + key).toLowerCase().indexOf(q) >= 0;
   };
   var groups = typeof settingsGroupsFor === "function" ? settingsGroupsFor(panes) : [{ key: "general", panes: panes }];
   var compact = el("select", "settings-compact");
@@ -204,7 +209,7 @@ function renderSettings(view, sysStage) {
   }
   var head = el("div", "settings-stage-head"), headCopy = el("div");
   headCopy.appendChild(el("h2", "", t("ui.pane." + active)));
-  headCopy.appendChild(el("p", "", t("ui.pane." + active + ".about")));
+  headCopy.appendChild(el("p", "", settingsPaneAbout(active)));
   head.appendChild(headCopy);
   if (typeof returnFromSettings === "function") {
     var back = el("button", "act", t("ui.next.settings.backToChat"));

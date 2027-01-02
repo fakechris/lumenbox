@@ -8,9 +8,10 @@ import type { ChannelManager } from "../channels/manager.ts";
 import { personChatKey } from "../channels/person-chat.ts";
 import type { SpendNotice } from "../host/spend-limits.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { tr } from "../i18n/messages.ts";
 
 type Level = "all" | "limits" | "off";
-type Recipient = { key: string; person: string; door: string; identity: string; type: string };
+type Recipient = { key: string; own: boolean; person: string; door: string; identity: string; type: string };
 export type Delivery = { person: string; door: string; key: string; status: "pending" | "accepted" | "unknown" | "unavailable" | "filtered" | "combined" };
 type Alert = { runtime?: RuntimeNotice; kind?: SpendNotice["kind"] | "join"; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
   zh: string; en: string; deliveries: Delivery[] };
@@ -25,6 +26,8 @@ type Dependencies = {
   publicUrl(): string | undefined;
   turn(agentId: string, turnId: string): { at: string; conversation?: string; routineRunId?: string } | undefined;
   name(id: string): string;
+  /** Whether this is an organisation: several Admins, each with alerts of their own, and the budgets in its console. */
+  organisation(): boolean;
   log(line: string): void;
 };
 
@@ -59,6 +62,13 @@ export async function privateNotice(adapter: ReturnType<Dependencies["adapter"]>
     if (type === "telegram" && /^[1-9]\d*$/.test(identity.split(":")[1] ?? "")) return await Promise.race([adapter.send(identity, text).then(() => "accepted" as const), late]);
     return "unavailable";
   } catch { return "unknown"; } finally { clearTimeout(timer); }
+}
+
+/** Where an Admin finds the recent alerts and the limits behind them, in the words the page has for it. */
+function budgetsPlace(organisation: boolean, zh: boolean): string {
+  const locale = zh ? "zh" : "en", tab = tr("ui.next.team.tab.limits", locale);
+  return (organisation ? [tr("ui.org.console.everything", locale), tr("ui.org.console.panel.access", locale), tab]
+    : [tr("ui.next.side.settings", locale), tr("ui.pane.team", locale), tab]).join(" → ");
 }
 
 function clean(text: string) {
@@ -104,15 +114,17 @@ export class AdminAlerts {
     renameSync(temp, this.path);
   }
 
-  private recipients(): Recipient[] {
+  /** Every private chat an Admin can be told in; `own` when it is the one whose sign-in `caller` is. A personal installation has one person. */
+  private recipients(caller?: string): Recipient[] {
     const targets = new Map<string, Recipient>();
     for (const p of this.deps.people()) {
       if (p.role !== "admin") continue;
+      const own = !this.deps.organisation() || (caller !== undefined && p.identities.includes(caller));
       for (const identity of p.identities) {
         const door = identity.split(":")[0] ?? "";
         if (!door || door === "web" || !this.deps.current(p.id, identity)) continue;
         const key = createHash("sha256").update(JSON.stringify([p.id, identity, this.deps.incarnation(identity)])).digest("hex");
-        targets.set(key, { key, person: p.name, door, identity, type: this.deps.type(door) ?? "" });
+        targets.set(key, { key, own, person: p.name, door, identity, type: this.deps.type(door) ?? "" });
       }
     }
     return [...targets.values()];
@@ -120,12 +132,18 @@ export class AdminAlerts {
 
   view() {
     if (this.failed) return { unavailable: true };
-    return { targets: this.recipients().map(({ key, person, door }) => ({ key, person, door, level: this.state.levels[key] ?? "all" })),
-      recent: this.state.recent };
+    return { recent: this.state.recent };
   }
 
-  configure(key: string, level: Level) {
-    if (this.failed || !this.recipients().some(r => r.key === key) || !["all", "limits", "off"].includes(level)) return false;
+  /** Which alerts the caller gets in each of their own private chats; undefined when the settings cannot be read. */
+  own(caller: string | undefined) {
+    if (this.failed) return undefined;
+    return this.recipients(caller).filter(r => r.own).map(({ key, door, type }) => ({ key, door, type, level: this.state.levels[key] ?? "all" }));
+  }
+
+  /** A choice for one of the caller's own chats: nobody sets it for another Admin. */
+  configure(caller: string | undefined, key: string, level: Level) {
+    if (this.failed || !this.recipients(caller).some(r => r.own && r.key === key) || !["all", "limits", "off"].includes(level)) return false;
     const before = this.state.levels;
     this.state.levels = { ...before, [key]: level };
     try { this.save(); return true; } catch { this.state.levels = before; return false; }
@@ -236,7 +254,7 @@ export class AdminAlerts {
           (zh ? "已运行 " + Math.floor(age / 60) + " 分 " + age % 60 + " 秒" : "Elapsed " + Math.floor(age / 60) + "m " + age % 60 + "s")].filter(Boolean).join(" · "),
         detail?.kind === "day" && detail.paused ? (zh ? "已暂停至明天。请核对用量，再决定是否恢复或调高额度。" : "Paused until tomorrow. Review usage before resuming or raising the limit.") :
         detail && (zh ? "触发时仍在运行。请查看调用明细，确认是否需要在会话中停止。" : "Still running at alert time. Check the calls and stop in the conversation if needed."),
-        zh ? "设置 → 团队 → 额度与策略 · " + id.slice(0, 8) : "Settings → Team → Budgets & policies · " + id.slice(0, 8)].filter(Boolean).join("\n");
+        budgetsPlace(this.deps.organisation(), zh) + " · " + id.slice(0, 8)].filter(Boolean).join("\n");
     };
     const item: Alert = { id, at, ...(runtime && { runtime }), zh: describeFor(true), en: describeFor(false), deliveries: [],
       ...(detail && { kind: detail.kind }), ...(agentId && { agentId }), ...(turnId && { turnId }), ...(conversation && { conversation }), ...(runId && { runId }) };

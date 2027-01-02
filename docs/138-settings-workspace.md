@@ -42,7 +42,7 @@ from personal everyday choices to installation-wide operations:
 | `general` | General / 通用 | `mine` (Mine / 我的), `model` (Model / 模型), `memory` (Memory / 记忆), `organisations` (Organisations / 组织, app only) | Personal profile, primary model & unattended effort level, memory, and connected organisations |
 | `connectors` | Integrations & capabilities / 扩展与集成 | `doors` (Channels / 渠道 — Apps & MCP + Chat channels), `skills` (Skills / 技能), `boxes` (Sandboxes / 沙盒), `machine` (This computer / 本机) | External apps/MCP servers, IM chat channels, reusable skills & teaching drafts, sandboxes, and local folder access |
 | `security` | Security & permissions / 安全与权限 | `vault` (Secrets / 凭据与密钥), `supervision` (Supervision / 监督 — Permissions & guardrails, Watchdog & runs, Judge calibration) | Stored credentials, default approval mode, standing grants, watchdog and model-judge calibration |
-| `org` | Organisation / 组织治理 | `organisation` (Organisation / 本组织), `topology` (Topology / 资源拓扑), `team` (Team / 团队), `guests` (Guests / 访客), `audit` (Audit / 审计) | Organisation setup, member-sandbox-machine map, roster & limits, guest desk, and audit ledgers. On a single-machine installation, `team` and `audit` fold under `security`. |
+| `org` | Organisation / 组织治理 | `organisation` (Organisation / 本组织), `topology` (People and sandboxes / 成员与沙盒), `team` (Team / 团队), `guests` (Guests / 访客), `audit` (Audit / 审计) | Organisation setup, member-sandbox-machine map, roster & limits, guest desk, and audit ledgers. On a single-machine installation, `team` and `audit` fold under `security`. |
 | `system` | System & operations / 系统与运维 | `system` (System / 系统 — Overview & reports, Event intake, Governance & diagnostics) | Runtime & protocol versions, Usage & Health gateways, open exceptions, event intake ledger, execution/archive governance, and host process diagnostics |
 
 ### Sub-tab conventions per pane
@@ -50,7 +50,7 @@ from personal everyday choices to installation-wide operations:
 When a pane holds 2–4 distinct operational lenses, separate them with `.settings-subtabs` directly
 below `.settings-stage-head`:
 
-- **Mine (`mine`)**: *About me* · *Phones & devices* · *API & MCP tokens* · *Approvals & skills*
+- **Mine (`mine`)**: *About me* · *Phones & devices* · *Notifications* (Admin) · *API & MCP tokens* · *Approvals & skills*. A viewer has one thing here, the phones signed in as them, and no sub-tabs
 - **Model (`model`)**: *Primary model & search* (includes Unattended work / Effort level for Admins) · *Fallbacks & rests* · *Rules & judge*
 - **Memory (`memory`)**: *Agent memories* · *Knowledge review* · *Organisation knowledge*
 - **Channels (`doors`)**: *Apps & MCP* · *Chat channels*
@@ -134,8 +134,15 @@ that has the thing now. A personal installation has no console and keeps everyth
 | Skill drafts waiting for review | Skill drafts (`drafts`), counted on Requests | One's own skills and submissions |
 | Everyone's standing approvals and website logins | Supervision (`supervision`) → Everyone's approvals | One's own, and the default approval choice |
 | Versions, usage, health, exceptions, stopping and archiving work | System (`system`) | Nothing |
+| Team sandboxes, nodes and quotas | Environment & nodes (`resources`), Sandbox quotas (`quotas`) | One's own sandboxes; a Team sandbox one may use is on the Sandboxes page |
+| People, sandboxes and machines | People and sandboxes (`topology`) | The same view, for a member, without other people's private sandboxes |
+| Recent alerts and the budgets behind them | Usage and budgets (`budget`) and Invitations & access (`access`) | Mine → Notifications: which alerts reach *me*. Nobody sets another Admin's (`/api/me/alerts`) |
 
 Put the number of people or sandboxes an action reaches beside the action, and name them before it is done.
+
+The sentence under a pane's title says what its reader can do there. A pane whose contents are fewer in an
+organisation has its own sentence for it (`orgAbout` in `settings-registry.ts`), so a member never reads about
+quotas or people waiting for access, and a personal installation never reads about an organisation.
 
 ## 6. Controlled terminology (ASD-STE100 alignment)
 
@@ -161,7 +168,7 @@ ASD-STE100 simplified technical writing rules:
 | Token | token / personal token / service token | 令牌 / 个人令牌 / 服务令牌 | token (in zh) |
 | Desktop application | app / desktop app | 应用 / 桌面应用 | app (in zh) |
 | Credential vault | Secrets | 凭据与密钥 | 密码与密钥保险箱 (too long for rail) |
-| Organisation map | Topology | 资源拓扑 | 成员、沙盒与机器拓扑 (too long for rail) |
+| Organisation map | People and sandboxes | 成员与沙盒 | Topology, 资源拓扑, 拓扑 |
 | OAuth / app integration | connector / Apps & MCP | 连接器 / 应用与 MCP | door, 一道门 |
 
 ## 7. Figure honesty and data-definition consistency
@@ -180,7 +187,7 @@ ASD-STE100 simplified technical writing rules:
    (`Latest 30` + *Load more* when `more` is true).
 3. **Failed reads never masquerade as empty states or zeros.** Keep `null` / error states distinct
    from `[]` and render `.setting-error` instead of fake `0` summary cards (for example on
-   Permissions, Topology, Vault, Skills, or System).
+   Permissions, People and sandboxes, Vault, Skills, or System).
 4. **Explain subset counts.** Where all internal records (`records=internal`), unfinished internal
    work (`open=1`), and archivable ended records (`/api/tasks/archive`) appear together, name each
    count for what it is so the numbers never appear contradictory.

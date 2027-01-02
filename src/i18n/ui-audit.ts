@@ -160,6 +160,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.act.model.decision-settings": ["更改了决策模型设置", "changed decision model settings"],
   "ui.next.audit.act.model.fallbacks": ["更改了备用模型", "changed the fallback models"],
   "ui.next.audit.act.model.routine": ["更改了定时任务的模型", "changed the model for routines"],
+  "ui.next.audit.act.alerts.level": ["更改了自己收到的管理员提醒", "changed which admin alerts they get"],
   "ui.next.audit.act.spend.limits": ["更改了用量上限", "changed a spending limit"],
   "ui.next.audit.act.spend.ceiling": ["更改了总用量上限", "changed the overall spending ceiling"],
   "ui.next.audit.act.spend.organisation": ["更改了组织预算", "changed the organisation budget"],

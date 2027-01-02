@@ -844,7 +844,7 @@ function comeBackWhenDue() {
 
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
-  ["token", "agent", "conversation", "task", "view", "pane", "records", "fileBox"]
+  ["token", "agent", "conversation", "task", "view", "pane", "tab", "records", "fileBox"]
     .concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
   if (view !== "usage" && /^#spend(?:[?]|$)/.test(url.hash)) url.hash = "";
   sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
@@ -856,6 +856,7 @@ function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
   if (view === "usage" && typeof readSpendBookmark === "function") readSpendBookmark();
   selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : (typeof readSpendBookmark === "function" && readSpendBookmark()) || "chat", params.get("pane"));
+  if (settings.pane === "mine" && params.get("tab") === "notifications") mine.tab = "notifications"; // the console's budgets point here
   if (next.view === "work" && params.get("records") === "system") { next.records = "system"; loadSystemWork(); } // the console's System page opens it
   if (params.has("fork")) { // the console's event intake asks for a run's own page: once, so that Back does not ask again
     forkUi.wanted = params.get("fork"); forkUi.wantedAt = "";

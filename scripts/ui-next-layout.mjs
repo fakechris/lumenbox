@@ -488,7 +488,7 @@ try {
     await page.route("**/api/agents/spend-limits", async route => {
       const response = await route.fetch(), json = await response.json();
       assert.ok(json.notices);
-      json.notices = { targets: [{ key: "example", person: "Admin", door: "demo", level: "all" }], recent: [item] };
+      json.notices = { recent: [item] };
       await route.fulfill({ response, json });
     });
     await page.route("**/api/transcript?*calls*", route => route.fulfill({ json: { calls: [] } }));
@@ -501,7 +501,12 @@ try {
     await page.goto(meta.base + "/?lang=" + lang + "&view=settings&pane=team");
     const access = page.frameLocator("iframe");
     await access.locator('[data-team-tab="limits"]').first().click();
-    await access.locator("select").filter({ has: access.locator("option[value=limits]") }).first().waitFor();
+    // Which alerts reach me is mine to choose: the budgets lead to Settings, where the choice is.
+    await page.route("**/api/me/alerts", route => route.fulfill({ json: { chats: [{ key: "example", door: "demo", type: "feishu", level: "all" }] } }));
+    await access.getByRole("button", { name: lang === "en" ? "Choose my alerts" : "选择我的提醒", exact: true }).click();
+    const own = page.locator("[data-own-alerts] select");
+    await own.waitFor();
+    assert.deepEqual(await own.locator("option").evaluateAll(all => all.map(one => one.value)), ["all", "limits", "off"]);
     await page.unrouteAll({ behavior: "wait" });
     await page.close();
   }

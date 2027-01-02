@@ -154,10 +154,10 @@ test("an Admin's own choice and every delivery are kept with the other alerts", 
   const alerts = new AdminAlerts(home, {
     people: () => [person("ana"), person("bob"), person("cat"), { ...person("dan"), role: "driver" }], current: () => true, type: () => "dingtalk", incarnation: () => 1, locale: () => "en", publicUrl: () => undefined,
     adapter: key => ({ name: "ding", async start() {}, stop() {}, async send() { return undefined; }, async sendToChat(chat: string, text: string) { if (key === "ding:cat") throw new Error("offline"); sent.push(`${chat} ${text}`); } }),
-    turn: () => undefined, name: id => id, log() {},
+    turn: () => undefined, name: id => id, organisation: () => true, log() {},
   });
-  const keyOf = (name: string) => alerts.view().targets!.find(target => target.person === name)!.key;
-  alerts.configure(keyOf("BOB"), "off"); alerts.configure(keyOf("ANA"), "limits");
+  const choose = (id: string, level: "off" | "limits") => alerts.configure(`ding:${id}`, alerts.own(`ding:${id}`)![0]!.key, level);
+  choose("bob", "off"); choose("ana", "limits");
   assert.deepEqual(await alerts.joins({ zh: "有人申请", en: "Somebody asked" }, "https://box.example/admin#approvals"), ["accepted", "filtered", "unknown"]);
   assert.deepEqual(sent, ["ding:@ana Somebody asked\nhttps://box.example/admin#approvals"]);
   const kept = JSON.parse(readFileSync(join(home, "admin-alerts.json"), "utf8"));
