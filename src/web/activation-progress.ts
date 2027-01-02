@@ -22,7 +22,7 @@ import type { Principals, Role } from "../host/principals.ts";
 import { quantityBytes } from "../control/policy.ts";
 
 export interface OnboardingDeps {
-  autoBoxes: Pick<AutoPersonalBoxes, "estimate" | "madeAt" | "queued" | "view" | "retryFailed" | "waiting">;
+  autoBoxes: Pick<AutoPersonalBoxes, "estimate" | "madeAt" | "madeBefore" | "queued" | "view" | "retryFailed" | "waiting">;
   boxes: Pick<PersonalBoxes, "list" | "memoryRequest">;
   ready: Pick<AssistantReady, "notTold" | "tellAgain">;
   /** A personal-box quota by the identity somebody not yet on the roster will hold, as the directory places them. */

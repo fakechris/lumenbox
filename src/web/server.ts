@@ -3607,7 +3607,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           } catch { send(res, 503, apiError("directory-sync-failed")); }
           return;
         }
-        if (await auditExportRoute(route, url, res, { refusedAdmin: () => !(route === "GET /api/audit" && duties().includes("audit")) && refusedRole("admin", currentCallerRole()), caller: caller.userId ?? "operator", record: adminAct,
+        if (await auditExportRoute(route, url, res, { refusedAdmin: () => !(route === "GET /api/audit" && duties().includes("audit")) && refusedRole("admin", currentCallerRole()), admin: () => currentCallerRole() === "admin", caller: caller.userId ?? "operator", record: adminAct,
           readJson: readBody, send: (status, body) => send(res, status, body), stream: auditStream, timeline: auditTimeline, log })) return; // Settings → Audit (INV-2314, INV-2315)
         if (url.pathname === "/api/personal-boxes" || url.pathname.startsWith("/api/personal-boxes/")) {
           await personalBoxRoute(route, { boxes: personalBoxes, principals, identity: caller.userId, quota: personalQuota, authorize: mayProvision,

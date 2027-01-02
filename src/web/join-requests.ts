@@ -32,7 +32,8 @@ export function lastRemoval(home: string, principalId: string, since: string): R
 }
 
 /**
- * What approving as a Member gives somebody: their own sandbox now, at first use, one they may make themselves, the one
+ * What approving as a Member gives somebody: their own sandbox now, at first use, one they may make themselves (also
+ * where the one made for them is gone: a second is not made), the one
  * they still have, or none for now: because the directory does not list them, or because their limit allows none.
  */
 export type SandboxGiven = "now" | "first-use" | "self" | "kept" | "unlisted" | "none";
@@ -68,9 +69,13 @@ export function requestFacts(source: DirectorySource, request: JoinRequest, snap
   const named = <T extends { by?: string }>({ by, ...said }: T) => ({ ...said, ...adminNamed(principals, by) });
   const quota = deps.onboarding?.quotaOf(identity);
   const sandbox: SandboxGiven | undefined = deps.boxesHeld(person) > 0 ? "kept" : deps.onboarding === undefined ? undefined
-    : quota !== undefined && quota < 1 ? (snapshot !== undefined && row === undefined ? "unlisted" : "none") : MADE[deps.onboarding.autoBoxes.madeAt()];
+    : quota !== undefined && quota < 1 ? (snapshot !== undefined && row === undefined ? "unlisted" : "none")
+      : deps.onboarding.autoBoxes.madeBefore(person) ? "self" : MADE[deps.onboarding.autoBoxes.madeAt()];
+  const same = (other: string | undefined, subject: string) => subject !== request.subject && other !== undefined && other === request.name;
   return {
     ...request, listed: row !== undefined,
+    /** Somebody else of this channel has the same name, asking too or listed: the page then shows which account this is. */
+    ...(activations.requests(source).some(each => same(each.name, each.subject)) || snapshot?.people.some(each => same(each.name, each.vendorSubject)) ? { namesake: true } : {}),
     /** False while this channel's directory has not been read: then nobody can be said to be missing from it. */
     directory: snapshot !== undefined,
     ...(departments.length > 0 ? { departments } : {}), ...(row?.title !== undefined ? { title: row.title } : {}),

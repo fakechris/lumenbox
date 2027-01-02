@@ -170,6 +170,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.console.reviewJoin": ["审核加入申请", "Review join requests"],
   "ui.org.console.join.asked": ["{when}通过{channel}申请", "Asked {when} through {channel}"],
   "ui.org.console.join.not-listed": ["不在通讯录里", "Not in the directory"],
+  "ui.org.console.join.namesake": ["这里还有人同名。此账号的 ID：{id}", "Somebody else here has the same name. This account's ID: {id}"],
   "ui.org.console.join.no-directory": ["这个渠道的通讯录还没有同步，无法核对此人。", "This channel's directory has not been synced, so this person cannot be checked against it."],
   "ui.org.console.join.by": ["，操作人：{by}", ", by {by}"],
   "ui.org.console.join.removed": ["{when}曾被移除", "Removed {when}"],

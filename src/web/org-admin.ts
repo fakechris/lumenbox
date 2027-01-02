@@ -279,6 +279,7 @@ function joinRequest(p){
   item.dataset.joinRequest="1";
   const place=[...(p.departments||[]),p.title].filter(Boolean).join(" · ");
   if(place)add(facts,"p",place);
+  if(p.namesake)add(facts,"p","{{ui.org.console.join.namesake}}".replace("{id}",()=>p.subject),"join-warn");
   add(facts,"p","{{ui.org.console.join.asked}}".replace("{channel}",p.channel).replace("{when}",moment(p.at)));
   const warn=text=>add(facts,"p",text,"join-warn");
   if(!p.directory)add(facts,"p","{{ui.org.console.join.no-directory}}");

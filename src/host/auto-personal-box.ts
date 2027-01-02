@@ -139,6 +139,8 @@ export class AutoPersonalBoxes {
 
   /** When boxes are made here: at activation, at first use, or only when a member makes one. */
   madeAt(): PersonalBoxAt { return this.options.when(); }
+  /** Whether this person had their one automatic box already, kept or not: no other is made for them (`owed`). */
+  madeBefore(owner: string): boolean { const before = this.outcome(owner); return before === "created" || before === "had"; }
 
   /**
    * What activating these people would start now, asked before the press (docs/109 §3): a box each
