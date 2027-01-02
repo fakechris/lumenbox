@@ -137,6 +137,9 @@ export class AutoPersonalBoxes {
   /** Whether this person is waiting their turn in the queue. */
   queued(owner: string): boolean { return this.queue.some(entry => entry.person.id === owner); }
 
+  /** When boxes are made here: at activation, at first use, or only when a member makes one. */
+  madeAt(): PersonalBoxAt { return this.options.when(); }
+
   /**
    * What activating these people would start now, asked before the press (docs/109 §3): a box each
    * for a driver or Admin with none, within quota, where boxes are made at activation. They need not

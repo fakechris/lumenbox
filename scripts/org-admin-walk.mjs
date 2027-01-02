@@ -143,7 +143,7 @@ try {
     await r.getByRole("button",{name,exact:true}).click();
     await r.getByRole("button",{name:"Confirm",exact:true}).click();
     assert.equal((await res).status(),200);
-    await page.getByText(name==="Offboard"?"Access revoked.":"Submitted.",{exact:false}).waitFor();
+    await page.getByText(name==="Offboard"?"Access revoked.":name==="Approve"?"Approved ":"Submitted.",{exact:false}).waitFor();
   }
   const applicant = await login("Ada",undefined,403);
   assert.equal((await applicant.request.get(base+"/api/state")).status(),401);
@@ -188,7 +188,7 @@ try {
   await page.getByRole("link",{name:"Review join requests · 1"}).click();
   await page.waitForURL("**#join");
   await page.getByLabel("Department").waitFor();
-  await pending.getByRole("button",{name:"Dismiss",exact:true}).click();
+  await pending.getByRole("button",{name:"Decline",exact:true}).click();
   await pending.getByRole("button",{name:"Cancel",exact:true}).click();
   await click(pending,"Approve","activations/person");
   await pending.waitFor({state:"detached"});

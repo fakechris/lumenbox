@@ -243,7 +243,9 @@ test("an Admin activates a person or a department and they are on the roster at 
   assert.equal((await me(gus.cookie!)).data.role, "driver", "and whoever is still listed");
 
   // The last Admin is never taken by a sync: Dan, activated as Admin, is the only one once Ana is removed.
-  assert.equal((await api("/api/activations/person", { channelId: "ding", subject: "dan", role: "admin" })).data.already, true, "Dan was activated with his department; a second press changes nothing");
+  assert.equal((await api("/api/activations/person", { channelId: "ding", subject: "dan", role: "driver" })).data.already, true, "Dan was activated with his department; a second press changes nothing");
+  const other = await api("/api/activations/person", { channelId: "ding", subject: "dan", role: "admin" });
+  assert.deepEqual([other.status, other.data.code, other.data.decided.role, new Principals().byId("ding:dan")?.role], [409, "join-approved-driver", "driver", "driver"], "another role is not what happened, and is not answered as if it were");
   const dan = await scan("dan");
   assert.equal((await api("/api/principals", { principals: new Principals().list().map(person => person.id === "ding:dan" ? { ...person, role: "admin" } : person) })).status, 200);
   assert.equal((await api("/api/principals/remove", { principalId: "p-ana" })).status, 200);
@@ -253,6 +255,70 @@ test("an Admin activates a person or a department and they are on the roster at 
   assert.equal((await me(gus.cookie!)).status, 401);
   assert.deepEqual((await api("/api/activations")).data.unlisted, [{ subject: "dan", name: "Dan" }], "and the page says he is no longer listed");
   assert.match(readFileSync(join(home, "activations.jsonl"), "utf8"), /"type":"left"[^\n]*"subject":"gus"/);
+});
+
+test("two Admins with one request open: the first answer stands, the second is told who gave it, and a refusal's reason is there the next time the person asks", async () => {
+  const home = tempDir("join-decisions-");
+  try {
+    const path = join(home, "activations.jsonl"), source = directorySource("ding", 1, "ding-app", "dingtalk");
+    const principals = new Principals(join(home, "principals.json"), { incarnationOf: () => 1 });
+    principals.save([{ id: "p-ana", name: "Ana", role: "admin", identities: ["web:ana"] }, { id: "p-eve", name: "Eve", role: "admin", identities: ["web:eve"] }]);
+    const directories = new Directories(join(home, "directory.json")), activations = new Activations(path);
+    const admissionDeps = { activations, directories, principals, credentials: () => ({ source, clientId: "ding-app", clientSecret: "secret", provider: directoryProviders.dingtalk! }), fetch, signOut: () => {}, revokeTokens: () => {}, log: () => {} };
+    await directories.sync(source, async () => ({ departments: [{ vendorId: "1", name: "Design", parentVendorId: null }],
+      people: [{ vendorSubject: "bob", name: "Bob", title: "Designer", departmentVendorIds: ["1"] }, { vendorSubject: "cat", name: "Cat", departmentVendorIds: ["1"] }] }));
+    const door = admission(admissionDeps);
+    const ended: string[] = [];
+    const as = async (who: string, route: string, body: Record<string, unknown> = {}) => (await activationRoute(route, new URLSearchParams("view=requests"), {
+      ...admissionDeps, admission: door, refusedAdmin: () => false, readJson: async () => ({ channelId: "ding", ...body }), callerId: () => who, doors: () => [{ id: "ding", name: "DingTalk", type: "dingtalk" }],
+      boxesHeld: () => 0, turnedDown: (_channel, subject) => { ended.push(subject); }, teamSandbox: () => true,
+      removal: id => id === "ding:cat" ? { at: "2026-12-20T00:00:00.000Z", by: "p-eve" } : undefined,
+    }))! as { status: number; body: any };
+    const requests = async () => (await as("p-ana", "GET /api/activations")).body.requests;
+    for (const [subject, name] of [["bob", "Bob"], ["cat", "Cat"], ["zoe", "Zoe"]] as const) assert.equal(door.admit("ding", subject, name), "asked");
+
+    // What there is to decide by: from the directory where it lists them, and saying so where it does not.
+    const [bob, cat, zoe] = await requests();
+    assert.deepEqual([bob.listed, bob.departments, bob.title, bob.earlier, bob.gives], [true, ["Design"], "Designer", {}, { team: true }]);
+    assert.deepEqual([zoe.listed, zoe.directory, zoe.departments], [false, true, undefined]);
+
+    // Ana approves Bob; Eve, with the same request open, turns him down and then approves him at another role. Neither is done, and neither says it was.
+    assert.equal((await as("p-ana", "POST /api/activations/person", { subject: "bob", role: "driver", requestedAt: bob.at })).status, 200);
+    for (const [route, extra] of [["POST /api/activations/dismiss", { requestedAt: bob.at }], ["POST /api/activations/dismiss", {}], ["POST /api/activations/person", { role: "viewer", requestedAt: bob.at }], ["POST /api/activations/person", { role: "viewer" }]] as const) {
+      const second = await as("p-eve", route, { subject: "bob", ...extra });
+      assert.deepEqual([second.status, second.body.code, second.body.decided.by, second.body.decided.outcome, second.body.decided.role], [409, "join-approved-driver", "Ana", "approved", "driver"], route);
+      assert.match(second.body.error, /^Ana already approved Bob as Member\./);
+    }
+    assert.equal(principals.byId("ding:bob")?.role, "driver");
+    assert.deepEqual(ended, [], "the phone that waited is not told its wait is over");
+
+    // Eve turns Zoe down and says why; Ana's approval of the same request is told so, and lets nobody in.
+    assert.equal((await as("p-eve", "POST /api/activations/dismiss", { subject: "zoe", requestedAt: zoe.at, reason: "x".repeat(301) })).body.code, "join-reason-long");
+    assert.equal((await as("p-eve", "POST /api/activations/dismiss", { subject: "zoe", requestedAt: zoe.at, reason: "  Nobody here\nknows her " })).status, 200);
+    const late = await as("p-ana", "POST /api/activations/person", { subject: "zoe", role: "driver", requestedAt: zoe.at });
+    assert.deepEqual([late.status, late.body.code, late.body.decided.by, late.body.decided.reason], [409, "join-refused-why", "Eve", "Nobody here knows her"]);
+    assert.equal(principals.isKnown("ding:zoe"), false);
+    assert.deepEqual(ended, ["zoe"]);
+
+    // The record: who, whom, when and why on one line, by the Admin's roster id; the timeline an Admin reads shows the reason.
+    const line = JSON.parse(readFileSync(path, "utf8").trim().split("\n").at(-1)!);
+    assert.deepEqual([line.type, line.by, line.subject, line.name, line.reason], ["dismiss", "p-eve", "zoe", "Zoe", "Nobody here knows her"]);
+
+    // Zoe asks again, and it is not a first request any more; a restarted server knows it too. An Admin who read the older one is sent to this one.
+    await new Promise(done => setTimeout(done, 2));
+    assert.equal(admission({ ...admissionDeps, activations: new Activations(path) }).admit("ding", "zoe", "Zoe"), "asked");
+    assert.deepEqual(new Activations(path).refusals(source, "zoe"), { at: line.at, by: "p-eve", reason: "Nobody here knows her", times: 1 });
+    door.admit("ding", "zoe", "Zoe");
+    const again = (await requests()).find((row: { subject: string }) => row.subject === "zoe");
+    assert.deepEqual(again.earlier, { refused: { at: line.at, by: "Eve", reason: "Nobody here knows her", times: 1 } });
+    assert.equal((await as("p-ana", "POST /api/activations/dismiss", { subject: "zoe", requestedAt: zoe.at })).body.code, "join-asked-again");
+
+    // Cat was let in, and an Admin took her off the roster: when she asks again the request says so.
+    await as("p-ana", "POST /api/activations/person", { subject: "cat", role: "viewer", requestedAt: cat.at });
+    principals.save(principals.list().filter(person => person.id !== "ding:cat"));
+    assert.equal(door.admit("ding", "cat", "Cat"), "asked");
+    assert.deepEqual((await requests()).find((row: { subject: string }) => row.subject === "cat").earlier, { removed: { at: "2026-12-20T00:00:00.000Z", by: "Eve" } });
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("an activation belongs to the door it was made against, and a request outlives a restart (INV-2202)", async () => {
