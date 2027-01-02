@@ -82,6 +82,8 @@ export function securityCenterDeps(input: {
   neededBy(): Record<string, string[]>;
   orchestrator: Pick<Orchestrator, "customConnectors" | "policy" | "scheduler" | "registry">;
   people: EveryonesApprovalsDeps["people"];
+  /** What people call each personal sandbox, by its id. */
+  boxNames(): ReadonlyMap<string, string>;
   browserSites(): string[];
   sessions: Pick<BrowserSessionsDeps, "store" | "dispatch">;
 }): SecurityCenterDeps {
@@ -99,7 +101,8 @@ export function securityCenterDeps(input: {
     routines: async () => (await orchestrator.scheduler.status({ includeListeners: true }))
       .map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
     roster: {
-      people: input.people, boxes: () => orchestrator.registry.listBoxes(),
+      people: input.people,
+      boxes: () => { const names = input.boxNames(); return orchestrator.registry.listBoxes().map(box => ({ ...box, name: names.get(box.id) ?? box.name })); },
       boxOf: id => (orchestrator.registry.has(id) ? orchestrator.registry.boxOf(id).id : undefined),
     },
   };

@@ -157,7 +157,7 @@ function startOrgEditor(){
     if(key==="events")auditView.tab="sandbox";
     if(key==="extensions")skillsUi.tab="extensions";
     if(key==="knowledgeItems")memory.tab="org";
-    return Promise.all([sliceRead("state"),sliceRead("boxes")]);
+    return Promise.all([sliceRead("state"),sliceRead("boxes")].concat(key==="credentials"?[sliceRead("tasks")]:[])); // a service token may name work
   }).then(function(){render();},function(error){view.textContent=error.message;});
   return true;
 }

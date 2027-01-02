@@ -22,6 +22,7 @@ function loadEvents(more, anew) {
 
 /** The background run an event is waiting on: its agent's conversation is opened, and the run's own page once the page knows the run (forkOpenWanted). */
 function openEventWork(event, forkId) {
+  if (typeof orgEditor !== "undefined" && orgEditor) { leaveForApp(Object.assign({ agent: event.agentId, run: forkId }, event.conversation ? { conversation: event.conversation } : {})); return; } // from the console the address carries it
   forkUi.wanted = forkId; forkUi.wantedAt = "";
   showConversation(event.agentId, event.conversation);
   forkUi.wantedAt = sideSpot();

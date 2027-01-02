@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
+import { pageFunctions } from "./testing/first-screen-page.ts";
 import type { TeachDraft } from "../host/teach-drafts.ts";
 import { ADMIN_WORKSPACE_JS, CONSOLE_PAGES, SETTING_EDITOR_JS, WORKSPACES } from "./org-workspace-ui.ts";
 import { installationRoute } from "./installation-routes.ts";
@@ -96,4 +97,18 @@ test("skill drafts: an Admin reads those in the sandboxes they may enter, and th
   const view = teachingDraftsView([draft("a", "mine", "draft"), draft("b", "mine", "published"), draft("c", "private", "draft")], boxId => boxId === "mine");
   assert.deepEqual(view.drafts.map(one => one.id), ["a", "b"]);
   assert.equal(view.pending, 1);
+});
+
+test("from the console's event intake a waiting event opens its run: the address carries it, and only once", () => {
+  const went: unknown[] = [], forkUi = { wanted: "", wantedAt: "" };
+  const inConsole = pageFunctions(["openEventWork"], { orgEditor: "system", leaveForApp: (to: unknown) => went.push(to), forkUi });
+  inConsole.openEventWork!({ agentId: "ada", conversation: "topic-1" }, "run-1");
+  inConsole.openEventWork!({ agentId: "ada" }, "run-2");
+  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ agent: "ada", run: "run-1", conversation: "topic-1" }, { agent: "ada", run: "run-2" }]);
+  const addresses: string[] = [], here = "https://box.example/?agent=ada&run=run-1&conversation=topic-1";
+  const app = pageFunctions(["readViewAddress"], { forkUi, location: new URL(here), URLSearchParams, URL, selectView() {}, next: { view: "chat" }, settings: { pane: "" },
+    history: { state: null, replaceState: (_: unknown, __: string, to: URL) => addresses.push(String(to)) }, document: { body: { dataset: {} } } });
+  app.readViewAddress!();
+  assert.equal(forkUi.wanted, "run-1");
+  assert.deepEqual(addresses, ["https://box.example/?agent=ada&conversation=topic-1"]);
 });

@@ -18,12 +18,14 @@ function installation(options: { organisation?: boolean; admin?: boolean; offlin
     { fingerprint: "f2", agentId: "a-dee", principalId: "dee", description: "bash: secret two" },
     { fingerprint: "f3", agentId: "a-dee", description: "bash: nobody written, in Dee's own sandbox" },
     { fingerprint: "f4", agentId: "a-team", description: "bash: nobody written, in the Team sandbox" },
+    { fingerprint: "f6", agentId: "a-left", personId: "leo", description: "bash: in a sandbox kept after Leo left" },
     { fingerprint: "f5", agentId: "a-gone", personId: "left", description: "bash: somebody who left" },
   ];
-  const sessions = [session("box-olivia", "mail.example.com"), session("box-dee", "docs.example.com"), session("box-dee", "shop.example.com"), session("box-team", "crm.example.com")];
+  const sessions = [session("box-olivia", "mail.example.com"), session("box-dee", "docs.example.com"), session("box-dee", "shop.example.com"), session("box-team", "crm.example.com"), session("box-gone", "old.example.com")];
   const acts: Record<string, unknown>[] = [];
-  const boxes = [{ id: "box-olivia", name: "Olivia's", members: ["olivia"] }, { id: "box-dee", name: "Dee's", members: ["dee"] }, { id: "box-team", name: "Front desk", members: "everyone" }] as unknown as BoxEntry[];
-  const agentBox: Record<string, string> = { "a-olivia": "box-olivia", "a-dee": "box-dee", "a-team": "box-team" };
+  const boxes = [{ id: "box-olivia", name: "Olivia's", members: ["olivia"] }, { id: "box-dee", name: "Dee's", members: ["dee"] }, { id: "box-team", name: "Front desk", members: "everyone" },
+    { id: "box-left", name: "Leo's", members: ["leo"] }] as unknown as BoxEntry[];
+  const agentBox: Record<string, string> = { "a-left": "box-left", "a-olivia": "box-olivia", "a-dee": "box-dee", "a-team": "box-team" };
   const deps = {
     standingGrants: () => [...grants],
     revokeStanding: (fingerprint: string) => { const at = grants.findIndex(one => one.fingerprint === fingerprint); if (at < 0) return false; grants.splice(at, 1); return true; },
@@ -50,9 +52,10 @@ test("an Admin sees whose approvals and website logins there are as counts: neve
   assert.deepEqual(got, { status: 200, body: { holders: [
     { key: "person:dee", name: "Dee", approvals: 2, logins: 2 },
     { key: "person:olivia", name: "Olivia", approvals: 1, logins: 1 },
-    { key: "box:box-team", name: "Front desk", approvals: 1, logins: 1 },
+    { key: "box:box-team", name: "Front desk", team: true, approvals: 1, logins: 1 },
+    { key: "box:box-left", name: "Leo's", approvals: 1, logins: 0 },
     { key: "nobody", approvals: 1, logins: 0 },
-  ] } }, "what nobody is written down for is the sandbox's: its one person's, or the Team sandbox's; a person who left is nobody");
+  ] } }, "what nobody is written down for is the sandbox's: its one person's, or the Team sandbox's; a person who left is nobody; the login of a sandbox that is gone is no login");
   assert.doesNotMatch(JSON.stringify(got), /secret|example\.com/);
 });
 
@@ -61,11 +64,11 @@ test("taking back reaches those the page named and nobody else, a ledger line fo
   const got = await ask("POST /api/permissions/everyone/reset", { holders: ["person:dee", "person:dee", "box:box-team", "person:stranger"] });
   assert.equal(got.status, 200);
   assert.equal(got.body.count, 3);
-  assert.deepEqual(grants.map(one => one.fingerprint), ["f1", "f5"]);
+  assert.deepEqual(grants.map(one => one.fingerprint), ["f1", "f6", "f5"]);
   assert.deepEqual(acts, [{ act: "permissions.reset-others", person: "dee" }, { act: "permissions.reset-others", box: "box-team", boxName: "Front desk" }]);
   for (const body of [{}, { holders: [] }, { holders: "person:dee" }, { holders: [1] }])
     assert.equal((await ask("POST /api/permissions/everyone/reset", body)).status, 400, "a press that names nobody takes nothing back");
-  assert.equal(grants.length, 2);
+  assert.equal(grants.length, 3);
 });
 
 test("a sandbox that does not answer keeps its logins and is named; the others are signed out", async () => {
@@ -73,7 +76,7 @@ test("a sandbox that does not answer keeps its logins and is named; the others a
   const got = await ask("POST /api/permissions/everyone/clear-browser", { holders: ["person:dee", "person:olivia"] });
   assert.equal(got.body.count, 1);
   assert.deepEqual(got.body.offline, ["Dee's"]);
-  assert.deepEqual(sessions.map(one => one.boxId), ["box-dee", "box-dee", "box-team"]);
+  assert.deepEqual(sessions.map(one => one.boxId), ["box-dee", "box-dee", "box-team", "box-gone"]);
   assert.deepEqual(acts.map(act => [act.act, act.person]), [["permissions.clear-others", "dee"], ["permissions.clear-others", "olivia"]]);
 });
 
@@ -85,7 +88,7 @@ test("a member is refused, a personal installation has no such thing, and an act
     if (route.startsWith("GET")) continue;
     const unwritten = installation({ unwritten: true });
     assert.equal((await unwritten.ask(route, body)).status, 503);
-    assert.equal(unwritten.grants.length + unwritten.sessions.length, 9);
+    assert.equal(unwritten.grants.length + unwritten.sessions.length, 11);
   }
 });
 
@@ -101,7 +104,7 @@ class Node {
 
 test("the page asks first and says who a press reaches, and sends exactly those", async () => {
   const sent: [string, unknown][] = [], said: string[] = [];
-  const first = [{ key: "person:dee", name: "Dee", approvals: 2, logins: 0 }, { key: "box:b", name: "Front desk", approvals: 1, logins: 3 }];
+  const first = [{ key: "person:dee", name: "Dee", approvals: 2, logins: 0 }, { key: "box:b", name: "Front desk", team: true, approvals: 1, logins: 3 }];
   const context = vm.createContext({
     el: (tag: string, cls?: string, words?: string) => new Node(tag, cls, words ?? ""), t: (key: string, args?: Record<string, string>) => tr(key, "en", args),
     next: { view: "settings" }, render: () => {}, toast: (words: string) => said.push(words), failed: (error: Error) => said.push(error.message),

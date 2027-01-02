@@ -102,6 +102,7 @@ export const UI_SETTINGS_SYSTEM: Record<string, readonly [zh: string, en: string
     "What people here let their agents do without asking, and the website logins in their sandboxes. Only the numbers are shown, never what they are. Taken back, agents ask again and the websites need signing in again. How often each person chose to be asked stays as it is."],
   "ui.next.everyone.none": ["现在没有人有长期批准或网站登录。", "Nobody has a standing approval or a website login now."],
   "ui.next.everyone.nobody": ["没有记下是谁的", "Nobody written down"],
+  "ui.next.everyone.kept": ["{name}（原成员留下的沙盒）", "{name} (sandbox kept from somebody who left)"],
   "ui.next.everyone.team": ["{name}（团队沙盒）", "{name} (Team sandbox)"],
   "ui.next.everyone.more": ["{names}，另有{n}个", "{names} and {n} more"],
   "ui.next.everyone.counts": ["长期批准{approvals}条 · 网站登录{logins}个", "Standing approvals: {approvals} · website logins: {logins}"],

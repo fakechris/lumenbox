@@ -460,7 +460,7 @@ async function draw(message=""){
         if(key==="models"&&pages.advanced)link(panel,pages.advanced+" →","#advanced");
         show(data);
         // Below who signs in and where: the code phones scan, and the company's directory with who in it may come in.
-        if(key==="identity"){add(panel,"h2","{{ui.org.console.directoryAndCode}}");openEditor("enrol")}
+        if(key==="identity"){add(panel,"h2","{{ui.org.console.directoryAndCode}}");openEditor("enrol","{{ui.org.console.directoryAndCode}}")}
       }
       return;
     }

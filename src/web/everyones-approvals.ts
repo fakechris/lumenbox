@@ -12,11 +12,13 @@
 import type { BoxEntry } from "../box/boxes.ts";
 import type { Locale } from "../i18n/locale.ts";
 
-/** Whose: a person's, a Team sandbox's own, or nobody's that was written down. */
+/** Whose: a person's, a sandbox's own (a Team sandbox, or one kept after its person left), or nobody's that was written down. */
 export interface ApprovalHolder {
   key: string;
   /** The person's or the sandbox's name; absent for what has no holder written down. */
   name?: string;
+  /** A sandbox several people use. Absent on one kept after its person left. */
+  team?: true;
   approvals: number;
   logins: number;
 }
@@ -40,7 +42,7 @@ export interface EveryonesApprovalsDeps<S extends Session = Session> {
 
 const NOBODY = "nobody";
 
-/** Whom an act's line names: the person, or the Team sandbox. */
+/** Whom an act's line names: the person, or the sandbox. */
 function towards(row: ApprovalHolder): { person?: string; box?: string; boxName?: string } {
   const id = row.key.slice(row.key.indexOf(":") + 1);
   return row.key.startsWith("person:") ? { person: id } : row.key.startsWith("box:") ? { box: id, boxName: row.name } : {};
@@ -61,7 +63,7 @@ function holders<S extends Session>(deps: EveryonesApprovalsDeps<S>) {
     if (box === undefined) return at(NOBODY, {});
     const owner = Array.isArray(box.members) && box.members.length === 1 ? box.members[0] : undefined;
     if (owner !== undefined && known.has(owner)) return person(owner);
-    return at(`box:${box.id}`, { name: box.name });
+    return at(`box:${box.id}`, { name: box.name, ...(box.members === "everyone" || box.members.length > 1 ? { team: true as const } : {}) });
   };
   for (const grant of deps.grants()) {
     const id = grant.personId ?? grant.principalId;
@@ -69,6 +71,7 @@ function holders<S extends Session>(deps: EveryonesApprovalsDeps<S>) {
     held.grants.push(grant); held.row.approvals++;
   }
   for (const session of deps.sessions()) {
+    if (!boxes.some(box => box.id === session.boxId)) continue; // the sandbox is gone, and the login with it; only its record is left
     const held = sandbox(session.boxId);
     held.sessions.push(session); held.row.logins++;
   }

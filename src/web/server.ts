@@ -4083,7 +4083,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
           const { vBoxes, ownBoxId, ownBoxIds } = boxesOf();
           if (await securityCenterRoute(
-            securityCenterDeps({ vault, orchestrator, people: () => principals.list(), sessions: siteSessions, browserSites: () => browserSiteList.list(),
+            securityCenterDeps({ vault, orchestrator, people: () => principals.list(), boxNames: () => personalBoxes.names(), sessions: siteSessions, browserSites: () => browserSiteList.list(),
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)) }),
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",

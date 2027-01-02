@@ -16,7 +16,7 @@ function loadEveryone() {
 /** Who a holder is: a person, a Team sandbox, or nobody written down. */
 function everyoneName(holder) {
   if (holder.key === "nobody") return t("ui.next.everyone.nobody");
-  return holder.key.indexOf("box:") === 0 ? t("ui.next.everyone.team", { name: holder.name }) : holder.name;
+  return holder.key.indexOf("box:") !== 0 ? holder.name : t(holder.team ? "ui.next.everyone.team" : "ui.next.everyone.kept", { name: holder.name });
 }
 
 /** The first names, and how many more there are. */
