@@ -128,6 +128,7 @@ function startOrgEditor(){
     if(key==="channels")doorsTab="chat";
     if(key==="resources")boxSet.tab="overview";
     if(key==="supervision")supervision.tab="watchdog";
+    if(key==="events")auditView.tab="sandbox";
     if(key==="extensions")skillsUi.tab="extensions";
     if(key==="knowledgeItems")memory.tab="org";
     return Promise.all([sliceRead("state"),sliceRead("boxes")]);

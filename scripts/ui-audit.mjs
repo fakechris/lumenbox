@@ -56,14 +56,17 @@ try {
       await people.selectOption({ label: who });
       await admin.line(not).waitFor({ state: "detached" });
       for (const line of mine) await admin.line(line).first().waitFor();
+      assert.equal(await admin.line(not).count(), 0, `${where}: ${who} finds somebody else's line`);
     }
     await people.selectOption({ label: "Ada Lin" });
     await admin.line(words.asked).first().waitFor(); await admin.shoot("2-one-person");
 
-    // The sandbox's record is a page of its own, without the other behind a tab.
+    // The sandbox's record is a page of its own, without the other behind a tab, and it reads what ran there.
+    await admin.page.route("**/api/xwatchdog/events?*", route => route.fulfill({ json: { epoch: "one", next_seq: 1, at_risk: false,
+      events: [{ time: new Date().toISOString(), type: "exec", detail: { user: "box", cmd: "make fixture-report" } }] } }));
     await admin.page.goto(`${base}/admin?lang=${lang}#events`);
     await admin.page.getByRole("heading", { name: words.sandbox, exact: true }).waitFor();
-    await admin.frame.locator("#view section").first().waitFor();
+    await admin.frame.locator(".audit-cmd-row").filter({ hasText: "make fixture-report" }).first().waitFor();
     assert.equal(await admin.frame.locator("[data-audit-tab]").count(), 0, where);
 
     // Given the duty: the same page and the same facts, no export, and no reason.

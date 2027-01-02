@@ -180,4 +180,26 @@ test("joining: what was approved, for whom and why, under either person's name, 
   write([{ at: at(90), act: "people.sign-in-link", by: "p-admin", person: "p-admin", subject: "web:ana" }]);
   assert.equal((await find("p-cho"))[1]!.byHolder, undefined);
   assert.ok(!(await find("p-admin")).some(row => row.act === "activation.activate-person"));
+  // Nor does a person an Admin added since, with a sign-in somebody removed had before: adding them names no sign-in.
+  write([{ at: at(90), act: "people.add", by: "p-admin", person: "p-admin", after: "admin" }]);
+  assert.equal((await find("p-cho"))[1]!.byHolder, undefined);
+});
+
+test("joining: a directory id that became somebody else later does not take the earlier lines with it", async () => {
+  const root = tempDir("audit-joining-moved-"), source = { channelId: "ding", incarnation: 1, tenantKey: "k" };
+  const at = (minute: number) => new Date(Date.parse("2026-12-01T08:00:00Z") + minute * 60_000).toISOString(), bo = { subject: "bo", name: "Bo" };
+  const write = (admin: object[]) => {
+    writeFileSync(join(root, "administration.jsonl"), admin.map(line).join(""));
+    writeFileSync(join(root, "activations.jsonl"), ([
+      [0, { type: "request", ...bo }], [1, { type: "enrolled", people: [{ subject: "bo", principalId: "p-first" }] }],
+      [2, { type: "hold", reason: "many", standing: 9, people: [bo] }], [20, { type: "request", ...bo }], [21, { type: "admitted", subject: "bo", principalId: "p-second" }],
+    ] as [number, object][]).map(([minute, event]) => line({ at: at(minute), source, ...event })).join(""));
+  };
+  const acts = async (person: string) => (await auditTimeline(root, { person, kind: "activation" }, NAMES)).rows.reverse().map(row => [row.act, row.personName ?? row.people?.[0]?.name]);
+  for (const change of [{ act: "people.remove", person: "p-first" }, { act: "people.sign-in-revoke", person: "p-first", subject: "ding:bo" }]) {
+    write([{ at: at(10), by: "p-admin", ...change }]);
+    assert.deepEqual(await acts("p-first"), [["activation.request", "Bo"], ["activation.enrolled", "Bo"], ["activation.hold", "Bo"]], change.act);
+    assert.deepEqual(await acts("p-second"), [["activation.request", "Bo"], ["activation.admitted", "Bo"]], change.act);
+    assert.deepEqual((await auditTimeline(root, {}, NAMES)).former.map(person => person.id), ["p-first", "p-second"], "both can still be looked up");
+  }
 });

@@ -230,9 +230,9 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
       if (shaped === undefined) continue;
       if (prior !== undefined) shaped.before = "v" + prior;
       const row = withNames({ key: `${ledger}:${position}`, at, ledger, ...defined(shaped) }, named);
-      if (ledger === ACTIVATIONS_LEDGER && row.by !== undefined && names.person(row.by) === undefined && !joining.movedSince(row.by, at)) {
+      if (ledger === ACTIVATIONS_LEDGER && row.by !== undefined && names.person(row.by) === undefined) {
         const holder = names.holder?.(row.by);
-        if (holder !== undefined) { row.byHolder = holder.id; row.byHolderName = holder.name; }
+        if (holder !== undefined && joining.heldSince(row.by, holder.id, at)) { row.byHolder = holder.id; row.byHolderName = holder.name; }
       }
       if (query.person !== undefined && ![row.by, row.byHolder, row.person, row.owner].includes(query.person) && !row.people?.some(each => each.id === query.person)) continue;
       if (query.box !== undefined && row.box !== query.box && !row.items?.some(item => item.box === query.box)) continue;

@@ -243,6 +243,7 @@ try {
   await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).first().waitFor({state:"detached"});
   await audit.getByText(/^Ada · asked to join/).first().waitFor();
   await approval.waitFor();
+  assert.equal(await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).count(),0);
   await open("delegations");
   const grant=row("Ada");
   await grant.getByLabel("Sandbox quotas").check();
