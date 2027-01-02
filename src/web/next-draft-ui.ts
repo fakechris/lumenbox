@@ -55,7 +55,7 @@ function syncChatComposer(key) {
     $("composer-menu").hidden = true;
     if (key && chatComposer.lend) setTimeout(chatComposer.lend, 0, "open"); // next-typing-ui.ts
   }
-  renderMessageQuote(key); renderPasted();
+  chatComposer.pastedOpen = -1; renderMessageQuote(key); renderPasted();
   renderChatSend();
 }
 
@@ -71,7 +71,7 @@ function draftKeep(key, sending) {
   if (!key || !owner || chatComposer.restored !== owner) return; // until theirs are back, an empty box says nothing about them
   var slot = draftSlots(owner) + key, text = chatDraft(key), quote = chatComposer.quotes.get(key);
   try {
-    if (text.trim() || quote) localStorage.setItem(slot, JSON.stringify({ text: text, pasted: pastedOf(key).length || undefined, quote: quote, at: Date.now(), sending: sending }));
+    if (text.trim() || quote) localStorage.setItem(slot, JSON.stringify({ text: text, pasted: pastedLengths(key), quote: quote, at: Date.now(), sending: sending }));
     else localStorage.removeItem(slot);
   } catch (error) {
     try { localStorage.removeItem(slot); } catch (denied) {} // no room for it: an older version would come back as if it were this one
@@ -93,15 +93,15 @@ function draftIn(text) {
   if (!kept || typeof kept.text !== "string" || !(Date.now() - kept.at < 30 * 86400000)) return null;
   var quote = kept.quote;
   if (!quote || typeof quote.author !== "string" || typeof quote.text !== "string") kept.quote = null;
-  if (typeof kept.pasted !== "number") kept.pasted = 0;
+  if (!Array.isArray(kept.pasted) || !kept.pasted.every(function (length) { return typeof length === "number"; })) kept.pasted = [];
   return kept;
 }
 
 /** Words, pasted piece and quote as another window left them, or as they came back. */
 function draftPut(key, kept) {
-  var parts = draftParts(kept ? kept.text : "", kept ? kept.pasted : 0);
+  var parts = draftParts(kept ? kept.text : "", kept ? kept.pasted : []);
   if (kept && kept.quote) chatComposer.quotes.set(key, kept.quote); else chatComposer.quotes.delete(key);
-  if (parts.pasted) chatComposer.pasted.set(key, parts.pasted); else chatComposer.pasted.delete(key);
+  pastedSet(key, parts.pieces);
   putChatDraft(key, parts.typed);
   if (key === chatComposer.key) { renderMessageQuote(key); renderPasted(); renderChatSend(); }
 }
@@ -124,8 +124,8 @@ function draftsRestore() {
     var put = function () {
       var typed = chatDraft(key), quote = chatComposer.quotes.get(key);
       if (!typed && !quote) { draftPut(key, kept); return; }
-      // Joined with words typed since, the kept piece is words too: only a draft that is the kept one alone keeps it apart.
-      draftPut(key, { text: typed && kept.text ? kept.text + String.fromCharCode(10) + typed : kept.text || typed, pasted: typed ? 0 : kept.pasted, quote: quote || kept.quote });
+      // Joined with words typed since, the kept pieces are words too: only a draft that is the kept one alone keeps them apart.
+      draftPut(key, { text: typed && kept.text ? kept.text + String.fromCharCode(10) + typed : kept.text || typed, pasted: typed ? [] : kept.pasted, quote: quote || kept.quote });
       draftKeep(key);
     };
     if (key === chatComposer.key && chatComposing) $("composer-text").addEventListener("compositionend", put, { once: true }); else put();
