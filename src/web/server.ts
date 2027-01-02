@@ -4070,18 +4070,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        const boxesOf = () => { const v = registry.listBoxes().filter(b => mayReadBox(b.id)); return { vBoxes: v, ownBoxId: [...yoursOf(v, personOf(), principals.installation().mode, registry.box.id)][0] }; };
+        const boxesOf = () => { const v = registry.listBoxes().filter(b => mayReadBox(b.id)); const ownBoxIds = [...yoursOf(v, personOf(), principals.installation().mode, registry.box.id)]; return { vBoxes: v, ownBoxIds, ownBoxId: ownBoxIds[0] }; };
         const agentsIn = (box?: string) => registry.list().filter(a => box && registry.boxOf(a.id).id === box).map(a => a.id);
         // Credential vault, scoped Secure Store & Permissions Ledger (INV-402, INV-2778).
         if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
-          const { vBoxes, ownBoxId } = boxesOf();
+          const { vBoxes, ownBoxId, ownBoxIds } = boxesOf();
           if (await securityCenterRoute(
             securityCenterDeps({ vault, orchestrator, sessions: siteSessions, browserSites: () => browserSiteList.list(),
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)) }),
             {
               route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: personOf(), isOrganisation: organisation(), personalBoxId: ownBoxId, ...(organisation() ? { seesGrant: seesWait } : {}),
-              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId),
+              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId), own: { boxIds: ownBoxIds, agentIds: ownBoxIds.flatMap(agentsIn) },
               seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
               refusedAdmin: () => refusedRole("admin"), adminActRefused: a => adminActRefused(a), log,
             },

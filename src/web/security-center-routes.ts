@@ -58,6 +58,8 @@ export interface SecurityCenterContext {
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
   ownAgentIds: readonly string[];
+  /** Every sandbox that is the caller's alone, a second one included, and the agents in them. Never a Team sandbox. */
+  own: { boxIds: readonly string[]; agentIds: readonly string[] };
   seesAgent(agentId: string): boolean;
   seesGrant?(grant: StandingGrantSummary): boolean;
   body(): Promise<Record<string, unknown>>;
@@ -416,9 +418,10 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     return true;
   }
 
-  // Whose things the two quick actions act on. In an organisation: the caller's own sandbox and the agents in it,
+  // Whose things the two quick actions act on. In an organisation: the caller's own sandboxes and the agents in them,
   // an Admin's press included. On a single-machine installation the Owner is everybody, so everything.
   const wholeInstallation = admin && !ctx.isOrganisation;
+  const ownBoxes = new Set(ctx.own.boxIds), ownAgents = new Set(ctx.own.agentIds);
 
   if (ctx.route === "GET /api/permissions") {
     const pref = deps.askModes.askMode(ctx.principalId);
@@ -431,8 +434,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         enabled: item.enabled,
         toolCount: item.discoveredTools.length,
       }));
-    // Members only see their own personal sandbox's browser sessions and their own agents' standing grants (INV-2793).
-    const sessions = deps.browserSessions().filter(s => admin || (ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId));
+    // Members only see their own personal sandboxes' browser sessions and their own agents' standing grants (INV-2793).
+    const sessions = deps.browserSessions().filter(s => admin || ownBoxes.has(s.boxId));
     const allowedSites = admin ? deps.browserSites() : [];
     const websites = [
       ...sessions.map(s => ({
@@ -446,13 +449,12 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         .filter(site => !sessions.some(s => s.domain === site && (!ctx.isOrganisation || ctx.visibleBoxIds.includes(s.boxId))))
         .map(site => ({ kind: "allowlist" as const, domain: site, boxId: "", cookieCount: 0, importedAt: "" })),
     ];
-    const ownAgentSet = new Set(ctx.ownAgentIds);
     const local = deps.standingGrants().flatMap(grant => {
-      if (!(admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId))) return [];
+      if (!(admin ? ctx.seesAgent(grant.agentId) : ownAgents.has(grant.agentId))) return [];
       if (ctx.seesGrant?.(grant) !== false) return [grant];
       return admin ? [{ ...grant, principalId: undefined, description: "", rule: undefined, restricted: true }] : [];
     });
-    const routines = (await deps.routines()).filter(r => !r.agentId || (admin ? ctx.seesAgent(r.agentId) : ownAgentSet.has(r.agentId)));
+    const routines = (await deps.routines()).filter(r => !r.agentId || (admin ? ctx.seesAgent(r.agentId) : ownAgents.has(r.agentId)));
     ctx.send(200, {
       defaultMode: pref.defaultMode,
       updatedAt: pref.updatedAt,
@@ -486,8 +488,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/permissions/reset") {
-    const ownAgentSet = new Set(ctx.ownAgentIds);
-    const grants = deps.standingGrants().filter(grant => wholeInstallation || ownAgentSet.has(grant.agentId));
+    const grants = deps.standingGrants().filter(grant => wholeInstallation || ownAgents.has(grant.agentId));
     const subject = wholeInstallation ? "all" : (ctx.principalId ?? "default");
     if (ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
     const saved = deps.askModes.setAskMode(ctx.principalId, "important_only", ctx.principalId ?? "operator");
@@ -503,9 +504,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/permissions/clear-browser") {
-    // Only the caller's own personal sandbox; never fall back to shared/team sandboxes (INV-2793).
-    const targetSessions = deps.browserSessions()
-      .filter(s => wholeInstallation || (ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId));
+    // Only the caller's own personal sandboxes; never fall back to shared/team sandboxes (INV-2793).
+    const targetSessions = deps.browserSessions().filter(s => wholeInstallation || ownBoxes.has(s.boxId));
     const affectedBoxes = Array.from(new Set(targetSessions.map(s => s.boxId)));
     for (const boxId of affectedBoxes) {
       if (ctx.adminActRefused({ act: "permissions.clear-browser", subject: boxId })) return true;

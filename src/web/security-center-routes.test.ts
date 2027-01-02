@@ -102,6 +102,7 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
       personalBoxId: role === "driver" ? "box-alice" : "box-main",
       visibleBoxIds: role === "driver" ? ["box-alice"] : ["box-main", "box-alice", "box-bob"],
       ownAgentIds: role === "driver" ? ["agent-alice"] : ["agent-main"],
+      own: role === "driver" ? { boxIds: ["box-alice"], agentIds: ["agent-alice"] } : { boxIds: ["box-main"], agentIds: ["agent-main"] },
       seesAgent: id => role === "admin" || id === "agent-alice",
       body: async () => bodyObj,
       send: (status, body) => { reply = { status, body: body as Record<string, any> }; },
@@ -226,6 +227,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
           personalBoxId: opts.personalBoxId,
           visibleBoxIds: opts.personalBoxId ? [opts.personalBoxId] : [],
           ownAgentIds: ["agent-1"],
+          own: { boxIds: opts.personalBoxId ? [opts.personalBoxId] : [], agentIds: ["agent-1"] },
           seesAgent: () => true,
           body: async () => body,
           send: (s, b) => { status = s; payload = b; },
@@ -355,7 +357,7 @@ test("INV-3380: a member's save under any explicit id answers the same whether o
     let answer: { status: number; body: any } = { status: 0, body: null };
     const deps = { vault, neededBy: () => ({}) } as unknown as SecurityCenterDeps;
     await securityCenterRoute(deps, {
-      route: "POST /api/secure-store/save", role: "driver", principalId: "u-bo", isOrganisation: true, personalBoxId: "box-bo", visibleBoxIds: ["box-bo"], ownAgentIds: ["agent-bo"], seesAgent: () => true,
+      route: "POST /api/secure-store/save", role: "driver", principalId: "u-bo", isOrganisation: true, personalBoxId: "box-bo", visibleBoxIds: ["box-bo"], ownAgentIds: ["agent-bo"], own: { boxIds: ["box-bo"], agentIds: ["agent-bo"] }, seesAgent: () => true,
       body: async () => body, send: (status, reply) => { answer = { status, body: reply }; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
     });
     return answer;
@@ -394,7 +396,7 @@ test("INV-2808: on an organisation the signed-out operator's page read and start
   const operator = async (route: string, body: Record<string, unknown> = {}) => {
     let status = 0, reply: any = null;
     await securityCenterRoute(deps, {
-      route, role: "admin", isOrganisation: true, visibleBoxIds: ["team-x", "box-alice"], ownAgentIds: [], seesAgent: () => true,
+      route, role: "admin", isOrganisation: true, visibleBoxIds: ["team-x", "box-alice"], ownAgentIds: [], own: { boxIds: [], agentIds: [] }, seesAgent: () => true,
       body: async () => body, send: (s, b) => { status = s; reply = b; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
     });
     lastReply = reply; return status;
@@ -445,7 +447,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   const runRoute = async (
     route: string,
     role: "admin" | "driver",
-    opts: { personalBoxId?: string; visibleBoxIds?: string[]; ownAgentIds?: string[]; offline?: boolean; isOrganisation?: boolean } = {},
+    opts: { personalBoxId?: string; ownBoxIds?: string[]; visibleBoxIds?: string[]; ownAgentIds?: string[]; offline?: boolean; isOrganisation?: boolean } = {},
   ) => {
     let status = 0;
     let payload: any = null;
@@ -479,6 +481,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
         personalBoxId: opts.personalBoxId,
         visibleBoxIds: opts.visibleBoxIds ?? ["box-alice", "box-team"],
         ownAgentIds: opts.ownAgentIds ?? ["agent-alice"],
+        own: { boxIds: opts.ownBoxIds ?? (opts.personalBoxId ? [opts.personalBoxId] : []), agentIds: opts.ownAgentIds ?? ["agent-alice"] },
         seesAgent: () => true, // even if driver can see team agent, reset must only touch ownAgentIds
         body: async () => ({}),
         send: (s, b) => { status = s; payload = b; },
@@ -517,20 +520,21 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   assert.equal(standing[0]!.agentId, "agent-team");
   assert.ok(ledgerActs.some(a => a.act === "permissions.reset" && a.subject === "u-alice"));
 
-  // 5. In an organisation an Admin's press reaches only the Admin's own sandbox and agents, like anybody's
+  // 5. In an organisation an Admin's press reaches only the Admin's own sandboxes and agents, like anybody's: both of them, where there are two
+  sessions.upsert({ boxId: "box-admin-2", display: 1, domain: "wiki.example.com", origin: "https://wiki.example.com", cookieCount: 1, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
   sessions.upsert({ boxId: "box-admin", display: 1, domain: "docs.example.com", origin: "https://docs.example.com", cookieCount: 1, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
-  standing.push({ fingerprint: "fp-alice-2", agentId: "agent-alice", description: "ls" }, { fingerprint: "fp-admin", agentId: "agent-admin", description: "ls" });
-  const mine = { personalBoxId: "box-admin", visibleBoxIds: ["box-admin", "box-alice", "box-team"], ownAgentIds: ["agent-admin"] };
+  standing.push({ fingerprint: "fp-alice-2", agentId: "agent-alice", description: "ls" }, { fingerprint: "fp-admin", agentId: "agent-admin", description: "ls" }, { fingerprint: "fp-admin-2", agentId: "agent-admin-2", description: "ls" });
+  const mine = { personalBoxId: "box-admin", ownBoxIds: ["box-admin", "box-admin-2"], visibleBoxIds: ["box-admin", "box-admin-2", "box-alice", "box-team"], ownAgentIds: ["agent-admin", "agent-admin-2"] };
   ledgerActs.length = 0;
   revokedWithBy.length = 0;
   const clearAdmin = await runRoute("POST /api/permissions/clear-browser", "admin", mine);
-  assert.equal(clearAdmin.body.clearedCount, 1);
+  assert.equal(clearAdmin.body.clearedCount, 2);
   assert.deepEqual(sessions.list().map(s => s.boxId).sort(), ["box-alice", "box-team"], "other people's and Team sandboxes keep their logins");
   const resetAdmin = await runRoute("POST /api/permissions/reset", "admin", mine);
-  assert.equal(resetAdmin.body.revokedCount, 1);
-  assert.deepEqual(revokedWithBy, [{ fp: "fp-admin", by: "u-admin" }]);
+  assert.equal(resetAdmin.body.revokedCount, 2);
+  assert.deepEqual(revokedWithBy, [{ fp: "fp-admin", by: "u-admin" }, { fp: "fp-admin-2", by: "u-admin" }]);
   assert.deepEqual(standing.map(s => s.agentId), ["agent-team", "agent-alice"]);
-  assert.deepEqual(ledgerActs, [{ act: "permissions.clear-browser", subject: "box-admin" }, { act: "permissions.reset", subject: "u-admin" }]);
+  assert.deepEqual(ledgerActs, [{ act: "permissions.clear-browser", subject: "box-admin-2" }, { act: "permissions.clear-browser", subject: "box-admin" }, { act: "permissions.reset", subject: "u-admin" }]);
   assert.equal((await runRoute("GET /api/permissions", "admin", mine)).body.quickActions, "own");
 
   // An Admin without a sandbox has nothing of their own here: nothing is touched
