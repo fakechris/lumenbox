@@ -30,8 +30,8 @@ function fixture() {
 	const dir = tempDir("work-admission-");
 	const registry = new AgentRegistry(join(dir, "agents")),
 		agent = registry.create({ name: "Mia" });
-	const path = join(dir, "tasks.jsonl"),
-		inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
+	const path = join(dir, "tasks.jsonl");
+	let inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
 	let tasks = new TaskStore(path),
 		focus = new WorkAttention(undefined, () => 0, tasks.workRoots);
 	const bus = (
@@ -54,7 +54,7 @@ function fixture() {
 		registry,
 		agent,
 		path,
-		inbox,
+		get inbox() { return inbox; },
 		bus,
 		get tasks() {
 			return tasks;
@@ -63,6 +63,7 @@ function fixture() {
 			return focus;
 		},
 		reopen() {
+			inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
 			tasks = new TaskStore(path);
 			focus = new WorkAttention(undefined, () => 0, tasks.workRoots);
 		},
@@ -263,44 +264,52 @@ test("a bare continue after mandate withdrawal cannot silently become a new task
 	}
 });
 
-test("a crash after inbox admission but before the receipt retries the same root and progress reservation", async () => {
-	const f = fixture();
-	try {
-		const bus = f.bus(),
-			committed = f.tasks.workRoots.committed.bind(f.tasks.workRoots);
-		f.tasks.workRoots.committed = () => {
-			throw new Error("interrupted receipt");
-		};
-		assert.throws(
-			() =>
-				bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
-					messageId: "install",
-					principalId: "p",
-				})),
-			/interrupted receipt/,
-		);
-		assert.equal(f.tasks.list().length, 1);
-		assert.equal(f.inbox.pending().length, 1);
-		const reserved =
-			f.inbox.pending()[0]!.message.taskBinding?.progressAdmission?.id;
-		f.tasks.workRoots.committed = committed;
-		let runs = 0;
-		const retried = f.bus(async (messages) => {
-			runs++;
-			assert.equal(messages[0]!.taskBinding?.progressAdmission?.id, reserved);
-		});
-		retried.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
-			messageId: "install",
-			principalId: "p",
-		}));
-		await retried.wake(f.agent.id);
-		await retried.idle();
-		assert.equal(runs, 1);
-		assert.equal(f.tasks.list().length, 1);
-	} finally {
-		f.cleanup();
-	}
-});
+for (const [door, conversation, principalId] of [["web", "main", "p"], ["IM", "feishu-oc_room", "feishu:ou_member"]] as const) {
+	test(`a crash after inbox admission but before the receipt retries the same root and progress reservation via ${door}`, async () => {
+		const f = fixture();
+		try {
+			const bus = f.bus(),
+				committed = f.tasks.workRoots.committed.bind(f.tasks.workRoots);
+			f.tasks.workRoots.committed = () => {
+				throw new Error("interrupted receipt");
+			};
+			assert.throws(
+				() =>
+					bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
+						messageId: "install",
+						principalId, conversation,
+					})),
+				/interrupted receipt/,
+			);
+			assert.equal(f.tasks.list().length, 1);
+			assert.equal(f.inbox.pending().length, 1);
+			const reserved =
+				f.inbox.pending()[0]!.message.taskBinding?.progressAdmission?.id;
+			f.tasks.workRoots.committed = committed;
+			f.reopen();
+			let runs = 0;
+			const retried = f.bus(async (messages) => {
+				runs++;
+				assert.equal(messages.length, 1);
+				assert.equal(messages[0]!.principalId, principalId);
+				assert.equal(messages[0]!.conversation ?? "main", conversation);
+				assert.equal(messages[0]!.taskBinding?.progressAdmission?.id, reserved);
+			});
+			retried.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
+				messageId: "install",
+				principalId, conversation,
+			}));
+			await Promise.all([retried.wake(f.agent.id), retried.wake(f.agent.id)]);
+			await retried.idle();
+			assert.equal(runs, 1);
+			f.reopen();
+			assert.equal(f.bus().recover(), 0, "a second restart cannot replay a consumed admission");
+			assert.equal(f.tasks.list().length, 1);
+		} finally {
+			f.cleanup();
+		}
+	});
+}
 
 test("historical recovery restores what ingress evidence shows a person sent, holds the rest as unknown, and never runs anything (INV-1808)", async () => {
 	const { recoverUserRequests } = await import("./work-recovery.ts");
