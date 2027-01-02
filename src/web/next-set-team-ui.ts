@@ -575,7 +575,8 @@ function renderTeamPane(view) {
     blocks = [
       teamErrorNote(t("ui.next.team.part.scopes"), team.readErrors.scopes),
       scopesBlock(),
-      serviceTokensBlock(),
+      // On an organisation every token is on the console's Secrets and tokens, and only there.
+      isOrganisation() ? null : serviceTokensBlock(),
       teamErrorNote(t("ui.next.team.part.vault"), team.readErrors.vault),
       secretsBlock(),
     ];

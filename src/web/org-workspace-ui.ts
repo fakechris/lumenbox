@@ -1,10 +1,10 @@
 /** Admin owns navigation. Shared editors run in a same-origin document with no chat boot or event stream. */
 export const WORKSPACES = {
   skills: ["skills", "ui.org.console.library"],
+  drafts: ["skills", "ui.next.skills.tab.teaching"],
   catalog: ["organisation","ui.next.shcat.adminTitle"],
   memory: ["team","ui.org.console.teamMemory"],
   knowledgeItems: ["memory","ui.next.memory.tab.org"],
-  enrol: ["organisation","ui.org.console.panel.enrol"],
   access: ["team","ui.org.console.panel.access"],
   credentials: ["vault","ui.org.console.panel.credentials"],
   apps: ["doors","ui.next.apps.title"],
@@ -16,14 +16,28 @@ export const WORKSPACES = {
   supervision: ["supervision","ui.org.console.panel.supervision"],
   guests: ["guests","ui.org.console.panel.guests"],
   extensions: ["skills","ui.org.console.panel.extensions"],
-  diagnostics: ["system","ui.org.console.panel.diagnostics"],
+  system: ["system","ui.next.side.system"],
   audit: ["audit","ui.org.console.audit"],
   events: ["audit","ui.org.console.panel.events"],
 } as const;
 
+/** The console's own pages (org-admin.ts), by the word its menu and every link to one use. */
+export const CONSOLE_PAGES = {
+  home: "ui.org.console.overview", approvals: "ui.org.console.approvals", organisation: "ui.org.console.org-page",
+  knowledge: "ui.org.console.knowledge", join: "ui.org.console.onboarding", people: "ui.org.console.members",
+  boxes: "ui.org.console.handovers", tickets: "ui.org.console.tickets", delegations: "ui.org.console.delegations",
+  identity: "ui.org.console.identity", models: "ui.org.console.models", sessions: "ui.org.console.sessions",
+  directory: "ui.org.console.directory-duty", selection: "ui.org.console.selection", assets: "ui.org.console.assets",
+  work: "ui.org.console.work", budget: "ui.org.console.budget", quotas: "ui.org.console.quotas", storage: "ui.org.console.storage",
+} as const;
+/** Editors shown under a page of the console's own, with no entry in its menu: the directory under Sign-in and directory. */
+const UNDER = { enrol: ["organisation", "ui.org.console.identity"] } as const;
+/** Pages that were renamed or folded into another: an address saved before still opens what it was for. */
+const MOVED = { enrol: "identity", diagnostics: "system" };
+
 export const ADMIN_WORKSPACE_JS = `
-const workspaces=${JSON.stringify(Object.keys(WORKSPACES))};
-function openEditor(key){
+const workspaces=${JSON.stringify(Object.keys(WORKSPACES))},movedPages=${JSON.stringify(MOVED)};
+function openEditor(key,title=pages[key]){
   const url=new URL("/",location.origin);
   url.searchParams.set("adminPanel",key);
   url.searchParams.set("lang",zh?"zh":"en");
@@ -32,7 +46,7 @@ function openEditor(key){
     for(const k of ["orgOffer","digest"])if(q.has(k))url.searchParams.set(k,q.get(k));
   }
   const frame=add(panel,"iframe");
-  frame.title=pages[key];frame.name="org-editor";frame.src=url.href;
+  frame.title=title;frame.name="org-editor";frame.src=url.href;
   frame.onload=()=>{
     const doc=frame.contentDocument;
     if(!doc?.querySelector("[data-admin-editor]"))return;
@@ -42,6 +56,7 @@ function openEditor(key){
 }
 const queues=[
   ["skills","org-skills","waiting"],
+  ["drafts","teaching-drafts","pending"],
   ["catalog","org-catalog","pending"],
   ["memory","memory/team-review","pending"],
   ["knowledge","/api/org-knowledge/review","pending"]
@@ -75,11 +90,12 @@ function inOrganisationApp(){
 }
 function adminDestination(key,tab){
   if(!inOrganisationApp())return "";
-  var place={organisation:"home",team:"access",model:"advanced",audit:"audit",guests:"guests",topology:"topology"}[key];
+  var place={organisation:"home",team:"access",model:"advanced",audit:"audit",guests:"guests",topology:"topology",system:"system"}[key];
   if(key==="boxes" && tab==="environment")place="resources";
+  if(key==="doors" && tab==="chat")place="identity"; // the app people sign in with is the channel (Getting started)
   var oldTarget=location.hash.slice(1);
   if(key==="team" || key==="organisation"){
-    var aliases={"org-admin-people":"people","org-admin-skills":"skills","org-admin-tokens":"access","org-access":"topology","org-admin-audit":"audit","org-admin-boxes":"resources"};
+    var aliases={"org-admin-people":"people","org-admin-skills":"skills","org-admin-tokens":"credentials","org-access":"topology","org-admin-audit":"audit","org-admin-boxes":"resources"};
     if(Object.hasOwn(aliases,oldTarget))place=aliases[oldTarget];
   }
   var params=new URLSearchParams(location.search),q=new URLSearchParams();
@@ -91,10 +107,18 @@ function adminDestination(key,tab){
   if(params.has("lang"))q.set("lang",params.get("lang"));
   return "/admin"+(q.toString()?"?"+q.toString():"")+"#"+place;
 }
+var ADMIN_PAGES=${JSON.stringify({ ...CONSOLE_PAGES, ...Object.fromEntries(Object.entries(WORKSPACES).map(([k, [, label]]) => [k, label])) })};
+/** A link to the console page where a thing is, by that page's own name. */
 function adminShortcut(view,key){
-  var a=el("a","act",t("ui.org.console.open"));
+  var a=el("a","act",t("ui.org.console.openPage",{page:t(ADMIN_PAGES[key])}));
   a.href="/admin#"+key;a.target="_blank";a.rel="noopener";view.appendChild(a);
 }
+/** The console's pages whose name holds the words typed into Settings' filter: what an Admin looks for here and is there. */
+function adminPagesFor(words){
+  return Object.keys(ADMIN_PAGES).filter(function(key){ return !["directory","selection"].includes(key) && t(ADMIN_PAGES[key]).toLowerCase().indexOf(words)>=0; });
+}
+/** From a panel of the console to a place in the app: the whole window goes there, and Back returns to the console. */
+function leaveForApp(params){ window.parent.location.assign("/?"+new URLSearchParams(params).toString()); }
 function renderReviewDraft(view,params){
   if(!canOperateInstallation())return;
   if(orgSkills.offers===null){
@@ -110,7 +134,7 @@ function renderReviewDraft(view,params){
 function startOrgEditor(){
   if(window.parent===window || window.frameElement?.name!=="org-editor")return false;
   var key=new URLSearchParams(location.search).get("adminPanel");
-  var routes=${JSON.stringify(Object.fromEntries(Object.entries(WORKSPACES).map(([k,[pane]])=>[k,pane])))};
+  var routes=${JSON.stringify(Object.fromEntries(Object.entries({ ...WORKSPACES, ...UNDER }).map(([k,[pane]])=>[k,pane])))};
   if(!Object.hasOwn(routes,key))return false;
   var view=$("view");
   document.body.dataset.adminEditor=key;
@@ -121,9 +145,11 @@ function startOrgEditor(){
     // Audit is also read by a member given that duty; what of it they get is the server's to say.
     var mayOpen=canOperateInstallation() || (key==="audit" && settings.me.delegatedAdmin);
     if(!mayOpen || !isOrganisation())throw new Error(t("ui.next.orgSkills.reviewPermission"));
-    orgEditor=key;selectView("settings",routes[key]);
+    orgEditor=key;
+    if(key==="system")selectView("system");else selectView("settings",routes[key]);
     editsStart();
     if(key==="memory")loadLimits();
+    if(key==="credentials")loadPeople(); // whose each token is, by name
     if(key==="apps")appsUi.installation=true;
     if(key==="channels")doorsTab="chat";
     if(key==="resources")boxSet.tab="overview";
@@ -145,7 +171,9 @@ function renderOrgEditor(){
     [knocksBlock(),contactsBlock(),channelsBlock(chatChanUi.summary?.channels)].forEach(function (b){if(b)view.appendChild(b);});
   }
   else if(orgEditor==="connections")renderOrgConnectorsAdminBlock(view);
-  else if(orgEditor==="diagnostics")view.appendChild(diagnosticsBlock() || el("p","empty",t("ui.next.auto.reading")));
+  else if(orgEditor==="drafts")renderSkillsTeachingSection(view);
+  else if(orgEditor==="system")drawSystemStage(view);
+  else if(orgEditor==="credentials"){ renderVaultPane(view); view.appendChild(serviceTokensBlock()); }
   else renderSettingsPaneContent(view,settings.pane,true);
   restoreEdits(view,kept);
   if(typeof focusOrganisationTarget==="function")focusOrganisationTarget(view);

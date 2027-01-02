@@ -120,12 +120,19 @@ try {
   await page.frameLocator("iframe").locator("[data-org-skills=library]").waitFor();
   const editorErrors=[];
   page.on("pageerror",error=>editorErrors.push(error.message));
-  for(const key of ['apps', 'enrol', 'access', 'credentials', 'channels', 'connections', 'advanced', 'resources', 'topology', 'supervision', 'guests', 'extensions', 'diagnostics', 'events', 'catalog', 'knowledgeItems', 'memory', 'audit']){
+  for(const key of ['apps', 'access', 'credentials', 'channels', 'connections', 'advanced', 'resources', 'topology', 'supervision', 'guests', 'extensions', 'drafts', 'system', 'events', 'catalog', 'knowledgeItems', 'memory', 'audit']){
     await page.goto(base+"/admin?lang=en#"+key);
     const editor=page.frameLocator("iframe");
     await editor.locator('body[data-admin-editor="'+key+'"] #view').waitFor();
     await editor.locator('#view :is(section,button,input,details,.setting,.settings-subtabs,h2)').first().waitFor();
     assert.deepEqual(editorErrors,[],key);
+  }
+  // Pages folded into another open what they were for from an address saved before, and the page's own name is the one marked.
+  for(const [was,now,editor] of [["enrol","identity","enrol"],["diagnostics","system","system"]]){
+    await page.goto("about:blank");await page.goto(base+"/admin?lang=en#"+was);
+    await page.frameLocator("iframe").locator('body[data-admin-editor="'+editor+'"] #view').waitFor();
+    assert.equal(await page.locator('nav a[aria-current="page"]').getAttribute("href"),"#"+now,was);
+    assert.deepEqual(editorErrors,[],was);
   }
   const oldLink=await admin.newPage();
   await oldLink.goto(base+"/?lang=en&view=settings&pane=team&orgOffer=missing&digest=stale");
@@ -134,6 +141,8 @@ try {
   await oldLink.frameLocator("iframe").getByText(/This submission was decided/).waitFor();
   await oldLink.goto(base+"/?lang=en&view=settings&pane=model");
   await oldLink.waitForURL("**/admin?*#advanced");
+  await oldLink.goto(base+"/?lang=en&view=system");
+  await oldLink.waitForURL("**/admin?*#system");
   await oldLink.goto(base+"/?lang=en&view=settings&pane=skills");
   await oldLink.locator('[data-skills-tab="offer"]').waitFor();
   assert.equal(await oldLink.locator('[data-skills-tab="org"]').count(),0);

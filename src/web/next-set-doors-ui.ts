@@ -79,9 +79,11 @@ function channelsBlock(channels) {
     setup.href = "/bootstrap"; box.appendChild(setup);
   }
   if (doors.note) box.appendChild(el("p", "why", doors.note));
-  // On an organisation the public address lives in Settings → Organisation (INV-2311): one home, and this says where.
-  if (isOrganisation()) {
-    var moved = el("div", "fact"), there = el("button", "act", t("ui.org.open"));
+  // On an organisation the public address and the app people sign in with have one home, the console's Sign-in and
+  // directory, and this says where. What is asked of each channel here is who answers in it.
+  var signInApart = isOrganisation();
+  if (signInApart) {
+    var moved = el("div", "fact"), there = el("button", "act", t("ui.org.console.identity"));
     there.addEventListener("click", function () { openSettingsPane("organisation"); });
     moved.appendChild(el("span", "why", t("ui.org.movedHere"))); moved.appendChild(there); box.appendChild(moved);
   } else box.appendChild(publicUrlBlock(data));
@@ -92,7 +94,8 @@ function channelsBlock(channels) {
     var state = live.get(record.id) || {}, line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts");
     line.classList.add("channel-row");
     var status = t(state.connection === "connected" ? "ui.next.doors.on" : state.connection === "reconnecting" ? "ui.next.chatChannels.reconnecting" : record.credentialsSet ? "ui.next.doors.off" : "ui.next.doors.noCredentials");
-    var detail = record.credentialsSet ? state.detail : t(record.type === "telegram" ? "ui.channels.telegram-setup" : "ui.channels.add-credentials");
+    var detail = record.credentialsSet ? state.detail
+      : t(record.type === "telegram" ? "ui.channels.telegram-setup" : signInApart ? "ui.channels.add-credentials-org" : "ui.channels.add-credentials");
     var brandLabel = function (id, type) {
       var k = String(type || id || "").toLowerCase();
       if (k === "feishu") return t("ui.next.chatChannels.brand.feishu");
@@ -119,7 +122,7 @@ function channelsBlock(channels) {
     who.addEventListener("change", function () { change(record, { defaultAgent: who.value }); });
     groups.addEventListener("change", function () { change(record, { groupMessages: groups.value }); });
     acts.appendChild(who); acts.appendChild(groups);
-    if (record.type === "feishu" || record.type === "dingtalk") {
+    if (!signInApart && (record.type === "feishu" || record.type === "dingtalk")) {
       var cred = el("button", record.credentialsSet ? "act" : "act-primary", t(record.credentialsSet ? "ui.next.doors.updateCredentials" : "ui.next.doors.setCredentials"));
       cred.addEventListener("click", function () { doors.adding = true; doors.editing = { id: record.id, type: record.type, name: record.name || "" }; render(); });
       acts.appendChild(cred);
@@ -136,6 +139,7 @@ function channelsBlock(channels) {
     line.appendChild(text); line.appendChild(acts); box.appendChild(line);
   });
   if (!(data.records || []).length) box.appendChild(el("p", "why", t("ui.next.doors.none")));
+  if (signInApart) return box;
   if (!doors.adding) {
     var add = el("button", "act", t("ui.next.doors.add"));
     add.addEventListener("click", function () { doors.adding = true; doors.editing = null; render(); });

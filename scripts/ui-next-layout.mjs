@@ -402,8 +402,8 @@ try {
     await page.unrouteAll({ behavior: "wait" }); // The linked page may still be fetching boxes through the fixture.
     await context.close(); cases++;
   }
-  // Settings → Channels at the desktop app's default and smallest windows (INV-2322): "Connect a channel" sends a person
-  // here to press Set credentials, so every row's controls sit inside its card, on screen, with nothing to scroll sideways.
+  // An organisation's Channels at the desktop app's default and smallest windows (INV-2322): every row's controls sit
+  // inside its card, on screen, with nothing to scroll sideways. The sign-in app's keys are on Sign-in and directory.
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1360, 840], [1120, 720]]) {
     const where = `channels ${lang} ${width}`;
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
@@ -414,8 +414,8 @@ try {
     await page.goto(meta.base + "/admin?lang=" + lang + "#channels");
     const channels = page.frameLocator("iframe");
     const set = channels.getByRole("button", { name: lang === "en" ? "Set credentials" : "填写凭据", exact: true });
-    await set.first().waitFor();
-    assert.equal(await set.count(), 2, `${where}: Feishu and DingTalk each offer Set credentials`);
+    await channels.locator(".setting .fact:has(.acts select)").first().waitFor();
+    assert.equal(await set.count(), 0, `${where}: a second place for the sign-in app's keys`);
     const rows = await channels.locator(".setting .fact:has(.acts select)").evaluateAll(nodes => nodes.map(row => {
       const card = row.closest(".setting").getBoundingClientRect();
       const controls = [...row.querySelectorAll(".acts > *")].map(node => {

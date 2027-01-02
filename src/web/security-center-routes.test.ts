@@ -486,7 +486,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
         body: async () => ({}),
         send: (s, b) => { status = s; payload = b; },
         refusedAdmin: () => false,
-        adminActRefused: act => { ledgerActs.push({ act: act.act, subject: act.subject }); return false; },
+        adminActRefused: act => { ledgerActs.push({ act: act.act, subject: act.subject ?? "" }); return false; },
         log: () => {},
       },
     );

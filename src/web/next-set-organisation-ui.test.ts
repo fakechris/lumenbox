@@ -8,7 +8,7 @@ import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
-import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
+import { NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
 import { PAGE_READ_JS } from "./page-read.ts";
 
 class Node {
@@ -118,8 +118,8 @@ test("the enrolment editor is admin-only and no longer nests a second admin navi
   view = admin.draw();
 
   assert.ok(!view.all().some(node => node.tag === "a" && node.href === "/admin"));
-  view.button(tr("ui.org.openChannels", "en")).handlers.get("click")!();
-  assert.equal(admin.opened.pop(), "doors/chat");
+  assert.match(view.text(), new RegExp(tr("ui.org.activate", "en")));
+  assert.deepEqual(admin.reads, [], "no second copy of the tokens or the audit is read for this page");
   assert.ok(!view.text().includes(tr("ui.org.admin.skills", "en")));
 
   for (const role of ["driver", "viewer"] as const) {
@@ -188,109 +188,6 @@ test("organisation shortcuts restore focus after async Team, Boxes, and Audit re
   laterTarget.id = "org-admin-people"; laterView.appendChild(laterTarget); admin.context.view = laterView;
   vm.runInContext("focusOrganisationTarget(view)", admin.context);
   assert.equal(activeElement, admin.document.body, "ordinary interaction ends the handoff");
-});
-
-test("the security overview reads public token metadata and API-shaped audit rows", async () => {
-  const auditRows = Array.from({ length: 5 }, (_, index) => ({
-    key: "admin:" + index, ledger: "admin", by: index === 4 ? "synthetic-admin-fallback" : "synthetic-admin",
-    byName: index === 4 ? undefined : "Synthetic actor " + (index + 1),
-    person: "synthetic-person", personName: "Synthetic person", subject: "Synthetic subject " + (index + 1),
-    act: "people.role", phase: index === 0 ? "requested" : index === 1 ? "completed" : undefined, at: "2026-12-01T12:00:00Z",
-  }));
-  const admin = page("admin", {
-    tokens: [{
-      id: "synthetic-token-id", kind: "service", principalId: "synthetic-admin", label: "Synthetic monitor",
-      mine: true, scopes: ["agents:read"], createdAt: "2026-11-01T12:00:00Z", expiresAt: "2099-01-01T00:00:00Z",
-      view: { allAgents: true, agentIds: [], allWork: true, workIds: [], conversationText: false },
-    }], scopes: ["agents:read"], serviceScopes: ["agents:read"], maxDays: 365,
-  }, { rows: auditRows, kinds: ["people"] });
-  const overview = admin.draw();
-  assert.ok(overview.all().some(node => node.classes.has("org-security")));
-  await admin.settle();
-  const rendered = admin.draw().text();
-
-  assert.deepEqual(admin.reads, ["/api/client-tokens", "/api/audit?limit=5"]);
-  assert.match(rendered, /Requested/);
-  assert.match(rendered, /Completed/);
-  assert.match(rendered, /Synthetic monitor/);
-  assert.match(rendered, /Synthetic actor 4/);
-  assert.match(rendered, /Synthetic subject 5/);
-  assert.match(rendered, /synthetic-admin-fallback/);
-  assert.doesNotMatch(rendered, /synthetic-token-id|secretHash|token value/i);
-  assert.ok(rendered.includes(vm.runInContext('auditActWords("people.role")', admin.context)));
-  assert.ok(rendered.includes(tr("ui.next.apitok.view.allAgents", "en")));
-  assert.ok(rendered.includes(tr("ui.next.apitok.view.allWork", "en")));
-  assert.match(rendered, /Never used/i);
-
-  const refresh = admin.draw().button(tr("ui.org.security.refresh", "en"));
-  refresh.handlers.get("click")!();
-  await admin.settle();
-  assert.equal(admin.reads.length, 4, "Refresh performs only the same two read-only requests again");
-
-  admin.context.settings.me = { id: "admin-b", name: "Another synthetic admin", role: "admin" };
-  const switched = admin.draw();
-  assert.doesNotMatch(switched.text(), /Synthetic monitor|Synthetic actor/);
-  assert.match(switched.text(), /Loading the security overview/);
-  await admin.settle();
-  assert.equal(admin.reads.length, 6, "a changed identity discards the old view and reloads it");
-});
-
-test("the overview read again is drawn when it is answered, with Settings opened on this pane by choice or with no pane chosen (INV-3884)", async () => {
-  for (const pane of ["organisation", ""]) {
-    const admin = page("admin", emptyTokens, emptyAudit);
-    admin.context.settings.pane = pane;
-    admin.draw(); await admin.settle();
-    const before = admin.draws.count;
-    vm.runInContext("retryOrganisationSecurity()", admin.context); await admin.settle();
-    assert.ok(admin.draws.count >= before + 2, `pane ${JSON.stringify(pane)}: drawn when asked and again when answered`);
-    assert.ok(!admin.draw().all().some(n => n.textContent === t("ui.org.security.loading")), `pane ${JSON.stringify(pane)}: no longer loading`);
-  }
-  // Another pane chosen meanwhile: its answer draws nothing over that pane.
-  const away = page("admin", emptyTokens, emptyAudit);
-  away.draw(); await away.settle();
-  vm.runInContext("retryOrganisationSecurity()", away.context);
-  const asked = away.draws.count;
-  away.context.settings.pane = "audit"; await away.settle();
-  assert.equal(away.draws.count, asked);
-});
-
-test("empty, failed, and signed-out overview reads have distinct retry and sign-in actions", async () => {
-  const empty = page("admin", emptyTokens, emptyAudit);
-  empty.draw();
-  await empty.settle();
-  const emptyText = empty.draw().text();
-  assert.match(emptyText, /No organisation tokens/);
-  assert.match(emptyText, /No audit entries/);
-  const refresh = empty.draw().button(tr("ui.org.security.refresh", "en"));
-  refresh.handlers.get("click")!();
-  await empty.settle();
-  assert.equal(empty.reads.length, 4);
-
-  const forbiddenError = Object.assign(new Error("Forbidden"), { status: 403, data: { code: "not-authorized", error: "Forbidden" } });
-  const failed = page("admin", forbiddenError, new Error("offline"));
-  failed.draw();
-  await failed.settle();
-  const failedView = failed.draw();
-  assert.match(failedView.text(), /could not be loaded/i);
-  assert.ok(failedView.button(tr("ui.org.security.retry", "en")));
-  assert.equal(failedView.all().some(node => node.tag === "a"), false);
-
-  const expiredSession = Object.assign(new Error("Not signed in"), { status: 401, data: { code: "not-signed-in", error: "Not signed in" } });
-  const signedOut = page("admin", expiredSession, expiredSession);
-  signedOut.draw();
-  await signedOut.settle();
-  const signedOutView = signedOut.draw();
-  assert.match(signedOutView.text(), /sign-in has expired/i);
-  assert.equal(signedOutView.all().find(node => node.tag === "a")?.href, "/login");
-  assert.equal(signedOutView.all().some(node => node.tag === "button" && node.text().includes("Retry")), false);
-});
-
-test("the new organisation labels have Chinese and English wording", () => {
-  assert.equal(tr("ui.org.admin.title", "zh"), "组织管理");
-  assert.equal(tr("ui.org.security.title", "en"), "Security overview");
-  assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact \{[^}]*flex-direction: column/);
-  assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact > \.title, \.org-security \.fact > \.why \{[^}]*overflow-wrap: anywhere/);
-  assert.match(NEXT_SET_ORGANISATION_CSS, /@media \(max-width: 560px\)/);
 });
 
 test("the access shortcut starts at all sandboxes once and leaves subsequent filters and pivots alone", () => {

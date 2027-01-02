@@ -284,7 +284,7 @@ test("INV-2826: the computer list shows the network sentence and mark, and a pro
   assert.ok(!looked.some(line => /fetch failed/.test(line)));
 });
 
-test("INV-2311: Settings → Organisation is the Admin's on an organisation: the channel app, the public address and activating members, each with its state, moved and not copied", () => {
+test("INV-2311: under Sign-in and directory an organisation's Admin finds the code for phones and activating members; the address and the sign-in app are the console page's own, and not copied", () => {
   const opened: string[] = [], moved = { publicUrl: 0, directory: 0 };
   const doors = { data: { records: [{ id: "ding", type: "dingtalk", name: "Acme", credentialsSet: true }], channels: [{ name: "ding", running: true }], publicUrl: "" } as Record<string, unknown>, error: "", note: "" };
   const globals: Record<string, unknown> = {
@@ -292,16 +292,16 @@ test("INV-2311: Settings → Organisation is the Admin's on an organisation: the
     publicUrlBlock: () => { moved.publicUrl++; return fakeEl("div", "fact", "publicUrlBlock"); }, directoryBlock: () => { moved.directory++; return null; },
     settings: { setup: { edition: "organisation" }, me: { role: "admin" } }, SETTING_PANES: ["model", "boxes", "doors"], shellPanes: () => [],
   };
-  const page = pageFunctions(["isOrganisation", "canOperateInstallation", "canDriveAgents", "settingsPanes", "organisationApps", "organisationHead", "organisationAppBlock",
-    "organisationAddressBlock", "organisationDiscoveryBlock", "organisationActivateBlock", "appConnected", "renderOrganisationPane", "channelsBlock"], globals);
+  const page = pageFunctions(["isOrganisation", "canOperateInstallation", "canDriveAgents", "settingsPanes", "organisationHead",
+    "organisationDiscoveryBlock", "organisationActivateBlock", "renderOrganisationPane", "channelsBlock"], globals);
   assert.deepEqual([...page.settingsPanes!()], ["organisation", "model", "boxes", "doors"]);
   const view = fakeEl("div");
   page.renderOrganisationPane!(view);
-  assert.deepEqual(view.kids.map(section => texts(section.kids[0]).join("")), ["ui.org.channelApp · ui.org.state.connected", "ui.org.publicAddress · ui.org.state.notSet", "ui.org.activate · ui.org.state.needsApp"]);
-  assert.ok(texts(view.kids[1]).includes("ui.org.discoveryQr"));
-  assert.ok(texts(view.kids[1]).includes("ui.org.discoveryNeedsHttps"), "the QR is unavailable until the HTTPS public address is set");
-  assert.deepEqual(moved, { publicUrl: 1, directory: 1 }, "the public address and activation are the very blocks Channels and Team had");
-  assert.deepEqual(texts(view.kids[0]).slice(3, 4), ["Acme · ui.org.state.connected"], "an app by its name and state, no id or vendor code");
+  assert.equal(view.kids.length, 2);
+  assert.ok(texts(view.kids[0]).includes("ui.org.discoveryQr"));
+  assert.ok(texts(view.kids[0]).includes("ui.org.discoveryNeedsHttps"), "the QR is unavailable until the HTTPS public address is set");
+  assert.equal(texts(view.kids[1]!.kids[0]).join(""), "ui.org.activate · ui.org.state.needsApp");
+  assert.deepEqual(moved, { publicUrl: 0, directory: 1 }, "no second editor of the address; activation is the very block Team had");
   const distribution = page.organisationDiscoveryBlock!({ organisationDiscoveryQr: {
     link: "lumenbox://org#server=https%3A%2F%2Forg.example.test",
     qrSvg: "<svg></svg>",
@@ -310,14 +310,17 @@ test("INV-2311: Settings → Organisation is the Admin's on an organisation: the
   assert.ok(texts(distribution).includes("ui.org.discoveryDownload"));
   assert.ok(texts(distribution).includes("ui.org.discoveryNote"), "show Android scan instructions beside the QR");
   assert.ok(texts(distribution).includes("lumenbox://org#server=https%3A%2F%2Forg.example.test"));
-  for (const kid of view.kids.flatMap(section => section.kids)) kid.press?.();
-  assert.deepEqual(opened, ["doors", "doors"], "the channel app is edited where every channel is");
 
-  // Channels no longer holds the public address on an organisation: it says where it went.
+  // Channels holds neither the public address nor the sign-in app's keys on an organisation: it says where they are.
   const channels = page.channelsBlock!() as Fake;
-  assert.equal(moved.publicUrl, 1);
+  assert.equal(moved.publicUrl, 0);
   assert.ok(texts(channels).includes("ui.org.movedHere"));
+  for (const word of ["ui.next.doors.updateCredentials", "ui.next.doors.add"]) assert.ok(!texts(channels).includes(word), word);
+  assert.ok(texts(channels).includes("ui.next.doors.remove"), "who answers, and removing a channel, stay");
+  channels.kids.flatMap(kid => kid.kids).find(kid => kid.text === "ui.org.console.identity")!.press!();
+  assert.deepEqual(opened, ["organisation"]);
   (globals.settings as { setup: { edition: string } }).setup.edition = "personal";
   assert.ok(!page.settingsPanes!().includes("organisation"), "and the desktop has no such pane");
-  assert.ok(texts(page.channelsBlock!() as Fake).includes("publicUrlBlock"), "its Channels keeps the public address");
+  const own = texts(page.channelsBlock!() as Fake);
+  for (const word of ["publicUrlBlock", "ui.next.doors.updateCredentials", "ui.next.doors.add"]) assert.ok(own.includes(word), `a personal installation's Channels keeps ${word}`);
 });

@@ -42,7 +42,7 @@ function leaveSettingsPane() {
 
 function openSettingsPane(key, tab) {
   if (typeof orgEditor !== "undefined" && orgEditor) {
-    var target = {team:"access",organisation:"enrol",boxes:"boxes",doors:orgEditor==="extensions"?"apps":"channels",vault:"credentials",skills:"skills",topology:"topology",audit:"audit"}[key];
+    var target = {team:"access",organisation:"identity",boxes:"boxes",doors:orgEditor==="extensions"?"apps":"channels",vault:"credentials",skills:"skills",topology:"topology",audit:"audit"}[key];
     if (target) window.parent.location.hash=target;
     return;
   }
@@ -83,9 +83,9 @@ function settingsShown() { var panes = settingsPanes(); return panes.indexOf(set
 
 function renderSettings(view, sysStage) {
   var panes = settingsPanes(), admin = canOperateInstallation(), isSys = typeof sysStage === "function";
-  if (!isSys && typeof adminDestination === "function" && admin) {
+  if (typeof adminDestination === "function" && admin) {
     if (!settings.setup) { view.appendChild(el("p","empty",t("ui.next.auto.reading"))); return; }
-    var destination = adminDestination(settings.pane);
+    var destination = adminDestination(isSys ? "system" : settings.pane);
     if (destination) { location.replace(destination); return; }
   }
   if (!panes.length && !isSys) return;
@@ -113,7 +113,8 @@ function renderSettings(view, sysStage) {
     }
   });
   nav.appendChild(filterInput);
-  if (typeof inOrganisationApp === "function" && inOrganisationApp()) adminShortcut(nav,"home");
+  // An organisation's Admin finds only their own things here; what is the organisation's is in the console, one item away.
+  var console2 = typeof inOrganisationApp === "function" && inOrganisationApp();
   var q = String(settings.filter || "").trim().toLowerCase();
   var matchesPane = function (key) {
     if (!q) return true;
@@ -130,7 +131,8 @@ function renderSettings(view, sysStage) {
   }
   compact.addEventListener("change", function () {
     settings.filter = "";
-    if (compact.value === "system") { system.state = null; navigateView("system"); }
+    if (compact.value === "admin") location.assign("/admin#home");
+    else if (compact.value === "system") { system.state = null; navigateView("system"); }
     else openSettingsPane(compact.value);
   });
   nav.appendChild(compact);
@@ -156,8 +158,26 @@ function renderSettings(view, sysStage) {
     });
     nav.appendChild(box);
   });
-  if (admin) addOption(compact, "system");
-  if (admin && matchesPane("system")) {
+  if (console2) {
+    var toConsole = el("option", "", t("ui.org.console.everything") + " ↗");
+    toConsole.value = "admin"; compact.appendChild(toConsole);
+    // With words typed into the filter, the console's pages of that name too: what moved there is still found from here.
+    var pages = q ? adminPagesFor(q) : ["home"];
+    if (pages.length) {
+      var beside = el("div", "settings-group");
+      beside.dataset.settingsGroup = "console";
+      beside.appendChild(el("div", "settings-group-title", t("ui.next.settings.group.org")));
+      pages.forEach(function (key) {
+        var go = el("a", "settings-item", t(q ? ADMIN_PAGES[key] : "ui.org.console.everything"));
+        go.href = "/admin#" + key; go.target = "_blank"; go.rel = "noopener"; go.dataset.consolePage = key;
+        beside.appendChild(go);
+      });
+      shownNav += pages.length;
+      nav.appendChild(beside);
+    }
+  }
+  if (admin && !console2) addOption(compact, "system");
+  if (admin && !console2 && matchesPane("system")) {
     shownNav += 1;
     var sysGroup = el("div", "settings-group"), status = el("button", "settings-item");
     sysGroup.dataset.settingsGroup = "system";

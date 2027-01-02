@@ -79,7 +79,7 @@ try {
     await two.notice.filter({ hasText: words.first }).waitFor();
 
     // The directory settings count the same things and lead out of their frame to the page; somebody asking is not let in from the tree.
-    await two.page.goto(`${base}/admin?lang=${lang}#enrol`);
+    await two.page.goto(`${base}/admin?lang=${lang}#identity`);
     const pane = two.page.frameLocator("iframe"), lead = pane.locator('[data-directory="waiting"] a');
     await lead.waitFor();
     assert.equal(await pane.locator('[data-directory="held"], [data-directory="requests"]').count(), 0, where);

@@ -58,6 +58,7 @@ import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
 import { NEXT_SET_DOORS_CSS, NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
 import { NEXT_SET_CONNECTORS_CSS, NEXT_SET_CONNECTORS_JS } from "./next-set-connectors-ui.ts";
 import { NEXT_SET_VAULT_CSS, NEXT_SET_VAULT_JS } from "./next-set-vault-ui.ts";
+import { NEXT_SET_EVERYONE_JS } from "./next-set-everyone-ui.ts";
 import { NEXT_SET_PERMISSIONS_CSS, NEXT_SET_PERMISSIONS_JS } from "./next-set-permissions-ui.ts";
 import { NEXT_SET_DEVICES_CSS, NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
 import { NEXT_SET_CHAT_CHANNELS_CSS, NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
@@ -944,6 +945,7 @@ ${NEXT_SET_DOORS_JS}
 ${NEXT_SET_CONNECTORS_JS}
 ${NEXT_SET_VAULT_JS}
 ${NEXT_SET_PERMISSIONS_JS}
+${NEXT_SET_EVERYONE_JS}
 ${NEXT_SET_DEVICES_JS}
 ${NEXT_SET_CHAT_CHANNELS_JS}
 ${NEXT_SET_SKILLS_JS}

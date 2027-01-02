@@ -56,8 +56,8 @@ chat. A dash means there is no entry there yet.
 | memory | Settings → Memory | — | `lumenbox backup` copies it | live · withdrawn | [memory](memory.md) |
 | team memory review | Settings → Team → Team memory | — | — | waiting · approved · rejected | [memory](memory.md) |
 | task | Work; the work's panel | `看板`, `可以`, `停`, `/continue`, `/recover` | `lumenbox usage --task tN` | open · doing · blocked · review · done · dropped | [tasks and records](tasks-and-records.md) |
-| usage | Settings → System → Usage | — | `lumenbox usage` | — | [usage](usage.md) |
-| health | Settings → System → Health | — | — | — | [health](health.md) |
+| usage | Settings → System → Usage; in an organisation, Admin console → System | — | `lumenbox usage` | — | [usage](usage.md) |
+| health | Settings → System → Health; in an organisation, Admin console → System | — | — | — | [health](health.md) |
 | deliverable | task detail → Deliverables | the file arrives in the chat | MCP `fetch_deliverable` | delivered | [tasks and records](tasks-and-records.md) |
 | division of work | task detail → Division of work; forks under their thread | — | — | sent · started · fenced · reported · merged · dropped | [tasks and records](tasks-and-records.md) |
 | record | the work panel's Technical detail fold | — | `lumenbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
@@ -71,7 +71,7 @@ chat. A dash means there is no entry there yet.
 | supervisor | Settings → Supervision → Start a supervised goal | — | `lumenbox supervise` | queued · running | [supervision](supervision.md) |
 | MCP endpoint | Settings → Mine → Your MCP tokens | — | `lumenbox mcp` | token valid · revoked | [skills](skills.md) |
 | personal token (`/api/v1`) | Settings → Mine → Personal tokens for your scripts; shown once when issued | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
-| service token (`/api/v1`) | Settings → Team → Service tokens (Admin): read scopes and a view of which agents and work | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
+| service token (`/api/v1`) | Settings → Team → Service tokens; in an organisation, Admin console → Secrets and tokens (Admin): read scopes and a view of which agents and work | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
 | Owner (机主) | Settings → Team → People: Owner · 机主 | — | — | Owner, the only person | [channels](channels.md) |
 | Admin (管理员) | Settings → Team → People: role admin | `bind <code>` | — | viewer · driver · admin | [channels](channels.md) |
 

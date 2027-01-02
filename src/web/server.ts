@@ -418,7 +418,8 @@ import { attachedBox, tokenOf } from "../box/boxes.ts";
 import { MemberOnboarding } from "./member-onboarding.ts";
 import { catalogTemplate, parseTemplate, resolveBundleRefs, templatesEnabled } from "../host/template.ts";
 import { readTemplateAt } from "../host/template-directory.ts";
-import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
+import { SKILL_FILENAME, slugify } from "../host/skills.ts";
+import { teachingDraftsView } from "./teaching-drafts-view.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
 import { orgSkillRoute, startOrgSkills } from "./org-skill-routes.ts";
 import { startHandOverClear } from "../host/hand-over-clear.ts";
@@ -4082,10 +4083,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
           const { vBoxes, ownBoxId, ownBoxIds } = boxesOf();
           if (await securityCenterRoute(
-            securityCenterDeps({ vault, orchestrator, sessions: siteSessions, browserSites: () => browserSiteList.list(),
+            securityCenterDeps({ vault, orchestrator, people: () => principals.list(), sessions: siteSessions, browserSites: () => browserSiteList.list(),
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)) }),
             {
-              route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
+              route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: personOf(), isOrganisation: organisation(), personalBoxId: ownBoxId, ...(organisation() ? { seesGrant: seesWait } : {}),
               visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId), own: { boxIds: ownBoxIds, agentIds: ownBoxIds.flatMap(agentsIn) },
               seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
@@ -4339,7 +4340,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           };
           if (route === "GET /api/admin/identity") {
             if (!organisation()) { send(res, 404, {}); return; }
-            send(res, 200, adminIdentity(address, channelRecords, channelCredentialsSet));
+            send(res, 200, adminIdentity(address, channelRecords, channelCredentialsSet, channels.list(localeOf(req, url))));
             return;
           }
           invites.dropWhere(invite => invite.expiresAt < Date.now());
@@ -4879,13 +4880,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // for the same reason.
         if (route === "GET /api/teaching-drafts") {
           if (refusedRole("admin")) return;
-          // Authoring hints (INV-755) are derived on read, never stored: advice for the reviewer that
-          // must not change a draft's digest or stop it being published.
-          send(res, 200, {
-            drafts: orchestrator.teachDrafts.list()
-              .filter(draft => mayReadBox(draft.boxId))
-              .map(draft => ({ ...draft, hints: draft.skill ? authoringHints(parseSkillFile(draft.skill)) : [] })),
-          });
+          send(res, 200, teachingDraftsView(orchestrator.teachDrafts.list(), mayReadBox));
           return;
         }
         if (route === "POST /api/teaching-drafts/clarify") {

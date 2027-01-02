@@ -192,11 +192,12 @@ function renderSupervisionPane(view) {
     if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
     return;
   }
-  var active = supervision.tab || "permissions";
+  // In the admin console the first tab is everybody's; one's own default and approvals are in Settings, in the app.
+  var everybodys = typeof orgEditor !== "undefined" && !!orgEditor, active = supervision.tab || "permissions";
   var toLabel = typeof calib !== "undefined" && calib.data && calib.data.sheet && Array.isArray(calib.data.sheet.items) ? calib.data.sheet.items.length : 0;
   var tabs = el("div", "settings-subtabs");
   [
-    ["permissions", t("ui.next.sup.tab.permissions"), 0],
+    ["permissions", t(everybodys ? "ui.next.sup.tab.everyone" : "ui.next.sup.tab.permissions"), 0],
     ["watchdog", t("ui.next.sup.tab.watchdog"), 0],
     ["calibration", t("ui.next.sup.tab.calibration"), toLabel],
   ].forEach(function (entry) {
@@ -213,6 +214,7 @@ function renderSupervisionPane(view) {
   });
   view.appendChild(tabs);
   if (active === "permissions") {
+    if (everybodys) { renderEveryonesApprovals(view); return; }
     if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
     return;
   }

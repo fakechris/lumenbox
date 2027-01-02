@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: settings-workspace
-     updated: 2026-12-25
+     updated: 2027-01-02
 -->
 # The Settings workspace: design system, IA, components, terminology and figure honesty
 
@@ -112,11 +112,30 @@ Every pane's `.settings-stage` is built strictly from these canonical primitives
 | **Unattended work / Effort level** (`/api/long-work`) | **Settings → Model → Primary model & search** (Admin) | Conditionally rendered only when `settings.pane === ""` |
 | **Apps, OAuth connectors & custom MCP** (`/api/apps`, `/api/connectors`) | **Settings → Channels → Apps & MCP** | Mixed with chat-channel credentials |
 | **IM chat channels** (Feishu, DingTalk, Telegram, contacts, knocks) | **Settings → Channels → Chat channels** | Buried inside an open `<details>` fold |
-| **Skills, org skill library & teaching drafts** (`/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts`) | **Settings → Skills** (sub-tabs: Installed, Shared catalog, Teaching drafts, Org library) | The bottom of **Settings → System** |
+| **Skills, org skill library & teaching drafts** (`/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts`) | **Settings → Skills** (sub-tabs: Installed, Shared catalog, Teaching drafts, Org library); an organisation's library and drafts are the console's **Organisation skills** and **Skill drafts** | The bottom of **Settings → System** |
 | **Sandboxes, devices, network & quotas** (`/api/boxes`, `/api/browser-sites`, `/api/quotas`, `/api/nodes`) | **Settings → Sandboxes** (sub-tabs: Overview & devices, Environment & network, Quotas & nodes) | Hardcoded unavailable placeholder cards or host process diagnostics |
 | **Everyday credentials & API keys** (`/api/secure-store`) | **Settings → Secrets** | Duplicated without cross-link |
 | **Audit ledgers** (`/api/audit`, `/api/xwatchdog/events`) | **Settings → Audit** (sub-tabs: Administration ledger, Sandbox commands & windows); in an organisation the console's **Audit** and **Sandbox activity** pages | Split across two panes under the same word *Audit* |
-| **System runtime, Usage/Health gateways, exceptions, event intake, execution/archive governance & host diagnostics** | **Settings → System** (sub-tabs: Overview & reports, Event intake, Governance & diagnostics) | Scattered across Sandboxes or naked lists |
+| **System runtime, Usage/Health gateways, exceptions, event intake, execution/archive governance & host diagnostics** | **Settings → System** (sub-tabs: Overview & reports, Event intake, Governance & diagnostics) | Scattered across Sandboxes or naked lists. On an organisation: the console's **System** |
+
+### 5.1 On an organisation: Settings is about me, the console is about the organisation
+
+Anything that changes another person's work, or everybody's, is in the admin console (`/admin`,
+[docs/111 §5](111-organisation-administration.md)) and only there. An Admin's Settings holds the same
+kind of things a member's does: their own. Its navigation ends with **Admin console**, and its filter
+also finds the console's pages by name. An old address (`?view=system`, `pane=team`, …) opens the page
+that has the thing now. A personal installation has no console and keeps everything in Settings.
+
+| Thing | Console page (`/admin#…`) | What Settings keeps |
+|---|---|---|
+| Name of the organisation that phones show | Organisation (`organisation`), with how many people it reaches | The name, read only, beside one's own phones |
+| Public address, Feishu or DingTalk sign-in app, company directory, phone QR code | Sign-in and directory (`identity`) | Nothing; Channels keeps who answers in each channel |
+| Organisation credentials, service tokens, every token anybody holds | Secrets and tokens (`credentials`) | One's own credentials and personal tokens |
+| Skill drafts waiting for review | Skill drafts (`drafts`), counted on Requests | One's own skills and submissions |
+| Everyone's standing approvals and website logins | Supervision (`supervision`) → Everyone's approvals | One's own, and the default approval choice |
+| Versions, usage, health, exceptions, stopping and archiving work | System (`system`) | Nothing |
+
+Put the number of people or sandboxes an action reaches beside the action, and name them before it is done.
 
 ## 6. Controlled terminology (ASD-STE100 alignment)
 

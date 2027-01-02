@@ -204,8 +204,12 @@ test("Team pane renders 4 sub-tabs, auto-routes org-admin targets, surfaces read
 
   // Deep link to org-admin-tokens switches straight to access tab and surfaces scopes read error + Secure store button
   ctx.organisationPendingTarget = "org-admin-tokens";
+  ctx.isOrganisation = () => true;
   ctx.render();
-  assert.ok(view.all().some(n => n.id === "org-admin-tokens"));
+  assert.ok(!view.all().some(n => n.id === "org-admin-tokens"), "an organisation's tokens are on the console's Secrets and tokens only");
+  ctx.isOrganisation = () => false;
+  ctx.render();
+  assert.ok(view.all().some(n => n.id === "org-admin-tokens"), "a personal installation keeps them here");
   assert.match(view.text(), /scopes boom/);
   const vaultBtn = view.all().find(n => n.tag === "button" && n.textContent === t("ui.next.team.openVault"))!;
   vaultBtn.click();
