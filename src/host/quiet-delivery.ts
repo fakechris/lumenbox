@@ -52,6 +52,7 @@ export interface QuietSituation {
   now: number;
   /** When a person last wrote in this conversation; undefined when the record has none. */
   lastPersonAt?: number;
+  composingUntil?: number;
   /** A member is in the middle of a turn that answers a person here. */
   answering: boolean;
   /** When this message was queued; `now` for one that has just arrived. */
@@ -70,7 +71,7 @@ export function quietVerdict(situation: QuietSituation): QuietVerdict {
   if (situation.windowMs <= 0) return { go: true, why: "off" };
   const cap = situation.queuedAt + situation.capMs;
   if (situation.now >= cap) return { go: true, why: "cap" };
-  const quietAt = situation.lastPersonAt === undefined ? 0 : situation.lastPersonAt + situation.windowMs;
+  const quietAt = Math.max(situation.composingUntil ?? 0, situation.lastPersonAt === undefined ? 0 : situation.lastPersonAt + situation.windowMs);
   if (!situation.answering && situation.now >= quietAt) return { go: true, why: "quiet" };
   return { go: false, until: situation.answering ? cap : Math.min(cap, quietAt) };
 }
@@ -144,6 +145,15 @@ export interface QuietDeps {
 }
 
 export class QuietQueue {
+  // Only the authenticated page can renew this brief lease. No draft or lease goes to disk.
+  private readonly composing = new Map<string, number>();
+
+  editing(agent: string, conversation: string): void {
+    const now = this.now();
+    for (const [key, until] of this.composing) if (until <= now) this.composing.delete(key);
+    if (this.windowMs() > 0) this.composing.set(JSON.stringify([agent, conversation]), now + 6000);
+  }
+
   private waitingNow: QueuedMessage[] = [];
   private queuedEver = 0;
   private readonly doors = new Map<string, Release>();
@@ -163,9 +173,9 @@ export class QuietQueue {
   }
 
   /** Whether a message for this conversation would wait now: a person is in it, or others are already waiting and it goes after them. */
-  holds(conversation: string): boolean {
+  holds(conversation: string, agent?: string): boolean {
     const now = this.now();
-    if (this.verdict(conversation, now, now).go) return this.windowMs() > 0 && this.waitingNow.some(message => message.conversation === conversation);
+    if (this.verdict(conversation, now, now, agent).go) return this.windowMs() > 0 && this.waitingNow.some(message => message.conversation === conversation && (conversation !== "main" || message.agentId === agent));
     return true;
   }
 
@@ -209,11 +219,12 @@ export class QuietQueue {
 
   private async pass(): Promise<number> {
     let released = 0;
-    for (const conversation of new Set(this.waitingNow.map(message => message.conversation))) {
+    const lane = (m: QueuedMessage) => JSON.stringify([m.conversation, m.conversation === "main" ? m.agentId : undefined]);
+    for (const key of new Set(this.waitingNow.map(lane))) {
       for (;;) {
-        const head = this.waitingNow.find(message => message.conversation === conversation);
+        const head = this.waitingNow.find(message => lane(message) === key);
         if (head === undefined) break;
-        const verdict = this.verdict(conversation, Date.parse(head.at), this.now());
+        const verdict = this.verdict(head.conversation, Date.parse(head.at), this.now(), head.agentId);
         if (!verdict.go) break;
         const release = this.doors.get(head.via);
         if (release === undefined || this.deps.ready?.(head) === false) break;
@@ -221,7 +232,7 @@ export class QuietQueue {
           await release(head, verdict.why === "cap" ? "cap" : "quiet");
         } catch (error) {
           // Still queued, and tried again at the next look: a message is never dropped for a door that threw.
-          this.deps.log?.(`quiet queue: ${head.id} for ${conversation} was not delivered (${error instanceof Error ? error.message : String(error)}); it stays queued`);
+          this.deps.log?.(`quiet queue: ${head.id} for ${head.conversation} was not delivered (${error instanceof Error ? error.message : String(error)}); it stays queued`);
           break;
         }
         // Withdrawn while it was on its way: it went, and the member is told so when it asks.
@@ -232,9 +243,10 @@ export class QuietQueue {
     return released;
   }
 
-  private verdict(conversation: string, queuedAt: number, now: number): QuietVerdict {
+  private verdict(conversation: string, queuedAt: number, now: number, agent?: string): QuietVerdict {
     const lastPersonAt = this.deps.lastPersonAt(conversation);
     return quietVerdict({
+      composingUntil: this.composing.get(JSON.stringify([agent, conversation])) ?? 0,
       now, queuedAt, windowMs: this.windowMs(), capMs: this.capMinutes * MINUTE, answering: this.deps.answering(conversation),
       ...(lastPersonAt !== undefined ? { lastPersonAt } : {}),
     });
@@ -314,8 +326,8 @@ export function quietChatDoor<Input extends ChatSend, Sent extends ChatSent>(
   return {
     send(input, after) {
       const conversation = deps.conversationOf(input.chatKey);
-      if (!waitsForQuiet(input.purpose, deps.approved?.()) || !queue.holds(conversation)) return inner.send(input, after);
       const from = input.purpose.kind === "notice" ? input.purpose.from : undefined;
+      if (!waitsForQuiet(input.purpose, deps.approved?.()) || !queue.holds(conversation, from)) return inner.send(input, after);
       const held = queue.hold({ conversation, text: input.text, via: "chat", detail: { chatKey: input.chatKey, purpose: input.purpose }, ...(from !== undefined ? { agentId: from } : {}) });
       deps.log?.(`quiet queue: ${held.id} for ${input.chatKey} waits until the conversation is quiet, ${queue.capMinutes} min at most`);
       return Promise.resolve({ delivered: true, why: `waiting for the conversation to be quiet (${held.id})`, queued: held.id });
