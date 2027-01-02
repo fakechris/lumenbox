@@ -210,7 +210,7 @@ export class Teller {
       gapMs: (this.deps.gapMinutes ?? TELL_GAP_MINUTES) * 60_000, waited: request.waited,
       ...(request.awaiting !== undefined ? { awaiting: request.awaiting } : {}),
       ...(counts !== undefined ? { pushesLeft: counts.perDay - counts.sent } : {}),
-      ...(!request.waited && this.deps.quiet?.holds(request.conversation) === true ? { busy: true } : {}),
+      ...(!request.waited && this.deps.quiet?.holds(request.conversation, request.agentId) === true ? { busy: true } : {}),
     });
     if (!verdict.allow) return { delivered: false, why: verdict.reason };
     // Taken before anything is awaited, so two Tells in one batch cannot both be the third.

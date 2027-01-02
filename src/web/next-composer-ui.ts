@@ -244,6 +244,19 @@ function renderComposerMenu() {
 
 function composerStart() {
   var input = $("composer-text");
+  var lastPulse = 0, lastTarget = "";
+  function composing() {
+    if (!chat.agentId || document.hidden || document.activeElement !== input) return;
+    var target = { agent: chat.agentId, conversation: chat.conversation || "main" };
+    var key = JSON.stringify(target), now = Date.now();
+    if (key === lastTarget && now - lastPulse < 2000) return;
+    lastTarget = key;
+    lastPulse = now;
+    postJson("/api/composing", target, undefined, { keepEdits: true }).catch(function () {});
+  }
+  input.addEventListener("compositionstart", composing);
+  input.addEventListener("compositionupdate", composing);
+  input.addEventListener("input", composing);
   input.addEventListener("input", renderComposerMenu);
   input.addEventListener("input", forgetMentionReadiness);
   input.addEventListener("blur", resetComposerMenu);

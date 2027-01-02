@@ -193,3 +193,32 @@ test("a member takes back a waiting message of its own, or puts new words in its
     assert.equal(queue.amend("q1", "a1"), undefined, "what has gone cannot be taken back");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("composition is local to its agent, expires without a blur and never survives a restart (INV-4032)", async () => {
+  let now = at(0);
+  const deps = { path: join(tempDir("agentbox-edit-"), "queue"), now: () => now, lastPersonAt: () => undefined, answering: () => false };
+  const queue = new QuietQueue(deps);
+  const delivered: string[] = [];
+  const release = async (m: QueuedMessage) => { delivered.push(m.text); };
+  queue.door("tell", release);
+  queue.editing("a", "main");
+  for (const text of ["one", "two", "three"]) {
+    assert.equal(queue.holds("main", "a"), true);
+    queue.hold({ agentId: "a", conversation: "main", text, via: "tell" });
+  }
+  assert.equal(queue.holds("main", "b"), false);
+  assert.equal(queue.holds("other", "a"), false);
+  now += 5000;
+  queue.editing("a", "main");
+  now += 2000;
+  assert.equal(await queue.sweep(), 0);
+  now += 4000;
+  assert.equal(await queue.sweep(), 3);
+  assert.deepEqual(delivered, ["one", "two", "three"]);
+  queue.editing("a", "main");
+  queue.hold({ agentId: "a", conversation: "main", text: "restart", via: "tell" });
+  const restarted = new QuietQueue(deps);
+  restarted.door("tell", release);
+  assert.equal(await restarted.sweep(), 1);
+  assert.equal(delivered.at(-1), "restart");
+});

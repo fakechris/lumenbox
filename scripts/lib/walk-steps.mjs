@@ -76,7 +76,12 @@ export const STEPS = [
       const mainUsage = () => c.get("/api/conversation-usage?agent=" + c.meta.agent + "&conversation=main");
       const totals = async () => (await c.get("/api/usage-report?f.kind=turn&f.kind=brief")).totals;
       const before = await totals(), original = await mainUsage();
+      await main.focus();
+      const pulse = page.waitForResponse(r => r.url().endsWith("/api/composing"), { timeout: 5000 });
+      await main.dispatchEvent("compositionstart");
       await main.fill("SC-DRAFT");
+      const activity = await pulse;
+      if (!activity.ok() || Object.keys(activity.request().postDataJSON()).sort().join() !== "agent,conversation") throw new Error("composer activity must carry only its target");
       const source = page.locator("#view [data-side-point]").filter({ hasText: "SC-ALPHA" }).first();
       // A redraw can replace the hovered message before its actions become clickable.
       // Reacquire hover only before the click. Never repeat the action itself.
