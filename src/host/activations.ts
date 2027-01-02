@@ -33,7 +33,7 @@ interface Named { subject: string; name: string }
 interface Stamp { at: string; source: DirectorySource }
 
 export type ActivationEvent =
-  | (Stamp & Named & { type: "activate-person"; by: string; role: Role; listed: boolean })
+  | (Stamp & Named & { type: "activate-person"; by: string; role: Role; listed: boolean; /** The departments the directory had them in then, by name. */ departments?: string[] })
   | (Stamp & {
       type: "activate-department"; by: string; role: Role; department: { vendorId: string; name: string }; includeSub: boolean; count: number; alreadyActive: number; people: Named[];
       /** What the Admin was shown and confirmed before the press (INV-2220): the boxes it would start and what they ask of the cluster. */
@@ -307,8 +307,8 @@ export class Activations {
     return left ? "left" : "listed";
   }
 
-  activatePerson(source: DirectorySource, person: Named, role: Role, by: string, listed: boolean): void {
-    this.record({ type: "activate-person", source, subject: person.subject, name: person.name, role, by, listed });
+  activatePerson(source: DirectorySource, person: Named, role: Role, by: string, listed: boolean, departments: string[] = []): void {
+    this.record({ type: "activate-person", source, subject: person.subject, name: person.name, role, by, listed, ...(departments.length > 0 ? { departments } : {}) });
   }
 
   /**

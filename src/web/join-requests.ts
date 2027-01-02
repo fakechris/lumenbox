@@ -11,7 +11,7 @@
 import { join } from "node:path";
 import { ADMINISTRATION_LEDGER } from "../host/admin-ledger.ts";
 import { type Activations, type JoinRequest, REASON_MAX } from "../host/activations.ts";
-import type { DirectorySnapshot, DirectorySource } from "../host/directory.ts";
+import type { DirectoryPerson, DirectorySnapshot, DirectorySource } from "../host/directory.ts";
 import { ledgerLines } from "../host/ledger-store.ts";
 import type { Principals } from "../host/principals.ts";
 import type { OnboardingDeps } from "./activation-progress.ts";
@@ -59,12 +59,16 @@ const adminNamed = (principals: Pick<Principals, "byId">, by: string | undefined
   return name === undefined ? {} : { by: name };
 };
 
+/** The departments the directory has somebody in, by name. */
+export const departmentNames = (snapshot: DirectorySnapshot | undefined, row: DirectoryPerson | undefined): string[] =>
+  (row?.departmentVendorIds ?? []).flatMap(id => snapshot?.departments.find(each => each.vendorId === id)?.name || []);
+
 const MADE = { activation: "now", "first-use": "first-use", never: "self" } as const;
 
 export function requestFacts(source: DirectorySource, request: JoinRequest, snapshot: DirectorySnapshot | undefined, deps: RequestFactsDeps) {
   const { activations, principals } = deps, identity = `${source.channelId}:${request.subject}`;
   const row = snapshot?.people.find(person => person.vendorSubject === request.subject);
-  const departments = (row?.departmentVendorIds ?? []).flatMap(id => snapshot?.departments.find(each => each.vendorId === id)?.name || []);
+  const departments = departmentNames(snapshot, row);
   const before = activations.activation(source, request.subject), refused = activations.refusals(source, request.subject);
   const person = before?.principalId ?? identity;
   const removed = before === undefined || before.leftAt !== undefined ? undefined : deps.removal?.(person, before.at);

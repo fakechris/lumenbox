@@ -114,7 +114,7 @@ const labels = {home:"{{ui.org.console.overview}}",approvals:"{{ui.org.console.a
   delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
   sessions:"{{ui.org.console.sessions}}",directory:"{{ui.org.console.directory-duty}}",selection:"{{ui.org.console.selection}}",
   assets:"{{ui.org.console.assets}}",work:"{{ui.org.console.work}}",budget:"{{ui.org.console.budget}}",
-  quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}",audit:"{{ui.org.console.audit}}"};
+  quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}"};
 const dutyKeys=${JSON.stringify(ADMIN_SCOPES)},allowed=${JSON.stringify(scopes ?? null)};
 const pages=Object.fromEntries(Object.entries(labels).filter(([key])=>allowed?allowed.includes(key):!["directory","selection"].includes(key)));
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
@@ -468,12 +468,11 @@ async function draw(message=""){
       if(id===generation)(key==="storage"?storageView:quotasView)(data);
       return;
     }
-    const related={people:"access",join:"enrol",assets:"skills",boxes:"resources",audit:"events",budget:"access"};
+    const related={people:"access",join:"enrol",assets:"skills",boxes:"resources",budget:"access"};
     if(pages[related[key]])link(panel,pages[related[key]]+" →","#"+related[key]);
     if(key==="budget")return await budgetView(id);
     if(key==="assets")return await assetView(id);
     if(key==="work")return await workView(id);
-    if(key==="audit")return await auditView();
     if(key==="join"){
       const [d,team]=await Promise.all([api("activations?channelId="+encodeURIComponent(door)),api("people")]);
       const list=[];
@@ -515,7 +514,7 @@ if(pages.approvals){
   setInterval(refreshWaiting,30000);
   document.querySelector('nav a[href="#approvals"]').onclick=()=>{if(location.hash==="#approvals"&&!writing)draw()};
 }
-document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";auditFilters={};draw()};draw();
+document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";draw()};draw();
 </script></html>`, locale);
 }
 

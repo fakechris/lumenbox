@@ -43,7 +43,7 @@ export interface AuditExportDeps {
   log?(line: string): void;
   now?(): number;
   /** One page of the timeline (`auditTimeline`), with who and which sandboxes the filters can choose, by name. */
-  timeline?(query: AuditQuery): Promise<AuditPage & { people: { id: string; name: string }[]; boxes: { id: string; name: string }[] }>;
+  timeline?(query: AuditQuery): Promise<Omit<AuditPage, "former"> & { people: { id: string; name: string; former?: true }[]; boxes: { id: string; name: string }[] }>;
 }
 
 /** Settings → Audit's three routes; false for any other. */
@@ -103,10 +103,11 @@ export function organisationAuditStream(home: string, registry: OrganisationExpo
 }
 
 /** The timeline over this installation's ledgers, with people, agents and sandboxes by name. */
-export function organisationAuditTimeline(home: string, registry: Pick<AgentRegistry, "has" | "get" | "boxById" | "listBoxes">, people: Pick<Principals, "byId" | "list">,
+export function organisationAuditTimeline(home: string, registry: Pick<AgentRegistry, "has" | "get" | "boxById" | "listBoxes">, people: Pick<Principals, "byId" | "list" | "signedIn">,
   vaultHeld: () => ReadonlyMap<string, string>): NonNullable<AuditExportDeps["timeline"]> {
   const names: TimelineNames = {
     person: id => people.byId(id)?.name,
+    holder: signIn => { const now = people.signedIn(signIn); return now === undefined ? undefined : { id: now.id, name: now.name }; },
     agent: id => (registry.has(id) ? { name: registry.get(id).profile.name, ...(registry.get(id).profile.boxId !== undefined ? { box: registry.get(id).profile.boxId! } : {}) } : undefined),
     box: id => {
       const box = registry.boxById(id);
@@ -114,9 +115,13 @@ export function organisationAuditTimeline(home: string, registry: Pick<AgentRegi
     },
   };
   // Every sandbox and person by name, as the filters offer them: that a sandbox exists and whose it is is administration (docs/111 §1).
-  return async query => ({
-    ...(await auditTimeline(home, query, names, heldOf(home, vaultHeld))),
-    people: people.list().map(person => ({ id: person.id, name: person.name })),
-    boxes: registry.listBoxes().map(box => ({ id: box.id, name: box.name })),
-  });
+  return async query => {
+    const { former, ...page } = await auditTimeline(home, query, names, heldOf(home, vaultHeld));
+    return {
+      ...page,
+      // Also whoever was turned down or removed: their request and what was decided about it are looked up by their name.
+      people: [...people.list().map(person => ({ id: person.id, name: person.name })), ...former.map(person => ({ ...person, former: true as const }))],
+      boxes: registry.listBoxes().map(box => ({ id: box.id, name: box.name })),
+    };
+  };
 }

@@ -236,6 +236,24 @@ done to, or whose personal sandbox it was, so "what happened around Ann" include
 reads of a secret — a sandbox, a kind of act (an area or one act) and the days of the window.
 "Export this window" exports the whole window (§3.1), not only the filtered lines.
 
+In an organisation this is the console's **Audit** page, for an Admin and for a member given the
+audit duty; what ran inside a sandbox is the page beside it, **Sandbox activity**.
+
+**Joining** (`src/host/audit-joining.ts`). A request and its answer are written before there is a
+roster person, under the directory's own id. The timeline reads from the ledger itself which roster
+person that became, so either person's name finds the request, the decision and a department's
+approval that covered them, also for somebody turned down or removed since, whom the filter offers
+as not a member. An approval shows the role given and the departments: for a whole department its
+name, whether its sub-departments were in it, the head count, how many were in already, and the
+first 50 people by name; for one person the departments the directory had them in then, kept on the
+line from the version after 0.5.33. A line without them says nothing about them: no department is
+read from today's directory. Before the same version the line kept the Admin's sign-in and not
+their roster id. It is shown as written, with the name of whoever holds that sign-in now beside it
+and said to be that, unless an Admin gave or took that sign-in since (`people.sign-in-link`,
+`people.sign-in-revoke`, `people.add`): then no name is given. A second answer to a request that was
+answered already changes nothing and leaves no line. Why somebody was declined is shown to Admins
+only; with the audit duty one sees that they were, by whom and when.
+
 It follows §5's two rules. A line shows nothing its reader could not see otherwise: a secret by
 name, a sandbox by name, an approval as asked, decided or used but never the command it was about,
 a memory edit as made but never its text; every value the config and the vault hold is redacted
@@ -323,7 +341,7 @@ In **Delegation**, an Admin can give a member any combination of these duties.
 | Duty | What the member can do | Limit |
 |---|---|---|
 | Quotas | Edit personal sandbox limits | No sandbox access |
-| Audit | Read the timeline | No export |
+| Audit | Read the timeline, on the same page as an Admin | No export, and not why a join request was declined |
 | Database | Read storage status and counts | No credentials or migrations |
 | Member sign-out | End another ordinary member's sessions | Excludes self and Admins, no change to membership |
 | Directory sync | Refresh an already configured directory and apply the existing departure checks | No credentials, activation or approval of a held batch |

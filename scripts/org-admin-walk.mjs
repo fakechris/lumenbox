@@ -119,7 +119,7 @@ try {
   await page.frameLocator("iframe").locator("[data-org-skills=library]").waitFor();
   const editorErrors=[];
   page.on("pageerror",error=>editorErrors.push(error.message));
-  for(const key of ['apps', 'enrol', 'access', 'credentials', 'channels', 'connections', 'advanced', 'resources', 'topology', 'supervision', 'guests', 'extensions', 'diagnostics', 'events', 'catalog', 'knowledgeItems', 'memory']){
+  for(const key of ['apps', 'enrol', 'access', 'credentials', 'channels', 'connections', 'advanced', 'resources', 'topology', 'supervision', 'guests', 'extensions', 'diagnostics', 'events', 'catalog', 'knowledgeItems', 'memory', 'audit']){
     await page.goto(base+"/admin?lang=en#"+key);
     const editor=page.frameLocator("iframe");
     await editor.locator('body[data-admin-editor="'+key+'"] #view').waitFor();
@@ -209,7 +209,7 @@ try {
   assert.equal((await member.request.post(base+"/api/admin/role",{data:{id:"fixture:Ada",role:"admin",previous:"driver"}})).status(),403);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),403);
   assert.equal((await member.request.post(base+"/api/quotas",{data:{personalBoxQuota:0}})).status(),403);
-  for(const key of ["assets","work","budget","audit","identity","models","delegations"]){
+  for(const key of ["assets","work","budget","identity","models","delegations"]){
     await checkLayout("zh","dark",360,key);
     await checkLayout("en","light",1280,key);
   }
@@ -231,8 +231,19 @@ try {
   assert.equal(await page.locator("[data-search]:visible").count(),0);
   await findBudget.fill("");
   assert.ok(await budget.isVisible());
-  await open("audit");
-  await row("spend.organisation").getByText(/123456/).first().waitFor({timeout:5000});
+  // Audit is the readable page: an act in words, and who and what by name.
+  const audit=page.frameLocator("iframe");
+  const openAudit=async()=>{await page.goto("about:blank");await page.goto(base+"/admin?lang=en#audit");await audit.locator(".event-row").first().waitFor()};
+  await openAudit();
+  await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).getByText(/123456/).first().waitFor({timeout:5000});
+  const approval=audit.locator(".event-row").filter({hasText:"let a person join"}).filter({hasText:"Ada"}).first();
+  await approval.getByText(/Owner.*as Member, department: Team/).waitFor();
+  const adaId=await audit.locator("#view select").first().locator("option").filter({hasText:/^Ada$/}).getAttribute("value");
+  await audit.locator("#view select").first().selectOption(adaId);
+  await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).first().waitFor({state:"detached"});
+  await audit.getByText(/^Ada · asked to join/).first().waitFor();
+  await approval.waitFor();
+  assert.equal(await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).count(),0);
   await open("delegations");
   const grant=row("Ada");
   await grant.getByLabel("Sandbox quotas").check();
@@ -264,6 +275,10 @@ try {
   assert.equal((await postAsMember("quotas",{personalBoxQuota:0})).status(),403);
   assert.equal((await member.request.get(base+"/api/audit")).status(),200);
   assert.equal((await postAsMember("audit/export")).status(),403);
+  await delegated.goto("about:blank");
+  await delegated.goto(base+"/admin?lang=en#audit");
+  await delegated.frameLocator("iframe").getByText(/let a person join/).first().waitFor();
+  assert.equal(await delegated.frameLocator("iframe").getByRole("button",{name:"Export this window"}).count(),0);
   assert.equal((await member.request.get(base+"/api/admin/storage")).status(),200);
   assert.equal((await update([],["audit","storage"])).status(),200);
   assert.equal((await member.request.get(base+"/admin")).status(),403);
@@ -506,20 +521,17 @@ try {
     docker("exec","-u","box",box.name,"sh","-c","test ! -e /home/box/.config/example-session && test -e /home/box/work/example-document");
     console.log("Docker handover verified: old profile marker cleared and work retained");
   }
-  await open("audit");
-  for(const act of ["people.delegate","people.undelegate","channel.save","model.settings","people.role","quota.default","quota.department","quota.person"]){
-    await page.getByText(act,{exact:true}).first().waitFor();
+  await openAudit();
+  for(const words of ["gave a person admin duties","took admin duties from a person","saved a channel","changed model settings","changed a role","changed the default sandbox quota","changed a department's sandbox quota","changed a person's sandbox quota"]){
+    await audit.getByText(words).first().waitFor();
   }
-  const dates=page.locator('input[type="datetime-local"]');
-  await dates.first().fill("2030-01-01T00:00");
-  await dates.last().fill("2020-01-01T00:00");
-  await page.getByRole("button",{name:"Search",exact:true}).click();
-  await page.locator("#notice[role=alert]").waitFor();
-  assert.equal(await page.getByText("quota.default",{exact:true}).count(),0);
-  await dates.first().fill("");
-  await dates.last().fill("2099-01-01T00:00");
-  await page.getByRole("button",{name:"Search",exact:true}).click();
-  await page.getByText("quota.default",{exact:true}).first().waitFor();
+  const [since,until]=[audit.locator("#view input[type=date]").first(),audit.locator("#view input[type=date]").last()],today=await until.inputValue();
+  await until.fill("2020-01-01");
+  await audit.locator(".setting-error").waitFor();
+  assert.equal(await audit.locator(".event-row").count(),0);
+  await until.fill(today);
+  assert.ok((await since.inputValue())<today);
+  await audit.getByText("changed the default sandbox quota").first().waitFor();
   if(databaseAt(home)?.config.backend===engine){
     const db=databaseAt(home);
     assert.equal((await admin.request.get(base+"/readyz")).status(),200);

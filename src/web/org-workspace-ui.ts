@@ -17,6 +17,7 @@ export const WORKSPACES = {
   guests: ["guests","ui.org.console.panel.guests"],
   extensions: ["skills","ui.org.console.panel.extensions"],
   diagnostics: ["system","ui.org.console.panel.diagnostics"],
+  audit: ["audit","ui.org.console.audit"],
   events: ["audit","ui.org.console.panel.events"],
 } as const;
 
@@ -117,7 +118,9 @@ function startOrgEditor(){
   view.textContent=t("ui.next.auto.reading");
   Promise.all([getJson("/api/me"),getJson("/api/setup")]).then(function (got) {
     settings.me=got[0];settings.setup=got[1];
-    if(!canOperateInstallation() || !isOrganisation())throw new Error(t("ui.next.orgSkills.reviewPermission"));
+    // Audit is also read by a member given that duty; what of it they get is the server's to say.
+    var mayOpen=canOperateInstallation() || (key==="audit" && settings.me.delegatedAdmin);
+    if(!mayOpen || !isOrganisation())throw new Error(t("ui.next.orgSkills.reviewPermission"));
     orgEditor=key;selectView("settings",routes[key]);
     editsStart();
     if(key==="memory")loadLimits();
