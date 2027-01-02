@@ -26,7 +26,7 @@ import { enrol, type Enrolled } from "../host/enrolment.ts";
 import type { DirectoryCredentials } from "../channels/directory-sources.ts";
 import { apiError } from "./api-error.ts";
 import { estimateOf, progress, retryBoxes, type OnboardingDeps } from "./activation-progress.ts";
-import { type AnsweredAlready, decidedAlready, heldAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
+import { type AnsweredAlready, decidedAlready, departmentNames, heldAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
 import type { JoinStanding } from "./join-waits.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
@@ -123,12 +123,12 @@ export function admission(deps: AdmissionDeps) {
    * approval of a request that came from a chat.
    */
   function activatePerson(source: DirectorySource, subject: string, role: Role, by: string): { state: "active"; already: boolean } | undefined {
-    const row = snapshotOf(source)?.people.find(person => person.vendorSubject === subject);
+    const snapshot = snapshotOf(source), row = snapshot?.people.find(person => person.vendorSubject === subject);
     const asked = activations.requests(source).find(request => request.subject === subject);
     if (row === undefined && asked === undefined) return undefined;
     const already = stateOf(source, subject) === "active";
     if (!already) {
-      activations.activatePerson(source, { subject, name: row?.name ?? asked!.name }, role, by, row !== undefined);
+      activations.activatePerson(source, { subject, name: row?.name ?? asked!.name }, role, by, row !== undefined, departmentNames(snapshot, row));
       deps.log(`activated: ${identityOf(source, subject)} (${row?.name ?? asked!.name}) as ${role} by ${by}`);
       activated(source, by);
     }

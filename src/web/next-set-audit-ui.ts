@@ -97,22 +97,49 @@ function auditItemLine(thing) {
   return "· " + thing.title + (thing.action ? " — " + t("ui.next.manage.act." + thing.action) : "") + (outcome ? " (" + outcome + (thing.detail ? ": " + thing.detail : "") + ")" : "");
 }
 
+/** A role by the word the console uses for it; anything else as written. */
+function auditRoleWords(role) { return { driver: t("ui.org.console.member"), viewer: t("ui.org.console.viewer"), admin: t("ui.org.console.admin") }[role] || role; }
+/** Who did it: a person or an agent by name, the directory or the server by what it is, else what the line holds. */
+function auditWho(row) {
+  if (row.byHolder) return t("ui.next.audit.bySignIn", { name: row.byHolderName, id: row.by });
+  if (row.byName) return row.byName;
+  var by = row.by || (row.act === "activation.enrolled" ? "server" : ""), words = t("ui.next.audit.by." + by);
+  return by ? auditKnown(words) ? words : by : t("ui.next.audit.nobody");
+}
+/** The one person an act on a list covered: then the line is about them. */
+function auditOnly(row) { return !row.person && row.count === 1 && row.people && row.people.length === 1 ? row.people[0] : null; }
+/** What a line of the joining record says beside who and whom: the role given, where, how many, and why. */
+function auditJoining(row) {
+  if (row.act.indexOf("activation.") !== 0) return [row.note];
+  var n = auditOnly(row) ? undefined : row.count;
+  return [row.role ? t("ui.next.audit.asRole", { role: auditRoleWords(row.role) }) : "", row.departments ? t("ui.next.audit.department", { name: row.departments.join(" / ") }) : "",
+    row.includeSub ? t("ui.next.audit.withSub") : "", n === undefined ? "" : t(n === 1 ? "ui.next.audit.person1" : "ui.next.audit.people", { n: n }),
+    row.alreadyActive ? t("ui.next.audit.alreadyIn", { n: row.alreadyActive }) : "", row.unlisted ? t("ui.next.audit.unlisted") : "",
+    row.held ? t("ui.next.directory.held." + row.held) : "", row.note ? row.act === "activation.dismiss" ? t("ui.next.audit.reason", { reason: row.note }) : row.note : ""];
+}
+
 /** One line: who · did what · to whom (before → after), a word more; under it when, where and which ledger. */
 function auditRowLine(row) {
-  var item = el("div", "row"), body = el("span", "body"), who = row.byName || row.by || t("ui.next.audit.nobody");
+  var item = el("div", "row"), body = el("span", "body"), who = auditWho(row);
   item.classList.add("event-row");
   // The person it was done to, unless that is who did it (a sign-in, a desktop one opened oneself).
-  var whom = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
+  var only = auditOnly(row), whom = [only ? only.name || only.id : row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
     row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");
-  var more = [row.phase ? t("ui.next.audit.phase." + row.phase) : "", row.note,
+  var more = [row.phase ? t("ui.next.audit.phase." + row.phase) : ""].concat(auditJoining(row), [
     row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
-    row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
-  var said = who + " · " + auditActWords(row.act, row.requestedMode) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
+    row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""]).filter(Boolean).join(", ");
+  var roles = /^people\\.(add|role|remove)$/.test(row.act), was = roles ? auditRoleWords(row.before) : row.before, now = roles ? auditRoleWords(row.after) : row.after;
+  var said = who + " · " + auditActWords(row.act, row.requestedMode) + (whom ? " · " + whom : "") + (was || now ? " (" + (was || "—") + " → " + (now || "—") + ")" : "") + (more ? " — " + more : "");
   body.appendChild(el("div", "title", said));
   if (row.act === "vault.read" || row.act === "vault.read-refused") {
     var use = row.secretUse === "sandbox" ? "useSandbox" : row.secretUse === "host" ? "useHost" : "useUnknown";
     body.appendChild(el("div", "why", [t("ui.next.audit." + use), row.viaScope ? t("ui.next.audit.useScope") : "",
       row.requestId ? "" : t("ui.next.audit.noRequest")].filter(Boolean).join(" · ")));
+  }
+  // Whom an act on many covered, by name: the first of them, and how many more.
+  if (!only && row.people && row.people.length) {
+    var names = row.people.map(function (each) { return each.name || each.id; }).join(", "), rest = row.count - row.people.length;
+    body.appendChild(el("div", "why", t(rest > 0 ? "ui.next.audit.namesMore" : "ui.next.audit.names", { names: names, n: rest })));
   }
   (row.items || []).forEach(function (thing) { body.appendChild(el("div", "why", auditItemLine(thing))); });
   body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address,
@@ -143,7 +170,9 @@ function auditTimelineBlock() {
   }
   box.appendChild(head);
   box.appendChild(el("p", "guidance", t("ui.next.audit.timeline.why")));
-  fields.appendChild(auditSelect(t("ui.next.audit.person"), auditView.person, auditView.people, function (value) { auditFilter("person", value); }));
+  fields.appendChild(auditSelect(t("ui.next.audit.person"), auditView.person, auditView.people.map(function (each) {
+    return each.former ? { id: each.id, name: t("ui.next.audit.former", { name: each.name }) } : each;
+  }), function (value) { auditFilter("person", value); }));
   fields.appendChild(auditSelect(t("ui.next.audit.sandbox"), auditView.box, auditView.boxes, function (value) { auditFilter("box", value); }));
   fields.appendChild(auditSelect(t("ui.next.audit.kind"), auditView.kind, auditView.kinds.map(function (kind) {
     return { id: kind, name: auditAreaWords(kind) };
@@ -202,7 +231,10 @@ function auditExportBlock() {
 }
 
 function renderAuditPane(view) {
-  if (typeof renderSandboxAuditBlock === "function") {
+  // In the console the two are pages of their own: Audit, and what ran in a sandbox.
+  var page = typeof orgEditor !== "undefined" ? orgEditor : "";
+  if (page === "events") { view.appendChild(renderSandboxAuditBlock()); return; }
+  if (!page && typeof renderSandboxAuditBlock === "function") {
     var tabs = el("div", "settings-subtabs");
     [["admin", t("ui.next.audit.tab.admin")], ["sandbox", t("ui.next.audit.tab.sandbox")]].forEach(function (pair) {
       var btn = el("button", "seg", pair[1]);
@@ -224,6 +256,8 @@ function renderAuditPane(view) {
   }
   var timeline = auditTimelineBlock();
   timeline.id = "org-admin-audit"; timeline.setAttribute("tabindex", "-1");
-  view.appendChild(auditExportBlock()); view.appendChild(timeline);
+  // Somebody given only the duty of reading this takes no package away (docs/111 §3.1): the server refuses it, and it is not offered.
+  if (canOperateInstallation()) view.appendChild(auditExportBlock());
+  view.appendChild(timeline);
 }
 `;

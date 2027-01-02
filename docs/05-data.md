@@ -576,7 +576,7 @@ not apply to another.
 
 | `type` | what it records |
 |---|---|
-| `activate-person` | an Admin (`by`) activated `subject` at `role`; `listed` says whether the directory listed them then |
+| `activate-person` | an Admin (`by`) activated `subject` at `role`; `listed` says whether the directory listed them then, and `departments` names the ones it had them in, when it had any |
 | `activate-department` | an Admin activated everybody a department listed at that moment: `department` (`vendorId`, `name`), `includeSub`, `role`, `count`, `alreadyActive`, and the `people` it covered. One line for the bulk act, never one per person. `estimate`, when boxes are made at activation: what the Admin confirmed before the press — `people`, `boxes` it starts, `outOfQuota`, one box's `memoryRequest` as the allocator places it and `memoryBytes` for all of them |
 | `request` | `subject` signed in through the door without an activation: asked to join. One per person until it is answered, however often they scan |
 | `dismiss` | an Admin declined a request: `subject`, `name`, `by` their roster id, and `reason` when one was given (one line, at most 300 characters). Only Admins read the reason: not the person, and not somebody given only the audit duty |

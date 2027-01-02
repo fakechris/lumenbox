@@ -12,6 +12,7 @@
 import { join } from "node:path";
 import { ADMINISTRATION_LEDGER, type AdminItem } from "./admin-ledger.ts";
 import { redactLine } from "./audit-export.ts";
+import { ACTIVATIONS_LEDGER, type Covered, JoiningRecord } from "./audit-joining.ts";
 import { ledgerSources, streamLines } from "./audit-package.ts";
 
 /** One line of the timeline: the act put the same way whichever ledger holds it. */
@@ -25,6 +26,12 @@ export interface AuditRow {
   /** Who did it: a roster id, `operator`, or an agent's id for what an agent did. */
   by?: string;
   byName?: string;
+  /**
+   * Who holds the sign-in `by` is, where an older line of the joining record kept the Admin's sign-in and not their roster id
+   * (before the version after 0.5.33), and no Admin moved that sign-in since. The line is as it was written; this is said beside it.
+   */
+  byHolder?: string;
+  byHolderName?: string;
   /** The person it was done to, by roster id, when it was done to a person. */
   person?: string;
   personName?: string;
@@ -43,6 +50,18 @@ export interface AuditRow {
   /** The person whose sandbox it was, when it was a personal sandbox: an agent's act is its person's to look up. */
   owner?: string;
   ownerName?: string;
+  /** Joining: the role given, the departments (the one approved as a whole, or the person's own then), and whether its sub-departments were in it. */
+  role?: string;
+  departments?: string[];
+  includeSub?: boolean;
+  /** Joining, for an act on many: how many, how many were in already, and the first of them by name (`PEOPLE_SHOWN`). */
+  count?: number;
+  alreadyActive?: number;
+  people?: Covered[];
+  /** The directory did not list them when they were approved. */
+  unlisted?: boolean;
+  /** Why a directory sync was held: `empty`, `halved`, `many`. */
+  held?: string;
   /** What it was and became, where that is a role or a setting's name: `viewer` → `driver`. */
   before?: string;
   after?: string;
@@ -78,12 +97,19 @@ export interface AuditPage {
   next?: string;
   /** The areas of the acts in the window, before the kind filter: what the kind filter can choose. */
   kinds: string[];
+  /** People the joining record names who are not on the roster, by the id their lines are found under: turned down, or removed. */
+  former: { id: string; name: string }[];
 }
+
+/** How many of the people one act covered are named on its line; its count says the rest. The person looked for is always among them. */
+export const PEOPLE_SHOWN = 50;
 
 export interface TimelineNames {
   person(id: string): string | undefined;
   agent(id: string): { name: string; box?: string } | undefined;
   box(id: string): { name: string; owner?: string } | undefined;
+  /** Who holds a sign-in now: asked only of an older joining line that kept one, and told apart from who the line names. */
+  holder?(signIn: string): { id: string; name: string } | undefined;
 }
 
 type Line = Record<string, unknown>;
@@ -97,7 +123,7 @@ const itemsOf = (value: unknown): AdminItem[] | undefined => {
 };
 
 /** The ledgers the timeline reads, and how each line becomes a row. Undefined: not an act worth a line. */
-const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Omit<AuditRow, "key" | "at" | "ledger"> | undefined> = {
+const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>, joining: JoiningRecord) => Omit<AuditRow, "key" | "at" | "ledger"> | undefined> = {
   [ADMINISTRATION_LEDGER]: line => ({
     act: text(line.act) ?? "administration", by: text(line.by), person: text(line.person), subject: text(line.subject) ?? text(line.agentId),
     ...(line.phase === "requested" || line.phase === "completed" ? { phase: line.phase, requestId: text(line.requestId),
@@ -116,9 +142,21 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Om
     door: text(line.via) ?? text(line.by), note: [text(line.mode), text(line.reason)].filter(Boolean).join(", ") || undefined,
     ...(typeof line.seconds === "number" ? { seconds: line.seconds } : {}), ...(typeof line.input === "boolean" ? { input: line.input } : {}),
   }),
-  "activations.jsonl": line => ({
-    act: `activation.${text(line.type) ?? "act"}`, by: text(line.by), person: text(line.principalId) ?? text(line.subject), note: text(line.why) ?? (line.type === "dismiss" ? text(line.reason) : undefined),
-  }),
+  [ACTIVATIONS_LEDGER]: (line, _approvals, joining) => {
+    const type = text(line.type) ?? "act", person = joining.about(line), people = joining.covered(line);
+    const department = text((line.department as Line | undefined)?.name);
+    const departments = department !== undefined ? [department] : Array.isArray(line.departments) ? line.departments.filter((name): name is string => text(name) !== undefined) : [];
+    return {
+      act: `activation.${type === "told" && line.delivered === false ? "not-told" : type}`,
+      // Asking and the first sign-in are the person's own acts; a sync's are the directory's.
+      by: text(line.by) ?? (type === "request" || type === "admitted" ? person : ["listed", "left", "hold"].includes(type) ? "sync" : undefined),
+      person, note: text(line.why) ?? (type === "dismiss" ? text(line.reason) : undefined), door: text((line.source as Line | undefined)?.channelId),
+      role: text(line.role), ...(departments.length > 0 ? { departments } : {}), ...(line.includeSub === true ? { includeSub: true } : {}),
+      ...(people.length > 0 || typeof line.count === "number" ? { count: typeof line.count === "number" ? line.count : people.length, people } : {}),
+      ...(typeof line.alreadyActive === "number" && line.alreadyActive > 0 ? { alreadyActive: line.alreadyActive } : {}),
+      ...(type === "activate-person" && line.listed === false ? { unlisted: true } : {}), ...(type === "hold" ? { held: text(line.reason) } : {}),
+    };
+  },
   "org-skills.jsonl": line => ({
     act: `org-skill.${text(line.act) ?? "act"}`, by: text(line.by), subject: text(line.slug),
     after: typeof line.version === "number" ? `v${line.version}` : text(line.decision), note: text(line.reason),
@@ -165,6 +203,9 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
   const approvals = new Map<string, string>();
   const skillVersions = new Map<string, number>();
   const cursor = query.before === undefined ? undefined : { at: query.before.slice(0, query.before.indexOf("|")), key: query.before.slice(query.before.indexOf("|") + 1) };
+  const joining = await JoiningRecord.read(home), called = joining.names();
+  // Somebody the roster no longer holds is still called what the joining record called them.
+  const named: TimelineNames = { ...names, person: id => names.person(id) ?? called.get(id) };
   for (const [ledger, shape] of Object.entries(LEDGERS)) {
     let position = 0;
     for await (const raw of streamLines(ledgerSources(join(home, ledger)))) {
@@ -185,11 +226,15 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
       }
       const at = text(line.at);
       if (at === undefined || Number.isNaN(Date.parse(at)) || Date.parse(at) < from || Date.parse(at) > to) continue;
-      const shaped = shape(line, approvals);
+      const shaped = shape(line, approvals, joining);
       if (shaped === undefined) continue;
       if (prior !== undefined) shaped.before = "v" + prior;
-      const row = withNames({ key: `${ledger}:${position}`, at, ledger, ...defined(shaped) }, names);
-      if (query.person !== undefined && row.by !== query.person && row.person !== query.person && row.owner !== query.person) continue;
+      const row = withNames({ key: `${ledger}:${position}`, at, ledger, ...defined(shaped) }, named);
+      if (ledger === ACTIVATIONS_LEDGER && row.by !== undefined && names.person(row.by) === undefined && !joining.movedSince(row.by, at)) {
+        const holder = names.holder?.(row.by);
+        if (holder !== undefined) { row.byHolder = holder.id; row.byHolderName = holder.name; }
+      }
+      if (query.person !== undefined && ![row.by, row.byHolder, row.person, row.owner].includes(query.person) && !row.people?.some(each => each.id === query.person)) continue;
       if (query.box !== undefined && row.box !== query.box && !row.items?.some(item => item.box === query.box)) continue;
       kinds.add(row.act.split(".")[0]!);
       if (query.kind !== undefined && row.act !== query.kind && !row.act.startsWith(`${query.kind}.`)) continue;
@@ -198,8 +243,9 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
     }
   }
   rows.sort(newer);
-  const page = rows.slice(0, limit).map(row => redacted(row, held));
-  return { rows: page, ...(rows.length > limit ? { next: cursorOf(page.at(-1)!) } : {}), kinds: [...kinds].sort() };
+  const page = rows.slice(0, limit).map(row => redacted(withPeople(row, named, query.person), held));
+  return { rows: page, ...(rows.length > limit ? { next: cursorOf(page.at(-1)!) } : {}), kinds: [...kinds].sort(),
+    former: [...called].filter(([id]) => names.person(id) === undefined).map(([id, name]) => ({ id, name })) };
 }
 
 /** The fields a ledger had: an absent one is not written as undefined. */
@@ -222,6 +268,13 @@ function withNames(row: AuditRow, names: TimelineNames): AuditRow {
     if (entry?.owner !== undefined) { out.owner = entry.owner; const name = names.person(entry.owner); if (name !== undefined) out.ownerName = name; }
   }
   return out;
+}
+
+/** The people an act covered, each by name, and no more of them than a line can show: the one looked for first. */
+function withPeople(row: AuditRow, names: TimelineNames, wanted: string | undefined): AuditRow {
+  if (row.people === undefined) return row;
+  const people = [...row.people.filter(each => each.id === wanted), ...row.people.filter(each => each.id !== wanted)].slice(0, PEOPLE_SHOWN);
+  return { ...row, people: people.map(({ id, name }) => { const now = names.person(id) ?? name; return { id, ...(now !== undefined ? { name: now } : {}) }; }) };
 }
 
 /** A row with every held value taken out, field by field. */

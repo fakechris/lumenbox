@@ -1,0 +1,2 @@
+section: People
+In Organisation admin, Audit is now the readable page: names, filters to choose from, and the export. What ran inside a sandbox stays under Sandbox activity. An approval shows the role given, the department and, for a whole department, how many people and who. Choosing a person finds their request to join and what was decided about it, whether you choose the one who asked or the Admin who answered, and also people who were declined or removed since. A member given the audit duty reads the same page, without the export and without the reasons for declining.

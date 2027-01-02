@@ -60,41 +60,6 @@ function ticketsView(tickets){
     link(r,pages.audit,"#audit");
   }
 }
-let auditFilters={};
-function auditView(){
-  const head=row("{{ui.org.console.find-events}}");
-  const person=field(head,"{{ui.org.console.person-id}}"),box=field(head,"{{ui.org.console.box-id}}"),kind=field(head,"{{ui.org.console.event-kind}}");
-  const from=field(head,"{{ui.org.console.from}}"),to=field(head,"{{ui.org.console.until}}");
-  from.type=to.type="datetime-local";
-  for(const [key,input] of Object.entries({person,box,kind,from,to})){
-    input.value=auditFilters[key]||"";
-    input.oninput=()=>{auditFilters[key]=input.value};
-  }
-  const range=()=>({from:from.value?new Date(from.value).toISOString():"",to:to.value?new Date(to.value).toISOString():""});
-  let seq=0;
-  async function search(){
-    const n=++seq;
-    panel.replaceChildren(head);
-    const q=new URLSearchParams({person:person.value.trim(),box:box.value.trim(),kind:kind.value.trim(),...range(),limit:"200"});
-    const {rows}=await api("audit?"+q);
-    if(!head.isConnected||n!==seq)return;
-    if(!rows.length)add(panel,"p","{{ui.org.console.no-records}}");
-    for(const x of rows){
-      const change=x.before||x.after?[x.before||"—",x.after||"—"].join(" → "):x.requestedMode;
-      const phase=x.phase==="requested"?"{{ui.next.audit.phase.requested}}":x.phase==="completed"?"{{ui.next.audit.phase.completed}}":"";
-      row(x.act,[phase,new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.act==="activation.dismiss"?x.note:"",x.requestId].filter(Boolean).join(" · "));
-    }
-    if(rows.length===200)add(panel,"p","{{ui.org.console.narrow}}");
-  }
-  action(head,"{{ui.next.search.go}}",search);
-  if(!allowed)action(head,"{{ui.org.console.export}}",async b=>{
-    const windowRange=range();
-    if(!windowRange.from||!windowRange.to||from.value>to.value)throw Error("{{ui.org.console.dates}}");
-    if(await confirmAction(b,"{{ui.org.console.export-note}}"))
-      location.assign((await api("audit/export",windowRange)).url);
-  });
-  return search();
-}
 async function workView(id){
   const [data,inventory,{paused}]=await Promise.all([api("admin/operations"),api("personal-boxes/admin"),api("agents/pauses")]);
   if(id!==generation)return;

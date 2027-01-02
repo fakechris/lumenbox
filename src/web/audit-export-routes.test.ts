@@ -39,7 +39,7 @@ test("an Admin's export is written to the ledger first, and its link works once,
       refusedAdmin: () => { if (admin) return false; sent.push({ status: 403, body: { code: "role-needed" } }); return true; },
       admin: () => admin && !dutyOnly, caller, record, readJson: async () => ({ from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z" }),
       send: (status, body) => sent.push({ status, body }), stream: organisationAuditStream(home, registry, () => new Map()),
-      timeline: organisationAuditTimeline(home, registry, { byId: id => (id === "p-ann" ? { name: "Ann" } as never : undefined), list: () => [{ id: "p-ann", name: "Ann" } as never] }, () => new Map()),
+      timeline: organisationAuditTimeline(home, registry, { byId: id => (id === "p-ann" ? { name: "Ann" } as never : undefined), list: () => [{ id: "p-ann", name: "Ann" } as never], signedIn: () => undefined }, () => new Map()),
     });
     const timeline = async (caller: string, query = "") => { await auditExportRoute("GET /api/audit", new URL(`http://x/api/audit${query}`), response().res, deps(caller)); return sent.at(-1)!; };
     const post = (caller: string, record?: AuditExportDeps["record"]) => auditExportRoute("POST /api/audit/export", new URL("http://x/api/audit/export"), response().res, deps(caller, record));

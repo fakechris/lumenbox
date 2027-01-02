@@ -115,7 +115,7 @@ Every pane's `.settings-stage` is built strictly from these canonical primitives
 | **Skills, org skill library & teaching drafts** (`/api/skills/health`, `/api/org-skills`, `/api/teaching-drafts`) | **Settings → Skills** (sub-tabs: Installed, Shared catalog, Teaching drafts, Org library) | The bottom of **Settings → System** |
 | **Sandboxes, devices, network & quotas** (`/api/boxes`, `/api/browser-sites`, `/api/quotas`, `/api/nodes`) | **Settings → Sandboxes** (sub-tabs: Overview & devices, Environment & network, Quotas & nodes) | Hardcoded unavailable placeholder cards or host process diagnostics |
 | **Everyday credentials & API keys** (`/api/secure-store`) | **Settings → Secrets** | Duplicated without cross-link |
-| **Audit ledgers** (`/api/audit`, `/api/xwatchdog/events`) | **Settings → Audit** (sub-tabs: Administration ledger, Sandbox commands & windows) | Split across two panes under the same word *Audit* |
+| **Audit ledgers** (`/api/audit`, `/api/xwatchdog/events`) | **Settings → Audit** (sub-tabs: Administration ledger, Sandbox commands & windows); in an organisation the console's **Audit** and **Sandbox activity** pages | Split across two panes under the same word *Audit* |
 | **System runtime, Usage/Health gateways, exceptions, event intake, execution/archive governance & host diagnostics** | **Settings → System** (sub-tabs: Overview & reports, Event intake, Governance & diagnostics) | Scattered across Sandboxes or naked lists |
 
 ## 6. Controlled terminology (ASD-STE100 alignment)

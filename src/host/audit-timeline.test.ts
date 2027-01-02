@@ -133,3 +133,51 @@ test("skill updates and rollbacks show the preceding live version across the aud
     [undefined, "v8"], [undefined, "v4"], [undefined, undefined], ["v2", "v3"], ["v1", "v2"],
   ]);
 });
+
+test("joining: what was approved, for whom and why, under either person's name, also in lines older than the roster id and for people no longer on it", async () => {
+  const root = tempDir("audit-joining-"), source = { channelId: "ding", incarnation: 1, tenantKey: "k" };
+  const at = (minute: number) => new Date(Date.parse("2026-12-01T08:00:00Z") + minute * 60_000).toISOString();
+  const people = Array.from({ length: 60 }, (_, n) => ({ subject: `s${n}`, name: `Person ${n}` }));
+  const write = (admin: object[]) => {
+    writeFileSync(join(root, "administration.jsonl"), admin.map(line).join(""));
+    writeFileSync(join(root, "activations.jsonl"), [
+      { type: "request", subject: "cho", name: "Cho" },
+      // As written before 0.5.34: the Admin by their sign-in, and no department.
+      { type: "activate-person", subject: "cho", name: "Cho", role: "driver", by: "web:ana", listed: false },
+      { type: "enrolled", people: [{ subject: "cho", principalId: "p-cho" }] },
+      { type: "activate-department", by: "p-admin", role: "viewer", department: { vendorId: "7", name: "Sales" }, includeSub: true, count: 60, alreadyActive: 3, people },
+      { type: "request", subject: "zoe", name: "Zoe" },
+      { type: "dismiss", subject: "zoe", name: "Zoe", by: "p-admin", reason: "Not with us" },
+      { type: "hold", reason: "many", standing: 61, people: people.slice(0, 7) },
+      { type: "left-confirmed", by: "p-admin", count: 7, people: people.slice(0, 7) },
+    ].map((event, n) => line({ at: at(n), source, ...event })).join(""));
+  };
+  write([]);
+  const names: TimelineNames = { ...NAMES, holder: signIn => signIn === "web:ana" ? { id: "p-admin", name: "Admin" } : undefined };
+  const find = async (person: string, by = names) => (await auditTimeline(root, { person, kind: "activation" }, by)).rows.reverse();
+
+  const cho = await find("p-cho");
+  assert.deepEqual(cho.map(row => [row.act, row.personName ?? row.people?.[0]?.name]), [["activation.request", "Cho"], ["activation.activate-person", "Cho"], ["activation.enrolled", "Cho"]], "the request came before there was a roster person");
+  assert.equal(cho[0]!.by, "p-cho", "asking is their own act");
+  assert.deepEqual([cho[1]!.role, cho[1]!.unlisted, cho[1]!.departments], ["driver", true, undefined], "no department is made up for a line that has none");
+  assert.deepEqual([cho[1]!.by, cho[1]!.byName, cho[1]!.byHolder, cho[1]!.byHolderName], ["web:ana", undefined, "p-admin", "Admin"], "the line stays as written, and who holds that sign-in is said beside it");
+
+  // The Admin's own name finds every decision they made, the old one too, and the whole department is one line with its facts.
+  const admin = await find("p-admin");
+  assert.deepEqual(admin.map(row => row.act), ["activation.activate-person", "activation.activate-department", "activation.dismiss", "activation.left-confirmed"]);
+  const sales = admin[1]!;
+  assert.deepEqual([sales.role, sales.departments, sales.includeSub, sales.count, sales.alreadyActive, sales.people!.length], ["viewer", ["Sales"], true, 60, 3, 50]);
+  const last = await find("ding:s59");
+  assert.deepEqual(last.map(row => [row.act, row.people![0]!.name]), [["activation.activate-department", "Person 59"]], "whoever is looked for is among the names shown");
+  assert.deepEqual((await find("ding:s2")).map(row => [row.act, row.byName ?? row.by, row.held]), [["activation.activate-department", "Admin", undefined], ["activation.hold", "sync", "many"], ["activation.left-confirmed", "Admin", undefined]]);
+
+  // Zoe was never let in: no roster holds her, and her request and the answer are still found, by name.
+  const zoe = await find("ding:zoe"), page = await auditTimeline(root, {}, names);
+  assert.deepEqual(zoe.map(row => [row.act, row.personName, row.note]), [["activation.request", "Zoe", undefined], ["activation.dismiss", "Zoe", "Not with us"]]);
+  assert.deepEqual(page.former.filter(person => ["p-cho", "ding:zoe"].includes(person.id)), [{ id: "p-cho", name: "Cho" }, { id: "ding:zoe", name: "Zoe" }]);
+
+  // A sign-in an Admin moved since says nothing about who held it then: nobody is named for it, and nobody is found by it.
+  write([{ at: at(90), act: "people.sign-in-link", by: "p-admin", person: "p-admin", subject: "web:ana" }]);
+  assert.equal((await find("p-cho"))[1]!.byHolder, undefined);
+  assert.ok(!(await find("p-admin")).some(row => row.act === "activation.activate-person"));
+});
