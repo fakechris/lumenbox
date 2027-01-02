@@ -159,7 +159,7 @@ export function fileTold(bus: Pick<ToolContext["bus"], "heard" | "workAttention"
 
 export interface TellerDeps {
   /** What members may push unprompted in a day (INV-1576). Absent: nothing is counted. */
-  budget?: Pick<PushBudget, "admit" | "counts">;
+  budget?: Pick<PushBudget, "admit" | "counts"> & Partial<Pick<PushBudget, "reserve">>;
   gapMinutes?: number;
   now?: () => number;
   /** Held values never leave in words a person reads (INV-1360). */
@@ -228,10 +228,13 @@ export class Teller {
       ...(request.callId !== undefined ? { callId: request.callId } : {}), ...(request.turnId !== undefined ? { turnId: request.turnId } : {}), ...(request.work !== undefined ? { work: request.work } : {}),
     };
     const chatKey = this.deps.chatOf(request.conversation);
+    const slot = verdict.counted && chatKey ? this.deps.budget?.reserve?.(chatKey) : undefined;
+    if (slot === false) return back("This person's daily notification allowance is used. Keep this update in the work report.");
     const notKept = attached?.notKept ?? [], unkept = notKept.length > 0 ? { notKept } : {};
     // Once the Tell is taken, so the log line is about a file that went.
     const spend = (): void => {
-      if (verdict.counted) this.deps.budget?.admit({ agentId: request.agentId, chatKey: chatKey ?? `app:${request.conversation}`, text: told.text });
+      if (slot) slot(true, request.agentId);
+      else if (verdict.counted) this.deps.budget?.admit({ agentId: request.agentId, chatKey: chatKey ?? `app:${request.conversation}`, text: told.text });
       for (const file of notKept) this.deps.log?.(`tell: ${file.name} went to ${request.agentId}/${request.conversation} with no copy kept as sent (${file.why}); /api/v1 lists it unavailable`);
     };
     const quiet = this.deps.quiet;
@@ -243,8 +246,11 @@ export class Teller {
       spend();
       return { delivered: true, queued: held.id, where: `once that conversation is quiet, within ${quiet.capMinutes} min`, text, files: told.files, unsent: [], ...unkept };
     }
-    const carried = await this.carry(told, attached, `tell ${request.callId ?? `${key}#${before.told + 1}`}`);
-    if (typeof carried === "string") return back(carried);
+    const carried = await this.carry(told, attached, `tell ${request.callId ?? `${key}#${before.told + 1}`}`).catch(error => {
+      slot?.(false, request.agentId);
+      throw error;
+    });
+    if (typeof carried === "string") { slot?.(false, request.agentId); return back(carried); }
     // Counted only once it reached somebody: a push that failed is not attention anybody spent (INV-530).
     spend();
     return { delivered: true, where: carried.where, text: told.text, files: told.files, unsent: carried.unsent, ...unkept, at: carried.at };

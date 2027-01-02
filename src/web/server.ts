@@ -662,7 +662,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const surfaces = new SurfaceLedger(surfaceLedgerPath(), message => log(message));
   // Shared durable follow-up budget (INV-535).
   const followUps = new FollowUpBudget(join(agentboxHome(), "follow-ups.jsonl"));
-  const pushBudget = new PushBudget(join(agentboxHome(), "push-budget.jsonl")); // what an agent may push unprompted per day (INV-1576)
+  const pushBudget = new PushBudget(join(agentboxHome(), "push-budget.jsonl"), undefined, chat => reach.recipientOf(chat)); // what an agent may push unprompted per day (INV-1576)
   // One thing a member says mid-turn (Tell, INV-1853), and the queue where what nobody asked for waits for its conversation to be quiet (INV-1928).
   const unprompted = quietWiring({ path: join(agentboxHome(), "quiet-queue.jsonl"), config: speaking, budget: pushBudget, redact: text => outboundRedactor(vault.heldValues())(text), toPage: told => broadcast(told), log,
     chatOf: conversation => conversations.chatKeyFor(conversation), registry, orchestrator: () => orchestrator, chats: () => chats }), teller = unprompted.teller;
@@ -2025,6 +2025,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (chatKey in configured || now.getHours() !== DIGEST_HOUR || digestsSent.get(`held:${chatKey}`) === today) continue;
       digestsSent.set(`held:${chatKey}`, today);
       const held = pushBudget.heldFor(chatKey);
+      if (!held.length) { digestsSent.delete(`held:${chatKey}`); continue; }
       void channels.tryPushToChat(chatKey, heldSection(held, displayName), { kind: "notice", about: "held updates" }).then(result => { if (result.delivered) pushBudget.release(chatKey, held.length); else digestsSent.delete(`held:${chatKey}`); });
     }
   }, 10 * 60_000);

@@ -25,7 +25,10 @@ export const PUSHES_PER_DAY = 8;
 export const DIGEST_HOUR = 18;
 const MAX_HELD_TEXT = 2_000;
 
+export const RECIPIENT_PER_DAY = 8;
+
 export interface HeldPush {
+  recipient?: string;
   incident?: string;
   at: string;
   agentId: string;
@@ -41,8 +44,8 @@ export interface PushCounts {
 }
 
 type LedgerLine =
-  | { kind: "sent" | "exempt"; at: string; agentId: string; chatKey: string }
-  | { kind: "held"; incident?: string; at: string; agentId: string; chatKey: string; text: string }
+  | { kind: "sent" | "exempt"; recipient?: string; at: string; agentId: string; chatKey: string }
+  | { kind: "held"; recipient?: string; incident?: string; at: string; agentId: string; chatKey: string; text: string }
   | { kind: "released"; incidents?: string[]; at: string; chatKey: string; count: number }
   | { kind: "limit"; at: string; agentId: string; perDay: number | null };
 
@@ -50,7 +53,8 @@ export class PushBudget {
   private readonly lines: LedgerLine[] = [];
   private readonly limits = new Map<string, number>();
 
-  constructor(private readonly path?: string, private readonly now: () => Date = () => new Date()) {
+  constructor(private readonly path?: string, private readonly now: () => Date = () => new Date(),
+    private readonly recipientOf?: (chat: string) => string | undefined, private readonly recipientLimit = RECIPIENT_PER_DAY) {
     if (path !== undefined) this.restore(path);
   }
 
@@ -76,13 +80,38 @@ export class PushBudget {
       this.write({ kind: "exempt", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }
-    const exhausted = this.counts(input.agentId).sent >= this.perDayOf(input.agentId);
+    const recipient = this.recipientOf?.(input.chatKey);
+    const binding = recipient ? { recipient } : {};
+    const exhausted = this.counts(input.agentId).sent >= this.perDayOf(input.agentId) || this.full(recipient, at);
     if (presentation({ route: input.digest ? "digest" : "notice", exhausted }).level === strength.ordinary) {
-      this.write({ kind: "sent", at, agentId: input.agentId, chatKey: input.chatKey });
+      this.write({ kind: "sent", ...binding, at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }
-    this.write({ kind: "held", ...(input.incident ? { incident: input.incident } : {}), at, agentId: input.agentId, chatKey: input.chatKey, text: input.text.slice(0, MAX_HELD_TEXT) });
+    this.write({ kind: "held", ...binding, ...(input.incident ? { incident: input.incident } : {}), at, agentId: input.agentId, chatKey: input.chatKey, text: input.text.slice(0, MAX_HELD_TEXT) });
     return "hold";
+  }
+
+  private readonly inFlight = new Set<{ recipient: string }>();
+
+  private full(recipient: string | undefined, at: string): boolean {
+    if (!recipient) return false;
+    const day = this.dayOf(at);
+    const spent = this.lines.filter(row => row.kind === "sent" && row.recipient === recipient && this.dayOf(row.at) === day).length;
+    return spent + [...this.inFlight].filter(r => r.recipient === recipient).length >= this.recipientLimit;
+  }
+
+  // Tell counts only when accepted. Reserve across its asynchronous send so
+  // concurrent routines cannot spend its last slot. No attachment goes to a digest.
+  reserve(chat: string): false | undefined | ((sent: boolean, agentId: string) => void) {
+    const recipient = this.recipientOf?.(chat);
+    if (!recipient) return undefined;
+    const at = this.now().toISOString();
+    if (this.full(recipient, at)) return false;
+    const slot = { recipient };
+    this.inFlight.add(slot);
+    return (sent, agentId) => {
+      if (this.inFlight.delete(slot) && sent) this.write({ kind: "sent", recipient, agentId, chatKey: chat, at });
+    };
   }
 
   /** Today's numbers for one agent, for the settings page. */
@@ -104,7 +133,12 @@ export class PushBudget {
 
   /** What is held for one chat, oldest first. */
   heldFor(chatKey: string): HeldPush[] {
-    return this.outstanding().filter(push => push.chatKey === chatKey);
+    const pending = this.outstanding().filter(push => push.chatKey === chatKey);
+    if (!pending.length) return pending;
+    const recipient = this.recipientOf?.(chatKey);
+    // Releases consume a FIFO prefix. Never skip past a changed binding.
+    const boundary = pending.findIndex(push => push.recipient && push.recipient !== recipient);
+    return boundary < 0 ? pending : pending.slice(0, boundary);
   }
 
   /** Marks the chat's held pushes as delivered in a digest; call only once the digest landed. */
@@ -130,7 +164,7 @@ export class PushBudget {
       if (line.kind !== "held") continue;
       const left = skip.get(line.chatKey) ?? 0;
       if (left > 0) { skip.set(line.chatKey, left - 1); continue; }
-      held.push({ ...(line.incident ? { incident: line.incident } : {}), at: line.at, agentId: line.agentId, chatKey: line.chatKey, text: line.text });
+      held.push({ ...(line.recipient ? { recipient: line.recipient } : {}), ...(line.incident ? { incident: line.incident } : {}), at: line.at, agentId: line.agentId, chatKey: line.chatKey, text: line.text });
     }
     return held;
   }
