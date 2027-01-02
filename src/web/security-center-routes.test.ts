@@ -445,7 +445,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   const runRoute = async (
     route: string,
     role: "admin" | "driver",
-    opts: { personalBoxId?: string; visibleBoxIds?: string[]; ownAgentIds?: string[]; offline?: boolean } = {},
+    opts: { personalBoxId?: string; visibleBoxIds?: string[]; ownAgentIds?: string[]; offline?: boolean; isOrganisation?: boolean } = {},
   ) => {
     let status = 0;
     let payload: any = null;
@@ -475,7 +475,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
         route,
         role,
         principalId: role === "admin" ? "u-admin" : "u-alice",
-        isOrganisation: true,
+        isOrganisation: opts.isOrganisation ?? true,
         personalBoxId: opts.personalBoxId,
         visibleBoxIds: opts.visibleBoxIds ?? ["box-alice", "box-team"],
         ownAgentIds: opts.ownAgentIds ?? ["agent-alice"],
@@ -517,13 +517,35 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   assert.equal(standing[0]!.agentId, "agent-team");
   assert.ok(ledgerActs.some(a => a.act === "permissions.reset" && a.subject === "u-alice"));
 
-  // 5. Admin clearing all sandboxes records one ledger act per affected boxId
+  // 5. In an organisation an Admin's press reaches only the Admin's own sandbox and agents, like anybody's
+  sessions.upsert({ boxId: "box-admin", display: 1, domain: "docs.example.com", origin: "https://docs.example.com", cookieCount: 1, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
+  standing.push({ fingerprint: "fp-alice-2", agentId: "agent-alice", description: "ls" }, { fingerprint: "fp-admin", agentId: "agent-admin", description: "ls" });
+  const mine = { personalBoxId: "box-admin", visibleBoxIds: ["box-admin", "box-alice", "box-team"], ownAgentIds: ["agent-admin"] };
   ledgerActs.length = 0;
-  const clearAdmin = await runRoute("POST /api/permissions/clear-browser", "admin", { personalBoxId: "box-alice", offline: false });
-  assert.equal(clearAdmin.status, 200);
-  assert.equal(clearAdmin.body.clearedCount, 2);
-  const clearedSubjects = ledgerActs.filter(a => a.act === "permissions.clear-browser").map(a => a.subject).sort();
-  assert.deepEqual(clearedSubjects, ["box-alice", "box-team"]);
+  revokedWithBy.length = 0;
+  const clearAdmin = await runRoute("POST /api/permissions/clear-browser", "admin", mine);
+  assert.equal(clearAdmin.body.clearedCount, 1);
+  assert.deepEqual(sessions.list().map(s => s.boxId).sort(), ["box-alice", "box-team"], "other people's and Team sandboxes keep their logins");
+  const resetAdmin = await runRoute("POST /api/permissions/reset", "admin", mine);
+  assert.equal(resetAdmin.body.revokedCount, 1);
+  assert.deepEqual(revokedWithBy, [{ fp: "fp-admin", by: "u-admin" }]);
+  assert.deepEqual(standing.map(s => s.agentId), ["agent-team", "agent-alice"]);
+  assert.deepEqual(ledgerActs, [{ act: "permissions.clear-browser", subject: "box-admin" }, { act: "permissions.reset", subject: "u-admin" }]);
+  assert.equal((await runRoute("GET /api/permissions", "admin", mine)).body.quickActions, "own");
+
+  // An Admin without a sandbox has nothing of their own here: nothing is touched
+  const none = { personalBoxId: undefined, ownAgentIds: [] };
+  assert.equal((await runRoute("POST /api/permissions/clear-browser", "admin", none)).body.clearedCount, 0);
+  assert.equal((await runRoute("POST /api/permissions/reset", "admin", none)).body.revokedCount, 0);
+  assert.deepEqual([sessions.list().length, standing.length], [2, 2]);
+
+  // 6. On a single-machine installation the Owner is everybody: both still act on everything
+  const owner = { personalBoxId: "box-alice", isOrganisation: false };
+  ledgerActs.length = 0;
+  assert.equal((await runRoute("GET /api/permissions", "admin", owner)).body.quickActions, "installation");
+  assert.equal((await runRoute("POST /api/permissions/clear-browser", "admin", owner)).body.clearedCount, 2);
+  assert.equal((await runRoute("POST /api/permissions/reset", "admin", owner)).body.revokedCount, 2);
+  assert.deepEqual(ledgerActs.map(a => a.subject), ["box-alice", "box-team", "all"]);
 });
 
 test("the Secure Store page sends a password as typed, spaces and all, as the server keeps it (INV-2792, INV-2822)", () => {

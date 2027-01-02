@@ -150,7 +150,7 @@ function renderPermissionsLedger(view) {
   var resetSec = el("section", "setting"), resetHead = el("div", "setting-head");
   resetHead.appendChild(el("h2", "group", t("ui.next.perm.resetTitle")));
   resetSec.appendChild(resetHead);
-  resetSec.appendChild(el("p", "why", t("ui.next.perm.resetDesc")));
+  resetSec.appendChild(el("p", "why", t(data.quickActions === "own" ? "ui.next.perm.resetDescOwn" : "ui.next.perm.resetDesc")));
   var bar = el("div", "perm-reset-bar");
   var clearBtn = el("button", permUi.confirming === "clear" ? "act-danger" : "act", t(permUi.confirming === "clear" ? "ui.next.perm.clearBrowserSure" : "ui.next.perm.clearBrowser"));
   clearBtn.addEventListener("click", function () {

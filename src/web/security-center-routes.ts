@@ -416,6 +416,10 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     return true;
   }
 
+  // Whose things the two quick actions act on. In an organisation: the caller's own sandbox and the agents in it,
+  // an Admin's press included. On a single-machine installation the Owner is everybody, so everything.
+  const wholeInstallation = admin && !ctx.isOrganisation;
+
   if (ctx.route === "GET /api/permissions") {
     const pref = deps.askModes.askMode(ctx.principalId);
     const connectors = deps.connectors({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds })
@@ -460,6 +464,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       },
       items: { connectors, websites, local, routines },
       browserSessionCount: sessions.length,
+      quickActions: wholeInstallation ? "installation" : "own",
     });
     return true;
   }
@@ -482,8 +487,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
 
   if (ctx.route === "POST /api/permissions/reset") {
     const ownAgentSet = new Set(ctx.ownAgentIds);
-    const grants = deps.standingGrants().filter(grant => (admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId)));
-    const subject = admin ? "all" : (ctx.principalId ?? "default");
+    const grants = deps.standingGrants().filter(grant => wholeInstallation || ownAgentSet.has(grant.agentId));
+    const subject = wholeInstallation ? "all" : (ctx.principalId ?? "default");
     if (ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
     const saved = deps.askModes.setAskMode(ctx.principalId, "important_only", ctx.principalId ?? "operator");
     if (saved === undefined) { ctx.send(500, apiError("security-mode-unrecorded")); return true; }
@@ -498,11 +503,9 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/permissions/clear-browser") {
-    // Members may ONLY clear their own personal sandbox; never fall back to shared/team sandboxes (INV-2793).
-    const targetSessions = deps.browserSessions().filter(s => {
-      if (admin) return true;
-      return ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId;
-    });
+    // Only the caller's own personal sandbox; never fall back to shared/team sandboxes (INV-2793).
+    const targetSessions = deps.browserSessions()
+      .filter(s => wholeInstallation || (ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId));
     const affectedBoxes = Array.from(new Set(targetSessions.map(s => s.boxId)));
     for (const boxId of affectedBoxes) {
       if (ctx.adminActRefused({ act: "permissions.clear-browser", subject: boxId })) return true;

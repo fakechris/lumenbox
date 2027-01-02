@@ -760,6 +760,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.perm.revoked": ["已撤销该长期放行", "Standing approval revoked"],
   "ui.next.perm.resetTitle": ["一键清理与恢复默认", "Quick cleanup & reset"],
   "ui.next.perm.resetDesc": ["随时清空沙盒浏览器登录态，或将默认询问策略与长期放行一键恢复初始安全状态。", "Clear sandbox browser logins at any time, or reset your default policy and standing approvals in one click."],
+  "ui.next.perm.resetDescOwn": ["清除你的沙盒里的浏览器登录态，或恢复你的默认询问策略并撤销你的智能体的长期放行。他人的沙盒和团队沙盒不受影响。", "Clear the browser logins in your own sandbox, or reset your approval policy and your own agents' standing approvals. Other people's sandboxes and Team sandboxes stay as they are."],
   "ui.next.perm.clearBrowser": ["清除沙盒浏览器 Cookie 与登录态", "Clear sandbox browser cookies & logins"],
   "ui.next.perm.clearedBrowser": ["已清除{n}个站点的沙盒浏览器登录态", "Cleared {n} sandbox browser sessions"],
   "ui.next.perm.clearedBrowserOne": ["已清除1个站点的沙盒浏览器登录态", "Cleared 1 sandbox browser session"],
