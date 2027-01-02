@@ -207,7 +207,7 @@ export interface DoorSignInDeps {
    */
   attempts?: { blocked(res: ServerResponse): number | undefined; failed(res: ServerResponse, reason: string, account?: string, counts?: boolean): void; succeeded?(res: ServerResponse, account: string): void };
   /** A device's sign-in (device-sign-in.ts): the entry takes its start once; the callback asks where the browser goes back to. */
-  device?: { take(id: string): { providerId: string } | undefined; finish(id: string, outcome: DoorOutcome): string | undefined };
+  device?: { take(id: string): { providerId: string } | undefined; finish(id: string, outcome: DoorOutcome, providerId: string): string | undefined };
 }
 
 interface PendingSignIn { channelId: string; next: string; at: number; appId: string; incarnation: number; binding: string; bootstrapCode?: string; device?: string }
@@ -295,7 +295,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
     /** Back to the app that started this sign-in, with a code or with why not; false when this is the page's own sign-in. */
     const backToApp = (outcome: DoorOutcome): boolean => {
       if (pending.device === undefined) return false;
-      const location = deps.device?.finish(pending.device, outcome);
+      const location = deps.device?.finish(pending.device, outcome, channelId);
       if (location === undefined) send(res, 400, signInRecoveryPage("sign-in-expired", localeOf(res.req, url), { setup: deps.setupPending() }), "text/html");
       else { res.writeHead(302, { location, "cache-control": "no-store" }); res.end(); }
       return true;
@@ -340,7 +340,7 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       if (admitted !== "admitted") deps.attempts?.failed(res, admitted === "asked" ? "not-activated" : "not-linked", identity, false);
       if (admitted !== "admitted" && pending.device !== undefined) {
         deps.log(`device sign-in: ${identity} via ${channelId} is not ${admitted === "asked" ? "activated" : "linked"}`);
-        backToApp(admitted === "asked" ? { kind: "asked", name: vouched.name ?? vouched.subject } : { kind: "refused", why: "not-linked" });
+        backToApp(admitted === "asked" ? { kind: "asked", identity } : { kind: "refused", why: "not-linked" });
         return;
       }
       if (admitted !== "admitted") {

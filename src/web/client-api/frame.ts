@@ -324,7 +324,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       if (match.kind === "malformed") throw new Refused("api-param-invalid", { name: match.name, why: "percent-encoded UTF-8" });
       const operation = match.operation;
       const caller = operation.auth === "credential" ? authenticate(req) : undefined;
-      limited(caller === undefined ? `address:${deps.address(req)}` : `credential:${caller.credential.id}`, caller === undefined ? limits.address : limits.credential);
+      limited(caller === undefined ? `${operation.repeats === true ? "repeats" : "address"}:${deps.address(req)}` : `credential:${caller.credential.id}`, caller === undefined ? limits.address : limits.credential);
       const checkScope = (who: Caller) => {
         if (operation.scope !== undefined && !who.credential.scopes.includes(operation.scope)) throw new Refused("api-scope-needed", { scope: operation.scope });
       };

@@ -1,13 +1,13 @@
 {
-  "api": "1.36",
-  "server": "0.5.32",
+  "api": "1.37",
+  "server": "0.5.33",
   "build": {
-    "version": "0.5.32",
-    "commit": "372a85f"
+    "version": "0.5.33",
+    "commit": "3295ffc"
   },
   "installation": {
     "mode": "organisation",
-    "id": "box_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tg",
+    "id": "box_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X-",
     "name": "box.example.test"
   },
   "capabilities": [
@@ -27,6 +27,7 @@
     "listAuthProviders",
     "startOAuth",
     "exchangeOAuthCode",
+    "checkJoinRequest",
     "describePairingCode",
     "pairDevice",
     "refreshDeviceToken",

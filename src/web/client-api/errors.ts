@@ -28,6 +28,7 @@ export const ERRORS = {
   "auth-provider-unknown": { status: 400, meaning: "No sign-in channel of this id signs a device in here; `GET /auth/providers` lists those that do." },
   "auth-redirect-invalid": { status: 400, meaning: "`redirectUri` is not an app's own address: a `lumenbox:` address, or for a desktop client `http://127.0.0.1:<port>/…`." },
   "auth-code-invalid": { status: 400, meaning: "The code is not one this server gave, was used, is over a minute old, or `codeVerifier` does not match the challenge. Start the sign-in again." },
+  "join-wait-over": { status: 400, meaning: "This wait for an Admin is over: the request is no longer waiting, seven days passed, the channel changed, or the token is not one of this server's. Sign in again." },
   "pairing-code-invalid": { status: 400, meaning: "The pairing code is not one this server showed, was used, or is over two minutes old. Show a new one on the page." },
   "refresh-superseded": {
     status: 409,

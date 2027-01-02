@@ -292,7 +292,9 @@ below.
      last thirty days from issue and never past a year from the sign-in. The step-up key is registered
      at the exchange or the pairing (`stepUpKeyId`, `stepUpPublicKey`: P-256 SPKI). Organisation pairing
      is `lumenbox://pair#server=<origin>&code=<code>`, shown after a sign-in in the last ten minutes.
-     `POST /api/v1/auth/pair/describe` says whose it is before it is spent; neither app asks it yet.
+     `POST /api/v1/auth/pair/describe` says whose it is before it is spent.
+     A phone whose person is not let in yet asks `POST /api/v1/auth/join/check` and goes in once an Admin
+     approves (docs/106 §8.1).
    - *As built (INV-2214 part 2, docs/106 §8.1):* the step-up key is the P-256 key registered at sign-in;
      the app creates it to need the person's biometrics for every use (iOS: Secure Enclave with
      `.biometryCurrentSet`; Android: StrongBox/TEE, user authentication for every use, invalidated by a

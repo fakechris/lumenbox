@@ -34,7 +34,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const busy: { token?: string; from: string } = { from: box.fresh() };
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
-    startOAuth: "state", exchangeOAuthCode: "code", describePairingCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
+    startOAuth: "state", exchangeOAuthCode: "code", checkJoinRequest: "waitToken", describePairingCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
     startSidechat: "text", sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
     startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items", recoverInboxReply: "recoveryToken",
   };
@@ -274,7 +274,8 @@ test("every error the document lists for an operation is provoked on it, and an 
       const anonymous = operation.auth === "none";
       if (!anonymous && busy.token === undefined) busy.token = (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
       const over = { from: busy.from, ...(anonymous ? {} : { token: busy.token }) };
-      const cheapest = box.op(anonymous ? "getMeta" : "getMe");
+      // What waiting phones repeat has its own count, which only it spends.
+      const cheapest = operation.repeats === true ? operation : box.op(anonymous ? "getMeta" : "getMe");
       // Not spent yet, or its window ended in between: spend it, and ask this operation again.
       for (let round = 0; round < 3; round += 1) {
         const answer = await box.call(operation, over);
@@ -310,6 +311,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "auth-provider-unknown": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, provider: "nope" } }),
     "auth-redirect-invalid": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, redirectUri: "https://evil.example/callback" } }),
     "auth-code-invalid": () => box.call(box.op("exchangeOAuthCode"), { body: WELL_FORMED.exchangeOAuthCode }),
+    "join-wait-over": () => box.call(box.op("checkJoinRequest"), { body: WELL_FORMED.checkJoinRequest }),
     "pairing-code-invalid": () => box.call(box.op("pairDevice"), { body: WELL_FORMED.pairDevice }),
     "refresh-superseded": async () => {
       const { refreshToken } = (await box.phone()).tokens;

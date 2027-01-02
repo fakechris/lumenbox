@@ -220,9 +220,17 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   const pendingExchange = await exchange(await native("ou_employee"));
   assert.equal(pendingExchange.status, 200);
   const receipt = await pendingExchange.json();
-  assert.deepEqual(Object.keys(receipt).sort(), ["message", "status"]);
+  assert.deepEqual(Object.keys(receipt).sort(), ["message", "status", "wait"]);
   assert.equal(receipt.status, "asked_to_join");
   assert.match(receipt.message, /admin/i);
+  assert.equal(receipt.wait.checkAgainInSeconds, 15);
+  const check = (waitToken: string, key?: string) => fetch(`${base}/api/v1/auth/join/check`, {
+    method: "POST", headers: { ...html, "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) },
+    body: JSON.stringify({ waitToken, platform: "ios", deviceName: "Phone" }),
+  });
+  const waiting = await check(receipt.wait.token);
+  assert.equal(waiting.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await waiting.json(), receipt, "still with the Admins: the same answer, and nothing is spent");
   const web = await signIn("ou_employee");
   assert.equal(web.status, 403);
   assert.equal(web.headers.getSetCookie().length, 0);
@@ -234,7 +242,22 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
     body: JSON.stringify({ channelId: "fixture", subject: "ou_employee", requestedAt: requests[0].at, role: "driver" }),
   })).status, 200);
   assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0 });
+  // The phone that waited goes in by itself, once; a lost answer asked for again with its key is the same one.
+  const entered = await (await check(receipt.wait.token, "join-check-0001")).json();
+  assert.deepEqual([entered.status, entered.wait, entered.me.credential.kind], ["authenticated", undefined, "device"]);
+  assert.deepEqual(await (await check(receipt.wait.token, "join-check-0001")).json(), entered);
+  assert.equal((await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${entered.tokens.accessToken}` } })).status, 200);
+  const spent = await check(receipt.wait.token);
+  assert.deepEqual([spent.status, (await spent.json()).code], [400, "join-wait-over"]);
   assert.equal((await (await exchange(await native("ou_employee"))).json()).status, "authenticated");
+  // An Admin turns a request down: the phone that waits is told it is over, and signing in asks again.
+  const declined = await (await exchange(await native("ou_second"))).json();
+  assert.equal(declined.status, "asked_to_join");
+  assert.equal((await fetch(approvals + "/dismiss", { method: "POST", headers: adminHeaders, body: JSON.stringify({ channelId: "fixture", subject: "ou_second" }) })).status, 200);
+  const again = await (await exchange(await native("ou_second"))).json();
+  assert.equal(again.status, "asked_to_join");
+  assert.equal((await (await check(declined.wait.token)).json()).code, "join-wait-over", "the request turned down, not the newer one");
+  assert.equal((await (await check(again.wait.token)).json()).status, "asked_to_join");
 
   const invite = async () => (await fetch(`${base}/api/channels/invite`, { method: "POST", headers: { authorization: "Bearer fixture", "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as Promise<{ code: string; link?: string; linkUnavailable?: string }>;
   assert.equal((await invite()).code, "invites-disabled");
@@ -647,7 +670,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
   assert.equal(stranger.status, 403, "an employee nobody linked is refused");
   assert.equal(stranger.headers.getSetCookie().length, 0);
   const strangerPage = await stranger.text();
-  assert.match(strangerPage, /Your request to join is with the Admins[\s\S]*signed in with DingTalk as union-bob[\s\S]*Once an Admin activates you/, "and told their request waits for an Admin (INV-2202)");
+  assert.match(strangerPage, /Your request to join is with the Admins[\s\S]*signed in with DingTalk as union-bob[\s\S]*Once an Admin approves/, "and told their request waits for an Admin (INV-2202)");
 
   for (const unionId of ["union-nobody", "union-eve"]) {
     const outsider = await callback(await begin(), unionId);

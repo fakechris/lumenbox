@@ -58,6 +58,9 @@ export type ClientTokenKind = Exclude<CredentialKind, "device">;
 /** What a device credential carries: everything a person's own client does, except driving a desktop, which v1 leaves to the page (docs/110 §4). */
 export const DEVICE_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(scope => scope !== "desktop:control");
 
+/** The systems a device can be. */
+export const DEVICE_PLATFORMS = ["ios", "android", "macos", "windows", "linux"] as const;
+
 /** An operation's parameter: in its path or its query. */
 export interface Param {
   name: string;

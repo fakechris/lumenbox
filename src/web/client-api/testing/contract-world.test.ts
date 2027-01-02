@@ -434,6 +434,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   recoverInboxReply: { action: "discard", recoveryToken: "0".repeat(64) },
   startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
   exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },
+  checkJoinRequest: { waitToken: "no-such-wait", deviceName: "Phone", platform: "ios" },
   describePairingCode: { code: "no-such-code" },
   pairDevice: { code: "no-such-code", deviceName: "Phone", platform: "ios" },
   refreshDeviceToken: { refreshToken: `lbxr_${"0".repeat(64)}` },
@@ -472,6 +473,13 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   exchangeOAuthCode: async box => {
     const { code, verifier } = await box.doorCode("union-dee");
     return box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "android" } });
+  },
+  // Bob asks from his phone, an Admin lets him in, and the phone's next check is the end of his sign-in.
+  checkJoinRequest: async box => {
+    const { code, verifier } = await box.doorCode("union-bob"), phone = { deviceName: "Bob's phone", platform: "ios" };
+    const asked = await (await box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, ...phone } })).json() as { wait: { token: string } };
+    new box.Principals().save([...box.roster, { id: "bob", name: "Bob", role: "driver", identities: ["ding:bob-staff"] }]);
+    try { return await box.call(box.op("checkJoinRequest"), { body: { waitToken: asked.wait.token, ...phone } }); } finally { new box.Principals().save(box.roster); }
   },
   describePairingCode: async box => box.call(box.op("describePairingCode"), { body: { code: (await box.pairingCode()).code } }),
   pairDevice: async box => box.call(box.op("pairDevice"), { body: { code: (await box.pairingCode()).code, deviceName: "Dee's tablet", platform: "ios" } }),
