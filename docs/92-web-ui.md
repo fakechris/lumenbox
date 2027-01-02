@@ -382,4 +382,5 @@ run from the page's own source. Before a change to the page ships, it is looked 
 isolated fixture, wide and narrow, light and dark. `scripts/ui-next-layout.mjs` (part of
 `npm run test:layout`, so of CI) holds the geometry in both languages at both widths: nothing wider
 than the window, the result card and the composer in their column, card buttons not overlapping or
-cut, the work panel on screen, a way back on a narrow screen.
+cut, the work panel on screen, a way back on a narrow screen. `scripts/ui-requests.mjs`, in the same
+run, has two Admins answer the same join request and the same held sync on the console's Requests page.

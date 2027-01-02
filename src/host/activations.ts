@@ -127,6 +127,11 @@ export interface JoinRequest extends Named { at: string }
 export interface JoinDecision { outcome: "approved" | "refused"; at: string; by: string; role?: Role; reason?: string }
 /** Every refusal since they were last let in: the newest, and how many. */
 export interface EarlierRefusals { at: string; by: string; reason?: string; times: number }
+/**
+ * What became of a source's last held sync, for the Admin whose page still shows it: nobody changed, or these
+ * many signed out, by an Admin or (`kept` by `sync`) by a later sync that was believed.
+ */
+export interface HoldDecision { outcome: "kept" | "ended"; at: string; by: string; count: number }
 /** The longest reason kept for a refusal. */
 export const REASON_MAX = 300;
 
@@ -174,7 +179,10 @@ export function departmentTree(snapshot: DirectorySnapshot): DepartmentNode[] {
   });
 }
 
-interface SourceState { source: DirectorySource; lastAt: string; activations: Map<string, Activation>; requests: Map<string, JoinRequest>; decided: Map<string, JoinDecision>; refused: Map<string, EarlierRefusals>; held?: HeldSync }
+interface SourceState {
+  source: DirectorySource; lastAt: string; activations: Map<string, Activation>; requests: Map<string, JoinRequest>;
+  decided: Map<string, JoinDecision>; refused: Map<string, EarlierRefusals>; held?: HeldSync; heldDecided?: HoldDecision;
+}
 
 export class Activations {
   private readonly sources = new Map<string, SourceState>();
@@ -229,8 +237,12 @@ export class Activations {
         if (activation !== undefined) { activation.principalId = person.principalId; activation.enrolledAt = event.at; if (event.migrated === true) activation.migrated = true; }
       }
     } else if (event.type === "hold") state.held = { at: event.at, reason: event.reason, standing: event.standing, people: event.people };
-    else if (event.type === "hold-dismissed") delete state.held;
+    else if (event.type === "hold-dismissed") {
+      state.heldDecided = { outcome: "kept", at: event.at, by: event.by, count: state.held?.people.length ?? 0 };
+      delete state.held;
+    }
     else if (event.type === "left-confirmed") {
+      state.heldDecided = { outcome: "ended", at: event.at, by: event.by, count: event.count };
       delete state.held;
       for (const person of event.people) { const activation = state.activations.get(person.subject); if (activation !== undefined) activation.leftAt = event.at; }
     } else {
@@ -371,6 +383,7 @@ export class Activations {
   }
 
   held(source: DirectorySource): HeldSync | undefined { return this.of(source).held; }
+  heldDecided(source: DirectorySource): HoldDecision | undefined { return this.of(source).heldDecided; }
 
   /** A sync held back. The same people for the same reason is the same hold: the hourly refresh does not write it again. */
   hold(source: DirectorySource, reason: HoldReason, standing: number, people: Named[]): void {

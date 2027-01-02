@@ -1,6 +1,6 @@
 /**
  * Settings → Team → People, the organisation's directory (INV-2202, docs/107): the departments as a
- * tree with a head count each, who asked to join, activating one person or everybody a department
+ * tree with a head count each, activating one person or everybody a department
  * lists now, syncing the directory, and who left. An Admin's block, on an organisation only.
  *
  * The tree is closed until a department is opened, and a department's people are read then, fifty
@@ -21,7 +21,7 @@ export const NEXT_SET_DIRECTORY_CSS = `
 .dept-row label, .setting .dept-row label { flex-direction: row; align-items: center; width: auto; gap: 6px; }
 .dept-row input[type="checkbox"], .setting .dept-row input[type="checkbox"] { width: auto; }
 [data-directory] p.why, [data-directory] .needbox, [data-directory] .needbox .why { white-space: normal; }
-[data-directory="held"] { margin: 8px 0; } [data-directory="held"] .acts { margin-top: 8px; flex-wrap: wrap; }
+[data-directory="waiting"] { margin: 8px 0; } [data-directory="waiting"] .acts { margin-top: 8px; }
 `;
 
 export const NEXT_SET_DIRECTORY_JS = `
@@ -135,22 +135,19 @@ function activatePerson(person, key) {
   return go;
 }
 
-/** Asked to join: signed in through the channel and waiting. Shown with the people who wrote and wait (Settings → Channels) too. */
-function joinRequestsBlock(alone) {
-  var requests = (directory.data || {}).requests || [];
-  if (directory.data === null) return directoryPending();
-  if (!requests.length) return null;
-  var box = el(alone ? "section" : "div", alone ? "setting" : "");
-  box.setAttribute("data-directory", "requests");
-  box.appendChild(el(alone ? "h2" : "h3", "group", t("ui.next.directory.asked", { n: requests.length })));
-  box.appendChild(el("p", "why", t("ui.next.directory.askedNote")));
-  requests.forEach(function (request) {
-    var line = el("div", "dept-row"), key = "r:" + request.subject, away = el("button", "act", t("ui.next.card.dismiss"));
-    line.appendChild(el("span", "grow", request.name + " · " + agoText(request.at) + (request.listed ? "" : " · " + t("ui.next.directory.notListed"))));
-    away.addEventListener("click", function () { postJson("/api/activations/dismiss", { channelId: directory.channelId, subject: request.subject }).then(loadDirectory, failed); });
-    [directoryRolePick(key), activatePerson(request, key), away].forEach(function (node) { line.appendChild(node); });
-    box.appendChild(line);
-  });
+/** People asking to join and a held sync are answered on the console's Requests page, and only there: here it is said that something waits. */
+function requestsLink() {
+  var go = el("a", "act", t("ui.next.directory.openRequests"));
+  go.href = "/admin#approvals"; go.target = "_top";
+  return go;
+}
+function requestsWaiting(data) {
+  var n = (data.requests || []).length, box = el("div", "needbox"), acts = el("div", "acts");
+  if (!n && !data.held) return null;
+  box.setAttribute("data-directory", "waiting");
+  if (n) box.appendChild(el("div", "", t("ui.org.console.join.pointer", { n: n })));
+  if (data.held) box.appendChild(el("div", "", t("ui.next.directory.held", { n: data.held.people.length })));
+  acts.appendChild(requestsLink()); box.appendChild(acts);
   return box;
 }
 
@@ -163,6 +160,7 @@ function directoryPersonRow(person) {
     line.appendChild(el("span", "why", t("ui.next.team.role." + person.role) + (person.signedIn ? "" : " · " + t("ui.next.directory.notSignedIn"))));
     return line;
   }
+  if (person.state === "asked") { line.appendChild(requestsLink()); return line; } // with the facts, beside everybody else who asks
   line.appendChild(directoryRolePick(key)); line.appendChild(activatePerson(person, key));
   return line;
 }
@@ -335,49 +333,20 @@ function directorySyncLine(data) {
   return line;
 }
 
-/** A sync that was not believed: who it would have signed out, and the Admin's two answers. Nothing has changed yet. */
-function heldSyncBox(held) {
-  var selection = directory.reads;
-  var box = el("div", "needbox"), names = held.people.map(function (person) { return person.name; }), acts = el("div", "acts");
-  var yes = el("button", "act", t("ui.next.directory.heldConfirm")), no = el("button", "act", t("ui.next.directory.heldDismiss"));
-  var answer = function (path, note) {
-    return function () {
-      if (selection !== directory.reads) return;
-      postJson(path, { channelId: directory.channelId }).then(function (got) {
-        if (selection === directory.reads) { directory.note = note(got); loadDirectory(); }
-        loadPeople();
-      }, function (error) { failed(error); if (selection === directory.reads) loadDirectory(); });
-    };
-  };
-  box.setAttribute("data-directory", "held");
-  box.appendChild(el("strong", "", t("ui.next.directory.held", { n: names.length })));
-  box.appendChild(el("div", "", t("ui.next.directory.held." + held.reason)));
-  box.appendChild(el("div", "why", names.slice(0, 20).join(", ") + (names.length > 20 ? " " + t("ui.next.directory.heldMore", { n: names.length - 20 }) : "")));
-  yes.addEventListener("click", function () {
-    var sure = el("button", "act-danger", t("ui.next.directory.heldConfirmSure", { n: names.length }));
-    sure.addEventListener("click", function () { sure.disabled = true; answer("/api/activations/held/confirm", function (got) { return t("ui.next.directory.heldDone", { n: got.left }); })(); });
-    yes.replaceWith(sure);
-  });
-  no.addEventListener("click", answer("/api/activations/held/dismiss", function () { return ""; }));
-  acts.appendChild(no); acts.appendChild(yes); box.appendChild(acts);
-  return box;
-}
-
 function directoryBlock() {
   if ((team.installation || {}).mode === "single-machine") return null;
   var data = directory.data;
   if (data === null) return directoryPending();
   if (!(data.doors || []).length || !data.channelId) return null;
-  var box = el("section", "setting"), requests = joinRequestsBlock(false), departments = data.departments || [];
+  var box = el("section", "setting"), waits = requestsWaiting(data), departments = data.departments || [];
   box.dataset.ownState = "1";
   box.setAttribute("data-directory", "tree");
   box.appendChild(el("h2", "group", t("ui.next.directory.title")));
   box.appendChild(el("p", "why", t("ui.next.directory.note")));
   box.appendChild(directorySyncLine(data));
   if (directory.note) box.appendChild(el("p", "why", directory.note));
-  if (data.held) box.appendChild(heldSyncBox(data.held));
+  if (waits) box.appendChild(waits);
   (data.unlisted || []).forEach(function (person) { box.appendChild(el("div", "needbox", t("ui.next.directory.lastAdminKept", { name: person.name }))); });
-  if (requests) box.appendChild(requests);
   var progressNow = directoryProgressBlock(); if (progressNow) box.appendChild(progressNow);
   departments.filter(function (node) { return node.parentVendorId === null; }).forEach(function (node) { box.appendChild(departmentNode(node, departments)); });
   var left = data.left || [];

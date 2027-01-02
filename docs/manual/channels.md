@@ -58,7 +58,9 @@ Channels.
   *Sandboxes made at activation* then counts them as ready, starting, queued and failed, with the
   platform's reason; *Retry* starts a failed one again, and *Tell them again* writes to somebody
   the channel could not reach. Somebody who signs in before being activated sees "Your request to join is with the
-  Admins" and waits under *Asked to join*, here and in Settings → Channels. Somebody the
+  Admins" and waits on the *Requests* page of Organisation admin. Each request shows their
+  department and job title, whether the directory lists them, whether they were declined or
+  removed before, and what access they would get; declining can carry a reason, which only Admins see. Somebody the
   directory lists who writes to the channel directly before being activated is told the same and
   is the same request; somebody it does not list is told so, and makes none.
 - **Connect a service:** Settings → Channels → Connectors → *Connect* links an outside service,

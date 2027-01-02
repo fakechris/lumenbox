@@ -216,7 +216,7 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   assert.doesNotMatch(await deniedWeb.text(), /data-page="asked-to-join"/);
   const approvals = `${base}/api/activations`;
   const adminHeaders = { authorization: "Bearer fixture", "content-type": "application/json" };
-  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0 });
+  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0, held: 0 });
   const pendingExchange = await exchange(await native("ou_employee"));
   assert.equal(pendingExchange.status, 200);
   const receipt = await pendingExchange.json();
@@ -241,7 +241,7 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
     method: "POST", headers: adminHeaders,
     body: JSON.stringify({ channelId: "fixture", subject: "ou_employee", requestedAt: requests[0].at, role: "driver" }),
   })).status, 200);
-  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0 });
+  assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0, held: 0 });
   // The phone that waited goes in by itself, once; a lost answer asked for again with its key is the same one.
   const entered = await (await check(receipt.wait.token, "join-check-0001")).json();
   assert.deepEqual([entered.status, entered.wait, entered.me.credential.kind], ["authenticated", undefined, "device"]);
@@ -586,7 +586,7 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
       body: JSON.stringify({ channelId: "ding", subject: "bob-staff", requestedAt: requests[0].at, role: "driver" }),
     });
     assert.equal(approved.status, 200);
-    assert.deepEqual(await (await fetch(activations + "?view=count", { headers })).json(), { count: 0 });
+    assert.deepEqual(await (await fetch(activations + "?view=count", { headers })).json(), { count: 0, held: 0 });
     const member = await signIn("union-bob");
     assert.equal(member.status, 302);
     const nativeMember = await (await exchange(outside, await authorize(outside, "union-bob"))).json();

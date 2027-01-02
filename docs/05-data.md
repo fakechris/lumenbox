@@ -588,7 +588,7 @@ not apply to another.
 | `left` | a sync no longer listed an activated person: the sign-in this source gave them was ended (`principalId` when they had signed in). Nothing else was changed |
 | `hold` | a sync was not believed and changed nothing: `reason` (`empty`: it listed nobody; `halved`: fewer than half the people of the one before; `many`: more than 5 people and more than 10% of the source's `standing` activations would leave) and the `people` it would have ended |
 | `hold-dismissed` | the hold was put away, `by` an Admin or by a later sync that was believed (`sync`) |
-| `left-confirmed` | an Admin (`by`) confirmed a hold: exactly its `people` left, `count` of them, as one line |
+| `left-confirmed` | an Admin (`by`) confirmed a hold: exactly its `people` left, `count` of them, as one line. What became of the last hold of a source is read from this line and the one above, to answer an Admin who still has it open |
 
 **The Admin's act makes the person** (INV-2220): the activation line is written, then
 `principals.json` gains everybody it named in one write, then `enrolled` says who was made. A

@@ -279,7 +279,7 @@ function renderDoorsPane(view) {
   if (!canOperateInstallation()) return;
   if (doors.data === null) { if (!doors.loading) loadDoors(); return; }
   if (doors.error) { view.appendChild(el("p", "setting-error", doors.error)); return; }
-  [knocksBlock(), contactsBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) {
+  [knocksBlock(), contactsBlock(), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) {
     if (block) view.appendChild(block);
   });
 }

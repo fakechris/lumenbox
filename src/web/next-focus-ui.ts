@@ -269,11 +269,12 @@ function refreshJoinRequests() {
   if (!me || me.role !== "admin" || !isOrganisation()) return clear();
   readLatest(slotIn(settings, "joinRequests"), "/api/activations?view=count", function (data) {
     if (settings.me !== me || me.role !== "admin" || !isOrganisation()) return;
-    if (!(data.count > 0)) return clear();
+    var n = data.count + data.held;
+    if (!(n > 0)) return clear();
     var label = t("ui.org.console.reviewJoin");
-    link.title = label + " · " + data.count;
+    link.title = label + " · " + n;
     link.setAttribute("aria-label", link.title);
-    link.replaceChildren(el("span", "", label), el("b", "", String(data.count)));
+    link.replaceChildren(el("span", "", label), el("b", "", String(n)));
     link.hidden = false;
   }, clear);
 }
