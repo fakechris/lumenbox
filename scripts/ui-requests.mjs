@@ -73,7 +73,7 @@ try {
     /** The console as one Admin has it open. */
     const admin = async who => {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: "light" });
-      await context.addCookies([{ name: SESSION_COOKIE, value: encodeURIComponent(makeSession(`fixture:${who}`, sessionKey(TOKEN), 0)), url: base }]);
+      await context.addCookies([{ name: SESSION_COOKIE, value: encodeURIComponent(makeSession(`fixture:${who}`, sessionKey(TOKEN), 0)), url: base }, { name: "lumen-lang", value: lang, url: base }]);
       contexts.push(context);
       const page = await context.newPage();
       page.setDefaultTimeout(15000);

@@ -159,6 +159,8 @@ try {
   await workspace.locator("#side-toggle").click();
   assert.equal(await workspace.locator("#join-requests").innerText(),"1");
   await workspace.close();
+  await open("home");
+  await page.locator(".grid a").first().waitFor();
   assert.equal(await page.locator(".grid a").count(),3);
   const checkLayout = async (lang,theme,width,key) => {
     await page.setViewportSize({width,height:800});
