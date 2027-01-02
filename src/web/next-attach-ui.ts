@@ -12,8 +12,9 @@
  * (`attachments`), and the agent is told each file's path, type and size. Nothing here names a path to the server.
  */
 import { PAGE_FILE_MAX_BYTES } from "./conversation-uploads.ts";
+import { NEXT_PASTED_CSS } from "./next-pasted-ui.ts";
 
-export const NEXT_ATTACH_CSS = `
+export const NEXT_ATTACH_CSS = `${NEXT_PASTED_CSS}
 .attachrow { max-width: 780px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
 .attachrow[hidden] { display: none; }
 .achip { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 4px 6px 4px 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); font-size: 12.5px; }
@@ -194,7 +195,7 @@ function attachStart() {
   main.addEventListener("dragover", function (event) { if (dropOk(event)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } });
   main.addEventListener("dragleave", function (event) { if (dropOk(event) && --attach.drag <= 0) leave(); });
   main.addEventListener("drop", function (event) { if (!dropOk(event)) return; event.preventDefault(); leave(); attachFiles(event.dataTransfer.files); $("composer-text").focus(); });
-  // A pasted file or screenshot is attached; words pasted with it are pasted as words.
+  // A pasted file or screenshot is attached; words pasted with it are pasted as words. Long words alone are the draft's to hold (next-pasted-ui.ts).
   $("composer-text").addEventListener("paste", function (event) {
     var data = event.clipboardData, files = data && data.files && data.files.length ? data.files : null;
     if (!files) return;

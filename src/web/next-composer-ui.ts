@@ -48,9 +48,9 @@ function forgetMentionReadiness() {
   if (dropMentionReadiness()) renderModelNotice();
 }
 
-/** Whether the box is holding anything of its own: words, a quote, files, a reply to a card, or a message on its way. */
+/** Whether the box is holding anything of its own: words, a pasted piece, a quote, files, a reply to a card, or a message on its way. */
 function composerHolds(key) {
-  return !!($("composer-text").value || attachCount() || chatComposer.quotes.has(key) || need.replying || chatComposer.pending.has(key));
+  return !!($("composer-text").value || pastedOf(key) || attachCount() || chatComposer.quotes.has(key) || need.replying || chatComposer.pending.has(key));
 }
 
 function editMessageCopy(text) {
