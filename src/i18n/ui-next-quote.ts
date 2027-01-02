@@ -8,6 +8,7 @@ export const UI_NEXT_QUOTE: Record<string, readonly [string, string]> = {
     "Counts calls made in this side chat. Earlier calls stay in the main chat. Quoted text counts toward input and cache usage as reported for each new request.",
   ],
   "ui.next.msg.sideBack": ["返回主对话", "Back to main chat"],
+  "ui.next.msg.copyPart": ["复制这一段", "Copy this part"],
   "ui.next.msg.quote": ["引用", "Quote"],
   "ui.next.msg.quotePreview": ["引用预览", "Quote preview"],
   "ui.next.msg.cancelQuote": ["移除引用", "Remove quote"],

@@ -167,11 +167,18 @@ function recallPlace() {
   if (typeof place.agent === "string" && place.agent) chat.agentId = place.agent;
 }
 
-/** What a person does with something that was said: shown on hover, never by default. */
+/**
+ * What a person does with something that was said. Shown on hover, except at the end of a reply, where it stays in view and
+ * Copy takes the whole reply (next-land-ui.ts replyClose).
+ */
 function messageTools(entry, time) {
   var bar = el("div", "msg-tools");
-  function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
-  tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
+  function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); return button; }
+  var copy = tool(t("ui.next.msg.copy"), function () {
+    var said = bar.parentNode, whole = said && said.replyText;
+    navigator.clipboard.writeText(whole || entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed);
+  });
+  if (copy.dataset) copy.dataset.copy = "1";
   if (entry.sidePoint && !watchOnly()) tool(t("ui.next.msg.branch"), function () { openSidechat(entry); });
   if (!entry.agentId || !/^(routine\\/|sidechat-)/.test(entry.conversation)) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); sideAway(); $("composer-text").focus(); });
   if (time && entry.role === "assistant") {
@@ -480,7 +487,9 @@ function drawEntries(target, entries, between, conversation, beside) {
   var who = beside ? beside.agentId : chat.agentId;
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
-  var history = consentHistory(entries), beforeEntries = target.lastChild, previousMessage;
+  var history = consentHistory(entries), beforeEntries = target.lastChild, previousMessage, reply = [];
+  // The person speaking ends the reply before it; so does the end of what is drawn.
+  function replyOver() { if (reply.length && typeof replyClose === "function") replyClose(reply); reply = []; }
   function flush(until) {
     if (steps.length === 0) return;
     target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step, beside && who)); // next-fold-ui.ts
@@ -535,7 +544,11 @@ function drawEntries(target, entries, between, conversation, beside) {
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
     if (entry.kind === "text") {
-      target.appendChild(history.reply(entry, drawnSaid(entry, previousMessage)));
+      if (entry.role !== "assistant") replyOver();
+      var drawnNode = drawnSaid(entry, previousMessage);
+      // A landed message comes with its card beside it: the message is the first of the two.
+      if (entry.role === "assistant") reply.push({ entry: entry, node: drawnNode.dataset ? drawnNode : drawnNode.firstChild });
+      target.appendChild(history.reply(entry, drawnNode));
       previousMessage = entry;
     }
     else if (entry.kind === "peer") {
@@ -548,7 +561,7 @@ function drawEntries(target, entries, between, conversation, beside) {
     else if (entry.kind === "status") target.appendChild(statusRow(entry));
     else if (entry.kind === "trigger" && entry.skipped) target.appendChild(earlierRow(entry, conversation));
   });
-  flush();
+  flush(); replyOver();
   history.finish(target, convKey, beforeEntries);
   return { lastAsk: lastAsk, drawn: drawn };
 }

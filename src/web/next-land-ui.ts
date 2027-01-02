@@ -173,6 +173,21 @@ function drawnSaid(entry, previous) {
   return both;
 }
 
+/**
+ * One reply to the person is closed: what the agent said since they last spoke, however many turns wrote it (INV-4030).
+ * Its last part keeps its actions in view and its Copy takes all of it, in the order said. A part before it still copies
+ * itself on hover, and says so. Given the messages drawn, each with its entry: one drawn without actions is no part of it.
+ */
+function replyClose(parts) {
+  var nl = String.fromCharCode(10);
+  var said = parts.filter(function (part) { return part.node && typeof part.node.querySelector === "function" && part.node.querySelector(".msg-tools [data-copy]"); });
+  if (!said.length) return;
+  var last = said[said.length - 1].node;
+  last.dataset.replyEnd = "1";
+  last.replyText = said.map(function (part) { return String(part.entry.text || "").trim(); }).filter(Boolean).join(nl + nl);
+  said.slice(0, -1).forEach(function (part) { part.node.querySelector(".msg-tools [data-copy]").textContent = t("ui.next.msg.copyPart"); });
+}
+
 /** Beside the landed message: its card, while it still waits here; else the work it is about. */
 function landedAct() {
   var id = chat.landed, agent = next.agents[chat.agentId];

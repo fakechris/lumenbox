@@ -2279,6 +2279,33 @@ export const STEPS = [
     reload: "after the multi-step turn",
   },
   {
+    // INV-4030: Copy showed only under the pointer, on every part of a reply, and took that part alone: the end of a
+    // three-part reply copied its last line.
+    name: "the end of a reply shows Copy without the pointer on it, and Copy there takes the whole reply",
+    act: async c => {
+      await c.page.mouse.move(2, 2); // nowhere near the thread: nothing is hovered
+      await c.page.evaluate(() => { window.__walkCopied = []; navigator.clipboard.writeText = text => { window.__walkCopied.push(text); return Promise.resolve(); }; });
+      c.replyTools = await c.page.evaluate(() => [...document.querySelectorAll(".thread .msg")].slice(-3).map(node => {
+        const tools = node.querySelector(":scope > .msg-tools"), copy = tools?.querySelector("[data-copy]");
+        return { end: node.dataset.replyEnd === "1", shown: !!tools && getComputedStyle(tools).visibility === "visible", label: copy?.textContent ?? "" };
+      }));
+      if (process.env.WALK_SHOTS) await c.page.screenshot({ path: `${process.env.WALK_SHOTS}/${c.lang}-reply-copy.png` });
+      await c.page.locator(".thread .msg[data-reply-end] > .msg-tools [data-copy]").last().click();
+      c.replyCopied = await c.page.evaluate(() => window.__walkCopied);
+    },
+    expect: async c => {
+      const [first, middle, last] = c.replyTools, copied = c.replyCopied?.[0] ?? "";
+      return [
+        ...want(c.replyTools.length === 3 && last.end && last.shown, `the end of the reply does not show its actions without hover: ${JSON.stringify(c.replyTools)}`),
+        ...want(last?.label === c.t("ui.next.msg.copy"), `the end of the reply offers "${last?.label}", not "${c.t("ui.next.msg.copy")}"`),
+        ...[first, middle].flatMap(part => want(!!part && !part.end && !part.shown && part.label === c.t("ui.next.msg.copyPart"), `a part before the end shows its actions unhovered, or does not say it copies one part: ${JSON.stringify(part)}`)),
+        ...want(c.replyCopied?.length === 1, `one press copied ${c.replyCopied?.length} times`),
+        ...[c.s.multiStepNote1, c.s.multiStepTell, c.s.multiStepDone].flatMap(words => want(inc(copied, words), `the copied reply lacks "${words}": ${JSON.stringify(copied)}`)),
+      ];
+    },
+    needs: 0,
+  },
+  {
     // Only the call that drew a card was read back, so a reload showed the card as first drawn, and a read after the turn emptied it.
     name: "a card the agent drew and then moved shows its latest step after a reload, with what the person typed on it",
     act: async c => {

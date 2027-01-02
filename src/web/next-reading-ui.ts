@@ -14,6 +14,8 @@ export const NEXT_READING_CSS = `
   .thread > :is(.msg-me,.fold) + .msg[data-grouped] > .msg-tools {
     position: absolute; bottom: 100%; left: 0; width: max-content; max-width: 100%; background: var(--bg); border-radius: 6px;
   }
+  /* Kept in view at the end of a reply, the actions sit under it: above, they would cover what the person said. */
+  .thread > :is(.msg-me,.fold) + .msg[data-grouped][data-reply-end] > .msg-tools { position: static; width: auto; background: none; }
 }
 .msg[data-grouped] > .msg-time:not([open]), .msg[data-live-bubble] > .msg-time { display: none; }
 .msg:not([data-grouped]) .msg-tools .msg-clock { display: none; }
