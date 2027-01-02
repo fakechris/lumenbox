@@ -103,7 +103,7 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div class="settings-shell"><aside class="settings-nav"><select class="settings-compact" aria-label="${title}"></select>
 <nav class="settings-group" aria-label="${title}"></nav></aside>
 <main class="settings-stage"><header class="settings-stage-head"><h1></h1>
-<a class="act-primary" id="review-join" href="#join" hidden></a>
+<a class="act-primary" id="review-join" href="#approvals" hidden></a>
 <button class="act" id="refresh">{{ui.org.console.refresh}}</button></header>
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
@@ -166,7 +166,10 @@ async function api(path,body){
     // Another Admin answered first, or the request changed: the page is read again and says so.
     if(!res.ok&&data?.reread){await draw();throw Error(data.error+(data.decided?" · "+moment(data.decided.at):""))}
     if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
-    if(!res.ok||!data){if([401,403].includes(res.status)){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}throw Error(data?.error||"{{ui.request.unreadable}}")}
+    // Access gone: nothing stays on the page. A 403 that says something else, such as codes being off or a sign-in too old for this step, is said as it is.
+    const gone=res.status===401||res.status===403&&(!data?.code||data.code==="role-needed");
+    if(gone){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}
+    if(!res.ok||!data)throw Error(data?.error||"{{ui.request.unreadable}}");
     return data
   }finally{if(body&&--writing===0)panel.inert=false}
 }
@@ -204,7 +207,7 @@ async function change(button,path,body,question,field,done){
   if(field&&sure.said)body={...body,[field.name]:sure.said};
   // What came of it is said on the pane it was done on: opened another meanwhile, that one is drawn without it.
   const at=location.hash,result=await api(path,body),told=message=>draw(location.hash===at?message:"");
-  if(result.held)return told("{{ui.org.console.sync-needs-review}}");
+  if(result.held)return told("{{ui.org.console.sync-needs-review}}"+(pages.approvals?" → "+pages.approvals:""));
   if(result.locked?.length)return told("{{ui.org.console.locked}} "+result.locked.join(", "));
   if(result.restartNeeded)return told("{{ui.org.console.restart}}");
   await told(done||(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}"));
@@ -247,28 +250,58 @@ function boxesView({boxes,people}){
   }
 }
 const reviewJoin=document.querySelector("#review-join");
-function joinCount(count){
-  const text=pages.join+(count?" ("+count+")":"");
-  document.querySelector('nav a[href="#join"]').textContent=text;
-  compact.querySelector('option[value="join"]').textContent=text;
-  reviewJoin.hidden=compact.value!=="home"||!count;
-  reviewJoin.textContent=reviewJoin.hidden?"":"{{ui.org.console.reviewJoin}} · "+count;
+// What waits for an Admin, as the menu counts it: people asking to join, held syncs, and the other reviews once they were read.
+const waiting={join:0,held:0,other:0,partial:false};
+function showWaiting(){
+  if(!pages.approvals)return;
+  const mine=waiting.join+waiting.held,all=mine+waiting.other;
+  const text=pages.approvals+(all?" · "+all:"")+(waiting.partial?" …":"");
+  document.querySelector('nav a[href="#approvals"]').textContent=text;
+  compact.querySelector('option[value="approvals"]').textContent=text;
+  reviewJoin.hidden=compact.value!=="home"||!mine;
+  reviewJoin.textContent=reviewJoin.hidden?"":"{{ui.org.console.reviewJoin}} · "+mine;
 }
 let countRead=0;
-async function refreshJoinCount(){
-  if(document.hidden||writing)return;
+async function refreshWaiting(){
+  if(document.hidden||writing||!pages.approvals)return;
   const id=generation,read=++countRead;
   try{
     const data=await api("activations?view=count");
-    if(id===generation&&read===countRead&&!writing)joinCount(data.count);
-  }catch(e){if(id===generation&&read===countRead&&e.denied)joinCount(0)}
+    if(id===generation&&read===countRead&&!writing){waiting.join=data.count;waiting.held=data.held;showWaiting()}
+  }catch(e){if(id===generation&&read===countRead&&e.denied){waiting.join=waiting.held=0;showWaiting()}}
 }
-function joinRequests(requests){
-  const label="{{ui.org.console.joinRequests}}";
-  joinCount(requests.length);
-  if(!requests.length)return;
-  add(panel,"h2",label+" · "+requests.length);
-  for(const p of requests)joinRequest(p);
+/** On the pages that are about the same people: what waits, and the one page it is answered on. */
+function requestsPointer(data){
+  for(const [n,text] of [[data.requests.length,"{{ui.org.console.join.pointer}}"],[data.held.length,"{{ui.org.console.join.heldPointer}}"]])
+    if(n)link(row(text.replace("{n}",n)),pages.approvals+" →","#approvals");
+}
+async function requestsView(id){
+  const data=await api("activations?view=requests");
+  if(id!==generation)return;
+  waiting.join=data.requests.length;waiting.held=data.held.length;showWaiting();
+  add(panel,"h2","{{ui.org.console.joinRequests}}"+(data.requests.length?" · "+data.requests.length:""));
+  if(data.requests.length)data.requests.forEach(joinRequest);else add(panel,"p","{{ui.org.console.join.none}}");
+  if(data.held.length){
+    add(panel,"h2","{{ui.org.console.join.held}} · "+data.held.length);
+    data.held.forEach(heldSync);
+  }
+  add(panel,"h2","{{ui.org.console.join.others}}");
+  await approvalCenter(id,false);
+}
+/** A sync that was not believed: who it would sign out. Nobody was changed, so anybody who has left still gets in until an Admin answers. */
+function heldSync(held){
+  const reasons={empty:"{{ui.next.directory.held.empty}}",halved:"{{ui.next.directory.held.halved}}",many:"{{ui.next.directory.held.many}}"};
+  const roleNames=Object.fromEntries(roles),n=held.people.length,words=text=>text.replace("{n}",n).replace("{channel}",()=>held.channel);
+  const item=row(words("{{ui.org.console.join.held-title}}")),facts=item.firstChild;
+  item.dataset.heldSync="1";
+  add(facts,"p",moment(held.at)+" · "+reasons[held.reason]);
+  add(facts,"p","{{ui.org.console.join.held-means}}","join-warn");
+  const named=p=>p.name+(p.role?" ("+roleNames[p.role]+")":"");
+  add(facts,"p",held.people.slice(0,8).map(named).join(zh?"、":", "));
+  if(n>8){const more=add(facts,"details");add(more,"summary","{{ui.org.console.join.held-more}}".replace("{n}",n-8));add(more,"p",held.people.slice(8).map(named).join(zh?"、":", "))}
+  const body={channelId:held.channelId,previousHold:held.at,subjects:held.people.map(x=>x.subject)};
+  action(item,"{{ui.next.directory.heldDismiss}}",b=>change(b,"activations/held/dismiss",body,"{{ui.org.console.join.held-keep-sure}}",null,"{{ui.org.console.join.held-kept}}"));
+  action(item,"{{ui.next.directory.heldConfirm}}",b=>change(b,"activations/held/confirm",body,words("{{ui.org.console.join.held-sure}}"),null,words("{{ui.org.console.join.held-ended}}")),"act-danger");
 }
 const gives={now:"{{ui.org.console.join.sandbox-now}}","first-use":"{{ui.org.console.join.sandbox-first-use}}",self:"{{ui.org.console.join.sandbox-self}}",kept:"{{ui.org.console.join.sandbox-kept}}",
   unlisted:"{{ui.org.console.join.sandbox-unlisted}}",none:"{{ui.org.console.join.sandbox-none}}"};
@@ -299,27 +332,21 @@ function joinRequest(p){
   action(item,"{{ui.org.console.join.decline}}",b=>change(b,"activations/dismiss",target,words("{{ui.org.console.join.decline-sure}}"),
     {name:"reason",label:"{{ui.org.console.join.decline-reason}}",max:300},words("{{ui.org.console.join.declined}}")));
 }
-function onboard(d,list){
-  const r=row("{{ui.org.console.invite-a-member}}","{{ui.org.console.one-time-code-valid-for-minutes}}");
-  const role=pick(r,roles.slice(0,2),"{{ui.org.console.role}}");
-  action(r,"{{ui.org.console.create-invite}}",async()=>{
-    const data=await api("channels/invite",{role:role.value,minutes:15});
-    const out=add(r,"code",data.code);setTimeout(()=>out.remove(),60000);
-  },"act-primary");
+function onboard(d,list,invites){
+  const r=row("{{ui.org.console.invite-a-member}}",invites?"{{ui.org.console.one-time-code-valid-for-minutes}}":"{{ui.org.console.invites-off}}");
+  if(invites){
+    const role=pick(r,roles.slice(0,2),"{{ui.org.console.role}}");
+    action(r,"{{ui.org.console.create-invite}}",async()=>{
+      const data=await api("channels/invite",{role:role.value,minutes:15});
+      const out=add(r,"code",data.code);setTimeout(()=>out.remove(),60000);
+    },"act-primary");
+  }else if(pages.access)link(r,pages.access+" →","#access");
   add(panel,"h2","{{ui.org.console.company-directory}}");
   const dir=row("{{ui.org.console.identity-provider}}");link(dir,pages.identity,"#identity");
   if(!d.channelId)return;
   const source=pick(dir,d.doors.map(x=>[x.channelId,x.name]),"{{ui.org.console.directory}}");source.value=d.channelId;
   source.onchange=()=>{door=source.value;dept="";draw()};
   action(dir,"{{ui.org.console.sync}}",button=>change(button,"directories/sync",{channelId:d.channelId},"{{ui.org.console.apply-directory-changes}}"));
-  if(d.held){
-    const names=d.held.people.map(x=>x.name+" · "+x.subject).join(", ");
-    const reasons={empty:"{{ui.next.directory.held.empty}}",halved:"{{ui.next.directory.held.halved}}",many:"{{ui.next.directory.held.many}}"};
-    const held=row("{{ui.org.console.sync-needs-review}}",reasons[d.held.reason]+" "+names);
-    const body={channelId:d.channelId,previousHold:d.held.at,subjects:d.held.people.map(x=>x.subject)};
-    action(held,"{{ui.next.directory.heldDismiss}}",b=>change(b,"activations/held/dismiss",body,"{{ui.next.directory.heldDismiss}}?"));
-    action(held,"{{ui.next.directory.heldConfirm}}",b=>change(b,"activations/held/confirm",body,names+" · {{ui.org.console.end-all-sessions}}"),"act-danger");
-  }
   const branch=pick(dir,[["","{{ui.org.console.department}}"],...d.departments.map(x=>[x.vendorId,x.name])],"{{ui.org.console.department-label}}");branch.value=dept;
   branch.onchange=()=>{dept=branch.value;draw()};
   for(const p of list||[]){
@@ -408,29 +435,22 @@ async function draw(message=""){
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   compact.value=key;
   reviewJoin.hidden=true;
-  if(pages.approvals){
-    document.querySelector('nav a[href="#approvals"]').textContent=pages.approvals;
-    compact.querySelector('option[value="approvals"]').textContent=pages.approvals;
-  }
+  showWaiting();
   document.querySelector("h1").textContent=pages[key];
   for(const a of document.querySelectorAll("nav a"))if(a.hash==="#"+key)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   panel.replaceChildren();say(message);
   try{
     if(workspaces.includes(key))return openEditor(key);
-    if(key==="approvals")return await approvalCenter(id);
+    if(key==="approvals")return await requestsView(id);
+    if(!["home","join"].includes(key))refreshWaiting();
     if(key==="knowledge")return await knowledgeView(id);
-    if(pages.join && ["home","join","people"].includes(key)){
-      try{
-        const data=await api("activations?view=requests");
-        if(id!==generation)return;
-        joinRequests(data.requests);
-      }catch(e){
-        if(id!==generation)return;
-        say(e.message,true);
-        if(key==="join")return;
-      }
+    if(key==="join"){
+      const data=await api("activations?view=requests");
+      if(id!==generation)return;
+      waiting.join=data.requests.length;waiting.held=data.held.length;showWaiting();
+      requestsPointer(data);
     }
-    if(key==="home"){add(panel,"h2",pages.approvals);await approvalCenter(id);}
+    if(key==="home"){add(panel,"h2",pages.approvals);await approvalCenter(id,true);}
     if(id!==generation)return;
     const settings={tickets:["admin/handovers",ticketsView],sessions:["admin/sessions",sessionsView],directory:["directories",directoryView],selection:["admin/selection",selectionView],
       delegations:["admin/delegations",delegationView],identity:["admin/identity",identityView],models:["config",modelsView]};
@@ -455,13 +475,13 @@ async function draw(message=""){
     if(key==="work")return await workView(id);
     if(key==="audit")return await auditView();
     if(key==="join"){
-      const d=await api("activations?channelId="+encodeURIComponent(door));
+      const [d,team]=await Promise.all([api("activations?channelId="+encodeURIComponent(door)),api("people")]);
       const list=[];
       if(dept)for(;;){
         const page=await api("activations/people?channelId="+encodeURIComponent(d.channelId)+"&department="+encodeURIComponent(dept)+"&offset="+list.length);
         list.push(...page.people);if(!page.people.length||list.length>=page.total||id!==generation)break;
       }
-      if(id===generation)onboard(d,dept?list:null);return
+      if(id===generation)onboard(d,dept?list:null,team.invitesEnabled);return
     }
     const [roster,inventory]=await Promise.all([api("people"),api("personal-boxes/admin")]);if(id!==generation)return;
     if(key==="people")return peopleView(roster.people,inventory);
@@ -490,10 +510,10 @@ async function draw(message=""){
     link(row("{{ui.org.console.check-ownership}}"),pages.boxes,"#boxes");
   }catch(e){if(id===generation)say(e.message,true)}
 }
-if(pages.join){
-  window.addEventListener("focus",refreshJoinCount);
-  setInterval(refreshJoinCount,30000);
-  document.querySelector('nav a[href="#join"]').onclick=()=>{if(location.hash==="#join"&&!writing)draw()};
+if(pages.approvals){
+  window.addEventListener("focus",refreshWaiting);
+  setInterval(refreshWaiting,30000);
+  document.querySelector('nav a[href="#approvals"]').onclick=()=>{if(location.hash==="#approvals"&&!writing)draw()};
 }
 document.querySelector("#refresh").onclick=()=>draw();window.onhashchange=()=>{filter="";auditFilters={};draw()};draw();
 </script></html>`, locale);

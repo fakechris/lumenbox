@@ -348,7 +348,9 @@ Existing sandboxes survive a reduction. A conflicting edit requires a refresh. S
 name or ID in Members and Sandbox quotas. In **Organisation database**, check the selected
 backend and, after migration, its verified schema version and record counts. The counts are
 stored records, not a count of active sessions or running sandboxes.
-Onboarding activates people from the directory or issues invitations. Members changes one role
+Requests is where people asking to join, held directory syncs and submissions waiting for a
+review are answered. Onboarding activates people from the directory or, when invite codes are
+turned on in Invitations & access, issues invitations. Members changes one role
 at a time and can sign somebody out or remove them while retaining their computers. Handovers
 uses the existing consent and clearing rules. Restore the retained sandbox after handing it
 over. Refresh until the pending sign-in removal notice has gone and the sandbox is ready.

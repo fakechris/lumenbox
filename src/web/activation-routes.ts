@@ -26,7 +26,7 @@ import { enrol, type Enrolled } from "../host/enrolment.ts";
 import type { DirectoryCredentials } from "../channels/directory-sources.ts";
 import { apiError } from "./api-error.ts";
 import { estimateOf, progress, retryBoxes, type OnboardingDeps } from "./activation-progress.ts";
-import { type AnsweredAlready, decidedAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
+import { type AnsweredAlready, decidedAlready, heldAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
 import type { JoinStanding } from "./join-waits.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
@@ -327,7 +327,8 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (route === "GET /api/activations") {
     const requestsFor = (source: DirectorySource) => activations.requests(source).filter(request => stateOf(source, request.subject) === "asked");
     const view = query.get("view");
-    if (view === "count") return { status: 200, body: { count: doors.reduce((n, { source }) => n + requestsFor(source).length, 0) } };
+    // What waits for an Admin: the people asking to join, and the syncs that changed nothing until somebody says so.
+    if (view === "count") return { status: 200, body: { count: doors.reduce((n, { source }) => n + requestsFor(source).length, 0), held: doors.filter(({ source }) => activations.held(source) !== undefined).length } };
     if (view === "requests") {
       const requests = doors.flatMap(({ source, door }) => {
         const pending = requestsFor(source);
@@ -335,7 +336,12 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
         const snapshot = snapshotOf(source);
         return pending.map(p => ({ ...requestFacts(source, p, snapshot, deps), channelId: source.channelId, channel: door.name || door.id }));
       });
-      return { status: 200, body: { requests } };
+      const held = doors.flatMap(({ source, door }) => {
+        const sync = activations.held(source);
+        return sync === undefined ? [] : [{ ...sync, channelId: source.channelId, channel: door.name || door.id,
+          people: sync.people.map(person => ({ ...person, ...(onRoster(source, person.subject) ? { role: principals.resolve(identityOf(source, person.subject)).role } : {}) })) }];
+      });
+      return { status: 200, body: { requests, held } };
     }
     const base = {
       doors: doors.map(({ door, source }) => {
@@ -431,7 +437,7 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (body.previousHold !== undefined && (route === "POST /api/activations/held/confirm" || route === "POST /api/activations/held/dismiss")) {
     const current = activations.held(source);
     if (!current || current.at !== body.previousHold || JSON.stringify(current.people.map(p => p.subject)) !== JSON.stringify(body.subjects))
-      return { status:409, body:apiError("org-role-conflict") };
+      return heldAlready(source, current !== undefined, deps);
   }
   if (route === "POST /api/activations/held/confirm") {
     const done = deps.admission.confirmHeld(source, by);

@@ -78,6 +78,12 @@ person is not sent it. Two Admins can have the same request open: the first answ
 the second press changes nothing and is answered with who decided, what and when (409 with
 `decided`), also when it asks for another role. The record names an Admin by their roster id.
 
+**One place to answer.** The console's Requests page lists everybody who asks to join and every
+held directory sync, for all doors, above the other reviews. The Overview, Onboarding, the
+directory settings and the application say that something waits and link there; none of them
+answers it. A held sync names the people it would sign out and says that nobody was changed yet,
+so somebody who has left still gets in until an Admin answers. Two Admins are answered as above.
+
 Kept from docs/107 without change: admission is by an Admin and never by being listed; a
 department activation is one-off; a sync that no longer lists a person ends the sign-in the
 directory gave, keeps their box for the Admins, and holds itself when it would end many at once;

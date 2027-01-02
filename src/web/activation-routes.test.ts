@@ -38,7 +38,7 @@ function organisation(home: string, subjects: string[]) {
   endWhatSignInsMade(principals, { tokens, devices: () => {} }); // as the server wires it (INV-3398)
   const door = admission(deps);
   /** A route as an Admin (`p-ana`) calls it. */
-  const call = async (route: string, body: Record<string, unknown> = {}) => (await activationRoute(route, new URLSearchParams({ channelId: "ding" }), {
+  const call = async (route: string, body: Record<string, unknown> = {}, query = "channelId=ding") => (await activationRoute(route, new URLSearchParams(query), {
     ...deps, admission: door, refusedAdmin: () => false, readJson: async () => ({ channelId: "ding", ...body }), callerId: () => "p-ana",
     doors: () => [{ id: "ding", name: "DingTalk", type: "dingtalk" }], boxesHeld: () => 0,
   }))!;
@@ -145,7 +145,7 @@ test("an Admin activates a person or a department and they are on the roster at 
   }
   const asked = (await api("/api/activations")).data;
   assert.deepEqual(asked.requests.map((request: { subject: string; listed: boolean }) => [request.subject, request.listed]), [["bob", true]]);
-  assert.deepEqual((await api("/api/activations?view=count")).data, { count: 1 });
+  assert.deepEqual((await api("/api/activations?view=count")).data, { count: 1, held: 0 });
   const pending = (await api("/api/activations?view=requests")).data.requests;
   assert.deepEqual(pending.map((p: { subject: string; at: string }) => [p.subject, p.at]), [["bob", asked.requests[0].at]]);
   for (const path of ["person", "dismiss"]) {
@@ -417,15 +417,33 @@ test("a sync that would sign many people out at once is held: nothing changes un
     assert.deepEqual(await door.sync("ding"), { left: 0, held: 20 }, "pressing the button is held the same way");
     assert.equal(holds(), 1, "the same hold is not written again by every sync");
 
+    // The Requests page is given it for every door, with the role each person has now; the menu counts it.
+    const waiting = (await call("GET /api/activations", {}, "view=requests")).body as { requests: unknown[]; held: { channelId: string; at: string; people: { role?: string }[] }[] };
+    assert.deepEqual(waiting.held.map(one => [one.channelId, one.people.length, one.people.every(person => person.role === "driver")]), [["ding", 20, true]]);
+    assert.deepEqual((await call("GET /api/activations", {}, "view=count")).body, { count: waiting.requests.length, held: 1 });
+
     // Put away: the next sync is judged afresh, and is held again.
-    assert.equal((await call("POST /api/activations/held/dismiss")).status, 200);
+    const asShown = () => { const now = activations.held(source)!; return { previousHold: now.at, subjects: now.people.map(person => person.subject) }; };
+    const first = asShown();
+    assert.equal((await call("POST /api/activations/held/dismiss", first)).status, 200);
     assert.equal(activations.held(source), undefined);
+    // Another Admin has it open still: told who chose to change nobody, and nobody is signed out by their press.
+    const late = await call("POST /api/activations/held/confirm", first) as { status: number; body: { code: string; error: string; decided?: object } };
+    assert.deepEqual([late.status, late.body.code], [409, "held-kept"]);
+    assert.match(late.body.error, /Ana|already chose/);
+    assert.deepEqual({ ...late.body.decided, at: "" }, { outcome: "kept", at: "", by: late.body.error.split(" already")[0], count: 20 });
+    assert.equal(signedIn().length, 29);
     assert.equal((await call("POST /api/activations/held/confirm")).status, 404, "nothing held, nothing to confirm");
     assert.deepEqual(await door.sync("ding"), { left: 0, held: 20 });
     assert.equal(signedIn().length, 29);
+    const stale = await call("POST /api/activations/held/confirm", { previousHold: "2020-01-01T00:00:00.000Z", subjects: first.subjects }) as { status: number; body: { code: string } };
+    assert.deepEqual([stale.status, stale.body.code], [409, "held-changed"], "another hold than the one they were shown");
+    const second = asShown();
 
     // Confirmed: exactly those twenty leave, as one act naming who confirmed.
-    assert.deepEqual((await call("POST /api/activations/held/confirm")).body, { left: 20 });
+    assert.deepEqual((await call("POST /api/activations/held/confirm", second)).body, { left: 20 });
+    const after = await call("POST /api/activations/held/dismiss", second) as { status: number; body: { code: string; decided: { count: number } } };
+    assert.deepEqual([after.status, after.body.code, after.body.decided.count], [409, "held-ended", 20], "keeping everybody is not said to have worked");
     assert.deepEqual(signedIn(), active.slice(0, 9));
     assert.equal(activations.held(source), undefined);
     assert.deepEqual(lines().filter(line => line.type === "left-confirmed").map(line => [line.by, line.count]), [["p-ana", 20]]);

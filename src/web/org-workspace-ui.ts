@@ -40,26 +40,30 @@ function openEditor(key){
   };
 }
 const queues=[
-  ["join","activations?view=count","count"],
   ["skills","org-skills","waiting"],
   ["catalog","org-catalog","pending"],
   ["memory","memory/team-review","pending"],
   ["knowledge","/api/org-knowledge/review","pending"]
 ];
-async function approvalCenter(id){
-  const results=await Promise.allSettled(queues.map(([,path])=>api(path)));
+/** What waits for an Admin, a line each. On the Overview also the people asking to join and the held syncs, which the Requests page answers itself. */
+async function approvalCenter(id,overview){
+  const results=await Promise.allSettled([...queues.map(([,path])=>api(path)),...(overview?[api("activations?view=count")]:[])]);
   if(id!==generation)return;
   if(results.some(r=>r.status==="rejected"&&r.reason?.denied))throw new Error("{{ui.next.set.adminOnly}}");
-  let total=0,partial=false;
+  const line=(name,key,n)=>link(row(name,typeof n==="number"?"{{ui.org.console.waiting}} · "+n:"{{ui.next.ask.retry}}"),pages[key]+" →","#"+key);
+  if(overview){
+    const mine=results[queues.length].value;
+    if(mine){waiting.join=mine.count;waiting.held=mine.held}
+    line("{{ui.org.console.joinRequests}}","approvals",mine?.count);
+    line("{{ui.org.console.join.held}}","approvals",mine?.held);
+  }
+  waiting.other=0;waiting.partial=false;
   queues.forEach(([key,,field],index)=>{
     const value=results[index].value?.[field],n=Array.isArray(value)?value.length:value;
-    if(typeof n==="number")total+=n;else partial=true;
-    const r=row(pages[key],typeof n==="number"?"{{ui.org.console.waiting}} · "+n:"{{ui.next.ask.retry}}");
-    link(r,pages[key]+" →","#"+key);
+    if(typeof n==="number")waiting.other+=n;else waiting.partial=true;
+    line(pages[key],key,n);
   });
-  const a=document.querySelector('nav a[href="#approvals"]');
-  a.textContent=pages.approvals+(total?" · "+total:"")+(partial?" …":"");
-  compact.querySelector('option[value="approvals"]').textContent=a.textContent;
+  showWaiting();
 }
 `;
 

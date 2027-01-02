@@ -710,7 +710,7 @@ ${LUMEN_THEME}</script>
   <div class="brand">{{@brand.home}}
     <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>
   <div id="box-members" hidden></div>
-  <a class="side-need-item" id="join-requests" href="/admin#join" target="_blank" rel="noopener" hidden></a>
+  <a class="side-need-item" id="join-requests" href="/admin#approvals" target="_blank" rel="noopener" hidden></a>
   <div class="side-needs-box" id="needs-box" hidden>
     <button class="needs" id="inbox-link" data-nav="inbox" hidden><span id="needs" hidden></span><span id="to-read" hidden></span></button>
     <div class="side-needs-list" id="needs-list" hidden></div>

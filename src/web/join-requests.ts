@@ -6,6 +6,7 @@
  *   what became of them here before (refused, removed, left), and what each role would give them now.
  * - **the answer already given** (`decidedAlready`): two Admins can have the same request open. The first answer stands
  *   and the second is refused with who decided, what, and when. It never reads as their own press having worked.
+ *   A held directory sync is answered the same way (`heldAlready`).
  */
 import { join } from "node:path";
 import { ADMINISTRATION_LEDGER } from "../host/admin-ledger.ts";
@@ -98,7 +99,7 @@ export function reasonOf(value: unknown): { reason?: string } | { refused: ApiEr
 }
 
 /** The refusal of a second answer: who decided, what and when, or that the request changed. `reread`: what the page shows is no longer so. */
-export type AnsweredAlready = { status: 409; body: ApiError & { reread: true; decided?: { outcome: "approved" | "refused"; at: string; by: string; role?: string; reason?: string } } };
+export type AnsweredAlready = { status: 409; body: ApiError & { reread: true; decided?: { outcome: "approved" | "refused" | "kept" | "ended"; at: string; by: string; role?: string; reason?: string; count?: number } } };
 
 export function decidedAlready(source: DirectorySource, subject: string, state: string, deps: { activations: Activations; principals: Pick<Principals, "byId" | "isKnown" | "resolve"> }): AnsweredAlready {
   const { activations, principals } = deps, identity = `${source.channelId}:${subject}`;
@@ -111,4 +112,12 @@ export function decidedAlready(source: DirectorySource, subject: string, state: 
   }
   if (last?.outcome !== "refused") return answer(apiError("org-role-conflict"));
   return answer(last.reason !== undefined ? apiError("join-refused-why", { by, reason: last.reason }) : apiError("join-refused", { by }), { ...last, by });
+}
+
+/** A held sync somebody else answered, or that a later sync replaced; `waiting`: another one is held now. */
+export function heldAlready(source: DirectorySource, waiting: boolean, deps: { activations: Activations; principals: Pick<Principals, "byId"> }): AnsweredAlready {
+  const last = deps.activations.heldDecided(source), by = adminNamed(deps.principals, last?.by).by ?? "Admin";
+  const answer = (error: ApiError, decided = false): AnsweredAlready => ({ status: 409, body: { ...error, reread: true, ...(decided && last !== undefined ? { decided: { ...last, by } } : {}) } });
+  if (waiting || last === undefined || last.by === "sync") return answer(apiError("held-changed"));
+  return answer(last.outcome === "ended" ? apiError("held-ended", { by, n: last.count }) : apiError("held-kept", { by }), true);
 }
