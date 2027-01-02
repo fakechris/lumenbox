@@ -538,12 +538,13 @@ export function adminIdentity(
   address: { publicUrl: string; publicUrlLocked: boolean; feishuCallbackTemplate?: string },
   records: readonly { id: string; type: string; name?: string }[],
   credentialsSet: (record: { id: string; type: string }) => boolean,
-  channels: readonly { name: string; running?: boolean }[] = [],
+  channels: readonly { name: string; connection?: string }[] = [],
 ) {
-  const running = (r: { id: string; name?: string }) => channels.some(c => c.running && (c.name === r.id || c.name === r.name));
+  // A channel goes by its record's id; one that was started and is still trying is not connected.
+  const connected = (r: { id: string }) => channels.some(c => c.name === r.id && c.connection === "connected");
   return {
     ...address,
     publicUrlLocal: isLoopbackHost(URL.parse(address.publicUrl)?.hostname, { subdomains: true }),
-    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r), connected: credentialsSet(r) && running(r) })),
+    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r), connected: credentialsSet(r) && connected(r) })),
   };
 }

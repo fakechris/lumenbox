@@ -857,9 +857,9 @@ function readViewAddress() {
   if (view === "usage" && typeof readSpendBookmark === "function") readSpendBookmark();
   selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : (typeof readSpendBookmark === "function" && readSpendBookmark()) || "chat", params.get("pane"));
   if (next.view === "work" && params.get("records") === "system") { next.records = "system"; loadSystemWork(); } // the console's System page opens it
-  if (params.has("run")) { // the console's event intake asks for a run's own page: once, so that Back does not ask again
-    forkUi.wanted = params.get("run"); forkUi.wantedAt = "";
-    var asked = new URL(location.href); asked.searchParams.delete("run"); history.replaceState(history.state, "", asked);
+  if (params.has("fork")) { // the console's event intake asks for a run's own page: once, so that Back does not ask again
+    forkUi.wanted = params.get("fork"); forkUi.wantedAt = "";
+    var asked = new URL(location.href); asked.searchParams.delete("fork"); history.replaceState(history.state, "", asked);
   }
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;

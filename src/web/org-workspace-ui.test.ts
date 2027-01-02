@@ -7,7 +7,7 @@ import { pageFunctions } from "./testing/first-screen-page.ts";
 import type { TeachDraft } from "../host/teach-drafts.ts";
 import { ADMIN_WORKSPACE_JS, CONSOLE_PAGES, SETTING_EDITOR_JS, WORKSPACES } from "./org-workspace-ui.ts";
 import { installationRoute } from "./installation-routes.ts";
-import { orgAdminPage } from "./org-admin.ts";
+import { adminIdentity, orgAdminPage } from "./org-admin.ts";
 import { teachingDraftsView } from "./teaching-drafts-view.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -104,11 +104,19 @@ test("from the console's event intake a waiting event opens its run: the address
   const inConsole = pageFunctions(["openEventWork"], { orgEditor: "system", leaveForApp: (to: unknown) => went.push(to), forkUi });
   inConsole.openEventWork!({ agentId: "ada", conversation: "topic-1" }, "run-1");
   inConsole.openEventWork!({ agentId: "ada" }, "run-2");
-  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ agent: "ada", run: "run-1", conversation: "topic-1" }, { agent: "ada", run: "run-2" }]);
-  const addresses: string[] = [], here = "https://box.example/?agent=ada&run=run-1&conversation=topic-1";
+  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ agent: "ada", fork: "run-1", conversation: "topic-1" }, { agent: "ada", fork: "run-2" }]);
+  const addresses: string[] = [], here = "https://box.example/?agent=ada&fork=run-1&conversation=topic-1";
   const app = pageFunctions(["readViewAddress"], { forkUi, location: new URL(here), URLSearchParams, URL, selectView() {}, next: { view: "chat" }, settings: { pane: "" },
     history: { state: null, replaceState: (_: unknown, __: string, to: URL) => addresses.push(String(to)) }, document: { body: { dataset: {} } } });
   app.readViewAddress!();
   assert.equal(forkUi.wanted, "run-1");
   assert.deepEqual(addresses, ["https://box.example/?agent=ada&conversation=topic-1"]);
+});
+
+test("a sign-in app reads as connected only by its own channel's live connection", () => {
+  const rows = (connection: string, credentials = true) => adminIdentity({ publicUrl: "https://box.example", publicUrlLocked: false },
+    [{ id: "ding", type: "dingtalk", name: "feishu" }, { id: "feishu", type: "feishu" }], () => credentials, [{ name: "feishu", connection }]).records.map(r => r.connected);
+  assert.deepEqual(rows("connected"), [false, true], "another channel's name is no connection of one's own");
+  assert.deepEqual(rows("reconnecting"), [false, false]);
+  assert.deepEqual(rows("connected", false), [false, false]);
 });
