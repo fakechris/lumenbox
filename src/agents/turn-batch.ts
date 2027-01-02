@@ -12,7 +12,8 @@
  */
 
 import { canShareTurn, type InboundMessage } from "./admitted-message.ts";
-import { chooseLane, laneOf } from "./lanes.ts";
+import { sameRequest, type WorkAttention } from "./work-attention.ts";
+import { chooseLane, laneOf, SYSTEM_SENDER } from "./lanes.ts";
 import { envNumber } from "../config.ts";
 
 export interface BatchLimits {
@@ -37,14 +38,45 @@ export function boundBatch<T extends { text: string }>(messages: readonly T[], l
   return taken;
 }
 
+// A returned delegation and a host failure receipt can arrive on different lanes.
+// Only their owner can read them together. Keep each admission intact for custody,
+// cancellation, transcript attribution and recovery. Never combine tool scopes.
+function returned(m: InboundMessage, owner: string, focus: WorkAttention): boolean {
+  const { work, settles, execution } = m;
+  if (!work || work.owner !== owner || !focus.valid(work, owner) || work.conversation !== (m.conversation ?? "main") ||
+      !settles?.delegations.length || settles.request !== work.id || m.steerable === false || m.childScope || m.toolScope ||
+      m.taskBinding || m.forkReceipt || m.solo || m.audit || m.resumeOf || m.goal || m.noticeOf || m.lane ||
+      execution?.kind !== "derived" || execution.id !== work.id) return false;
+  const host = m.fromId === SYSTEM_SENDER;
+  if (host ? execution.source !== "work" || settles.why === "returned" : execution.source !== "peer" || !m.relayed || settles.why !== "returned") return false;
+  const current = focus.byId(work.id);
+  return !!current && sameRequest(current, work) && settles.delegations.every(id => current.delegations?.some(d =>
+    d.id === id && d.from === owner && (host || d.to === m.fromId) && d.settled?.ref === m.id && d.settled.why === settles.why));
+}
+
 /** Select a candidate batch without changing the request or consuming any admission. */
-export function selectBatch(mine: readonly InboundMessage[], now: number, limits: BatchLimits): InboundMessage[] {
+export function selectBatch(mine: readonly InboundMessage[], now: number, limits: BatchLimits, owner?: string, focus?: WorkAttention): InboundMessage[] {
   // One lane per turn — so a person's question is never batched into the same turn
   // as a nightly digest, and never queues behind one either.
   const chosen = chooseLane(mine, now);
   if (chosen === undefined) return [];
 
   const inLane = mine.filter(message => laneOf(message) === chosen);
+  const first = inLane[0];
+  if (chosen !== "user" && first && owner && focus && returned(first, owner, focus)) {
+    const results: InboundMessage[] = [];
+    for (const m of mine) {
+      if (m.personId !== first.personId || !canShareTurn(m, first) || !m.work || !sameRequest(m.work, first.work!) || !returned(m, owner, focus)) {
+        if (laneOf(m) === chosen) break;
+        continue;
+      }
+      results.push(m);
+    }
+    if (results.length > 1) {
+      const bounded = boundBatch(results, limits);
+      if (bounded.includes(first)) return bounded;
+    }
+  }
   // A kickoff — a message flagged steerable:false — is one piece of work with its own
   // card and board row, and it gets a turn of its own: the first one alone when it is
   // at the head, and otherwise everything ahead of it. Chat messages still batch (R1a):
