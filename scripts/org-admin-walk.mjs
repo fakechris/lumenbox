@@ -67,13 +67,14 @@ async function boot(server=startWebServer) {
     },
   });
 }
-async function login(name, bootstrapCode, expected=302) {
+async function login(name, bootstrapCode, expected=302, to) {
   const ctx = await browser.newContext({ locale:"en-US" });
   const start = !bootstrapCode ? await ctx.request.get(base+"/auth/fixture",{maxRedirects:0}) : await ctx.request.post(base+"/auth/fixture",{data:{bootstrapCode}});
   assert.equal(start.status(),bootstrapCode ? 200 : 302);
   const state = new URL(bootstrapCode ? (await start.json()).url : start.headers().location).searchParams.get("state");
   const res = await ctx.request.get(base+"/auth/fixture/callback?state="+state+"&code="+name,{maxRedirects:0});
   assert.equal(res.status(),expected);
+  if(to!==undefined) assert.equal(res.headers().location,to);
   return ctx;
 }
 try {
@@ -145,7 +146,9 @@ try {
     assert.equal((await res).status(),200);
     await page.getByText(name==="Offboard"?"Access revoked.":name==="Approve"?"Approved ":"Submitted.",{exact:false}).waitFor();
   }
-  const applicant = await login("Ada",undefined,403);
+  // Somebody who asked to join is left at the page that waits, and signed in nowhere.
+  const applicant = await login("Ada",undefined,302,"/join-request");
+  assert.match(await (await applicant.request.get(base+"/join-request")).text(),/data-page="asked-to-join" data-state="asked"/);
   assert.equal((await applicant.request.get(base+"/api/state")).status(),401);
   await applicant.close();
   const pending=page.locator("[data-join-request]");
