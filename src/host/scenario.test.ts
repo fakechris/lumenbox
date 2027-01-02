@@ -6206,6 +6206,13 @@ test("a week after the last message from a person a due routine pauses and says 
         // Day 8. The only things heard since day 0 are the routines' own turns: they are not somebody being there.
         assert.deepEqual(await window(8), ["weekly-report"], "the brief does not run; the routine marked when_idle: run does");
         assert.deepEqual(await paused(), ["morning-brief:idle_owner", "no-key:missing_credentials", "switched-off:by a person"]);
+        const { attentionFor } = await import("./attention.ts");
+        const { mine, unread } = attentionFor({
+          principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+          routinesHeld: (await scheduler.status()).flatMap(row => row.hold ? [{ ...row.hold, slug: row.slug, name: row.slug }] : []),
+        });
+        assert.deepEqual(mine.map(item => item.ref), ["no-key"], "only a real credential issue needs the person");
+        assert.deepEqual(unread, [], "the idle hold has no second reminder");
         assert.equal(pushed.length, 1, "its chat is told");
         assert.equal(pushed[0]!.chatKey, "feishu:oc_team");
         assert.match(pushed[0]!.text, /morning-brief/, "which routine stopped");

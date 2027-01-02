@@ -9,7 +9,7 @@
  * inside the cooldown is the same flag, not a second one.
  */
 
-import { isTimerNote } from "../watchdog/rules.ts";
+import { isDiagnosticNote } from "../watchdog/rules.ts";
 import { withChange } from "./task-history.ts";
 import { flagMoved } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
@@ -45,9 +45,9 @@ export function applyFlag(task: Task | undefined, by: string, note: string, now:
   return { outcome: "raised", task: { ...task, flag: { by, note: text, at }, updatedAt: at, history } };
 }
 
-/** Older watchdogs persisted timer observations as untyped flags. Only the
- * complete timer template is diagnostic. Preserve pause notices and notes. */
+/** Older watchdogs persisted observations as untyped flags. Recognise
+ * only complete historical formats. Preserve pause notices and notes. */
 export function attentionFlag(task: Task): TaskFlag | undefined {
   const flag = currentFlag(task);
-  return flag && isTimerNote(flag.note) ? undefined : flag;
+  return flag && isDiagnosticNote(flag.note) ? undefined : flag;
 }

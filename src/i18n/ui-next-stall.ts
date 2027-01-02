@@ -1,6 +1,6 @@
 /** A routine whose windows keep being skipped (INV-2646), as its row says it: how many and since when, then what is in the way and what ends it. */
 export const UI_NEXT_STALL: Record<string, readonly [string, string]> = {
-  "ui.next.stall.title": ["定时任务「{name}」没有在运行：已跳过{n}个窗口，第一个在{since}", "Routine {name} is not running: {n} window(s) skipped, the first {since}"],
+  "ui.next.stall.title": ["定时任务「{name}」已跳过{n}个窗口，第一个在{since}", "Routine {name}: {n} window(s) skipped, the first {since}"],
   "ui.next.stall.member_paused": ["{agent}被暂停了{by}。恢复{agent}后，它在下一个窗口照常运行。", "{agent} is paused{by}. Resume {agent} and it runs at its next window."],
   "ui.next.stall.member_busy": ["{agent}在这个任务的对话里还在等{card}。回答它或者停止它，定时任务在下一个窗口照常运行。", "{agent} is waiting on {card} in the routine's chat. Answer it or stop it, and the routine runs at its next window."],
   "ui.next.stall.overlap_in_flight": ["它上一次运行还没有结束。如果那次运行卡住了，请停止它；它结束后的下一个窗口照常运行。", "Its previous run has not finished. Stop that run if it is stuck; it runs again at the first window after it ends."],

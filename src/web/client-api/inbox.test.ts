@@ -19,7 +19,8 @@ import type { DecisionAccess } from "./inbox.ts";
 import { stepUpRequiredFor, stepUpText, verifyStepUp } from "./step-up.ts";
 import { decisionsFor, type DecisionWorld } from "../decisions.ts";
 import { personActions } from "../person-actions.ts";
-import { inboxChanges } from "./inbox.ts";
+import { inboxChanges, inboxRouting, itemIdOf } from "./inbox.ts";
+import { attentionFor } from "../../host/attention.ts";
 import { sightOf } from "./visibility.ts";
 import type { Task } from "../../host/tasks.ts";
 
@@ -204,4 +205,20 @@ test("what the review found: a question settles only once its answer is admitted
     { type: "inbox", id: "nudged:t1", op: "upsert", assigneeId: "a2" },
     { type: "inbox", id: "question:q1", op: "delete", assigneeId: "a1" },
   ]);
+});
+
+test("routine history, coverage notices and decisions reach different surfaces", () => {
+  const row = (id: string, code: string, urgent = false) => ({
+    id, subject: id, agent: "ada", ...(urgent ? { urgent: true as const } : {}),
+    skip: { name: id, code, count: 2, since: "2026-12-03T04:00:00Z", reason: code },
+  });
+  const { mine, unread } = attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    routinesStalled: [row("idle", "idle_owner"), row("ordinary", "overlap_in_flight"),
+      row("urgent", "overlap_in_flight", true), row("paused", "member_paused")],
+  });
+  assert.deepEqual(mine.map(item => item.ref), ["paused"]);
+  assert.deepEqual(unread.map(item => item.ref), ["urgent", "ordinary"]);
+  const routed = inboxRouting({ items: [...mine, ...unread], approvals: [], drafts: [], tasks: [], secrets: [] });
+  assert.deepEqual(routed.map(item => item.id), [itemIdOf(mine[0]!), itemIdOf(unread[0]!)]);
 });

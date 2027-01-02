@@ -11,7 +11,7 @@
  */
 
 import { type Door, DoorRefused, DoorUnreachable, doorClient } from "./client.ts";
-import { DEFAULT_LIMITS, type Finding, findingsFor, type WatchdogLimits } from "./rules.ts";
+import { DEFAULT_LIMITS, PROGRESS_OBSERVATION, type Finding, findingsFor, type WatchdogLimits } from "./rules.ts";
 import type { TaskRecord } from "../web/mcp-record.ts";
 
 /** A second opinion on a goal that is moving but maybe not toward its checklist; off unless given. */
@@ -127,11 +127,11 @@ export class Watchdog {
     const did: string[] = [];
     const now = this.now();
     const limits = this.deps.limits ?? DEFAULT_LIMITS;
-    let findings = findingsFor(record, this.mine.has(record.id), now, limits).filter(finding => this.fresh(finding, now));
+    const findings = findingsFor(record, this.mine.has(record.id), now, limits).filter(finding => this.fresh(finding, now));
     if (findings.length === 0 && this.deps.judge !== undefined && record.pursuit?.status === "active" && now.getTime() - (this.judged.get(record.id) ?? 0) >= JUDGE_EVERY_MS) {
       this.judged.set(record.id, now.getTime());
       const note = await this.deps.judge(record).catch(error => { this.deps.log(`watchdog: judge failed on ${record.id} (${error instanceof Error ? error.message : String(error)})`); return undefined; });
-      if (note !== undefined) findings = [{ taskId: record.id, rule: "progress-review", note }];
+      if (note !== undefined) this.deps.log(`watchdog: observation progress-review ${record.id}: ${note}`);
     }
     if (findings.length === 0) return did;
     // Read it again before acting: a note the feed does not carry may have moved it.
@@ -139,7 +139,7 @@ export class Watchdog {
     if (current === undefined) return did;
     const latest = findingsFor(current, this.mine.has(current.id), now, limits);
     for (const finding of findings) {
-      const confirmed = finding.rule === "progress-review" ? finding : latest.find(item => item.rule === finding.rule);
+      const confirmed = latest.find(item => item.rule === finding.rule);
       if (confirmed && this.fresh(confirmed, now)) did.push(...(await this.act(confirmed, current, now)));
     }
     return did;
@@ -165,7 +165,11 @@ export class Watchdog {
     if (finding.pause === true) {
       const paused = await this.deps.door.call("goal_control", { task_id: record.id, action: "pause" }, { idempotencyKey: `watchdog-pause-${record.id}-${record.updatedAt}` });
       this.deps.log(`watchdog: pause ${record.id}: ${paused.text.split("\n")[0]}`);
-      if (!paused.isError) did.push(`paused ${record.id}`);
+      if (paused.isError) {
+        this.raised.set(this.cooldownKey(finding), now.getTime());
+        return did;
+      }
+      did.push(`paused ${record.id}`);
     }
     const flagged = await this.deps.door.call("raise_attention", { task_id: record.id, note: finding.note }, { idempotencyKey: `watchdog-flag-${record.id}-${finding.rule}-${day}` });
     this.raised.set(this.cooldownKey(finding), now.getTime());
@@ -245,7 +249,7 @@ export async function cmdWatchdog(argv: string[], env: { token?: string; process
   return 0;
 }
 
-/** `--judge`: one yes/no to the decision model about the last moves of an active goal; a no is a note for a person. */
+/** `--judge`: one yes/no to the decision model about the last moves of an active goal; a no is diagnostic only. */
 export async function decisionModelJudge(out: (line: string) => void): Promise<ProgressJudge | undefined> {
   const { applyConfigEnv, loadConfig } = await import("../config.ts");
   applyConfigEnv(loadConfig());
@@ -260,7 +264,7 @@ export async function decisionModelJudge(out: (line: string) => void): Promise<P
       state: { checklist: record.pursuit?.checklist, experiments: record.pursuit?.experiments, history: record.history.slice(-8).map(change => change.note ?? change.status ?? "") },
       questions: { moving: { type: "noul", instructions: "Do the latest moves of this goal advance its checklist, rather than repeating or wandering?", criteria: { true: "they advance it", false: "they repeat or wander" } } },
     });
-    return noulOf(result, "moving") < 0.3 ? "the decision model reads its latest moves as not advancing the checklist" : undefined;
+    return noulOf(result, "moving") < 0.3 ? PROGRESS_OBSERVATION : undefined;
   };
 }
 

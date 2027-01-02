@@ -164,7 +164,7 @@ test("a door that stops answering runs the operator's command once per outage, a
   assert.equal(downs.length, 2, "a new outage is told again");
 });
 
-test("the decision model is not asked unless it was given", async () => {
+test("the decision model can record a suspicion but cannot ask the person on that alone", async () => {
   const board = new TaskStore(null);
   const feed = new ChangeFeed();
   board.onChange(task => feed.record(task));
@@ -175,10 +175,14 @@ test("the decision model is not asked unless it was given", async () => {
     const quiet = new Watchdog({ door: doorClient(door.url, door.token), waitSeconds: 0, log: () => {}, now: () => at(5) });
     assert.deepEqual(await quiet.tick(), [], "a moving goal and no judge: nothing");
     let asked = 0;
-    const judged = new Watchdog({ door: doorClient(door.url, door.token), waitSeconds: 0, log: () => {}, now: () => at(5), judge: async () => { asked++; return "the decision model reads its latest moves as not advancing the checklist"; } });
+    const logs: string[] = [];
+    const judged = new Watchdog({ door: doorClient(door.url, door.token), waitSeconds: 0, log: line => logs.push(line), now: () => at(5), judge: async () => { asked++; return "the decision model reads its latest moves as not advancing the checklist"; } });
     const did = await judged.tick();
     assert.equal(asked, 1);
-    assert.deepEqual(did, [`flagged ${goal.id} progress-review`], "a judge's no is a flag for a person, nothing more");
+    assert.deepEqual(did, []);
+    assert.equal(currentFlag(board.get(goal.id)!), undefined);
+    assert.ok(logs.some(line => line.includes("observation progress-review")));
+    assert.equal(lastWatchdogFlag(logs), undefined);
   } finally {
     await door.stop();
   }

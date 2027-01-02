@@ -221,7 +221,7 @@ export class Scheduler {
       ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) };
     try {
       this.deps.stalled?.(named, ...(over !== undefined ? [over] : []));
-      if (over === undefined && tellNow(stall)) { this.stallExplain?.(named); this.onLifecycle?.({ kind: "stalled", stall: named }); }
+      if (over === undefined && tellNow(named)) { this.stallExplain?.(named); this.onLifecycle?.({ kind: "stalled", stall: named }); }
     } catch (error) { this.log(`${skill.name}: could not note its skipped windows (${error instanceof Error ? error.message : String(error)})`); }
   }
 

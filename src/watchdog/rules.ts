@@ -21,7 +21,7 @@ export interface WatchdogLimits {
 
 export const DEFAULT_LIMITS: WatchdogLimits = { stallMinutes: 60, pausedMinutes: 30, rejections: 2, pauseOwnMinutes: 120 };
 
-export type Rule = "progress-review" | "stalled" | "stopped-unattended" | "verification-failing";
+export type Rule = "stalled" | "stopped-unattended" | "verification-failing";
 
 export function lastWatchdogFlag(lines: readonly string[]): string | undefined {
   return lines.findLast(line => /watchdog: (stalled|stopped-unattended|verification-failing|progress-review) /.test(line));
@@ -40,7 +40,10 @@ const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
 
 const timerNote = (limit: number) => `no change on its record for over ${minutes(limit)} while in hand`;
 
-export function isTimerNote(note: string): boolean {
+export const PROGRESS_OBSERVATION = "the decision model reads its latest moves as not advancing the checklist";
+
+export function isDiagnosticNote(note: string): boolean {
+  if (note === PROGRESS_OBSERVATION) return true;
   const limit = Number(/^no change on its record for over (\S+) /.exec(note)?.[1]);
   return Number.isFinite(limit) && limit > 0 && note === timerNote(limit);
 }

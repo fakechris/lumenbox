@@ -33,7 +33,7 @@ import { missedRoutineSend, type Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
-import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
+import { endsInAutomations, routineAttention, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 import { dispatchablePursuit, requestWait } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
@@ -66,7 +66,7 @@ export interface AttentionItem {
   /**
    * Whether it needs the person (docs/121 §3): silence is not safe — the work cannot go on without them, or what happens next leaves
    * the box, cannot be undone, costs money or changes a permission. Set here, at the source, for every item (`classify`); one that is
-   * not is information, listed as unread with its default (`Attention.unread`), and counted under "Needs you" nowhere.
+   * not can be recorded only or listed as information (`Attention.unread`), and counted under "Needs you" nowhere.
    */
   decision?: boolean;
   /** What happens if the person does nothing (docs/121 §4): for an item that needs them, the consequence; for information, its default. */
@@ -211,29 +211,41 @@ export interface AttentionInput {
 }
 
 
-/**
- * What needs the person (docs/121 §3, §8a): the kinds that wait on them when nothing safe happens without them. An approval or an
- * Outbox draft (the step leaves the box or touches authority), a secret, a desktop handed over and credentials a started task lacks
- * (the agent cannot go on, INV-2880), a question, a result set up to be accepted (INV-2737), work whose authority went stale, a
- * routine the host stopped, a failure handed to them, a record holding a conversation, a message no door could carry, something an
- * agent wants every agent told. An `exception` is one of these unless it is an urgent event or a notice, and
- * an agent reaching for this machine's credentials only while it is paused for it: `classify` says so on the item.
- * Everything else — a close proposal, a nudge, a flag, a paused chain, a verification, a stale organisation item, a box update, a spend
- * line, a provider at rest, outside work nobody answered — carries a safe default and is information (`Attention.unread`).
- */
-export const DECISION_KINDS: ReadonlySet<AttentionItem["kind"]> = new Set([
-  "approval", "outbox", "secret", "handover", "credentials", "question", "review", "reauthorize", "routine-paused", "exception", "undeliverable", "team-memory", "boundary-probe",
-]);
-/** Whether an item needs the person: what `classify` set on it, else what its kind is. The one test every surface counts by. */
-export const isDecision = (item: Pick<AttentionItem, "kind" | "decision">): boolean => item.decision ?? DECISION_KINDS.has(item.kind);
-/** Sets `decision` on each item, once, by the rule above. */
-export function classify<T extends AttentionItem>(items: T[]): T[] {
-  for (const item of items) item.decision = isDecision(item);
-  return items;
+/** Each new source must choose a destination. A negative answer to "does
+ * someone have to decide?" alone never earns a place in the inbox. */
+const destinations = {
+  approval: "decision", outbox: "decision", secret: "decision", handover: "decision",
+  credentials: "decision", question: "decision", review: "decision", reauthorize: "decision",
+  "routine-paused": "decision", exception: "decision", undeliverable: "decision", "team-memory": "decision",
+  "boundary-probe": "decision", // an already refused probe explicitly carries decision: false
+  verification: "information", "close-proposal": "information", nudged: "information", unanswered: "information",
+  paused: "information", flagged: "information", "box-update": "information", "provider-resting": "information",
+  "spend-limit": "information", "org-knowledge": "information", waiting: "record",
+} satisfies Record<AttentionItem["kind"], "decision" | "information" | "record">;
+
+function attentionRoute(item: Pick<AttentionItem, "kind" | "decision" | "stall">) {
+  if (item.stall) {
+    const route = routineAttention(item.stall.code, !!item.stall.held, item.stall.count);
+    return route === "decision" && item.decision === false ? "information" : route;
+  }
+  const route = destinations[item.kind] ?? "record";
+  if (route === "record" || item.decision === undefined) return route;
+  return item.decision ? "decision" : "information";
+}
+
+export const isDecision = (item: Pick<AttentionItem, "kind" | "decision">): boolean => attentionRoute(item) === "decision";
+
+export function classify<T extends AttentionItem>(items: readonly T[]): T[] {
+  return items.filter(item => {
+    const route = attentionRoute(item);
+    if (route === "record") return false;
+    item.decision = route === "decision";
+    return true;
+  });
 }
 /** Files listed items beside the others: what needs the person under `mine`, the rest under `unread`. */
 export function fileItems(into: Pick<Attention, "mine" | "unread">, items: readonly AttentionItem[]): void {
-  for (const item of classify([...items])) (item.decision === true ? into.mine : into.unread).push(item);
+  for (const item of classify(items)) (item.decision === true ? into.mine : into.unread).push(item);
 }
 
 /**
@@ -253,6 +265,7 @@ export const IGNORED_WORDS = {
   "review-lapses": "It closes unreviewed at {at}, not counted as accepted.",
   "review-waits": "Other work waits on it, so it waits for your word.",
   "routine-stays": "The routine stays paused; nothing else is affected.",
+  "after-run": "The schedule can run again after the current run ends. Check coverage before repeating work.",
   "routine-skips": "Its windows keep being skipped until that changes.",
   "failure-stays": "It stays failed; nothing retries it.",
   "held": "The conversation stays held and its routines keep being skipped.",
@@ -263,7 +276,6 @@ export const IGNORED_WORDS = {
   "closes-at": "It closes at {at}.",
   "archived-at": "It is archived at {at}.",
   "stays-open": "It stays open as it is.",
-  "goes-on": "Nothing changes; the work goes on.",
   "chain-stopped": "They stay stopped; nothing else is affected.",
   "marked-stale": "Agents keep seeing it marked stale.",
   "box-stays": "The sandbox keeps running its current image.",
@@ -475,8 +487,9 @@ export function attentionFor(input: AttentionInput): Attention {
     });
   }
 
-  // A routine the host stopped: nothing runs again until a person resumes it, which is one click.
+  // Keep idle holds on the routine itself. Their keys still cover the matching skip below.
   for (const held of input.routinesHeld ?? []) {
+    if (routineAttention(held.code, true) === "record") continue;
     const when = `Paused ${held.at.slice(0, 16).replace("T", " ")}Z`, who = held.agentId !== undefined ? input.nameOf(held.agentId) : "its agent";
     mine.push({
       kind: "routine-paused", ref: held.key ?? held.slug, ...said("routine-paused", { name: held.name, reason: held.reason }), ignored: { code: "routine-stays" },
@@ -497,7 +510,8 @@ export function attentionFor(input: AttentionInput): Attention {
     // Where the sentence says it is ended — Automations, on the routine — the item goes there (INV-2871): without a place it opened its
     // agent's chat, which is where a person who pressed it already was, and nothing happened.
     const routine = routineOfKey(entry.subject);
-    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
+    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip,
+      ignored: { code: routineAttention(entry.skip.code, !!entry.skip.held, entry.skip.count) === "information" ? "after-run" : "routine-skips" },
       routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), missed: entry.skip.count, since: entry.skip.since },
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}),
       ...(endsInAutomations(entry.skip) ? { place: { view: "auto" as const, routine: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}) });
@@ -583,7 +597,7 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "unanswered",
       ref: entry.work,
       ...said("unanswered", { id: entry.work }),
-      detail: entry.detail, ignored: { code: "goes-on" },
+      detail: entry.detail,
       ...(entry.deadline !== undefined ? { deadline: entry.deadline } : {}),
       with: entry.agent,
     });
@@ -637,7 +651,7 @@ export function attentionFor(input: AttentionInput): Attention {
         kind: "flagged",
         ref: task.id, stage: stages[task.id],
         title: `${task.id}: ${task.title}`,
-        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`, ignored: { code: "goes-on" },
+        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`,
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }
@@ -757,8 +771,8 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // An item about a task waits with the task's member, and a decision on it waits on the person whose work it is (INV-2350):
   // said once here, so no item above forgets it and no reader works it out again.
-  classify(mine);
-  for (const item of mine) {
+  const admitted = classify(mine);
+  for (const item of admitted) {
     const task = item.stage !== undefined ? byId.get(item.ref) : undefined;
     if (task === undefined) continue;
     if (item.agentId === undefined && task.assigneeId !== undefined) item.agentId = task.assigneeId;
@@ -776,7 +790,7 @@ export function attentionFor(input: AttentionInput): Attention {
   };
   // What is urgent leads (INV-2643); the rest keep the order above.
   const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
-  const sorted = mine.sort(urgentFirst);
+  const sorted = admitted.sort(urgentFirst);
   return { stages, ...(history.length ? { history } : {}), ...(Number.isFinite(nextRetirement) ? { retireInMs: nextRetirement } : {}),
     mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
 }
@@ -849,7 +863,7 @@ export const listedItem = {
       kind: "team-memory", ref: writer, agentId: writer, ignored: { code: "not-remembered" },
         ...(writerName !== undefined ? said("team-memory", { who: writerName }) : said("team-memory-agent")), detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
   verification: (report: { id: string; agentName: string; taskId: string; title: string; conclusion?: string | undefined }, counts: { passed: number; failed: number; unchecked: number }): AttentionItem => ({
-    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id }, ignored: { code: "goes-on" },
+    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id },
     ...said("verification", { who: report.agentName, id: report.taskId, title: report.title }),
     detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
   }),

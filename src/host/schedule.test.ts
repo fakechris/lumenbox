@@ -1225,11 +1225,11 @@ test("a stalled routine that is switched off or removed has nothing due: its ent
   assert.deepEqual(await windows(2), ["3 off"], "its file removed: closed again");
 });
 
-test("a run overlapping its own next window once is not a stall; twice running it is, and is said then (INV-2646)", async () => {
+for (const urgency of ["urgent", undefined] as const) test(`overlap is listed after two windows, only urgent escalates by default (${urgency ?? "normal"})`, async () => {
   let clock = Date.parse("2026-12-03T04:00:00Z"), release: () => void = () => {};
   const listed: number[] = [], told: string[] = [];
   const scheduler = new Scheduler({
-    due: async () => [{ slug: "slow", name: "Slow", path: "/p", schedule: scheduleOf("@every 10m") }],
+    due: async () => [{ slug: "slow", name: "Slow", path: "/p", ...(urgency ? { urgency } : {}), schedule: scheduleOf("@every 10m") }],
     run: () => new Promise<void>(resolve => { release = resolve; }),
     stalled: stall => { listed.push(stall.count); },
     defaultAgent: () => "ada", now: () => new Date(clock), log: () => {}, path: null,
@@ -1240,7 +1240,7 @@ test("a run overlapping its own next window once is not a stall; twice running i
   await window();
   assert.deepEqual([listed, told], [[], []], "one window lost to a slow run is on the run list and nowhere else");
   await window();
-  assert.deepEqual([listed, told], [[2], ["overlap_in_flight at 2"]]);
+  assert.deepEqual([listed, told], [[2], urgency ? ["overlap_in_flight at 2"] : []]);
   release();
 });
 
