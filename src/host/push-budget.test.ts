@@ -75,3 +75,31 @@ test("a push with no agent behind it is not counted, and a nonsense allowance is
   assert.equal(budget.admit({ agentId: "vic", chatKey: "feishu:room", text: "anything" }), "hold", "zero holds everything for the digest");
   assert.equal(budget.admit({ agentId: "vic", chatKey: "feishu:room", text: "approve this?", exempt: true }), "send");
 });
+
+test("ten agents share one linked person's day, retaining the delivery address across restarts (INV-4035)", async () => {
+  const { path } = scratch();
+  let holder: string | undefined = "one";
+  const recipient = (chat: string) => chat === "phone" ? holder : chat === "desktop" ? "one" : undefined;
+  const budget = new PushBudget(path, at(1, 10), recipient, 3);
+  const push = (i: number) => ({ agentId: "worker" + i, text: String(i), chatKey: i % 2 ? "phone" : "desktop" });
+  const out = await Promise.all(Array.from({ length: 10 }, async (_, i) => budget.admit(push(i))));
+  assert.equal(out.filter(x => x === "send").length, 3);
+  const restored = new PushBudget(path, at(1, 12), recipient, 3);
+  assert.equal(restored.admit(push(10)), "hold");
+  assert.equal(restored.admit({ ...push(11), exempt: true }), "send");
+  assert.equal(restored.admit({ ...push(11), chatKey: "group" }), "send");
+  assert.deepEqual(restored.heldFor("phone").map(row => row.text), ["3","5","7","9"]);
+  holder = undefined;
+  assert.deepEqual(restored.heldFor("phone"), []);
+  holder = "two";
+  assert.deepEqual(restored.heldFor("phone"), []);
+  assert.equal(restored.admit(push(11)), "send");
+  holder = "one";
+  assert.equal(restored.heldFor("phone").length, 4);
+  const next = new PushBudget(path, at(2, 1), recipient, 1);
+  const slot = next.reserve("phone");
+  assert.ok(slot);
+  assert.equal(next.admit(push(12)), "hold");
+  slot(false, "worker");
+  assert.equal(next.admit(push(13)), "send");
+});

@@ -115,10 +115,12 @@ test("an agent nobody has written to tells its own person, through the door they
     conversationId: "cid_ana", conversationType: "1", msgId: "m1", senderStaffId: "ana", senderNick: "Ana", msgtype: "text", text: { content: "hi" },
     sessionWebhook: "https://hook.test/x", sessionWebhookExpiredTime: Date.now() - 1 }) }), { respond: () => {} }, async message => { reach.noteDirect(message.identity, message.chatKey); return undefined; });
   assert.equal(reach.addressFor(anas.id)?.chatKey, "ding:cid_ana");
+  assert.deepEqual(["ding:cid_ana", "ding:@ana", "ding:group"].map(key => reach.recipientOf(key)), ["ana", "ana", undefined]);
   assert.deepEqual(await reach.tellOwner(anas.id, "Again.", { about: "report" }), { delivered: true });
   assert.deepEqual(dingSends.at(-1), { robotCode: "ding-app", userIds: ["ana"], text: "Again." });
   // A door replaced since she was linked: her link is not hers any more, and nothing goes through it.
   org.door.incarnation = 2; org.principals.reload();
+  assert.equal(reach.recipientOf("ding:cid_ana"), undefined);
   assert.equal(reach.addressFor(anas.id), undefined, "a link from a replaced door is nobody's");
   assert.equal((await reach.tellOwner(anas.id, "Lost?", { about: "report" })).delivered, false);
   assert.equal(dingSends.length, 2);

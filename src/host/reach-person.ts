@@ -59,6 +59,19 @@ export class PersonReach {
     if (chatKey !== undefined) this.directChats.set(identity, chatKey);
   }
 
+  /** Only a current direct address in this installation establishes a recipient. */
+  recipientOf(chat: string): string | undefined {
+    const people = this.deps.principals;
+    let found: string | undefined;
+    for (const person of people.list()) for (const identity of person.identities) {
+      if (personChatKey(identity) !== chat && this.directChats.get(identity) !== chat) continue;
+      if (!people.hasCurrentIdentity(person.id, identity)) continue;
+      if (found && found !== person.id) return undefined;
+      found = person.id;
+    }
+    return found;
+  }
+
   /** Whose this agent is; undefined when it is nobody's, or more than one person's. */
   ownerOf(agentId: string): Principal | undefined {
     const { registry, principals } = this.deps;
@@ -100,7 +113,7 @@ export class PersonReach {
     if (address === undefined) return { delivered: false, why: `${principalId} holds no identity on a channel whose bot can write to them` };
     const { chatKey } = address;
     if (this.deps.budget.admit({ ...(why.from !== undefined ? { agentId: why.from } : {}), chatKey, text, exempt: why.exempt === true, digest: why.digest === true }) === "hold") {
-      this.deps.log(`message from ${why.from} to ${principalId} held for today's digest: past its ${this.deps.budget.perDayOf(why.from!)}-a-day allowance`);
+      this.deps.log(`message from ${why.from} to ${principalId} held for today's digest: daily allowance or digest policy`);
       return { delivered: true, digest: true, why: "held for today's digest: past the agent's daily allowance" };
     }
     const sent = await (this.deps.push(chatKey, text, { kind: "notice", about: why.about,
