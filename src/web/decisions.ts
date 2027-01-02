@@ -15,7 +15,6 @@ import { type Attention, type AttentionItem, type SecretAsked, type UnsentStandi
 import { maySeeHelp } from "../host/routine-help.ts";
 import { dutyDisplayFilter, dutySnapshot } from "../host/duty-display.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
-import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn, routineOfKey } from "../host/routine-ledger.ts";
 import type { UnsentReply } from "../host/delivery-recovery.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
@@ -155,7 +154,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     // An urgent event waits on a person from the moment it arrives (INV-2643), and leads the list.
     urgentEvents: world.exceptions().filter(entry => entry.urgent === true && entry.skip === undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
-    routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.skip.code !== HOST_DOWN && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
+    routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
     routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))
       // Its key tells two boxes' routines of one slug apart: the item's ref, so its v1 id is one routine's (INV-2758).
       .map(({ slug, name, at, by, code, reason, agentId, boxId }) => ({ slug, name, at, by, code, reason, key: routineKeyIn(slug, boxId, world.defaultBoxId()),

@@ -48,6 +48,14 @@ function wired(owner?: string) {
 const people = (rows: [string, string][]) => { const list = rows.map(([id, role]) => ({ id, role })); return { list: () => list, byId: (id: string) => list.find(row => row.id === id) }; };
 
 test("a stalled routine never pollutes its business deliver chat; it escalates to an explicit escalate room or its owner (INV-2646, INV-2960)", async () => {
+  const delayed = wired("chris");
+  const overlap = stall({ code: "overlap_in_flight", count: 2, streak: 2 });
+  await delayed.explain(overlap);
+  assert.deepEqual([delayed.pushed, delayed.told, delayed.shown], [[], [], []], "ordinary overlap is visible on demand only");
+  await delayed.explain({ ...overlap, urgency: "urgent" });
+  assert.equal(delayed.told.length, 1, "urgent coverage loss still reaches the owner");
+  await delayed.explain({ ...overlap, escalate: "feishu:oc_ops" });
+  assert.equal(delayed.pushed.length, 1, "explicit escalation is honoured");
   const noEscalate = wired("chris");
   await noEscalate.explain(stall({ deliver: "feishu:oc_customer" }));
   assert.deepEqual(noEscalate.pushed, [], "business deliver chat must NEVER receive stall errors");

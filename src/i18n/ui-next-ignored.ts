@@ -18,6 +18,7 @@ export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.review-lapses": ["{at}未经验收自动结束，不算你验收过。", "It closes unreviewed at {at}, not counted as accepted."],
   "ui.next.ignored.review-waits": ["别的工作在等它，所以它一直等你的话。", "Other work waits on it, so it waits for your word."],
   "ui.next.ignored.routine-stays": ["这个定时任务一直暂停；别的不受影响。", "The routine stays paused; nothing else is affected."],
+  "ui.next.ignored.after-run": ["当前执行结束后，定时任务可再次运行。补跑前请先核对已覆盖的时段。", "The schedule can run again after the current run ends. Check coverage before repeating work."],
   "ui.next.ignored.routine-skips": ["在这之前，它的每个时段都会被跳过。", "Its windows keep being skipped until that changes."],
   "ui.next.ignored.failure-stays": ["它一直是失败状态；不会自动重试。", "It stays failed; nothing retries it."],
   "ui.next.ignored.held": ["这个对话一直被占着，那里的定时任务继续被跳过。", "The conversation stays held and its routines keep being skipped."],

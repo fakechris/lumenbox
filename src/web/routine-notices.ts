@@ -29,7 +29,7 @@ import { explainIdlePause } from "../host/routine-idle.ts";
 import { explainFailure, recoveryText, type NamedFailure } from "../host/routine-retry.ts";
 import type { EpisodeChange, ExceptionEntry, NoticeTaken } from "../host/exceptions.ts";
 import { routineOfKey } from "../host/routine-ledger.ts";
-import { explainStall } from "../host/routine-stall.ts";
+import { explainStall, tellNow } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { routineConversation } from "../host/routine-session.ts";
 import { type Locale, resolveLocale } from "../i18n/locale.ts";
@@ -242,6 +242,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
         return;
       }
       case "stalled": {
+        if (!tellNow(event.stall)) return;
         const { stall } = event, about = `routine not running: ${stall.slug}`;
         const escalationChat = route(stall, "escalate", stall.escalate);
         void explainStall({

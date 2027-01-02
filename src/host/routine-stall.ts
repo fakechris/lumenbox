@@ -140,13 +140,23 @@ export class RoutineStalls {
  * an answer, stays that way until a person acts — except one window lost to the routine's own
  * previous run, which is a slow run and not a stall until it happens twice running.
  */
-export const stallListed = (stall: RoutineStall): boolean => stall.count > 1 || stall.code !== OVERLAP;
+export const stallListed = (stall: Pick<RoutineStall, "code" | "count">): boolean => stall.count > 1 || stall.code !== OVERLAP;
 
-/**
- * Whether this skip is the one a person is told at: the first of a cause, the second for an overlap. Never for the host
- * having been down, which is nobody's to fix, nor for nobody writing, which has its own message (routine-idle.ts).
- */
-export const tellNow = (stall: RoutineStall): boolean => stall.code !== HOST_DOWN && stall.code !== IDLE_OWNER && stall.streak === (stall.code === OVERLAP ? 2 : 1);
+/** A skipped window, a decision and an interruption are different facts.
+ * An idle hold lifts automatically. Repeated overlaps affect coverage, but
+ * require no response unless the routine is actually held. */
+export function routineAttention(code: string | undefined, held: boolean, count = 1) {
+  if (code === IDLE_OWNER || code === HOST_DOWN) return "record";
+  if (code === OVERLAP && !held) return stallListed({ code, count }) ? "information" : "record";
+  return "decision";
+}
+
+export function tellNow(stall: NamedStall): boolean {
+  const route = routineAttention(stall.code, !!stall.held, stall.count);
+  if (route === "record") return false;
+  if (route === "information" && stall.urgency !== "urgent" && !stall.escalate) return false;
+  return stall.streak === (stall.code === OVERLAP ? 2 : 1);
+}
 
 /**
  * The windows of a schedule that passed while the host was not running: after the routine's last
@@ -207,11 +217,11 @@ export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by"
  * way out names it (INV-2871). Its agent's chat is where a person already is, and ends none of them.
  */
 export const endsInAutomations = (stall: Pick<StallFacts, "code" | "held">): boolean =>
-  stall.held === true || stall.code === IDLE_OWNER || stall.code === ROUTINE_OFF || stall.code === CHECK_UNTRIED || stall.code === RUNNER_UNAVAILABLE;
+  stall.held === true || stall.code === IDLE_OWNER || stall.code === OVERLAP || stall.code === ROUTINE_OFF || stall.code === CHECK_UNTRIED || stall.code === RUNNER_UNAVAILABLE;
 
 /** The stall as a list words it — the exception list's line and the item under "Needs you" — so both say one thing. */
 export function stallWords(stall: StallFacts, who: string): { title: string; detail: string } {
-  return { title: `Routine ${stall.name} is not running: ${windowsOf(stall.count)} skipped since ${minute(stall.since)}`, detail: wayOut(stall, who) };
+  return { title: `Routine ${stall.name}${stall.code === OVERLAP ? "" : " is not running"}: ${windowsOf(stall.count)} skipped since ${minute(stall.since)}`, detail: wayOut(stall, who) };
 }
 
 /** What a closed entry says: how long the routine did not run, how many windows that was, and what had been in the way last. */

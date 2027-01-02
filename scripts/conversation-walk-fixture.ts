@@ -145,6 +145,7 @@ if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
   for (const title of ["Reconcile the walk ledger", "Review the walk archive"]) {
     // Eight days old, so from before a task kept its requester's roster id (INV-3420): it names the sign-in it was asked under.
     const task = store.create({ title, requester: "web:chris", assigneeId: ada.id, origin: { kind: "user" }, now: new Date(Date.now() - 8 * 86_400_000) });
+    if (task && !nudged.length) store.flag(task.id, "chris", "the decision model reads its latest moves as not advancing the checklist", new Date(task.updatedAt));
     if (task && store.recordNudge(task.id, "idle")) nudged.push({ id: task.id, title });
   }
 }
