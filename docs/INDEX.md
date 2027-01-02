@@ -114,7 +114,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [86-onboarding-acceptance](86-onboarding-acceptance.md) | Onboarding acceptance: a new user's first run on the published release | current | 2026-12-01 |
 | [87-prompt-parts](87-prompt-parts.md) | Built-in prompt parts: a team's override, and what happens when the default moves | current | 2026-11-01 |
 | [88-improve](88-improve.md) | A check-up for one agent: scenarios in isolation, a judged report, a proposal nobody applies | current | 2026-11-01 |
-| [91-watchdog](91-watchdog.md) | The watchdog: a control loop outside the orchestrator | current | 2026-11-06 |
+| [91-watchdog](91-watchdog.md) | The watchdog: a control loop outside the orchestrator | current | 2027-01-01 |
 | [poppy](poppy.md) | Poppy (Personal Agent Protocol) — agentbox 集成指南 | current | 2026-11-16 |
 
 ## decision

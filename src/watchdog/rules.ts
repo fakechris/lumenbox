@@ -9,7 +9,7 @@
 import type { TaskRecord } from "../web/mcp-record.ts";
 
 export interface WatchdogLimits {
-  /** In hand (status doing) with no change on the record for this long: flagged. */
+  /** In hand (status doing) with no change on the record for this long: diagnostic only. */
   stallMinutes: number;
   /** A goal the gate stopped, untouched for this long: flagged. */
   pausedMinutes: number;
@@ -21,7 +21,7 @@ export interface WatchdogLimits {
 
 export const DEFAULT_LIMITS: WatchdogLimits = { stallMinutes: 60, pausedMinutes: 30, rejections: 2, pauseOwnMinutes: 120 };
 
-export type Rule = "stalled" | "stopped-unattended" | "verification-failing";
+export type Rule = "progress-review" | "stalled" | "stopped-unattended" | "verification-failing";
 
 export interface Finding {
   taskId: string;

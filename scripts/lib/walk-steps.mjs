@@ -828,6 +828,7 @@ export const STEPS = [
       // box update, on a slow machine before this step), so its number is held to the ledger read just before and just
       // after it was shown, never to a count written here (INV-2882).
       const read = await c.get("/api/attention"), unread = read.unread ?? [];
+      c.timerListed = [...unread, ...read.mine].some(item => item.ref === c.meta.closing.id && item.kind === "flagged");
       c.closeItem = unread.find(item => item.ref === c.meta.closing.id);
       c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
       c.toReadBefore = unread.length;
@@ -847,6 +848,7 @@ export const STEPS = [
       const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
       const own = ownToRead(c), said = Number(/\d+/.exec(c.closeSaid)?.[0]);
       return [
+        ...want(!c.timerListed, "an old watchdog timer still occupies the sidebar alongside a real closing decision"),
         ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
         ...want(c.toReadOwn === own.length, `the ledger lists ${c.toReadOwn} of this scenario's ${own.length} items (the close proposal and the reminders) to read`),
         ...want(Number.isInteger(said) && inc(c.closeSaid, c.t("ui.next.side.toRead", { n: said })) && c.toReadBefore <= said && said <= c.toReadAfter,

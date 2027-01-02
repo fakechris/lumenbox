@@ -43,3 +43,10 @@ export function applyFlag(task: Task | undefined, by: string, note: string, now:
   const history = withChange(task.history, { at, by, origin: "system", note: `flagged for a person: ${text}` }, historyLimit);
   return { outcome: "raised", task: { ...task, flag: { by, note: text, at }, updatedAt: at, history } };
 }
+
+/** Older watchdogs persisted timer observations as untyped flags. Only the
+ * complete timer template is diagnostic. Preserve pause notices and notes. */
+export function attentionFlag(task: Task): TaskFlag | undefined {
+  const flag = currentFlag(task);
+  return flag && /^no change on its record for over \d+ minutes? while in hand$/.test(flag.note) ? undefined : flag;
+}

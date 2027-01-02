@@ -26,7 +26,7 @@ import { taskAudience } from "./task-audience.ts";
 import { isLive, type Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale, mandateHeld } from "./mandate.ts";
-import { currentFlag } from "./task-flag.ts"; import { answerStands, choiceOf, openWait } from "./task-meaning.ts";
+import { attentionFlag } from "./task-flag.ts"; import { answerStands, choiceOf, openWait } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
 import { missedRoutineSend, type Draft } from "./outbox-drafts.ts";
@@ -631,7 +631,7 @@ export function attentionFor(input: AttentionInput): Attention {
       });
     }
     // A supervisor said a person should look (INV-1509): the requester's, and the one who raised it sees it too.
-    const flag = currentFlag(task);
+    const flag = attentionFlag(task);
     if (flag !== undefined && (owns(task.requester) || owns(flag.by))) {
       mine.push({
         kind: "flagged",
