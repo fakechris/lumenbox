@@ -50,8 +50,9 @@ export interface RequestFactsDeps {
 }
 
 /**
- * The Admin a ledger line names, by their roster id. Undefined where the line holds something else: the installation's own
- * token, or the sign-in that lines written before 0.5.34 kept, which can have passed to somebody else since (INV-3420).
+ * The Admin a ledger line names, by their roster id. Undefined where no person has that id: the installation's own token,
+ * or a sign-in, which lines written before 0.5.34 kept. An Admin the directory brought in has that same sign-in as their
+ * roster id, so an old line of theirs still names them; a sign-in is never looked up as one here (INV-3420).
  */
 const adminNamed = (principals: Pick<Principals, "byId">, by: string | undefined): { by?: string } => {
   const name = by === undefined ? undefined : principals.byId(by)?.name;
