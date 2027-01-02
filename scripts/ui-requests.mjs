@@ -93,7 +93,7 @@ try {
 
     await one.open("home");
     const review = one.page.locator("#review-join");
-    await review.getByText(words.review).or(one.page.getByRole("link", { name: words.review })).first().waitFor();
+    await review.filter({ hasText: words.review }).waitFor();
     await one.shoot("1-overview");
     await review.click();
     await one.asks("Ada Lin").waitFor(); await one.held.waitFor();
@@ -114,7 +114,7 @@ try {
 
     // The other Admin still has it open: told who answered and why, and the row goes.
     await one.press(one.asks("Gil Roman"), words.approve); await one.press(one.asks("Gil Roman"), words.confirm);
-    await one.notice.getByText(words.firstRefused).waitFor();
+    await one.notice.filter({ hasText: words.firstRefused }).waitFor();
     assert.ok((await one.notice.innerText()).includes(WHY), where);
     await one.asks("Gil Roman").waitFor({ state: "detached" });
     await one.fits("the answer"); await one.shoot("4-answered-first");
@@ -123,7 +123,7 @@ try {
     await one.press(one.asks("Ada Lin"), words.approve); await one.press(one.asks("Ada Lin"), words.confirm);
     await one.asks("Ada Lin").waitFor({ state: "detached" });
     await two.press(two.asks("Ada Lin"), words.decline); await two.press(two.asks("Ada Lin"), words.confirm);
-    await two.notice.getByText(words.first).waitFor();
+    await two.notice.filter({ hasText: words.first }).waitFor();
 
     // The directory settings count the same things and lead out of their frame to the page; somebody asking is not let in from the tree.
     await two.page.goto(`${base}/admin?lang=${lang}#enrol`);
@@ -142,7 +142,7 @@ try {
     await one.held.scrollIntoViewIfNeeded(); await one.fits("the held sync"); await one.shoot("5-held");
     await one.press(one.held, words.confirm); await one.held.waitFor({ state: "detached" });
     await two.press(two.held, words.keep); await two.press(two.held, words.confirm);
-    await two.notice.getByText(words.ended).waitFor();
+    await two.notice.filter({ hasText: words.ended }).waitFor();
     const lines = readFileSync(join(home, "activations.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(lines.filter(line => line.type === "dismiss" && line.subject === "Gil").map(line => [line.by, line.reason]), [["p-sam", WHY]], where);
     assert.deepEqual(lines.filter(line => line.type === "left-confirmed" || line.type === "hold-dismissed").map(line => [line.type, line.by]), [["left-confirmed", "p-olivia"]], where);
