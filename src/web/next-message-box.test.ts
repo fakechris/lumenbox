@@ -38,7 +38,8 @@ class PageNode extends Listening {
   focus() { this.page.active = this; this.page.focused?.(this); }
   blur() { if (this.page.active === this) this.page.active = null; this.fire({ type: "blur", defaultPrevented: false }); }
   scrollBy(by: { top: number }) { this.scrolled += by.top; }
-  appendChild() {} replaceChildren() {} prepend() {}
+  kids: PageNode[] = [];
+  appendChild(kid: PageNode) { this.kids.push(kid); } replaceChildren() { this.kids = []; } prepend() {}
   dispatchEvent(event: { type: string }) { this.fire({ type: event.type, defaultPrevented: false }); }
 }
 
@@ -57,9 +58,9 @@ const kept = (text: string, more: object = {}) => JSON.stringify({ text, at: Dat
 function open(held: Record<string, string> = {}, person: { principalId?: string; role?: string } | null = { principalId: "chris", role: "admin" }, touch = false) {
   const page: Page = { active: null };
   const ids = ["composer-text", "composer-menu", "composer-send-status", "composer-send", "composer-form", "composer-quote", "composer-quote-author",
-    "composer-quote-text", "composer-quote-clear", "composer", "back"];
+    "composer-quote-text", "composer-quote-clear", "composer-pasted", "composer", "back"];
   const nodes: Record<string, PageNode> = Object.fromEntries(ids.map(id => [id, new PageNode(page, id === "composer-text" ? "TEXTAREA" : "DIV", "main")]));
-  nodes["composer-menu"]!.hidden = nodes["composer-quote"]!.hidden = true;
+  nodes["composer-menu"]!.hidden = nodes["composer-quote"]!.hidden = nodes["composer-pasted"]!.hidden = true;
   nodes.view = new PageNode(page, "SECTION", "main");
   const main = new PageNode(page, "MAIN", "main"), over: PageNode[] = [], doc = new Listening(), win = new Listening(), room = { left: true }, storage = new Storage(held, room);
   const posts: { path: string; body: Record<string, unknown> }[] = [], timers: (() => void)[] = [], toasts: string[] = [];
@@ -74,7 +75,7 @@ function open(held: Record<string, string> = {}, person: { principalId?: string;
     setTimeout: (run: (...args: unknown[]) => void, _ms: number, ...args: unknown[]) => { timers.push(() => run(...args)); return 0; }, clearTimeout() {},
     next: { view: "chat", agents: { ada: { id: "ada", name: "Ada" }, rex: { id: "rex", name: "Rex" } } },
     need: { replying: "" }, chatScroll: { hand: false }, settings: { me: person },
-    $: (id: string) => nodes[id], el: (tag: string) => new PageNode(page, tag.toUpperCase()), t: (key: string) => key, toast: (text: string) => { toasts.push(text); },
+    $: (id: string) => nodes[id], el: (tag: string, _cls?: string, text?: string) => Object.assign(new PageNode(page, tag.toUpperCase()), { textContent: text ?? "" }), t: (key: string) => key, toast: (text: string) => { toasts.push(text); },
     attachCount: () => 0, attachReady: () => null, renderAttach() {}, sendReply: () => null, stopReplying: () => false, render() {}, failed() {}, sideAway() {},
     getJson: () => new Promise(() => {}), postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body }); return Promise.resolve({}); },
   });
@@ -331,4 +332,91 @@ test("a person who writes with an input method finds the cursor in the box befor
 
   const phone = open({ ...uses }, undefined, true); phone.click(phone.nodes.view!);
   assert.equal(phone.active(), null, "on a touch screen it would open the keyboard");
+});
+
+/** What a browser hands the box when the person pastes. */
+const pasting = (text: string, files: unknown[] = []) => {
+  const event = { type: "paste", defaultPrevented: false, clipboardData: { files, getData: (kind: string) => (kind === "text/plain" ? text : "") }, preventDefault() { event.defaultPrevented = true; } };
+  return event;
+};
+const LONG = Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of what was copied, with **marks** kept as they are.`).join("\n");
+const piece = (page: ReturnType<typeof open>) => page.run("pastedOf(chatTarget())") as string;
+const pieceButton = (page: ReturnType<typeof open>, label: string) => page.nodes["composer-pasted"]!.kids[0]!.kids.find(kid => kid.textContent === label)!;
+
+test("a long text pasted into the box is held beside the words as one piece, and is sent whole after them (INV-4031)", async () => {
+  const page = open();
+  page.box.focus(); page.type("Shorten this");
+  const short = pasting("a few words");
+  page.box.fire(short);
+  assert.deepEqual([short.defaultPrevented, piece(page)], [false, ""], "a short paste is the browser's, as it always was");
+  const withFile = pasting(LONG, [{ name: "shot.png" }]);
+  page.box.fire(withFile);
+  assert.deepEqual([withFile.defaultPrevented, piece(page)], [false, ""], "a paste that carries a file is the attachments' to take");
+
+  const long = pasting(LONG + "\n\n");
+  page.box.fire(long);
+  assert.equal(long.defaultPrevented, true, "a long one is not poured into the box");
+  assert.equal(page.box.value, "Shorten this", "the words typed are left as they were");
+  assert.equal(piece(page), LONG, "all of it is held, less the blank space after its last character");
+  const shown = page.nodes["composer-pasted"]!;
+  assert.equal(shown.hidden, false);
+  assert.deepEqual(shown.kids[0]!.kids.map(kid => kid.textContent).slice(1), ["ui.next.pasted.size", "ui.next.pasted.show", "ui.next.pasted.inline", "×"]);
+  assert.equal(shown.kids.length, 1, "closed until asked for");
+  pieceButton(page, "ui.next.pasted.show").fire({ type: "click", defaultPrevented: false });
+  assert.equal(page.nodes["composer-pasted"]!.kids[1]!.textContent, LONG, "opened, it is read whole");
+
+  page.type(", please");
+  assert.equal(page.box.value, "Shorten this, please", "the box is still a place to write");
+  page.run("chat.live = { turnId: 't1', executionId: 'e1' }");
+  assert.equal(page.run("stopShown()"), false, "with a piece to send the button is Send, not Stop");
+  page.run("chat.live = null");
+
+  await (page.run("sendMessage()") as Promise<void>);
+  assert.equal(page.posts.at(-1)!.body.text, "Shorten this, please\n\n" + LONG, "what is sent is the words, a blank line, and the piece to the letter");
+  assert.deepEqual([page.box.value, piece(page), page.nodes["composer-pasted"]!.hidden, drafts(page.held)], ["", "", true, []], "sent, nothing of it is left in the box or the browser");
+});
+
+test("a pasted piece is part of the draft: it comes back after a reload and a turn to another agent, and can be removed or edited as words (INV-4031)", async () => {
+  const first = open();
+  first.box.focus(); first.type("Compare with");
+  first.box.fire(pasting(LONG));
+  first.talkTo("rex");
+  assert.deepEqual([first.box.value, piece(first), first.nodes["composer-pasted"]!.hidden], ["", "", true], "another conversation's box does not show it");
+  first.talkTo("ada");
+  assert.deepEqual([first.box.value, piece(first), first.nodes["composer-pasted"]!.hidden], ["Compare with", LONG, false]);
+
+  const again = open({ ...first.held });
+  assert.deepEqual([again.box.value, piece(again)], ["Compare with", LONG], "a reload brings back the words and the piece, each where it was");
+  assert.equal(JSON.parse(again.held[slot("chris", ADA)]!).text, "Compare with\n\n" + LONG, "kept as one text, which a window that knows of no piece reads as words");
+
+  // A length that does not fit the text kept with it names no piece: all of it is words.
+  const odd = open({ [slot("chris", ADA)]: kept("Only words here", { pasted: 400 }) });
+  assert.deepEqual([odd.box.value, piece(odd)], ["Only words here", ""]);
+  const split = open({ [slot("chris", ADA)]: kept("Not a blank line before" + LONG, { pasted: LONG.length }) });
+  assert.deepEqual([split.box.value, piece(split)], ["Not a blank line before" + LONG, ""]);
+
+  // Pasted twice: the second joins the first.
+  again.box.fire(pasting(LONG));
+  assert.equal(piece(again), LONG + "\n\n" + LONG);
+
+  // Put back in the box, it is words after the ones typed; the draft kept is the same text.
+  const before = JSON.parse(again.held[slot("chris", ADA)]!).text;
+  pieceButton(again, "ui.next.pasted.inline").fire({ type: "click", defaultPrevented: false });
+  assert.deepEqual([again.box.value, piece(again), again.nodes["composer-pasted"]!.hidden], [before, "", true]);
+  assert.deepEqual([JSON.parse(again.held[slot("chris", ADA)]!).text, JSON.parse(again.held[slot("chris", ADA)]!).pasted], [before, undefined]);
+
+  // Removed, it is not sent, and a draft that was only the piece is gone from the browser.
+  const alone = open();
+  alone.box.fire(pasting(LONG));
+  assert.equal(drafts(alone.held).length, 1, "a piece with no words is a draft too");
+  pieceButton(alone, "×").fire({ type: "click", defaultPrevented: false });
+  assert.deepEqual([piece(alone), drafts(alone.held)], ["", []]);
+  await (alone.run("sendMessage()") as Promise<void>);
+  assert.equal(alone.posts.length, 0, "with nothing left there is nothing to send");
+
+  // A person who may only watch pastes nothing.
+  const watching = open({}, { principalId: "chris", role: "viewer" });
+  const refused = pasting(LONG);
+  watching.box.fire(refused);
+  assert.deepEqual([refused.defaultPrevented, piece(watching)], [false, ""]);
 });

@@ -29,7 +29,7 @@ var chat = { sent: [], agentId: "", conversation: "main", conversations: [], for
   topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "", session: null }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 // sending: drafts that came back with the id they were being sent under; restored: whose are back (next-draft-ui.ts). lent: the box holds the cursor without having been given it (next-typing-ui.ts).
-var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map(), sending: new Map(), restored: "", lent: "" };
+var chatComposer = { key: "", drafts: new Map(), pasted: new Map(), quotes: new Map(), pending: new Set(), notices: new Map(), sending: new Map(), restored: "", lent: "" };
 ${NEXT_JOURNEYS_JS}
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
