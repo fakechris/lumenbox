@@ -7,6 +7,7 @@
  * and drops a stop file. Nothing here returns a key, a token, or a key's value.
  */
 
+import { lastWatchdogFlag } from "../watchdog/rules.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -59,7 +60,7 @@ export function redact(text: string): string {
 function lastFlag(logFile: string | undefined): string | undefined {
   if (logFile === undefined || !existsSync(logFile)) return undefined;
   const lines = readFileSync(logFile, "utf8").trim().split("\n");
-  return [...lines].reverse().find(line => /watchdog: (stalled|stopped-unattended|verification-failing) /.test(line));
+  return lastWatchdogFlag(lines);
 }
 
 /** The desktop log belongs only to the default personal installation. Never fall back

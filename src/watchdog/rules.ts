@@ -23,6 +23,10 @@ export const DEFAULT_LIMITS: WatchdogLimits = { stallMinutes: 60, pausedMinutes:
 
 export type Rule = "progress-review" | "stalled" | "stopped-unattended" | "verification-failing";
 
+export function lastWatchdogFlag(lines: readonly string[]): string | undefined {
+  return lines.findLast(line => /watchdog: (stalled|stopped-unattended|verification-failing|progress-review) /.test(line));
+}
+
 export interface Finding {
   taskId: string;
   rule: Rule;
@@ -33,6 +37,13 @@ export interface Finding {
 
 const minutesSince = (iso: string, now: Date) => (now.getTime() - Date.parse(iso)) / 60_000;
 const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
+
+const timerNote = (limit: number) => `no change on its record for over ${minutes(limit)} while in hand`;
+
+export function isTimerNote(note: string): boolean {
+  const limit = Number(/^no change on its record for over (\S+) /.exec(note)?.[1]);
+  return Number.isFinite(limit) && limit > 0 && note === timerNote(limit);
+}
 
 /** The findings for one task; `mine` says whether the watchdog's principal asked for it. */
 export function findingsFor(record: TaskRecord, mine: boolean, now: Date, limits: WatchdogLimits = DEFAULT_LIMITS): Finding[] {
@@ -45,7 +56,7 @@ export function findingsFor(record: TaskRecord, mine: boolean, now: Date, limits
     found.push({
       taskId: record.id,
       rule: "stalled",
-      note: `no change on its record for over ${minutes(limits.stallMinutes)} while in hand${pause ? "; the watchdog paused its own goal" : ""}`,
+      note: `${timerNote(limits.stallMinutes)}${pause ? "; the watchdog paused its own goal" : ""}`,
       ...(pause ? { pause: true as const } : {}),
     });
   }

@@ -158,7 +158,7 @@ export class Watchdog {
     // Elapsed time alone is diagnostic. Raising a flag would also reset updatedAt.
     if (finding.rule === "stalled" && !finding.pause) {
       this.raised.set(this.cooldownKey(finding), now.getTime());
-      this.deps.log(`watchdog: stalled ${record.id}: ${finding.note}`);
+      this.deps.log(`watchdog: observation stalled ${record.id}: ${finding.note}`);
       return did;
     }
     const day = now.toISOString().slice(0, 10);

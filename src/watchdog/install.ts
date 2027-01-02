@@ -1,3 +1,4 @@
+import { lastWatchdogFlag } from "./rules.ts";
 import { readOrg } from "../host/org-db.ts";
 import { namedTarget } from "../identity-target.ts";
 /**
@@ -188,7 +189,7 @@ export function watchdogStatus(deps: InstallDeps): string[] {
   const state = /\bstate = (\w+)/.exec(printed.stdout)?.[1] ?? (printed.code === 0 ? "loaded" : "not loaded");
   const pid = /\bpid = (\d+)/.exec(printed.stdout)?.[1];
   const log = existsSync(logPath(deps)) ? readFileSync(logPath(deps), "utf8").trim().split("\n") : [];
-  const lastFlag = [...log].reverse().find(line => /watchdog: (stalled|stopped-unattended|verification-failing) /.test(line));
+  const lastFlag = lastWatchdogFlag(log);
   return [
     `${record.label}: ${state}${pid !== undefined ? ` (pid ${pid})` : ""}, watching ${record.url} since ${record.installedAt}`,
     `last flag: ${lastFlag ?? "none yet"}`,

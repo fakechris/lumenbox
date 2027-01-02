@@ -12,7 +12,7 @@ import { mcpServerTools } from "../web/mcp-tools.ts";
 import { ChangeFeed } from "../web/mcp-watch.ts";
 import { type Door, doorClient, DoorUnreachable } from "./client.ts";
 import { Watchdog } from "./main.ts";
-import { DEFAULT_LIMITS, findingsFor } from "./rules.ts";
+import { DEFAULT_LIMITS, findingsFor, lastWatchdogFlag } from "./rules.ts";
 import { taskRecord } from "../web/mcp-record.ts";
 
 const T0 = new Date("2026-11-02T08:00:00.000Z");
@@ -78,6 +78,8 @@ test("end to end: elapsed time stays local while an explicit flag still reaches 
     const before = board.get(stalled.id)!.updatedAt;
     assert.deepEqual(await watchdog.tick(), []);
     assert.ok(logs.some(line => line.includes(stalled.id) && line.includes("stalled")));
+    assert.equal(lastWatchdogFlag(logs), undefined);
+    assert.equal(lastWatchdogFlag(["watchdog: progress-review t1: review", ...logs]), "watchdog: progress-review t1: review");
     const unread = () => attentionFor({ principalId: "p1", identities: [], tasks: board.list(), questions: [], nameOf }).unread;
     now = at(90);
     assert.deepEqual(await watchdog.tick(), []);
@@ -87,7 +89,7 @@ test("end to end: elapsed time stays local while an explicit flag still reaches 
     assert.equal(currentFlag(board.get(stalled.id)!), undefined);
     assert.deepEqual(notices, []);
     assert.deepEqual(unread(), []);
-    board.flag(stalled.id, "p1", "no change on its record for over 60 minutes while in hand", now);
+    board.flag(stalled.id, "p1", "no change on its record for over 60.5 minutes while in hand", now);
     assert.deepEqual(unread(), [], "a pre-upgrade timer flag stays in task history only");
     const client = doorClient(door.url, door.token);
     for (const key of ["first", "repeat"])
