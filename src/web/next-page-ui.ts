@@ -519,6 +519,8 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #17181b; }
 .msg > .msg-tools { display: inline-flex; flex-wrap: wrap; vertical-align: top; margin-top: 1px; }
 @media (hover: hover) and (pointer: fine) {
   .msg:not(:hover,:focus-within,:has(> .msg-time[open])) > .msg-tools { visibility: hidden; }
+  /* The end of a reply keeps its actions in view (next-land-ui.ts replyClose). While more of it is being written it is not the end. */
+  .msg[data-reply-end]:not(:has(~ [data-live-bubble])) > .msg-tools { visibility: visible; }
 }
 @media (hover: none) {
   .msg-me > .msg-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; }

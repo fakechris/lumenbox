@@ -6370,3 +6370,72 @@ test("a request failure uses the current page language, preserving cancellations
       (error: any) => error.status === 403 && error.data.code === "permission" && error.message === "denied");
   }
 });
+
+for (const locale of ["en", "zh"] as const) {
+  test(`a reply's last part keeps Copy in view and copies the whole reply, across turns; the person speaking starts another (INV-4030, ${locale})`, async () => {
+    const { tr } = await import("../i18n/messages.ts");
+    const t = (key: string, vars: Record<string, string | number> = {}) => tr(key, locale, vars);
+    type Node = Fake & { parentNode?: Node; textContent?: string; replyText?: string; querySelector(selector: string): Node | null };
+    // Enough of an element for the page's own drawing: its parent, and the one lookup replyClose makes.
+    const el = (tag: string, cls = "", text = ""): Node => {
+      const node = fakeEl(tag, cls, text) as Node;
+      const append = node.appendChild.bind(node);
+      const all = (from: Node): Node[] => (from.kids as Node[]).flatMap(kid => [kid, ...all(kid)]);
+      return Object.assign(node, {
+        appendChild(kid: Node) { append(kid); kid.parentNode = node; },
+        insertBefore() {}, querySelectorAll: () => [],
+        querySelector(selector: string) {
+          assert.equal(selector, ".msg-tools [data-copy]");
+          return all(node).find(one => one.dataset.copy === "1" && one.parentNode?.cls === "msg-tools") ?? null;
+        },
+      });
+    };
+    const copied: string[] = [];
+    const navigator = { clipboard: { writeText: (text: string) => { copied.push(text); return Promise.resolve(); } } };
+    const messageTools = pageFunction("messageTools", {
+      el, t, navigator, toast: () => {}, failed: (error: unknown) => { throw error; }, watchOnly: () => false, openSidechat: () => {},
+      selectMessageQuote: () => {}, sideAway: () => {}, $: () => ({ focus: () => {} }), toggleReplyCalls: () => {}, editMessageCopy: () => {},
+    }, locale);
+    const bubble = pageFunction("bubble", {
+      el, t, markdown: null, chat: { agentId: "ada", conversation: "main", expandedMsgs: {} }, next: { agents: {} },
+      messageTime: () => null, messageTools, handedFiles: () => el("div"), toldFile: () => [], doorMark: () => null, clip: (text: string) => text, openPanel: () => {},
+    }, locale);
+    const document = { createTextNode: (text: string) => el("#text", "", text) };
+    const tCount = pageFunction("tCount", { t, MSG: MESSAGES[locale] }, locale);
+    const shared = {
+      t, tCount, el, document, clip: pageFunction("clip", { String }), workedFor: pageFunction("workedFor", { t, Date, Math }, locale), withMembers: pageFunction("withMembers", { t }, locale),
+      bubble, drawnSaid: pageFunction("drawnSaid", { bubble, entryKey: pageFunction("entryKey", {}) }), replyClose: pageFunction("replyClose", { t, String }, locale),
+    };
+    const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared, locale) }, locale) as (target: Node, entries: unknown[]) => unknown;
+
+    // One question answered by three turns: an opening line, the answer, and a note added when a background result came in.
+    const entries = [
+      { kind: "text", role: "user", text: "How do the three fit together?", at: "2026-11-20T09:00:00Z" },
+      { kind: "text", role: "assistant", text: "In one line: they divide the work.", turnId: "turn-1", at: "2026-11-20T09:00:40Z" },
+      { kind: "tools", at: "2026-11-20T09:01:20Z", tools: [{ name: "bash", phrase: { en: "running a command", zh: "运行命令" }, detail: "ls" }] },
+      { kind: "text", role: "assistant", text: "The long answer.\n\nWith two paragraphs.\n", turnId: "turn-2", at: "2026-11-20T09:06:00Z" },
+      { kind: "text", role: "assistant", text: "One more point.", turnId: "turn-3", at: "2026-11-20T09:06:10Z" },
+      { kind: "text", role: "user", text: "And the cost?", at: "2026-11-20T09:10:00Z" },
+      { kind: "text", role: "assistant", text: "About the same.", turnId: "turn-4", at: "2026-11-20T09:10:30Z" },
+    ];
+    const thread = el("div", "thread");
+    drawEntries(thread, entries);
+    const said = (thread.kids as Node[]).filter(node => node.cls === "msg");
+    assert.equal(said.length, 4);
+    assert.deepEqual(said.map(node => node.dataset.replyEnd), [undefined, undefined, "1", "1"], "only the last part of each reply keeps its actions in view");
+    const copyOf = (node: Node) => node.querySelector(".msg-tools [data-copy]")!;
+    const label = (node: Node) => copyOf(node).textContent ?? copyOf(node).text;
+    assert.deepEqual(said.map(label), [t("ui.next.msg.copyPart"), t("ui.next.msg.copyPart"), t("ui.next.msg.copy"), t("ui.next.msg.copy")]);
+
+    copyOf(said[2]!).press!();
+    assert.equal(copied.pop(), "In one line: they divide the work.\n\nThe long answer.\n\nWith two paragraphs.\n\nOne more point.", "the end of the reply copies all of it, in the order said");
+    copyOf(said[1]!).press!();
+    assert.equal(copied.pop(), "The long answer.\n\nWith two paragraphs.\n", "a part before the end copies itself");
+    copyOf(said[3]!).press!();
+    assert.equal(copied.pop(), "About the same.", "the next reply does not carry the one before it");
+
+    // The page's own styles: hidden until hover on a pointer device, except at the end of a reply that is not still being written.
+    const css = NEXT_PAGE(locale);
+    assert.match(css, /\.msg\[data-reply-end\]:not\(:has\(~ \[data-live-bubble\]\)\) > \.msg-tools \{ visibility: visible; \}/);
+  });
+}
