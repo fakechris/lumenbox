@@ -38,7 +38,8 @@ export type JoinStanding = { state: "admitted"; principalId: string } | { state:
 export interface JoinDesk {
   /** Which app and organisation the door signs people in with now; undefined when it has none. */
   source(providerId: string): string | undefined;
-  standing(providerId: string, subject: string): JoinStanding;
+  /** `looking`: nobody is signed in by the answer. */
+  standing(providerId: string, subject: string, looking?: boolean): JoinStanding;
 }
 
 /** Whose wait it is: the identity their sign-in proved. */
@@ -122,15 +123,15 @@ export class JoinWaits {
     return token;
   }
 
-  private standing(wait: StoredWait): JoinStanding | { state: "declined" } {
+  private standing(wait: StoredWait, looking = false): JoinStanding | { state: "declined" } {
     if (this.over(wait) || this.desk.source(wait.providerId) !== wait.source) return { state: "ended" };
-    return wait.turnedDown === true ? { state: "declined" } : this.desk.standing(wait.providerId, wait.identity.slice(wait.providerId.length + 1));
+    return wait.turnedDown === true ? { state: "declined" } : this.desk.standing(wait.providerId, wait.identity.slice(wait.providerId.length + 1), looking);
   }
 
   /** Where a page's wait stands. Undefined for a token this server does not know, and for a phone's. */
   look(token: string): WaitSeen | undefined {
     const wait = this.waits.get(hashOf(token));
-    return wait?.page === true ? { state: this.standing(wait).state, providerId: wait.providerId, identity: wait.identity } : undefined;
+    return wait?.page === true ? { state: this.standing(wait, true).state, providerId: wait.providerId, identity: wait.identity } : undefined;
   }
 
   /** What became of a phone's wait. One that is over is forgotten; one whose person was let in is spent by this answer. */

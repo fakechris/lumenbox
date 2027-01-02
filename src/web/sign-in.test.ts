@@ -257,6 +257,7 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   const letIn = await waitPage();
   assert.match(letIn.text, /You’ve been approved[\s\S]*href="\/auth\/fixture"/, "one press signs in, through the same channel");
   assert.equal(letIn.shown.headers.getSetCookie().length, 0);
+  assert.doesNotMatch(readFileSync(join(process.env.AGENTBOX_HOME!, "activations.jsonl"), "utf8"), /"type":"admitted"/, "and looking is no sign-in");
   // The phone that waited goes in by itself, once; a lost answer asked for again with its key is the same one.
   const entered = await (await check(receipt.wait.token, "join-check-0001")).json();
   assert.deepEqual([entered.status, entered.wait, entered.me.credential.kind], ["authenticated", undefined, "device"]);

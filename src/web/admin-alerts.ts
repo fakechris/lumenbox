@@ -45,16 +45,20 @@ export function outsideLink(base: string | undefined, to: (url: URL) => void): s
   } catch { return; }
 }
 
+/** Past this a send counts as not heard of: a vendor's connection can hang for hours, and others wait behind it. */
+const SEND_WITHIN_MS = 20_000;
+
 // Do not call the reply path. An identity's last conversation can be a room.
-export async function privateNotice(adapter: ReturnType<Dependencies["adapter"]>, type: string, identity: string, text: string): Promise<Delivery["status"]> {
+export async function privateNotice(adapter: ReturnType<Dependencies["adapter"]>, type: string, identity: string, text: string, within = SEND_WITHIN_MS): Promise<Delivery["status"]> {
   const chat = personChatKey(identity);
   if (!adapter || !chat || !identity.startsWith(adapter.name + ":") || identity.split(":").length !== 2) return "unavailable";
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"unknown">(done => { timer = setTimeout(() => done("unknown"), within); timer.unref(); });
   try {
-    if ((type === "dingtalk" || type === "feishu") && adapter.sendToChat) await adapter.sendToChat(chat, text);
-    else if (type === "telegram" && /^[1-9]\d*$/.test(identity.split(":")[1] ?? "")) await adapter.send(identity, text);
-    else return "unavailable";
-    return "accepted";
-  } catch { return "unknown"; }
+    if ((type === "dingtalk" || type === "feishu") && adapter.sendToChat) return await Promise.race([adapter.sendToChat(chat, text).then(() => "accepted" as const), late]);
+    if (type === "telegram" && /^[1-9]\d*$/.test(identity.split(":")[1] ?? "")) return await Promise.race([adapter.send(identity, text).then(() => "accepted" as const), late]);
+    return "unavailable";
+  } catch { return "unknown"; } finally { clearTimeout(timer); }
 }
 
 function clean(text: string) {

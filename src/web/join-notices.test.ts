@@ -6,7 +6,7 @@ import { Activations } from "../host/activations.ts";
 import { directorySource } from "../host/directory.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import type { Delivery } from "./admin-alerts.ts";
-import { AdminAlerts } from "./admin-alerts.ts";
+import { AdminAlerts, privateNotice } from "./admin-alerts.ts";
 import { GROUP_MS, JoinNotices, QUIET_MS, REMIND_MS } from "./join-notices.ts";
 
 useTempDirCleanup();
@@ -84,6 +84,16 @@ test("a message that reached no Admin is tried again twice, and the request says
   await pass(4 * 60 * MINUTE);
   assert.equal(world.admins.length, 4);
   assert.equal(notices.reached(source, request), true);
+  // A reminder that fails takes nothing back: no first message again, and no second reminder.
+  world.answers = ["unknown"];
+  for (let hour = 0; hour < 50; hour++) await pass(60 * MINUTE);
+  assert.equal(world.admins.length, 4);
+  assert.equal(notices.reached(source, request), true);
+  // One Admin's choice not to be told does not hide that the other was not reached.
+  world.answers = ["filtered", "unknown"]; world.ask("cho");
+  await pass(QUIET_MS);
+  assert.equal(notices.reached(source, world.activations.requests(source)[1]!), false);
+  world.activations.dismiss(source, "cho", "p-ana");
   // Every Admin turned private messages off: their choice, not a failure.
   world.answers = ["filtered"]; world.ask("ben");
   await pass(QUIET_MS);
@@ -152,4 +162,42 @@ test("an Admin's own choice and every delivery are kept with the other alerts", 
   assert.deepEqual(sent, ["ding:@ana Somebody asked\nhttps://box.example/admin#approvals"]);
   const kept = JSON.parse(readFileSync(join(home, "admin-alerts.json"), "utf8"));
   assert.deepEqual(kept.recent[0].deliveries.map((each: { person: string; status: string }) => [each.person, each.status]), [["ANA", "accepted"], ["BOB", "filtered"], ["CAT", "unknown"]]);
+});
+
+test("a reminder that reached nobody, after a first message that did, neither starts over nor says that no Admin was told", async () => {
+  const world = office(), notices = world.open();
+  world.ask("ada");
+  const pass = async (ms: number) => { world.ms += ms; await notices.sweep(); };
+  await pass(GROUP_MS);
+  world.answers = ["unknown"];
+  await pass(REMIND_MS);
+  assert.equal(world.admins.length, 2);
+  assert.equal(notices.reached(source, world.activations.requests(source)[0]!), true);
+  for (let hour = 0; hour < 50; hour++) await pass(60 * MINUTE);
+  assert.equal(world.admins.length, 2);
+});
+
+test("a server that stops in the middle of a department tells the rest when it is back, and nobody twice", async () => {
+  const world = office(), everybody = ["ada", "ben", "cho"].map(subject => ({ subject, asked: false }));
+  let stuck = () => {};
+  const stopped = new Promise<void>(done => { stuck = done; });
+  const first = new JoinNotices(join(world.home, "join-notices.json"), {
+    activations: world.activations, log: () => {}, locale: () => "en", publicUrl: () => undefined, canTell: () => true, waiting: () => [], tellAdmins: async () => [],
+    tell: async identity => { world.people.push([identity]); if (identity === "ding:ben") { stuck(); await new Promise(() => {}); } return "accepted"; },
+  }, () => world.ms);
+  void first.decided(source, everybody, "approved", "p-ana");
+  await stopped;
+  const back = world.open();
+  await back.sweep(); await back.sweep();
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(world.people.map(each => each[0]), ["ding:ada", "ding:ben", "ding:cho"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(world.home, "join-notices.json"), "utf8")).owed, []);
+});
+
+test("a send that never comes back is given up, so that the others go on", async () => {
+  const adapter = { name: "ding", async start() {}, stop() {}, async send() { return undefined; }, sendToChat: () => new Promise<void>(() => {}) };
+  // (The deadline alone keeps no process running.)
+  const running = setTimeout(() => {}, 5_000);
+  assert.equal(await privateNotice(adapter, "dingtalk", "ding:ana", "hello", 20), "unknown");
+  clearTimeout(running);
 });

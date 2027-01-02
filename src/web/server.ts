@@ -2899,7 +2899,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.anyTurnOf(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
-    joins: { source: door => orgAdmission.sourceOfDoor(door), standing: (door, subject) => orgAdmission.standing(door, subject) }, // a phone that waits to be let in (join-waits.ts)
+    joins: { source: door => orgAdmission.sourceOfDoor(door), standing: (...asked) => orgAdmission.standing(...asked) }, // a phone that waits to be let in (join-waits.ts)
     desktops: { recheck: () => { openDesktops.recheck(); phones?.relay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
     arrived: (id, locale) => { const person = principals.byId(id); if (person) autoBoxes.arrive(person, tr("ui.personal.defaultName", locale, { name: person.name })); },
     decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, actsAs: (task, id, ending) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, registry, ending), // what waits on a person, answered from /api/v1 (INV-2214)

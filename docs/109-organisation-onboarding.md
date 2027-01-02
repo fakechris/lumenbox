@@ -93,7 +93,9 @@ A message that reached no Admin is tried again after ten minutes and an hour, an
 the day's reminder; the request says so on the page meanwhile. Each Admin's delivery is listed
 with the other private alerts, and an Admin who turned those off gets none of these. Whether a
 person was reached is in the ledger (`told`) and on the Audit page, and the Admin who decided is
-told at once when they were not. No message is sent twice because its answer was lost. A name is
+told at once when they were not. A send counts as failed after 20 seconds; if only its answer was
+lost, an Admin can get the same message again. Who is still to be told what was decided is kept, so
+a server that stops in the middle of a department tells the rest when it is back. A name is
 written without line breaks and addresses, so that nobody can put a link into the bot's words.
 
 **The page that waits** (`src/web/join-wait-page.ts`). A browser whose sign-in asked to join is

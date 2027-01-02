@@ -94,10 +94,12 @@ export function admission(deps: AdmissionDeps) {
   /**
    * Where somebody who signed in on a phone and asked to join stands now (join-waits.ts). Asking changes nothing but
    * what `admit` writes down at any sign-in. Activated and not yet on the roster, which a moment or a crash can leave
-   * behind, is still waiting; a request an Admin dismissed, or a person who left since, is not.
+   * behind, is still waiting; a request an Admin dismissed, or a person who left since, is not. `looking`: a page in a
+   * browser asks, which signs nobody in, so no first sign-in is written down.
    */
-  function standing(channelId: string, subject: string): JoinStanding {
-    if (admit(channelId, subject, subject, false) === "admitted") return { state: "admitted", principalId: principals.resolve(`${channelId}:${subject}`).id };
+  function standing(channelId: string, subject: string, looking = false): JoinStanding {
+    if (looking) principals.reload();
+    if (looking ? principals.isKnown(`${channelId}:${subject}`) : admit(channelId, subject, subject, false) === "admitted") return { state: "admitted", principalId: principals.resolve(`${channelId}:${subject}`).id };
     const source = deps.credentials(channelId)?.source;
     const state = source === undefined || principals.installation().mode === "single-machine" ? undefined : stateOf(source, subject);
     return { state: state === "asked" || state === "active" ? "asked" : "ended" };

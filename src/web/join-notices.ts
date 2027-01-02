@@ -37,7 +37,9 @@ const LOCALES: readonly Locale[] = ["zh", "en"];
 export interface Waiting extends JoinRequest { source: DirectorySource; departments: readonly string[]; /** False only where the directory was read and does not have them. */ listed: boolean }
 
 interface Notice { /** When the Admins were told, or it was tried. */ told: number; tries: number; reached: boolean; reminded?: true }
-interface Kept { last: number; requests: Record<string, Notice> }
+/** Somebody who is still to be told what was decided. */
+interface Owed { source: DirectorySource; subject: string; asked: boolean; outcome: JoinDecision["outcome"]; by: string }
+interface Kept { last: number; requests: Record<string, Notice>; owed: Owed[] }
 
 export interface JoinNoticesDeps {
   activations: Activations;
@@ -59,14 +61,17 @@ const keyOf = (request: { source: DirectorySource; subject: string; at: string }
 const plain = (text: string) => text.replace(/\s+/g, " ").replace(/\b(?:https?:\/\/|www\.)\S*/gi, "…").trim().slice(0, 60);
 
 export class JoinNotices {
-  private kept: Kept = { last: 0, requests: {} };
+  private kept: Kept = { last: 0, requests: {}, owed: [] };
+  /** Owed by the server before this one, which stopped in between. */
+  private left: Owed[] = [];
   private sweeping = false;
 
   constructor(private readonly path: string | undefined, private readonly deps: JoinNoticesDeps, private readonly now: () => number = Date.now) {
     if (path === undefined || !existsSync(path)) return;
     try {
       const kept = JSON.parse(readFileSync(path, "utf8")) as Partial<Kept>;
-      this.kept = { last: Number(kept.last) || 0, requests: kept.requests ?? {} };
+      this.kept = { last: Number(kept.last) || 0, requests: kept.requests ?? {}, owed: kept.owed ?? [] };
+      this.left = this.kept.owed;
     } catch (error) { deps.log(`join notices: ${path} is unreadable (${said(error)}); the Admins are told once more who waits`); }
   }
 
@@ -84,6 +89,9 @@ export class JoinNotices {
     if (this.sweeping) return;
     this.sweeping = true;
     try {
+      const left = this.left;
+      this.left = [];
+      if (left.length > 0) void this.tell(left).catch((error: unknown) => this.deps.log(`join notices: ${said(error)}`));
       const now = this.now(), waiting = this.deps.waiting(), requests: Record<string, Notice> = {};
       for (const each of waiting) { const notice = this.kept.requests[keyOf(each)]; if (notice !== undefined) requests[keyOf(each)] = notice; }
       this.kept = { ...this.kept, requests };
@@ -103,27 +111,38 @@ export class JoinNotices {
     // Written down before it is sent: a server that stops in between leaves a message unsent, and never sends one at every start.
     for (const each of people) {
       const before = this.kept.requests[keyOf(each)];
-      this.kept.requests[keyOf(each)] = { told: reminder ? before!.told : now, tries: (before?.tries ?? 0) + 1, reached: before?.reached ?? false, ...(reminder ? { reminded: true as const } : {}) };
+      this.kept.requests[keyOf(each)] = { told: reminder ? before!.told : now, tries: (before?.tries ?? 0) + 1, reached: before?.reached ?? false, ...(reminder || before?.reminded === true ? { reminded: true as const } : {}) };
     }
     this.kept.last = now;
     this.save();
     const link = outsideLink(this.deps.publicUrl(), url => { url.pathname = `${url.pathname.replace(/\/+$/, "")}/admin`; url.hash = "approvals"; });
     const text = Object.fromEntries(LOCALES.map(locale => [locale, adminWords(people, reminder, link !== undefined, locale)])) as Record<Locale, string>;
     const went = await this.deps.tellAdmins(text, link);
-    // An Admin who turned these messages off is not a failure to reach them.
-    const reached = went?.some(status => status === "accepted" || status === "filtered") === true;
-    for (const each of people) { const notice = this.kept.requests[keyOf(each)]; if (notice !== undefined) notice.reached = reached; }
+    // Every Admin turned these messages off: their choice, and no failure to reach them.
+    const reached = went !== undefined && (went.includes("accepted") || (went.length > 0 && went.every(status => status === "filtered")));
+    for (const each of people) { const notice = this.kept.requests[keyOf(each)]; if (notice !== undefined) notice.reached ||= reached; }
     this.save();
     this.deps.log(`asked to join: ${reminder ? "reminded the Admins of" : "told the Admins of"} ${people.length} ${people.length === 1 ? "person" : "people"}${reached ? "" : ", and reached none of them"}`);
   }
 
   /**
    * An Admin let these people in, or turned their request down: each is told, one after another. Resolves to who could
-   * not be told, for the Admin who decided. `asked`: they had a request waiting.
+   * not be told, for the Admin who decided. `asked`: they had a request waiting. Who is still to be told is written
+   * down, and each is taken off before their message goes: a server that stops in between tells the rest when it is back.
    */
   async decided(source: DirectorySource, people: readonly { subject: string; asked: boolean }[], outcome: JoinDecision["outcome"], by: string): Promise<string[]> {
-    const missed: string[] = [], locale = this.deps.locale(source.channelId), url = outsideLink(this.deps.publicUrl(), () => {})?.replace(/\/$/, "");
-    for (const { subject, asked } of people) {
+    const owed = people.map(person => ({ source, ...person, outcome, by }));
+    this.kept.owed = [...this.kept.owed, ...owed];
+    this.keepOwed();
+    return this.tell(owed);
+  }
+
+  private async tell(owed: readonly Owed[]): Promise<string[]> {
+    const missed: string[] = [], url = outsideLink(this.deps.publicUrl(), () => {})?.replace(/\/$/, "");
+    for (const each of owed) {
+      this.kept.owed = this.kept.owed.filter(other => other !== each);
+      this.keepOwed();
+      const { source, subject, asked, outcome, by } = each, locale = this.deps.locale(source.channelId);
       const activation = this.deps.activations.activation(source, subject), coming = outcome === "approved" && activation?.boxAskedAt !== undefined;
       if (coming && !asked) continue;
       const text = outcome === "refused" ? tr("join.told.refused", locale)
@@ -135,6 +154,9 @@ export class JoinNotices {
     }
     return missed;
   }
+
+  /** People are told all the same when this cannot be kept. */
+  private keepOwed(): void { try { this.save(); } catch (error) { this.deps.log(`join notices: who is still to be told is not written down (${said(error)})`); } }
 
   canTell(identity: string): boolean { return this.deps.canTell(identity); }
 }

@@ -947,8 +947,8 @@ export`: `activations.jsonl` has the request and who decided it, `tokens.jsonl` 
 
 `join-notices.json` (docs/109 §3, mode 0600, replaced whole on each change) is state: for each request
 to join that still waits, when the Admins were written to about it, whether the message reached one of
-them, when it is tried again and whether the day's reminder went; and when they were last written to
-at all. It is written before a message is sent, so a restart repeats none. A request's line goes when
+them, when it is tried again and whether the day's reminder went; when they were last written to
+at all; and who is still to be told what an Admin decided (`owed`). It is written before a message is sent, so a restart repeats none. A request's line goes when
 it is answered. Lost, the Admins hear once more of who still waits. Not in `audit export`:
 `activations.jsonl` has the requests, and `told` what each person was told.
 
