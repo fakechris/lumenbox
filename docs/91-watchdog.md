@@ -103,4 +103,4 @@ task within six hours is the same flag, at the door and in the watchdog.
 
 It cannot mark anything done, resume what the gate stopped, raise a budget, change a rule, or
 touch a box. It has no tool for any of these, because the door offers none to anyone. The
-decision model's opinion, when asked for, is only ever a flag.
+decision model's opinion stays in the local diagnostic log. A suspected lack of progress alone gives the recipient no decision to make.

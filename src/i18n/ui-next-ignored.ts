@@ -28,7 +28,6 @@ export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.closes-at": ["不管它的话，{at}关闭。", "It closes at {at}."],
   "ui.next.ignored.archived-at": ["不管它的话，{at}归档。", "It is archived at {at}."],
   "ui.next.ignored.stays-open": ["不管它的话，它保持原样。", "It stays open as it is."],
-  "ui.next.ignored.goes-on": ["什么都不会变；工作照常继续。", "Nothing changes; the work goes on."],
   "ui.next.ignored.chain-stopped": ["它们一直停着；别的不受影响。", "They stay stopped; nothing else is affected."],
   "ui.next.ignored.marked-stale": ["智能体看到它时，一直标着“已过时”。", "Agents keep seeing it marked stale."],
   "ui.next.ignored.box-stays": ["沙盒继续用现在的镜像运行。", "The sandbox keeps running its current image."],

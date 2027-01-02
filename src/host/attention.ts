@@ -263,7 +263,6 @@ export const IGNORED_WORDS = {
   "closes-at": "It closes at {at}.",
   "archived-at": "It is archived at {at}.",
   "stays-open": "It stays open as it is.",
-  "goes-on": "Nothing changes; the work goes on.",
   "chain-stopped": "They stay stopped; nothing else is affected.",
   "marked-stale": "Agents keep seeing it marked stale.",
   "box-stays": "The sandbox keeps running its current image.",
@@ -583,7 +582,7 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "unanswered",
       ref: entry.work,
       ...said("unanswered", { id: entry.work }),
-      detail: entry.detail, ignored: { code: "goes-on" },
+      detail: entry.detail,
       ...(entry.deadline !== undefined ? { deadline: entry.deadline } : {}),
       with: entry.agent,
     });
@@ -637,7 +636,7 @@ export function attentionFor(input: AttentionInput): Attention {
         kind: "flagged",
         ref: task.id, stage: stages[task.id],
         title: `${task.id}: ${task.title}`,
-        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`, ignored: { code: "goes-on" },
+        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`,
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }
@@ -849,7 +848,7 @@ export const listedItem = {
       kind: "team-memory", ref: writer, agentId: writer, ignored: { code: "not-remembered" },
         ...(writerName !== undefined ? said("team-memory", { who: writerName }) : said("team-memory-agent")), detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
   verification: (report: { id: string; agentName: string; taskId: string; title: string; conclusion?: string | undefined }, counts: { passed: number; failed: number; unchecked: number }): AttentionItem => ({
-    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id }, ignored: { code: "goes-on" },
+    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id },
     ...said("verification", { who: report.agentName, id: report.taskId, title: report.title }),
     detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
   }),

@@ -452,7 +452,13 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     "provider-resting k", "spend-limit a1", "verification v1",
   ]);
   assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");
-  for (const item of [...found.mine, ...found.unread]) assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
+  for (const item of [...found.mine, ...found.unread]) {
+    if (["verification", "flagged", "unanswered"].includes(item.kind)) {
+      assert.equal(item.ignored, undefined, "a report or flag proves no future progress");
+      continue;
+    }
+    assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
+  }
   const by = (ref: string) => found.mine.find(item => item.ref === ref)!;
   assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "With no answer it expires at 2026-09-15 09:00Z; nothing is done."], "a draft expires with its consent, an hour on: nobody refused it (INV-2849)");
   assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
