@@ -391,7 +391,8 @@ export class Principals {
   /**
    * Who is signed in under this sign-in now: the current binding and nothing else (INV-3420). Undefined for a sign-in nobody
    * holds. A sign-in can pass to somebody else, so this answers a door's question about the request in front of it and is
-   * never asked of a stored record: a record keeps the roster id it was written with, and that is read with `byId`. No
+   * never asked whose a stored record is: a record keeps the roster id it was written with, and that is read with `byId`.
+   * (The audit timeline says who holds a sign-in now beside an old line that kept one, never in its place.) No
    * lookup here takes either kind: one that did named a member by an id-shaped sign-in somebody else had since taken.
    */
   signedIn(signIn: string): Principal | undefined {
