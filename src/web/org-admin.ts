@@ -76,6 +76,7 @@ section,.usage-lines{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--
 .confirm{display:flex;align-items:center;gap:var(--set-card-gap);flex-wrap:wrap;flex-basis:100%;padding:var(--set-inset-pad);border-radius:var(--set-radius-inset);background:var(--set-surface-inset)}
 .row span{flex:1 1 160px;min-width:0}b{font-weight:600}
 p,.grid a{color:var(--muted);font-size:var(--set-fs-meta);font-weight:400}
+.row p.join-warn{color:var(--warn)}.confirm .field{flex:1 1 100%}
 .row a,.mast>a:hover{color:var(--blue)}.row a:hover,.mast>a:hover{text-decoration:underline}
 label{display:flex;align-items:center;gap:6px}.field{display:grid;flex:1 1 190px;min-width:0;color:var(--soft);font-size:var(--set-fs-meta)}
 .field input{width:100%;min-width:0;font-size:var(--set-fs-body)}.row code{flex-basis:100%;color:var(--muted)}
@@ -162,40 +163,51 @@ async function api(path,body){
     const res=await fetch(path.startsWith("/api/")?path:"/api/"+path,{cache:"no-store",headers:{"content-type":"application/json","accept-language":zh?"zh":"en"},
       method:body?"POST":"GET",body:body?JSON.stringify(body):undefined}).catch(requestFailed);
     const data=await res.json().catch(()=>null);
+    // Another Admin answered first, or the request changed: the page is read again and says so.
+    if(!res.ok&&data?.reread){await draw();throw Error(data.error+(data.decided?" · "+moment(data.decided.at):""))}
     if(!res.ok&&data?.saved){await draw();throw Error(data.error||"{{ui.org.console.saved-only}}")}
     if(!res.ok||!data){if([401,403].includes(res.status)){panel.replaceChildren();throw Object.assign(new Error(String(res.status)),{denied:true})}throw Error(data?.error||"{{ui.request.unreadable}}")}
     return data
   }finally{if(body&&--writing===0)panel.inert=false}
 }
 const roles=[["driver","{{ui.org.console.member}}"],["viewer","{{ui.org.console.viewer}}"],["admin","{{ui.org.console.admin}}"]];
+const moment=at=>new Date(at).toLocaleString(zh?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"});
 let door="", dept="", generation=0;
-function confirmAction(button,question){
+/** The question beside the button. With a field, what was typed into it is the answer. */
+function confirmAction(button,question,field){
   const r=button.parentElement;
   const controls=[...r.querySelectorAll("button,select,input")].filter(c=>!c.disabled);
   for(const c of controls)c.disabled=true;
   const bar=add(r,"div",null,"confirm");
   bar.setAttribute("role","group");bar.setAttribute("aria-label",question);
   add(bar,"span",question);
+  let input;
+  if(field){
+    const box=add(bar,"label",field.label,"field");
+    input=add(box,"input");input.maxLength=field.max;
+  }
   return new Promise(resolve=>{
     function finish(ok){
       bar.remove();for(const c of controls)c.disabled=false;
-      resolve(ok);
+      resolve(ok&&{said:input?.value.trim()||""});
     }
     const cancel=add(bar,"button","{{ui.org.console.cancel}}","act");
     cancel.onclick=()=>finish(false);
     bar.onkeydown=e=>{if(e.key==="Escape")finish(false)};
     const proceed=add(bar,"button","{{ui.org.console.confirm}}",button.classList.contains("act-danger")?"act-danger":"act-primary");
-    proceed.onclick=()=>finish(true);cancel.focus();
+    proceed.onclick=()=>finish(true);(input||cancel).focus();
   });
 }
-async function change(button,path,body,question){
-  if(!await confirmAction(button,question)){button.disabled=false;button.focus();return}
+async function change(button,path,body,question,field,done){
+  const sure=await confirmAction(button,question,field);
+  if(!sure){button.disabled=false;button.focus();return}
+  if(field&&sure.said)body={...body,[field.name]:sure.said};
   // What came of it is said on the pane it was done on: opened another meanwhile, that one is drawn without it.
   const at=location.hash,result=await api(path,body),told=message=>draw(location.hash===at?message:"");
   if(result.held)return told("{{ui.org.console.sync-needs-review}}");
   if(result.locked?.length)return told("{{ui.org.console.locked}} "+result.locked.join(", "));
   if(result.restartNeeded)return told("{{ui.org.console.restart}}");
-  await told(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}");
+  await told(done||(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}"));
 }
 function peopleView(people,inventory){
   if(!people.length)return add(panel,"p","{{ui.org.console.emptyPeople}}");
@@ -256,16 +268,36 @@ function joinRequests(requests){
   joinCount(requests.length);
   if(!requests.length)return;
   add(panel,"h2",label+" · "+requests.length);
-  for(const p of requests){
-    const name=p.name||p.subject;
-    const detail=[p.channel,p.subject,new Date(p.at).toLocaleString(),p.listed?"":"{{ui.next.directory.notListed}}"].filter(Boolean).join(" · ");
-    const item=row(name,detail),level=pick(item,roles.slice(0,2),name);
-    item.dataset.joinRequest="1";
-    const target={channelId:p.channelId,subject:p.subject,requestedAt:p.at};
-    action(item,"{{ui.org.console.approve}}",b=>change(b,"activations/person",{...target,role:level.value},
-      p.channel+" · "+name+" → "+level.selectedOptions[0].text+"?"),"act-primary");
-    action(item,"{{ui.next.card.dismiss}}",b=>change(b,"activations/dismiss",target,"{{ui.next.card.dismiss}} · "+p.channel+" · "+name+"?"));
+  for(const p of requests)joinRequest(p);
+}
+const gives={now:"{{ui.org.console.join.sandbox-now}}","first-use":"{{ui.org.console.join.sandbox-first-use}}",self:"{{ui.org.console.join.sandbox-self}}",kept:"{{ui.org.console.join.sandbox-kept}}",
+  unlisted:"{{ui.org.console.join.sandbox-unlisted}}",none:"{{ui.org.console.join.sandbox-none}}"};
+/** One request with what there is to decide it by: who they are, whether the directory knows them, and what became of them here before. */
+function joinRequest(p){
+  const name=p.name||p.subject,past=p.earlier||{};
+  const item=row(name),facts=item.firstChild,level=pick(item,roles.slice(0,2),"{{ui.org.console.join.role}} · "+name);
+  item.dataset.joinRequest="1";
+  const place=[...(p.departments||[]),p.title].filter(Boolean).join(" · ");
+  if(place)add(facts,"p",place);
+  if(p.namesake)add(facts,"p","{{ui.org.console.join.namesake}}".replace("{id}",()=>p.subject),"join-warn");
+  add(facts,"p","{{ui.org.console.join.asked}}".replace("{channel}",p.channel).replace("{when}",moment(p.at)));
+  const warn=text=>add(facts,"p",text,"join-warn");
+  if(!p.directory)add(facts,"p","{{ui.org.console.join.no-directory}}");
+  else if(!p.listed)warn("{{ui.org.console.join.not-listed}}");
+  const by=x=>x.by?"{{ui.org.console.join.by}}".replace("{by}",x.by):"";
+  if(past.removed)warn((past.removed.at?"{{ui.org.console.join.removed}}".replace("{when}",moment(past.removed.at)):"{{ui.org.console.join.removed-before}}")+by(past.removed));
+  if(past.left)warn("{{ui.org.console.join.left}}".replace("{when}",moment(past.left.at)));
+  if(past.refused){
+    const often=past.refused.times>1?"{{ui.org.console.join.refused-times}}".replace("{n}",past.refused.times):"{{ui.org.console.join.refused}}";
+    warn(often.replace("{when}",moment(past.refused.at))+by(past.refused)+(past.refused.reason?"{{ui.org.console.join.reason}}".replace("{reason}",()=>past.refused.reason):""));
   }
+  const target={channelId:p.channelId,subject:p.subject,requestedAt:p.at};
+  const means=()=>level.value==="viewer"?"{{ui.org.console.join.viewer}}":[gives[p.gives?.sandbox],p.gives?.team?"{{ui.org.console.join.team}}":""].filter(Boolean).join(" ");
+  const words=text=>text.replace("{role}",level.selectedOptions[0].text).replace("{name}",()=>name);
+  action(item,"{{ui.org.console.approve}}",b=>change(b,"activations/person",{...target,role:level.value},
+    [words("{{ui.org.console.join.approve-sure}}"),means()].filter(Boolean).join(" "),null,words("{{ui.org.console.join.approved}}")),"act-primary");
+  action(item,"{{ui.org.console.join.decline}}",b=>change(b,"activations/dismiss",target,words("{{ui.org.console.join.decline-sure}}"),
+    {name:"reason",label:"{{ui.org.console.join.decline-reason}}",max:300},words("{{ui.org.console.join.declined}}")));
 }
 function onboard(d,list){
   const r=row("{{ui.org.console.invite-a-member}}","{{ui.org.console.one-time-code-valid-for-minutes}}");

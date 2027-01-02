@@ -374,6 +374,7 @@ import { InviteStore } from "./invite-store.ts";
 import { Directories } from "../host/directory.ts";
 import { Activations, activationRole } from "../host/activations.ts";
 import { admission, activationRoute, joinRequestWords } from "./activation-routes.ts";
+import { lastRemoval } from "./join-requests.ts";
 import { directoryHelpers } from "../channels/directory-sources.ts";
 import { mayReadScopedEvent } from "./event-visibility.ts";
 import { PersonalBoxes, type PersonalBoxDriver } from "../host/personal-boxes.ts";
@@ -3606,7 +3607,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           } catch { send(res, 503, apiError("directory-sync-failed")); }
           return;
         }
-        if (await auditExportRoute(route, url, res, { refusedAdmin: () => !(route === "GET /api/audit" && duties().includes("audit")) && refusedRole("admin", currentCallerRole()), caller: caller.userId ?? "operator", record: adminAct,
+        if (await auditExportRoute(route, url, res, { refusedAdmin: () => !(route === "GET /api/audit" && duties().includes("audit")) && refusedRole("admin", currentCallerRole()), admin: () => currentCallerRole() === "admin", caller: caller.userId ?? "operator", record: adminAct,
           readJson: readBody, send: (status, body) => send(res, status, body), stream: auditStream, timeline: auditTimeline, log })) return; // Settings → Audit (INV-2314, INV-2315)
         if (url.pathname === "/api/personal-boxes" || url.pathname.startsWith("/api/personal-boxes/")) {
           await personalBoxRoute(route, { boxes: personalBoxes, principals, identity: caller.userId, quota: personalQuota, authorize: mayProvision,
@@ -4588,7 +4589,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           record: adminAct });
         if (peopleReply !== undefined) { if (peopleReply.status !== 0) send(res, peopleReply.status, peopleReply.body); return; }
         const activationReply = await activationRoute(route, url.searchParams, { ...admissionDeps, admission: orgAdmission, refusedAdmin: refusedAdminNow, readJson: readBody,
-          callerId: () => caller.userId, doors: () => channelRecords, onboarding, boxesHeld: id => personalBoxesOf(registry.listBoxes(), id).length, turnedDown: v1.requestTurnedDown });
+          callerId: personOf, doors: () => channelRecords, onboarding, boxesHeld: id => personalBoxesOf(registry.listBoxes(), id).length, turnedDown: v1.requestTurnedDown,
+          teamSandbox: () => registry.listBoxes().some(box => box.members === "everyone"), removal: (id, since) => lastRemoval(agentboxHome(), id, since) });
         if (activationReply !== undefined) { if (activationReply.status !== 0) send(res, activationReply.status, activationReply.body); return; }
 
         // One click on a knock. The person is told on the channel they knocked from,
@@ -4611,7 +4613,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           principals.requireOrganisation();
           // Through a door whose directory covers them it is an activation: the person, their box and their agent as any activation makes them (INV-2221, INV-2220).
           const role0 = activationRole(body.role ?? "driver"), door0 = identity.split(":")[0] ?? "";
-          const activated = role0 === undefined ? undefined : orgAdmission.approveRequest(identity, role0, caller.userId ?? "operator", knock !== undefined);
+          const activated = role0 === undefined ? undefined : orgAdmission.approveRequest(identity, role0, personOf() ?? "operator", knock !== undefined);
+          if (activated?.conflict !== undefined) { knocks.delete(identity); send(res, activated.conflict.status, activated.conflict.body); return; }
           if (activated !== undefined) {
             knocks.delete(identity); void channels.push(door0, identity, tr("access.activated", doorLocale(door0)));
             send(res, 200, { principals: principals.list(), knocks: [...knocks.values()] }); return;

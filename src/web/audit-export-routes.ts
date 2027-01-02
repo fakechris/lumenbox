@@ -30,6 +30,8 @@ const tickets = new Map<string, { caller: string; from: string; to: string; unti
 export interface AuditExportDeps {
   /** Answers 403 and returns true for anybody who is not an Admin. */
   refusedAdmin(): boolean;
+  /** Whether an Admin is asking, and not somebody given only the duty of reading this page: why a join request was declined is told to Admins alone. */
+  admin(): boolean;
   /** Who is asking: a link is theirs alone. */
   caller: string;
   /** The administration ledger as this request writes it (`adminAct`). */
@@ -59,7 +61,8 @@ export async function auditExportRoute(route: string, url: URL, res: ServerRespo
     }
     const limit = Number(url.searchParams.get("limit"));
     if (limit > 0) query.limit = limit;
-    deps.send(200, await deps.timeline!(query));
+    const page = await deps.timeline!(query);
+    deps.send(200, deps.admin() ? page : { ...page, rows: page.rows.map(row => row.act === "activation.dismiss" ? { ...row, note: undefined } : row) });
     return true;
   }
   const now = deps.now?.() ?? Date.now();

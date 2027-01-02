@@ -70,6 +70,14 @@ can vouch for — a sign-in or a chat event from that account. Nobody else can p
   Admins' list say why there is no box. Nothing is retried in a loop.
 - **A viewer.** On the roster, no box, no agent of their own.
 
+**Deciding a request** (`src/web/join-requests.ts`). The server gives an Admin what there is to
+decide by: department and title, whether the directory lists the person, an earlier refusal,
+removal or departure with its date, and what Member or Viewer would give them now. A refusal can
+carry a reason, kept in the ledger and shown to the Admins the next time the person asks; the
+person is not sent it. Two Admins can have the same request open: the first answer stands, and
+the second press changes nothing and is answered with who decided, what and when (409 with
+`decided`), also when it asks for another role. The record names an Admin by their roster id.
+
 Kept from docs/107 without change: admission is by an Admin and never by being listed; a
 department activation is one-off; a sync that no longer lists a person ends the sign-in the
 directory gave, keeps their box for the Admins, and holds itself when it would end many at once;

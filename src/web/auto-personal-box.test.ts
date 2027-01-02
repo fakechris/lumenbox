@@ -227,7 +227,7 @@ test("INV-2220: activating a person makes their box and one agent in it, written
   assert.deepEqual([quota.counts.quota, quota.people.map((row: { subject: string }) => row.subject)], [1, ["p03"]], "the activations page counts and names who needs a raise; the viewer is not counted");
   // The ledger says who asked for a box on whose behalf.
   const acts = (await request("/api/activations/audit", "web:operator")).data.acts as Array<{ type: string; by?: string; people?: unknown }>;
-  assert.deepEqual(acts.filter(act => act.type === "boxes").map(act => [act.by, act.people]), [["web:operator", ["ding:p01"]]]);
+  assert.deepEqual(acts.filter(act => act.type === "boxes").map(act => [act.by, act.people]), [["operator", ["ding:p01"]]]);
 });
 
 test("INV-2220: a department of thirty is confirmed against its estimate, is on the roster at once; their boxes start a few at a time, progress is counted, one that fails says why, stops nobody and is retried on request", async (t) => {

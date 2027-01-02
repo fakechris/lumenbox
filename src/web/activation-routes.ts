@@ -26,6 +26,7 @@ import { enrol, type Enrolled } from "../host/enrolment.ts";
 import type { DirectoryCredentials } from "../channels/directory-sources.ts";
 import { apiError } from "./api-error.ts";
 import { estimateOf, progress, retryBoxes, type OnboardingDeps } from "./activation-progress.ts";
+import { type AnsweredAlready, decidedAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
 import type { JoinStanding } from "./join-waits.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
@@ -138,12 +139,21 @@ export function admission(deps: AdmissionDeps) {
    * directory can make one — they have a request waiting, or they knocked (`knocked`) and the
    * directory lists them. Undefined when it cannot, and the door's own knock decides instead.
    */
-  function approveRequest(identity: string, role: Role, by: string, knocked = false): { state: "active"; already: boolean } | undefined {
+  function approveRequest(identity: string, role: Role, by: string, knocked = false): { state: "active"; already: boolean; conflict?: AnsweredAlready } | undefined {
     const at = identity.indexOf(":"), source = at <= 0 ? undefined : deps.credentials(identity.slice(0, at))?.source, subject = identity.slice(at + 1);
     if (source === undefined || principals.installation().mode === "single-machine") return undefined;
     const asked = activations.requests(source).some(request => request.subject === subject);
     const listed = knocked && snapshotOf(source)?.people.some(person => person.vendorSubject === subject) === true;
-    return asked || listed ? activatePerson(source, subject, role, by) : undefined;
+    if (!asked && !listed) return undefined;
+    const conflict = otherAnswer(source, subject, role);
+    return conflict !== undefined ? { state: "active", already: true, conflict } : activatePerson(source, subject, role, by);
+  }
+  /** Somebody who is in already, at another role than this press asks for: the press changed nothing and must not say it did. */
+  function otherAnswer(source: DirectorySource, subject: string, role: Role): AnsweredAlready | undefined {
+    if (stateOf(source, subject) !== "active") return undefined;
+    const identity = identityOf(source, subject);
+    const now = principals.isKnown(identity) ? principals.resolve(identity).role : activations.activation(source, subject)?.role;
+    return now === role ? undefined : decidedAlready(source, subject, "active", { activations, principals });
   }
 
   /**
@@ -270,7 +280,7 @@ export function admission(deps: AdmissionDeps) {
     }
   }
 
-  return { admit, standing, sourceOfDoor, knocked, activatePerson, approveRequest, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
+  return { admit, standing, sourceOfDoor, knocked, activatePerson, approveRequest, otherAnswer, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
 }
 
 export interface ActivationRouteDeps extends AdmissionDeps {
@@ -284,6 +294,9 @@ export interface ActivationRouteDeps extends AdmissionDeps {
   boxesHeld: (principalId: string) => number;
   /** A request was turned down: whatever waits on it is over (join-waits.ts). */
   turnedDown?: (channelId: string, subject: string) => void;
+  /** What a request's facts are read from besides the directory and the ledger (join-requests.ts). */
+  teamSandbox?: () => boolean;
+  removal?: (principalId: string, since: string) => Removal | undefined;
   /** The estimate before a department's press, the boxes' progress after, telling people again (activation-progress.ts). Absent: none of it. */
   onboarding?: OnboardingDeps;
 }
@@ -319,8 +332,8 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
       const requests = doors.flatMap(({ source, door }) => {
         const pending = requestsFor(source);
         if (!pending.length) return [];
-        const listed = new Set(snapshotOf(source)?.people.map(person => person.vendorSubject));
-        return pending.map(p => ({ ...p, channelId: source.channelId, channel: door.name || door.id, listed: listed.has(p.subject) }));
+        const snapshot = snapshotOf(source);
+        return pending.map(p => ({ ...requestFacts(source, p, snapshot, deps), channelId: source.channelId, channel: door.name || door.id }));
       });
       return { status: 200, body: { requests } };
     }
@@ -404,12 +417,14 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (body.requestedAt !== undefined && (route === "POST /api/activations/person" || route === "POST /api/activations/dismiss")) {
     const current = activations.requests(source).find(p => p.subject === body.subject);
     if (!current || current.at !== body.requestedAt || stateOf(source, current.subject) !== "asked")
-      return { status: 409, body: apiError("org-role-conflict") };
+      return decidedAlready(source, String(body.subject ?? ""), stateOf(source, String(body.subject ?? "")), deps);
   }
 
   if (route === "POST /api/activations/dismiss") {
-    const subject = String(body.subject ?? "");
-    if (activations.dismiss(source, subject, by)) deps.turnedDown?.(source.channelId, subject);
+    const subject = String(body.subject ?? ""), said = reasonOf(body.reason);
+    if ("refused" in said) return { status: 400, body: said.refused };
+    if (stateOf(source, subject) === "active") return decidedAlready(source, subject, "active", deps);
+    if (activations.dismiss(source, subject, by, said.reason)) deps.turnedDown?.(source.channelId, subject);
     return { status: 200, body: { ok: true } };
   }
 
@@ -431,6 +446,8 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (role === undefined) return { status: 400, body: apiError("activation-role-invalid") };
 
   if (route === "POST /api/activations/person") {
+    const conflict = deps.admission.otherAnswer(source, String(body.subject ?? ""), role);
+    if (conflict !== undefined) return conflict;
     const done = deps.admission.activatePerson(source, String(body.subject ?? ""), role, by);
     return done === undefined ? { status: 404, body: apiError("directory-person-unknown") } : { status: 200, body: done };
   }

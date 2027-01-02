@@ -117,7 +117,7 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Om
     ...(typeof line.seconds === "number" ? { seconds: line.seconds } : {}), ...(typeof line.input === "boolean" ? { input: line.input } : {}),
   }),
   "activations.jsonl": line => ({
-    act: `activation.${text(line.type) ?? "act"}`, by: text(line.by), person: text(line.principalId) ?? text(line.subject), note: text(line.why),
+    act: `activation.${text(line.type) ?? "act"}`, by: text(line.by), person: text(line.principalId) ?? text(line.subject), note: text(line.why) ?? (line.type === "dismiss" ? text(line.reason) : undefined),
   }),
   "org-skills.jsonl": line => ({
     act: `org-skill.${text(line.act) ?? "act"}`, by: text(line.by), subject: text(line.slug),

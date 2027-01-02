@@ -34,10 +34,10 @@ test("an Admin's export is written to the ledger first, and its link works once,
     const registry = new AgentRegistry(join(home, "agents"));
     writeFileSync(join(home, "sign-ins.jsonl"), `${JSON.stringify({ at: "2026-09-10T09:00:00Z", door: "door", outcome: "signed-in", account: "p-ann" })}\n`);
     const sent: { status: number; body: unknown }[] = [];
-    let admin = false;
+    let admin = false, dutyOnly = false;
     const deps = (caller: string, record = adminActor(administrationLedger(home), () => ({ by: caller, role: "admin" }))): AuditExportDeps => ({
       refusedAdmin: () => { if (admin) return false; sent.push({ status: 403, body: { code: "role-needed" } }); return true; },
-      caller, record, readJson: async () => ({ from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z" }),
+      admin: () => admin && !dutyOnly, caller, record, readJson: async () => ({ from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z" }),
       send: (status, body) => sent.push({ status, body }), stream: organisationAuditStream(home, registry, () => new Map()),
       timeline: organisationAuditTimeline(home, registry, { byId: id => (id === "p-ann" ? { name: "Ann" } as never : undefined), list: () => [{ id: "p-ann", name: "Ann" } as never] }, () => new Map()),
     });
@@ -67,6 +67,14 @@ test("an Admin's export is written to the ledger first, and its link works once,
     assert.deepEqual((page as unknown as { people: unknown }).people, [{ id: "p-ann", name: "Ann" }], "the person filter's choices");
     assert.deepEqual(((await timeline("p-admin", "?kind=sign-in")).body as typeof page).rows.map(row => row.act), ["sign-in.signed-in"]);
     assert.equal((await timeline("p-admin", "?from=yesterday")).status, 400);
+
+    // Why a join request was declined is the Admins' to read: somebody with only the audit duty sees that it was, and by whom.
+    writeFileSync(join(home, "activations.jsonl"), `${JSON.stringify({ at: "2026-09-10T10:00:00Z", source: {}, type: "dismiss", subject: "zoe", by: "p-ann", reason: "Nobody here knows her" })}\n`);
+    const declined = async () => ((await timeline("p-admin", "?kind=activation")).body as { rows: { act: string; byName?: string; note?: string }[] }).rows.map(row => [row.act, row.byName, row.note]);
+    assert.deepEqual(await declined(), [["activation.dismiss", "Ann", "Nobody here knows her"]]);
+    dutyOnly = true;
+    assert.deepEqual(await declined(), [["activation.dismiss", "Ann", undefined]]);
+    dutyOnly = false;
 
     const get = async (caller: string) => {
       const out = response();

@@ -1,0 +1,2 @@
+section: People
+A request to join now shows what an Admin needs to decide it: department and job title, whether the directory lists the person, whether they were declined, removed or left before, and what access the chosen role gives. You can give a reason when you decline somebody; only Admins see it, also the next time that person asks. When two Admins answer the same request, the first answer stands, and the second Admin is told who decided, what and when.

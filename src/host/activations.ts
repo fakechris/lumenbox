@@ -40,7 +40,8 @@ export type ActivationEvent =
       estimate?: ActivationEstimate;
     })
   | (Stamp & Named & { type: "request" })
-  | (Stamp & { type: "dismiss"; by: string; subject: string })
+  /** A request turned down. `reason` is the Admin's own words, for the Admins and the audit: the person is not sent it. */
+  | (Stamp & { type: "dismiss"; by: string; subject: string; name?: string; reason?: string })
   /** The roster people an activation made (INV-2220): one line for the act, however many. `migrated`: made after the fact, by home format 2 or by a server start, from an activation that had made nobody. */
   | (Stamp & { type: "enrolled"; people: { subject: string; principalId: string }[]; migrated?: true })
   /** The activated person's first sign-in through the door. Before INV-2220 this was also when the roster gained them. */
@@ -122,6 +123,12 @@ export interface Activation extends Named {
   told?: { at: string; delivered: boolean; why?: string };
 }
 export interface JoinRequest extends Named { at: string }
+/** What an Admin last decided about somebody, for the Admin who comes second and for the next time they ask. */
+export interface JoinDecision { outcome: "approved" | "refused"; at: string; by: string; role?: Role; reason?: string }
+/** Every refusal since they were last let in: the newest, and how many. */
+export interface EarlierRefusals { at: string; by: string; reason?: string; times: number }
+/** The longest reason kept for a refusal. */
+export const REASON_MAX = 300;
 
 export function sourceKey(source: DirectorySource): string {
   return JSON.stringify([source.channelId, source.incarnation, source.tenantKey]);
@@ -167,7 +174,7 @@ export function departmentTree(snapshot: DirectorySnapshot): DepartmentNode[] {
   });
 }
 
-interface SourceState { source: DirectorySource; lastAt: string; activations: Map<string, Activation>; requests: Map<string, JoinRequest>; held?: HeldSync }
+interface SourceState { source: DirectorySource; lastAt: string; activations: Map<string, Activation>; requests: Map<string, JoinRequest>; decided: Map<string, JoinDecision>; refused: Map<string, EarlierRefusals>; held?: HeldSync }
 
 export class Activations {
   private readonly sources = new Map<string, SourceState>();
@@ -183,7 +190,7 @@ export class Activations {
   private of(source: DirectorySource): SourceState {
     const key = sourceKey(source);
     let state = this.sources.get(key);
-    if (state === undefined) { state = { source, lastAt: "", activations: new Map(), requests: new Map() }; this.sources.set(key, state); }
+    if (state === undefined) { state = { source, lastAt: "", activations: new Map(), requests: new Map(), decided: new Map(), refused: new Map() }; this.sources.set(key, state); }
     return state;
   }
 
@@ -197,11 +204,18 @@ export class Activations {
         ...(before?.principalId !== undefined ? { principalId: before.principalId } : {}),
       });
       state.requests.delete(person.subject);
+      state.refused.delete(person.subject);
+      state.decided.set(person.subject, { outcome: "approved", at: event.at, by, role });
     };
     if (event.type === "activate-person") activate({ subject: event.subject, name: event.name }, event.role, event.by, event.listed);
     else if (event.type === "activate-department") for (const person of event.people) activate(person, event.role, event.by, true, event.department);
     else if (event.type === "request") state.requests.set(event.subject, { subject: event.subject, name: event.name, at: event.at });
-    else if (event.type === "dismiss") state.requests.delete(event.subject);
+    else if (event.type === "dismiss") {
+      const said = { at: event.at, by: event.by, ...(event.reason !== undefined ? { reason: event.reason } : {}) };
+      state.requests.delete(event.subject);
+      state.decided.set(event.subject, { outcome: "refused", ...said });
+      state.refused.set(event.subject, { ...said, times: (state.refused.get(event.subject)?.times ?? 0) + 1 });
+    }
     else if (event.type === "boxes") {
       const asked = new Set(event.people);
       for (const activation of state.activations.values()) if (activation.principalId !== undefined && asked.has(activation.principalId)) activation.boxAskedAt = event.at;
@@ -242,6 +256,8 @@ export class Activations {
   activation(source: DirectorySource, subject: string): Activation | undefined { return this.of(source).activations.get(subject); }
   activations(source: DirectorySource): Activation[] { return [...this.of(source).activations.values()]; }
   requests(source: DirectorySource): JoinRequest[] { return [...this.of(source).requests.values()]; }
+  decided(source: DirectorySource, subject: string): JoinDecision | undefined { return this.of(source).decided.get(subject); }
+  refusals(source: DirectorySource, subject: string): EarlierRefusals | undefined { return this.of(source).refused.get(subject); }
 
   /**
    * Per door, the source its newest line was written against. Every line is stamped with the door's
@@ -321,9 +337,10 @@ export class Activations {
     return true;
   }
 
-  dismiss(source: DirectorySource, subject: string, by: string): boolean {
-    if (!this.of(source).requests.has(subject)) return false;
-    this.record({ type: "dismiss", source, subject, by });
+  dismiss(source: DirectorySource, subject: string, by: string, reason?: string): boolean {
+    const request = this.of(source).requests.get(subject);
+    if (request === undefined) return false;
+    this.record({ type: "dismiss", source, subject, name: request.name, by, ...(reason ? { reason } : {}) });
     return true;
   }
 
