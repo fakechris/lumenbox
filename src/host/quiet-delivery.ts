@@ -24,6 +24,7 @@
  * push into a chat leaves, and Tell through `admitTell` (tell.ts), because a Tell also goes to the page.
  */
 
+import { presentation } from "./notification.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { appendLine } from "./jsonl.ts";
 import type { OutboundPurpose } from "./outbound.ts";
@@ -86,9 +87,12 @@ const NEVER_WAITS: readonly RegExp[] = [/^question\b/, /^console\b/, /^board: \S
  * leading words of what the notice is about, as the log prints them — "rescued", "report from").
  */
 export function waitsForQuiet(purpose: OutboundPurpose, approved: readonly string[] = []): boolean {
-  if (purpose.kind !== "notice" || purpose.urgent === true) return false;
+  if (purpose.kind !== "notice") return false;
   const about = purpose.about ?? "";
-  return !NEVER_WAITS.some(kind => kind.test(about)) && !approved.some(kind => kind.trim() !== "" && about.startsWith(kind.trim()));
+  return presentation({
+    route: "notice", owed: NEVER_WAITS.some(kind => kind.test(about)),
+    urgent: purpose.urgent === true || approved.some(kind => kind.trim() !== "" && about.startsWith(kind.trim())),
+  }).waitsForQuiet;
 }
 
 /**
