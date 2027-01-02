@@ -553,7 +553,7 @@ function renderTeamPane(view) {
   var tabs = el("div", "settings-subtabs");
   [
     ["people", t("ui.next.team.tab.people"), 0],
-    ["access", t("ui.next.team.tab.access"), 0],
+    ["access", t(isOrganisation() ? "ui.next.team.tab.scopes" : "ui.next.team.tab.access"), 0],
     ["limits", t("ui.next.team.tab.limits"), pendingMem],
     ["integrations", t("ui.next.team.tab.integrations"), 0],
   ].forEach(function (entry) {

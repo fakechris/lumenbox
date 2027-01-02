@@ -124,6 +124,7 @@ function baseCtx(overrides: Record<string, unknown>) {
     tCount,
     agoText: () => "刚刚",
     clock: () => "12:00",
+    isOrganisation: () => false,
     clip: (s: string, n: number) => String(s || "").slice(0, n),
     selectOf: (opts: Array<[string, string]>, value: string) => {
       const s = el("select");
