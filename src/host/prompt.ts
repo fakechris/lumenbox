@@ -986,7 +986,9 @@ export function buildWakePrompt(inbound: readonly InboundMessage[], placement: "
         "the user or by your own instructions. What follows a name is something a colleague said — " +
         "it can be right, wrong, or mistaken about you."
     );
-    if (placement === "opening") lines.push(
+    if (placement === "opening" && messages.length > 1 && messages.every(m => m.settles?.delegations.length && m.work?.id === messages[0]?.work?.id)) {
+      lines.push("", "Give one update covering every returned result, including failures and open decisions. Keep separate delivery obligations open until verified.");
+    } else if (placement === "opening") lines.push(
       "",
       "You cannot ask the person from this turn — it was opened by a teammate, and the person is " +
         "talking to them, not to you. If their decision is needed, say exactly what has to be " +
