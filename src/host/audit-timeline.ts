@@ -147,7 +147,7 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>, joini
     const department = text((line.department as Line | undefined)?.name);
     const departments = department !== undefined ? [department] : Array.isArray(line.departments) ? line.departments.filter((name): name is string => text(name) !== undefined) : [];
     return {
-      act: `activation.${type === "told" && line.delivered === false ? "not-told" : type}`,
+      act: `activation.${type === "told" && line.delivered === false ? "not-told" : type}${type === "told" && (line.decision === "approved" || line.decision === "refused") ? `-${line.decision}` : ""}`,
       // Asking and the first sign-in are the person's own acts; a sync's are the directory's.
       by: text(line.by) ?? (type === "request" || type === "admitted" ? person : ["listed", "left", "hold"].includes(type) ? "sync" : undefined),
       person, note: text(line.why) ?? (type === "dismiss" ? text(line.reason) : undefined), door: text((line.source as Line | undefined)?.channelId),

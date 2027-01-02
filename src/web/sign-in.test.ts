@@ -232,9 +232,20 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   assert.equal(waiting.headers.get("cache-control"), "no-store");
   assert.deepEqual(await waiting.json(), receipt, "still with the Admins: the same answer, and nothing is spent");
   const web = await signIn("ou_employee");
-  assert.equal(web.status, 403);
-  assert.equal(web.headers.getSetCookie().length, 0);
-  assert.match(await web.text(), /data-page="asked-to-join"/);
+  // In a browser: an address of its own that says where the request stands, with a wait that is no session.
+  assert.deepEqual([web.status, web.headers.get("location"), web.headers.getSetCookie().length], [302, "/join-request", 1]);
+  const waitCookie = web.headers.getSetCookie()[0]!;
+  assert.match(waitCookie, /^lumen-join=lbxw_[0-9a-f]{64}; Path=\/join-request; .*HttpOnly; SameSite=Lax$/);
+  const wait = waitCookie.split(";")[0]!;
+  const waitPage = async (cookie = wait) => { const shown = await fetch(`${base}/join-request`, { redirect: "manual", headers: { ...html, cookie } }); return { shown, text: await shown.text() }; };
+  const waitState = async (cookie = wait) => (await (await fetch(`${base}/join-request/state`, { headers: { cookie } })).json()).state;
+  const open = await waitPage();
+  assert.equal(open.shown.headers.get("cache-control"), "no-store");
+  assert.match(open.text, /data-page="asked-to-join" data-state="asked"[\s\S]*Waiting for an admin to approve[\s\S]*This page updates by itself/);
+  assert.equal((await fetch(`${base}/api/me`, { headers: { cookie: wait } })).status, 401, "a wait opens nothing");
+  assert.equal((await (await check(wait.slice("lumen-join=".length))).json()).code, "join-wait-over", "and signs no phone in");
+  assert.equal((await waitPage("lumen-join=lbxw_guess")).shown.headers.get("location"), "/login");
+  assert.deepEqual([await waitState(), await waitState("")], ["asked", "unknown"]);
   const { requests } = await (await fetch(approvals + "?view=requests", { headers: adminHeaders })).json();
   assert.deepEqual(requests.map((row: { subject: string }) => row.subject), ["ou_employee"]);
   assert.equal((await fetch(approvals + "/person", {
@@ -242,6 +253,11 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
     body: JSON.stringify({ channelId: "fixture", subject: "ou_employee", requestedAt: requests[0].at, role: "driver" }),
   })).status, 200);
   assert.deepEqual(await (await fetch(approvals + "?view=count", { headers: adminHeaders })).json(), { count: 0, held: 0 });
+  assert.equal(await waitState(), "admitted");
+  const letIn = await waitPage();
+  assert.match(letIn.text, /You’ve been approved[\s\S]*href="\/auth\/fixture"/, "one press signs in, through the same channel");
+  assert.equal(letIn.shown.headers.getSetCookie().length, 0);
+  assert.doesNotMatch(readFileSync(join(process.env.AGENTBOX_HOME!, "activations.jsonl"), "utf8"), /"type":"admitted"/, "and looking is no sign-in");
   // The phone that waited goes in by itself, once; a lost answer asked for again with its key is the same one.
   const entered = await (await check(receipt.wait.token, "join-check-0001")).json();
   assert.deepEqual([entered.status, entered.wait, entered.me.credential.kind], ["authenticated", undefined, "device"]);
@@ -250,13 +266,17 @@ test("Feishu web and device sign-in queue verified employees, not contacts; rost
   const spent = await check(receipt.wait.token);
   assert.deepEqual([spent.status, (await spent.json()).code], [400, "join-wait-over"]);
   assert.equal((await (await exchange(await native("ou_employee"))).json()).status, "authenticated");
-  // An Admin turns a request down: the phone that waits is told it is over, and signing in asks again.
+  // An Admin turns a request down: the phone and the page that wait are told so without the reason, and signing in asks again.
   const declined = await (await exchange(await native("ou_second"))).json();
   assert.equal(declined.status, "asked_to_join");
-  assert.equal((await fetch(approvals + "/dismiss", { method: "POST", headers: adminHeaders, body: JSON.stringify({ channelId: "fixture", subject: "ou_second" }) })).status, 200);
+  const second = (await signIn("ou_second")).headers.getSetCookie()[0]!.split(";")[0]!;
+  assert.equal((await fetch(approvals + "/dismiss", { method: "POST", headers: adminHeaders, body: JSON.stringify({ channelId: "fixture", subject: "ou_second", reason: "Only for the Admins" }) })).status, 200);
+  const refusedPage = await waitPage(second);
+  assert.match(refusedPage.text, /data-state="declined"[\s\S]*Your request was declined[\s\S]*Ask again/);
+  assert.doesNotMatch(refusedPage.text, /Only for the Admins/);
   const again = await (await exchange(await native("ou_second"))).json();
   assert.equal(again.status, "asked_to_join");
-  assert.equal((await (await check(declined.wait.token)).json()).code, "join-wait-over", "the request turned down, not the newer one");
+  assert.equal((await (await check(declined.wait.token)).json()).code, "join-declined", "the request turned down, not the newer one");
   assert.equal((await (await check(again.wait.token)).json()).status, "asked_to_join");
 
   const invite = async () => (await fetch(`${base}/api/channels/invite`, { method: "POST", headers: { authorization: "Bearer fixture", "content-type": "application/json" }, body: JSON.stringify({ role: "driver" }) })).json() as Promise<{ code: string; link?: string; linkUnavailable?: string }>;
@@ -667,10 +687,11 @@ for (const pilot of [false, true, "any"] as const) test(pilot === "any" ? "roami
   assert.equal(offSite.headers.get("location"), "/", "a return address off this origin goes through safeNext to /");
 
   const stranger = await callback(await begin(), "union-bob");
-  assert.equal(stranger.status, 403, "an employee nobody linked is refused");
-  assert.equal(stranger.headers.getSetCookie().length, 0);
-  const strangerPage = await stranger.text();
-  assert.match(strangerPage, /Your request to join is with the Admins[\s\S]*signed in with DingTalk as union-bob[\s\S]*Once an Admin approves/, "and told their request waits for an Admin (INV-2202)");
+  assert.deepEqual([stranger.status, stranger.headers.get("location")], [302, "/join-request"], "an employee nobody linked is not let in");
+  const [waitOnly, ...others] = stranger.headers.getSetCookie();
+  assert.match(waitOnly!, /^lumen-join=/); assert.equal(others.length, 0, "no session");
+  const strangerPage = await (await fetch(`${base}/join-request`, { headers: { "accept-language": "en", cookie: waitOnly!.split(";")[0]! } })).text();
+  assert.match(strangerPage, /Waiting for an admin to approve[\s\S]*signed in with DingTalk as union-bob/, "and told their request waits for an Admin (INV-2202)");
 
   for (const unionId of ["union-nobody", "union-eve"]) {
     const outsider = await callback(await begin(), unionId);

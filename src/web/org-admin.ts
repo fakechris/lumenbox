@@ -201,7 +201,7 @@ function confirmAction(button,question,field){
     proceed.onclick=()=>finish(true);(input||cancel).focus();
   });
 }
-async function change(button,path,body,question,field,done){
+async function change(button,path,body,question,field,done,untold){
   const sure=await confirmAction(button,question,field);
   if(!sure){button.disabled=false;button.focus();return}
   if(field&&sure.said)body={...body,[field.name]:sure.said};
@@ -210,6 +210,7 @@ async function change(button,path,body,question,field,done){
   if(result.held)return told("{{ui.org.console.sync-needs-review}}"+(pages.approvals?" → "+pages.approvals:""));
   if(result.locked?.length)return told("{{ui.org.console.locked}} "+result.locked.join(", "));
   if(result.restartNeeded)return told("{{ui.org.console.restart}}");
+  if(result.told===false&&untold)return told([done,untold].filter(Boolean).join(" "));
   await told(done||(result.asked?"{{ui.org.console.waiting-for-owner-consent}}":"{{ui.org.console.submitted-current-state-below}}"));
 }
 function peopleView(people,inventory){
@@ -314,7 +315,8 @@ function joinRequest(p){
   if(place)add(facts,"p",place);
   if(p.namesake)add(facts,"p","{{ui.org.console.join.namesake}}".replace("{id}",()=>p.subject),"join-warn");
   add(facts,"p","{{ui.org.console.join.asked}}".replace("{channel}",p.channel).replace("{when}",moment(p.at)));
-  const warn=text=>add(facts,"p",text,"join-warn");
+  const warn=text=>add(facts,"p",text,"join-warn"),untold="{{ui.org.console.join.not-told}}".replace("{channel}",()=>p.channel);
+  if(p.adminsTold===false)add(facts,"p","{{ui.org.console.join.admins-not-told}}");
   if(!p.directory)add(facts,"p","{{ui.org.console.join.no-directory}}");
   else if(!p.listed)warn("{{ui.org.console.join.not-listed}}");
   const by=x=>x.by?"{{ui.org.console.join.by}}".replace("{by}",x.by):"";
@@ -328,9 +330,9 @@ function joinRequest(p){
   const means=()=>level.value==="viewer"?"{{ui.org.console.join.viewer}}":[gives[p.gives?.sandbox],p.gives?.team?"{{ui.org.console.join.team}}":""].filter(Boolean).join(" ");
   const words=text=>text.replace("{role}",level.selectedOptions[0].text).replace("{name}",()=>name);
   action(item,"{{ui.org.console.approve}}",b=>change(b,"activations/person",{...target,role:level.value},
-    [words("{{ui.org.console.join.approve-sure}}"),means()].filter(Boolean).join(" "),null,words("{{ui.org.console.join.approved}}")),"act-primary");
+    [words("{{ui.org.console.join.approve-sure}}"),means()].filter(Boolean).join(" "),null,words("{{ui.org.console.join.approved}}"),untold),"act-primary");
   action(item,"{{ui.org.console.join.decline}}",b=>change(b,"activations/dismiss",target,words("{{ui.org.console.join.decline-sure}}"),
-    {name:"reason",label:"{{ui.org.console.join.decline-reason}}",max:300},words("{{ui.org.console.join.declined}}")));
+    {name:"reason",label:"{{ui.org.console.join.decline-reason}}",max:300},words("{{ui.org.console.join.declined}}"),untold));
 }
 function onboard(d,list,invites){
   const r=row("{{ui.org.console.invite-a-member}}",invites?"{{ui.org.console.one-time-code-valid-for-minutes}}":"{{ui.org.console.invites-off}}");

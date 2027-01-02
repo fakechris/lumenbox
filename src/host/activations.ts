@@ -48,8 +48,11 @@ export type ActivationEvent =
   | (Stamp & { type: "admitted"; subject: string; principalId: string })
   /** Personal boxes asked for on these roster people's behalf: `by` the Admin who activated them, or `start` for the ones a server start caught up on. */
   | (Stamp & { type: "boxes"; by: string; count: number; people: string[] })
-  /** The person was told their assistant is ready (`delivered`), or the door would not carry it (`why`): `by` the activation, or the Admin who asked again. */
-  | (Stamp & { type: "told"; by: string; subject: string; principalId: string; delivered: boolean; why?: string })
+  /**
+   * The person was told their assistant is ready (`delivered`), or the door would not carry it (`why`): `by` the activation, or the Admin who asked again.
+   * With `decision`, they were told what that Admin decided about them (join-notices.ts), and nothing about their assistant.
+   */
+  | (Stamp & { type: "told"; by: string; subject: string; principalId?: string; delivered: boolean; why?: string; decision?: JoinDecision["outcome"] })
   /** Activated before the directory listed them, and a later sync did. */
   | (Stamp & { type: "listed"; subjects: string[] })
   | (Stamp & Named & { type: "left"; principalId?: string })
@@ -228,7 +231,7 @@ export class Activations {
       const asked = new Set(event.people);
       for (const activation of state.activations.values()) if (activation.principalId !== undefined && asked.has(activation.principalId)) activation.boxAskedAt = event.at;
     } else if (event.type === "told") {
-      const activation = state.activations.get(event.subject);
+      const activation = event.decision === undefined ? state.activations.get(event.subject) : undefined;
       if (activation !== undefined) activation.told = { at: event.at, delivered: event.delivered, ...(event.why !== undefined ? { why: event.why } : {}) };
     }
     else if (event.type === "enrolled") {
@@ -370,8 +373,8 @@ export class Activations {
     if (people.length > 0) this.record({ type: "boxes", source, by, count: people.length, people });
   }
 
-  told(source: DirectorySource, by: string, person: { subject: string; principalId: string }, reached: { delivered: boolean; why?: string }): void {
-    this.record({ type: "told", source, by, ...person, delivered: reached.delivered, ...(reached.why !== undefined ? { why: reached.why } : {}) });
+  told(source: DirectorySource, by: string, person: { subject: string; principalId?: string }, reached: { delivered: boolean; why?: string }, decision?: JoinDecision["outcome"]): void {
+    this.record({ type: "told", source, by, ...person, delivered: reached.delivered, ...(reached.why !== undefined ? { why: reached.why } : {}), ...(decision !== undefined ? { decision } : {}) });
   }
 
   listed(source: DirectorySource, subjects: string[]): void {

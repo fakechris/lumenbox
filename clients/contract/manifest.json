@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.37.32",
-  "api": "1.37",
+  "version": "1.38.32",
+  "api": "1.38",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "0ce4c51cd1e7c94c8e297af727ca2169e223d3ad2dc297074eb61e130a970f33",
-      "bytes": 664886
+      "sha256": "6ec462bb24b0cab9ac35dfb79e6b32effcccccba8c56f9d8d615cf7e735b74b3",
+      "bytes": 665168
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -1545,6 +1545,16 @@
       "source": "contract test",
       "sha256": "9ffed0c0bd31fbff8ebecbfdd5552cce4518485d61a512ebd5c3242154b7c811",
       "bytes": 167
+    },
+    {
+      "path": "examples/errors/join-declined.json",
+      "role": "error",
+      "code": "join-declined",
+      "status": 400,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "f38e48099763eed6e443b527cdf12a07584bb4ca6344578a46e000782f8f9385",
+      "bytes": 213
     },
     {
       "path": "examples/errors/join-wait-over.json",

@@ -111,16 +111,19 @@ test("an Admin activates a person or a department and they are on the roster at 
     });
     return { status: response.status, data: (await response.json()) as any };
   };
+  const pageOf = async (wait: string) => (await fetch(`${base}/join-request`, { redirect: "manual", headers: { "accept-language": "en", cookie: wait } })).text();
   /** Scan: through the door as `userid`. The session cookie when let in, the page when not. */
   const scan = async (userid: string) => {
     const begin = await fetch(`${base}/auth/ding`, { redirect: "manual" });
     const state = new URL(begin.headers.get("location")!).searchParams.get("state")!;
     const response = await fetch(`${base}/auth/ding/callback?state=${state}&code=union-${userid}`, { redirect: "manual", headers: { "accept-language": "en", cookie: begin.headers.getSetCookie()[0]!.split(";")[0]! } }); // the browser that started it
     const cookie = response.headers.getSetCookie()[0]?.split(";")[0];
+    // Asked to join: the browser is left at the page that waits, with a wait and no session.
+    if (response.headers.get("location") === "/join-request") return { status: response.status, cookie: undefined, page: await pageOf(cookie!), wait: cookie };
     return { status: response.status, cookie, page: cookie === undefined ? await response.text() : "" };
   };
   const me = async (cookie: string) => (await api("/api/me", undefined, cookie));
-  const waiting = /Your request to join is with the Admins/;
+  const waiting = /Waiting for an admin to approve/;
   const stateOf = async (department: string, subject: string) =>
     (await api(`/api/activations/people?channelId=ding&department=${department}`)).data.people.find((person: { subject: string }) => person.subject === subject)?.state;
 
@@ -139,7 +142,7 @@ test("an Admin activates a person or a department and they are on the roster at 
   // Scanning proves who Bob is and lets him in nowhere: one request, however often he scans.
   for (let scans = 0; scans < 3; scans++) {
     const refused = await scan("bob");
-    assert.equal(refused.status, 403);
+    assert.equal(refused.status, 302);
     assert.equal(refused.cookie, undefined, "no session");
     assert.match(refused.page, waiting);
   }

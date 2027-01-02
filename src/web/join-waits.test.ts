@@ -58,12 +58,36 @@ test("a request turned down ends its waits then and there: asking again or an ap
   const old = ask(waits, bob)!, quiet = ask(waits, bob)!, other = ask(waits, cy)!;
   waits.turnedDown("ding:bob"); // the phones are closed, and nobody asks
   const again = ask(waits, bob)!;
-  assert.deepEqual(waits.check(old), { state: "ended" }, "the person's new request is not this phone's");
+  assert.deepEqual(waits.check(old), { state: "declined" }, "the person's new request is not this phone's");
   world.standing.set("bob", { state: "admitted", principalId: "p-bob" });
   const restarted = world.open();
-  assert.deepEqual(restarted.check(quiet), { state: "ended" }, "let in later, and after a restart");
+  assert.deepEqual(restarted.check(quiet), { state: "declined" }, "let in later, and after a restart");
   assert.equal(restarted.check(again).state, "admitted");
   assert.equal(restarted.check(other).state, "asked");
+});
+
+test("a page's wait shows what became of the request and signs nobody in, and is no phone's", () => {
+  const path = join(tempDir("join-waits-"), "join-waits.json"), world = office(path), waits = world.open();
+  const page = (who: typeof bob, has?: string) => waits.beginOnPage({ ...who, source: "app-1" }, has)!;
+  const token = page(bob), phone = ask(waits, bob)!;
+  assert.deepEqual(waits.look(token), { state: "asked", ...bob });
+  assert.equal(page(bob, token), token, "scanning again keeps the wait this browser has");
+  assert.notEqual(page(cy, token), token, "but not for somebody else");
+  assert.deepEqual([waits.look(phone), waits.look("lbxw_guess"), waits.check(token)], [undefined, undefined, { state: "unknown" }], "neither token does the other's");
+  for (let n = 0; n < 6; n++) page(bob);
+  assert.equal(waits.check(phone).state, "asked", "pages opened push out no phone");
+
+  const shown = page(bob);
+  world.standing.set("bob", { state: "admitted", principalId: "p-bob" });
+  assert.deepEqual([waits.look(shown)!.state, world.open().look(shown)!.state], ["admitted", "admitted"], "looking spends nothing");
+  waits.turnedDown("ding:cy");
+  const declined = page(cy);
+  assert.equal(waits.look(declined)!.state, "asked", "asked again since");
+  waits.turnedDown("ding:cy");
+  assert.equal(waits.look(declined)!.state, "declined");
+  assert.notEqual(page(cy, declined), declined, "an answered wait is not waited with again");
+  world.ms += WAIT_TTL_MS;
+  assert.equal(waits.look(shown)!.state, "ended");
 });
 
 test("an ended wait that cannot be written down takes the file with it, so a restart brings none back", () => {

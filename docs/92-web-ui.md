@@ -384,4 +384,5 @@ isolated fixture, wide and narrow, light and dark. `scripts/ui-next-layout.mjs` 
 than the window, the result card and the composer in their column, card buttons not overlapping or
 cut, the work panel on screen, a way back on a narrow screen. `scripts/ui-requests.mjs`, in the same
 run, has two Admins answer the same join request and the same held sync on the console's Requests page;
-`scripts/ui-audit.mjs` reads what was decided on its Audit page, as an Admin and as a member with the audit duty.
+`scripts/ui-audit.mjs` reads what was decided on its Audit page, as an Admin and as a member with the audit duty;
+`scripts/ui-join-wait.mjs` keeps the page of somebody who asked to join open while an Admin answers.

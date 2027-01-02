@@ -29,9 +29,10 @@
 
 import { randomBytes } from "node:crypto";
 import type { DoorOutcome } from "./device-sign-in.ts";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { apiError } from "./api-error.ts";
 import { safeNext } from "./auth.ts";
+import { JOIN_WAIT_PATH } from "./join-wait-page.ts";
 import { requestLocaleOf, localeOf } from "./page-locale.ts";
 import { askedToJoinPage, notLinkedPage, notMemberPage, signInRecoveryPage } from "./server-pages.ts";
 import { signInCallbackUrl, signsInOnWeb, wantsHtml, type WebSignInType } from "./sign-in.ts";
@@ -206,6 +207,8 @@ export interface DoorSignInDeps {
    * callback that did not sign anyone in, and counts it unless `counts` is false.
    */
   attempts?: { blocked(res: ServerResponse): number | undefined; failed(res: ServerResponse, reason: string, account?: string, counts?: boolean): void; succeeded?(res: ServerResponse, account: string): void };
+  /** What lets the browser of somebody who asked to join see the answer (join-wait-page.ts): the cookie, or nothing where none can be kept. */
+  waits?(req: IncomingMessage | undefined, asked: { providerId: string; identity: string }): string | undefined;
   /** A device's sign-in (device-sign-in.ts): the entry takes its start once; the callback asks where the browser goes back to. */
   device?: { take(id: string): { providerId: string } | undefined; finish(id: string, outcome: DoorOutcome, providerId: string): string | undefined };
 }
@@ -346,6 +349,13 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
       if (admitted !== "admitted") {
         const locale = requestLocaleOf(res.req);
         if (deps.employeeOnlyDenial) return deps.employeeOnlyDenial(res, admitted === "asked" ? "asked" : undefined);
+        const wait = admitted === "asked" ? deps.waits?.(res.req, { providerId: channelId, identity }) : undefined;
+        if (wait !== undefined) {
+          res.writeHead(302, { "set-cookie": wait, location: JOIN_WAIT_PATH, "cache-control": "no-store" });
+          res.end();
+          deps.log(`web login: ${identity} signed in via ${channelId} and waits for an Admin`);
+          return;
+        }
         res.writeHead(403, { "content-type": "text/html; charset=utf-8" });
         res.end(admitted === "asked" ? askedToJoinPage(vouched.name ?? vouched.subject, channelName, locale) : notLinkedPage(identity, channelName, locale));
         deps.log(`web login refused: ${identity} signed in via ${channelId} but is not ${admitted === "asked" ? "activated" : "linked"}`);

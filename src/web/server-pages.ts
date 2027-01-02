@@ -379,7 +379,41 @@ export function notLinkedPage(identity: string, channel: string, locale: Locale)
   });
 }
 
-/** Signed in with the vendor, not activated here: the request is with the Admins, and scanning again adds nothing (INV-2202). */
+/** What somebody who asked to join sees at the address their sign-in left them at (join-wait-page.ts). */
+export interface JoinWaitView {
+  state: "admitted" | "asked" | "ended" | "declined"; channel: string; name?: string;
+  /** The channel's bot can write to them, and does when it is decided. */
+  told: boolean;
+  /** Where they sign in. */
+  signIn: string;
+  /** How long the open page leaves between two questions, in seconds. */
+  again: number;
+}
+
+const WAIT_PAGE = {
+  admitted: { title: "page.asked.in-title", text: "page.asked.in", go: "page.asked.in-go", tone: "ok" }, declined: { title: "page.asked.no-title", text: "page.asked.no", go: "page.asked.no-go", tone: "warn" },
+  ended: { title: "page.asked.over-title", text: "page.asked.over", go: "page.asked.again", tone: "warn" },
+} as const;
+
+export function joinWaitPage(view: JoinWaitView, locale: Locale): string {
+  const say = (key: string, vars: Record<string, string> = {}) => escapeHtml(tr(key, locale, vars));
+  const body = (title: string, content: string, script?: string) => pageShell({
+    locale, title, width: 520, bodyAttrs: `data-page="asked-to-join" data-state="${view.state}"`, content: `<h1>${escapeHtml(title)}</h1>${content}`, ...(script !== undefined ? { script } : {}),
+  });
+  if (view.state !== "asked") {
+    const { title, text, go, tone } = WAIT_PAGE[view.state];
+    return body(tr(title, locale), `<div class="callout callout-${tone}">${say(text)}</div><div class="acts"><a class="btn" href="${escapeHtml(view.signIn)}">${say(go)}</a></div>`);
+  }
+  // Asks only while it is in front, and at once when it comes back to it; no answer leaves the page as it is.
+  const script = `<script>(function(){var busy=false;function ask(){if(document.hidden||busy)return;busy=true;fetch("/join-request/state",{cache:"no-store"})` +
+    `.then(function(r){return r.ok?r.json():null}).then(function(got){if(got&&got.state!=="asked")location.reload()}).catch(function(){}).then(function(){busy=false})}` +
+    `setInterval(ask,${view.again * 1000});document.addEventListener("visibilitychange",ask)})();</script>`;
+  return body(tr("page.asked.title", locale), (view.name !== undefined ? `<div class="callout callout-accent">${say("page.asked.who", { name: view.name, channel: view.channel })}</div>` : "") +
+    `<p>${say("page.asked.stays")}</p>${view.told ? `<p>${say("page.asked.told", { channel: view.channel })}</p>` : ""}` +
+    `<div class="acts"><a class="btn btn-secondary" href="/login">${say("page.asked.again")}</a></div>`, script);
+}
+
+/** As the waiting page, where this browser cannot be given a wait: the request is with the Admins, and scanning again adds nothing (INV-2202). */
 export function askedToJoinPage(name: string, channel: string, locale: Locale): string {
   const titleText = tr("page.asked.title", locale);
   return pageShell({

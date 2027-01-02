@@ -57,10 +57,13 @@ Channels.
   starts and how much memory that asks of the cluster, and starts nothing until you confirm.
   *Sandboxes made at activation* then counts them as ready, starting, queued and failed, with the
   platform's reason; *Retry* starts a failed one again, and *Tell them again* writes to somebody
-  the channel could not reach. Somebody who signs in before being activated sees "Your request to join is with the
-  Admins" and waits on the *Requests* page of Organisation admin. Each request shows their
+  the channel could not reach. Somebody who signs in before being activated sees "Waiting for an admin to
+  approve" and waits on the *Requests* page of Organisation admin. Each request shows their
   department and job title, whether the directory lists them, whether they were declined or
-  removed before, and what access they would get; declining can carry a reason, which only Admins see. Somebody the
+  removed before, and what access they would get; declining can carry a reason, which only Admins see. In DingTalk and Feishu a private message tells the
+  Admins who asks to join, with a link to the page, and once more after a day if nobody answered; an Admin can turn
+  private alerts off in Organisation admin. The person gets a message when they are approved or
+  declined, and their waiting page changes by itself. Somebody the
   directory lists who writes to the channel directly before being activated is told the same and
   is the same request; somebody it does not list is told so, and makes none.
 - **Connect a service:** Settings → Channels → Connectors → *Connect* links an outside service,

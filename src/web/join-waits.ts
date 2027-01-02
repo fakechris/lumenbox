@@ -1,6 +1,6 @@
 /**
- * A phone waiting for an Admin (docs/106 §8.1): somebody signed in through a channel on their phone, is not let in
- * yet, and the phone goes in by itself once they are.
+ * A phone, or a page in a browser, waiting for an Admin (docs/106 §8.1): somebody signed in through a channel, is not
+ * let in yet, and sees what was decided without signing in again. A phone goes in by itself once they are let in.
  *
  * The answer that says so (`asked_to_join`) gives the phone a **wait token**. It proves one thing, the sign-in that was
  * just made, `<door>:<subject>`, and lets nobody in: `POST /auth/join/check` takes it and answers from the roster as it
@@ -11,6 +11,10 @@
  * somebody else), when the request is no longer waiting and the person was not let in, and when their access ends. Then
  * the phone is told that it is over, and its person signs in again. A request turned down ends the waits it had at that
  * moment (`turnedDown`), not at the phone's next check: a later request or approval must not bring an old one back.
+ * It is told apart from the other ends (`declined`), so that the person reads an answer and not that time ran out.
+ *
+ * A **page**'s wait (`beginOnPage`, join-wait-page.ts) only shows: `look` spends nothing and signs nobody in, and its token
+ * is no phone's. A browser can be anybody's by the time an Admin answers, so there the person signs in with one press.
  *
  * Kept: `<home>/join-waits.json`, 0600, replaced whole, with the SHA-256 of each token and never the token. On disk
  * because an approval can take days and a restart must not end every wait. A file that cannot be read or written only
@@ -34,17 +38,20 @@ export type JoinStanding = { state: "admitted"; principalId: string } | { state:
 export interface JoinDesk {
   /** Which app and organisation the door signs people in with now; undefined when it has none. */
   source(providerId: string): string | undefined;
-  standing(providerId: string, subject: string): JoinStanding;
+  /** `looking`: nobody is signed in by the answer. */
+  standing(providerId: string, subject: string, looking?: boolean): JoinStanding;
 }
 
 /** Whose wait it is: the identity their sign-in proved. */
 export interface Waiting { providerId: string; identity: string }
 /** A sign-in that asked to join, with the door's app and organisation at the moment it was made. */
 export interface AskedSignIn extends Waiting { source: string | undefined }
-interface StoredWait extends Waiting { hash: string; source: string; at: number; turnedDown?: true }
+interface StoredWait extends Waiting { hash: string; source: string; at: number; turnedDown?: true; /** A page in a browser, which is shown the answer and never let in by it. */ page?: true }
 
 /** `unknown`: no wait of ours, or one over for too long to be remembered. */
-export type WaitCheck = ({ state: "admitted"; principalId: string } & Waiting) | { state: "asked" } | { state: "ended" } | { state: "unknown" };
+export type WaitCheck = ({ state: "admitted"; principalId: string } & Waiting) | { state: "asked" } | { state: "ended" } | { state: "declined" } | { state: "unknown" };
+/** What a page that waits shows. */
+export type WaitSeen = { state: "admitted" | "asked" | "ended" | "declined" } & Waiting;
 
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 const isWait = (value: unknown): value is StoredWait => {
@@ -91,15 +98,23 @@ export class JoinWaits {
   private over(wait: StoredWait): boolean { return this.now() - wait.at >= WAIT_TTL_MS; }
 
   /** A wait begins: the token is in the answer and nowhere else. Undefined when it cannot be kept; the person then signs in again once they are let in. */
-  begin({ providerId, identity, source }: AskedSignIn): string | undefined {
+  begin(asked: AskedSignIn): string | undefined { return this.start(asked, false); }
+
+  /** As `begin`, for a page in a browser. One that waits for the same person already keeps its wait. */
+  beginOnPage(asked: AskedSignIn, has?: string): string | undefined {
+    const before = has === undefined ? undefined : this.look(has);
+    return before?.state === "asked" && before.identity === asked.identity ? has : this.start(asked, true);
+  }
+
+  private start({ providerId, identity, source }: AskedSignIn, page: boolean): string | undefined {
     // The door was given another app since the sign-in: the identity it proved means nothing there.
     if (source === undefined || source !== this.desk.source(providerId)) return undefined;
     for (const [hash, wait] of this.waits) if (this.over(wait)) this.waits.delete(hash);
-    const theirs = [...this.waits.values()].filter(wait => wait.identity === identity);
+    const theirs = [...this.waits.values()].filter(wait => wait.identity === identity && (wait.page === true) === page);
     for (const wait of theirs.slice(0, Math.max(0, theirs.length - MAX_PER_PERSON + 1))) this.waits.delete(wait.hash);
     for (const hash of this.waits.keys()) { if (this.waits.size < MAX_WAITS) break; this.waits.delete(hash); }
     const token = `${WAIT_PREFIX}${randomBytes(32).toString("hex")}`, hash = hashOf(token);
-    this.waits.set(hash, { hash, providerId, identity, source, at: this.now() });
+    this.waits.set(hash, { hash, providerId, identity, source, at: this.now(), ...(page ? { page: true as const } : {}) });
     try { this.save(); } catch (error) {
       this.waits.delete(hash);
       this.log(`join waits: not kept (${error instanceof Error ? error.message : String(error)}); this phone signs in again once its person is let in`);
@@ -108,12 +123,22 @@ export class JoinWaits {
     return token;
   }
 
-  /** What became of a wait. One that is over is forgotten; one whose person was let in is spent by this answer. */
+  private standing(wait: StoredWait, looking = false): JoinStanding | { state: "declined" } {
+    if (this.over(wait) || this.desk.source(wait.providerId) !== wait.source) return { state: "ended" };
+    return wait.turnedDown === true ? { state: "declined" } : this.desk.standing(wait.providerId, wait.identity.slice(wait.providerId.length + 1), looking);
+  }
+
+  /** Where a page's wait stands. Undefined for a token this server does not know, and for a phone's. */
+  look(token: string): WaitSeen | undefined {
+    const wait = this.waits.get(hashOf(token));
+    return wait?.page === true ? { state: this.standing(wait, true).state, providerId: wait.providerId, identity: wait.identity } : undefined;
+  }
+
+  /** What became of a phone's wait. One that is over is forgotten; one whose person was let in is spent by this answer. */
   check(token: string): WaitCheck {
     const hash = hashOf(token), wait = this.waits.get(hash);
-    if (wait === undefined) return { state: "unknown" };
-    const { providerId, identity } = wait;
-    const standing: JoinStanding = wait.turnedDown === true || this.over(wait) || this.desk.source(providerId) !== wait.source ? { state: "ended" } : this.desk.standing(providerId, identity.slice(providerId.length + 1));
+    if (wait === undefined || wait.page === true) return { state: "unknown" };
+    const { providerId, identity } = wait, standing = this.standing(wait);
     if (standing.state === "asked") return standing;
     this.waits.delete(hash);
     // Before anything is made from it: a wait that cannot be written down as spent makes no device, and stands.

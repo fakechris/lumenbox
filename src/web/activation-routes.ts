@@ -19,7 +19,7 @@
  *   snapshot of the moment, so what was done and what the audit says cannot differ.
  */
 
-import { departmentScope, departmentTree, holdReason, type Activation, type Activations, activationRole, type DirectoryPersonState, sourceKey } from "../host/activations.ts";
+import { departmentScope, departmentTree, holdReason, type Activation, type Activations, activationRole, type DirectoryPersonState, type JoinRequest, sourceKey } from "../host/activations.ts";
 import type { Directories, DirectorySnapshot, DirectorySource } from "../host/directory.ts";
 import type { Principal, Principals, Role } from "../host/principals.ts";
 import { enrol, type Enrolled } from "../host/enrolment.ts";
@@ -27,6 +27,7 @@ import type { DirectoryCredentials } from "../channels/directory-sources.ts";
 import { apiError } from "./api-error.ts";
 import { estimateOf, progress, retryBoxes, type OnboardingDeps } from "./activation-progress.ts";
 import { type AnsweredAlready, decidedAlready, departmentNames, heldAlready, type Removal, reasonOf, requestFacts } from "./join-requests.ts";
+import type { Waiting } from "./join-notices.ts";
 import type { JoinStanding } from "./join-waits.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
@@ -47,6 +48,8 @@ export interface AdmissionDeps {
    * (auto-personal-box.ts): queued, a few starting at a time. Returns the ids it queued. Absent: none are made here.
    */
   boxes?: (people: readonly { id: string; name: string }[], channelId: string) => string[];
+  /** Tells these people what was decided (join-notices.ts); resolves to the subjects it could not reach. */
+  decided?: (source: DirectorySource, people: readonly { subject: string; asked: boolean }[], outcome: "approved" | "refused", by: string) => Promise<string[]>;
 }
 
 const PAGE = 50;
@@ -91,10 +94,12 @@ export function admission(deps: AdmissionDeps) {
   /**
    * Where somebody who signed in on a phone and asked to join stands now (join-waits.ts). Asking changes nothing but
    * what `admit` writes down at any sign-in. Activated and not yet on the roster, which a moment or a crash can leave
-   * behind, is still waiting; a request an Admin dismissed, or a person who left since, is not.
+   * behind, is still waiting; a request an Admin dismissed, or a person who left since, is not. `looking`: a page in a
+   * browser asks, which signs nobody in, so no first sign-in is written down.
    */
-  function standing(channelId: string, subject: string): JoinStanding {
-    if (admit(channelId, subject, subject, false) === "admitted") return { state: "admitted", principalId: principals.resolve(`${channelId}:${subject}`).id };
+  function standing(channelId: string, subject: string, looking = false): JoinStanding {
+    if (looking) principals.reload();
+    if (looking ? principals.isKnown(`${channelId}:${subject}`) : admit(channelId, subject, subject, false) === "admitted") return { state: "admitted", principalId: principals.resolve(`${channelId}:${subject}`).id };
     const source = deps.credentials(channelId)?.source;
     const state = source === undefined || principals.installation().mode === "single-machine" ? undefined : stateOf(source, subject);
     return { state: state === "asked" || state === "active" ? "asked" : "ended" };
@@ -280,7 +285,28 @@ export function admission(deps: AdmissionDeps) {
     }
   }
 
-  return { admit, standing, sourceOfDoor, knocked, activatePerson, approveRequest, otherAnswer, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
+  /** What somebody's waiting request calls them. */
+  const askedName = (channelId: string, subject: string): string | undefined => {
+    const source = deps.credentials(channelId)?.source;
+    return source === undefined ? undefined : activations.requests(source).find(request => request.subject === subject)?.name;
+  };
+
+  /** Everybody whose request waits for an Admin now, on these doors, for the message about them (join-notices.ts). */
+  function waiting(channelIds: readonly string[]): Waiting[] {
+    if (principals.installation().mode === "single-machine") return [];
+    principals.reload();
+    return channelIds.flatMap(channelId => {
+      const source = deps.credentials(channelId)?.source;
+      if (source === undefined) return [];
+      const pending = activations.requests(source).filter(request => stateOf(source, request.subject) === "asked"), snapshot = pending.length > 0 ? snapshotOf(source) : undefined;
+      return pending.map(request => {
+        const row = snapshot?.people.find(person => person.vendorSubject === request.subject);
+        return { ...request, source, departments: departmentNames(snapshot, row), listed: snapshot === undefined || row !== undefined };
+      });
+    });
+  }
+
+  return { admit, standing, askedName, waiting, sourceOfDoor, knocked, activatePerson, approveRequest, otherAnswer, activated, catchUp, applySync, confirmHeld, sync, refreshStale, stateOf, snapshotOf, onRoster };
 }
 
 export interface ActivationRouteDeps extends AdmissionDeps {
@@ -294,6 +320,8 @@ export interface ActivationRouteDeps extends AdmissionDeps {
   boxesHeld: (principalId: string) => number;
   /** A request was turned down: whatever waits on it is over (join-waits.ts). */
   turnedDown?: (channelId: string, subject: string) => void;
+  /** Whether a message about this request reached an Admin; undefined while none was tried. */
+  adminsReached?: (source: DirectorySource, request: JoinRequest) => boolean | undefined;
   /** What a request's facts are read from besides the directory and the ledger (join-requests.ts). */
   teamSandbox?: () => boolean;
   removal?: (principalId: string, since: string) => Removal | undefined;
@@ -302,6 +330,18 @@ export interface ActivationRouteDeps extends AdmissionDeps {
 }
 
 type Reply = { status: number; body: unknown };
+
+/** How long an Admin's press waits to hear whether its person was told; the message goes on without it. */
+const TOLD_WITHIN_MS = 4_000;
+/** `{ told: false }` when somebody surely was not told, so that the Admin can tell them another way; nothing otherwise. */
+async function toldWithin(telling: Promise<string[]> | undefined): Promise<{ told?: false }> {
+  if (telling === undefined) return {};
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<string[]>(done => { timer = setTimeout(() => done([]), TOLD_WITHIN_MS); });
+  const missed = await Promise.race([telling.catch(() => []), late]);
+  clearTimeout(timer);
+  return missed.length > 0 ? { told: false } : {};
+}
 
 const ROUTES = [
   "GET /api/activations", "GET /api/activations/people", "GET /api/activations/audit", "POST /api/activations/person", "POST /api/activations/department", "POST /api/activations/dismiss",
@@ -334,7 +374,7 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
         const pending = requestsFor(source);
         if (!pending.length) return [];
         const snapshot = snapshotOf(source);
-        return pending.map(p => ({ ...requestFacts(source, p, snapshot, deps), channelId: source.channelId, channel: door.name || door.id }));
+        return pending.map(p => ({ ...requestFacts(source, p, snapshot, deps), channelId: source.channelId, channel: door.name || door.id, ...(deps.adminsReached?.(source, p) === false ? { adminsTold: false } : {}) }));
       });
       const held = doors.flatMap(({ source, door }) => {
         const sync = activations.held(source);
@@ -430,8 +470,9 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
     const subject = String(body.subject ?? ""), said = reasonOf(body.reason);
     if ("refused" in said) return { status: 400, body: said.refused };
     if (stateOf(source, subject) === "active") return decidedAlready(source, subject, "active", deps);
-    if (activations.dismiss(source, subject, by, said.reason)) deps.turnedDown?.(source.channelId, subject);
-    return { status: 200, body: { ok: true } };
+    if (!activations.dismiss(source, subject, by, said.reason)) return { status: 200, body: { ok: true } };
+    deps.turnedDown?.(source.channelId, subject);
+    return { status: 200, body: { ok: true, ...await toldWithin(deps.decided?.(source, [{ subject, asked: true }], "refused", by)) } };
   }
 
   if (body.previousHold !== undefined && (route === "POST /api/activations/held/confirm" || route === "POST /api/activations/held/dismiss")) {
@@ -454,8 +495,10 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (route === "POST /api/activations/person") {
     const conflict = deps.admission.otherAnswer(source, String(body.subject ?? ""), role);
     if (conflict !== undefined) return conflict;
-    const done = deps.admission.activatePerson(source, String(body.subject ?? ""), role, by);
-    return done === undefined ? { status: 404, body: apiError("directory-person-unknown") } : { status: 200, body: done };
+    const subject = String(body.subject ?? ""), asked = activations.requests(source).some(request => request.subject === subject);
+    const done = deps.admission.activatePerson(source, subject, role, by);
+    if (done === undefined) return { status: 404, body: apiError("directory-person-unknown") };
+    return { status: 200, body: { ...done, ...(done.already ? {} : await toldWithin(deps.decided?.(source, [{ subject, asked }], "approved", by))) } };
   }
 
   // A department: everybody it lists now, once. Who joins it later is listed, and asks like anybody else.
@@ -470,9 +513,12 @@ export async function activationRoute(route: string, query: URLSearchParams, dep
   if (route === "GET /api/activations/estimate") return { status: 200, body: { ...(estimate ?? { people: would.people.length, boxes: 0, outOfQuota: 0, memoryRequest: null, memoryBytes: null }), alreadyActive: would.alreadyActive } };
   const confirmed = (body.confirm as { boxes?: unknown } | undefined)?.boxes;
   if (estimate !== undefined && estimate.boxes > 0 && confirmed !== estimate.boxes) return { status: 409, body: { ...apiError("activation-confirm-needed", { boxes: estimate.boxes }), estimate } };
+  const asking = new Set(activations.requests(source).map(request => request.subject));
   const done = activations.activateDepartment(source, snapshot, department, includeSub, role, by, subject => onRoster(source, subject), estimate);
   if (done === undefined) return { status: 404, body: apiError("directory-department-unknown") };
   deps.admission.activated(source, by);
+  // In the background, one after another: a department can be hundreds of people.
+  void deps.decided?.(source, would.people.map(({ subject }) => ({ subject, asked: asking.has(subject) })), "approved", by).catch((error: unknown) => deps.log(`join notices: ${error instanceof Error ? error.message : String(error)}`));
   deps.log(`activated department ${department} of ${source.channelId}${includeSub ? " with its sub-departments" : ""}: ${done.activated} as ${role} by ${by}, ${done.alreadyActive} already active`);
   return { status: 200, body: done };
 }
