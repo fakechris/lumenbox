@@ -116,7 +116,7 @@ Every pane's `.settings-stage` is built strictly from these canonical primitives
 | **Sandboxes, devices, network & quotas** (`/api/boxes`, `/api/browser-sites`, `/api/quotas`, `/api/nodes`) | **Settings → Sandboxes** (sub-tabs: Overview & devices, Environment & network, Quotas & nodes) | Hardcoded unavailable placeholder cards or host process diagnostics |
 | **Everyday credentials & API keys** (`/api/secure-store`) | **Settings → Secrets** | Duplicated without cross-link |
 | **Audit ledgers** (`/api/audit`, `/api/xwatchdog/events`) | **Settings → Audit** (sub-tabs: Administration ledger, Sandbox commands & windows); in an organisation the console's **Audit** and **Sandbox activity** pages | Split across two panes under the same word *Audit* |
-| **System runtime, Usage/Health gateways, exceptions, event intake, execution/archive governance & host diagnostics** | **Settings → System** (sub-tabs: Overview & reports, Event intake, Governance & diagnostics) | Scattered across Sandboxes or naked lists. On an organisation: the console's **System** |
+| **System runtime, Usage/Health gateways, exceptions, event intake, execution/archive governance & host diagnostics** | **Settings → System** (sub-tabs: Overview & reports, Event intake, Governance & diagnostics); on an organisation the console's **System** page | Scattered across Sandboxes or naked lists |
 
 ### 5.1 On an organisation: Settings is about me, the console is about the organisation
 
@@ -129,7 +129,7 @@ that has the thing now. A personal installation has no console and keeps everyth
 | Thing | Console page (`/admin#…`) | What Settings keeps |
 |---|---|---|
 | Name of the organisation that phones show | Organisation (`organisation`), with how many people it reaches | The name, read only, beside one's own phones |
-| Public address, Feishu or DingTalk sign-in app, company directory, phone QR code | Sign-in and directory (`identity`) | Nothing; Channels keeps who answers in each channel |
+| Public address, Feishu or DingTalk sign-in app, company directory, phone QR code | Sign-in and directory (`identity`) | Which agent answers *me*. Who answers in each channel is on the console's Channels & contacts |
 | Organisation credentials, service tokens, every token anybody holds | Secrets and tokens (`credentials`) | One's own credentials and personal tokens |
 | Skill drafts waiting for review | Skill drafts (`drafts`), counted on Requests | One's own skills and submissions |
 | Everyone's standing approvals and website logins | Supervision (`supervision`) → Everyone's approvals | One's own, and the default approval choice |

@@ -207,6 +207,7 @@ function renderSupervisionPane(view) {
     if (entry[2] > 0) btn.appendChild(el("span", "subtab-badge", String(entry[2])));
     btn.addEventListener("click", function () {
       supervision.tab = entry[0];
+      if (entry[0] === "permissions" && everybodys && !everyone.busy) { everyone.holders = null; everyone.confirming = ""; } // read as it is now, each time it is opened
       if (active === "watchdog" && supervision.tab !== "watchdog") closeSupervisionRuns();
       render();
     });

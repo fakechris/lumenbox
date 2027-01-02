@@ -171,7 +171,7 @@ function showSystemWork(on) {
   if (typeof orgEditor !== "undefined" && orgEditor) return leaveForApp({ view: "work", records: "system" });
   next.records = on ? "system" : "user";
   if (on) loadSystemWork();
-  if (next.view === "work") render(); else navigateView("work");
+  if (next.view === "work") { writeViewAddress("work", ""); render(); } else navigateView("work"); // the address no longer asks for the list just left
 }
 function systemWorkFoot() {
   var acts = el("div", "acts"), more = el("button", "act", t(next.systemEnded ? "ui.next.work.systemOpenOnly" : "ui.next.work.systemEnded"));

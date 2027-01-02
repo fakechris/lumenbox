@@ -104,7 +104,6 @@ export const UI_SETTINGS_SYSTEM: Record<string, readonly [zh: string, en: string
   "ui.next.everyone.nobody": ["没有记下是谁的", "Nobody written down"],
   "ui.next.everyone.kept": ["{name}（原成员留下的沙盒）", "{name} (sandbox kept from somebody who left)"],
   "ui.next.everyone.team": ["{name}（团队沙盒）", "{name} (Team sandbox)"],
-  "ui.next.everyone.more": ["{names}，另有{n}个", "{names} and {n} more"],
   "ui.next.everyone.counts": ["长期批准{approvals}条 · 网站登录{logins}个", "Standing approvals: {approvals} · website logins: {logins}"],
   "ui.next.everyone.all.approvals": ["撤销所有人的长期批准", "Take back everyone's standing approvals"],
   "ui.next.everyone.all.logins": ["清除所有沙盒的网站登录", "Clear website logins in every sandbox"],

@@ -19,11 +19,8 @@ function everyoneName(holder) {
   return holder.key.indexOf("box:") !== 0 ? holder.name : t(holder.team ? "ui.next.everyone.team" : "ui.next.everyone.kept", { name: holder.name });
 }
 
-/** The first names, and how many more there are. */
-function everyoneNames(holders) {
-  var names = holders.slice(0, 5).map(everyoneName).join("{{@locale}}" === "zh" ? "、" : ", ");
-  return holders.length > 5 ? t("ui.next.everyone.more", { names: names, n: holders.length - 5 }) : names;
-}
+/** Every one of them: a press reaches nobody it did not name. */
+function everyoneNames(holders) { return holders.map(everyoneName).join("{{@locale}}" === "zh" ? "、" : ", "); }
 
 /** A button that asks first, in words that say who it reaches; pressed again it is done to those, and to nobody who came since. */
 function everyoneAct(what, holders, label) {
