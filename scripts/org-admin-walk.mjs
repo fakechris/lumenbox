@@ -238,8 +238,8 @@ try {
   await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).getByText(/123456/).first().waitFor({timeout:5000});
   const approval=audit.locator(".event-row").filter({hasText:"let a person join"}).filter({hasText:"Ada"}).first();
   await approval.getByText(/Owner.*as Member, department: Team/).waitFor();
-  const adaId=await audit.locator("select").first().locator("option").filter({hasText:/^Ada$/}).getAttribute("value");
-  await audit.locator("select").first().selectOption(adaId);
+  const adaId=await audit.locator("#view select").first().locator("option").filter({hasText:/^Ada$/}).getAttribute("value");
+  await audit.locator("#view select").first().selectOption(adaId);
   await audit.locator(".event-row").filter({hasText:"changed the organisation budget"}).first().waitFor({state:"detached"});
   await audit.getByText(/^Ada · asked to join/).first().waitFor();
   await approval.waitFor();
@@ -524,7 +524,7 @@ try {
   for(const words of ["gave a person admin duties","took admin duties from a person","saved a channel","changed model settings","changed a role","changed the default sandbox quota","changed a department's sandbox quota","changed a person's sandbox quota"]){
     await audit.getByText(words).first().waitFor();
   }
-  const [since,until]=[audit.locator("input[type=date]").first(),audit.locator("input[type=date]").last()],today=await until.inputValue();
+  const [since,until]=[audit.locator("#view input[type=date]").first(),audit.locator("#view input[type=date]").last()],today=await until.inputValue();
   await until.fill("2020-01-01");
   await audit.locator(".setting-error").waitFor();
   assert.equal(await audit.locator(".event-row").count(),0);

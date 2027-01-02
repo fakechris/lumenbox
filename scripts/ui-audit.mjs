@@ -51,7 +51,7 @@ try {
     await admin.frame.getByRole("button", { name: words.export }).waitFor();
     await admin.shoot("1-page");
     // Either person finds both the request and what was decided.
-    const people = admin.frame.locator("select").first();
+    const people = admin.frame.locator("#view select").first();
     for (const [who, mine, not] of [["Ada Lin", [words.asked, words.person], words.declined], ["Olivia Hart", [words.person, words.department], words.declined], [words.former, [words.declined], words.person]]) {
       await people.selectOption({ label: who });
       await admin.line(not).waitFor({ state: "detached" });
