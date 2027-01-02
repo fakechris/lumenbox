@@ -37,6 +37,8 @@ function installationNameLine(box) {
   line.appendChild(el("span", "", t(phones.organisation ? "ui.next.mine.serverShownAs" : "ui.next.mine.computerShownAs", { name: identity.name })));
   box.appendChild(line);
   if (!canOperateInstallation()) return;
+  // An organisation's name is everybody's, so it is changed in the admin console and only said here.
+  if (typeof inOrganisationApp === "function" && inOrganisationApp()) { adminShortcut(line, "organisation"); return; }
   if (!phones.naming) {
     var rename = el("button", "act", t("ui.next.mine.rename"));
     rename.addEventListener("click", function () { phones.naming = true; render(); });

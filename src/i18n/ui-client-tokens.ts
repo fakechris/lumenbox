@@ -39,6 +39,7 @@ export const UI_CLIENT_TOKENS: Record<string, readonly [string, string]> = {
   "ui.next.apitok.failed": ["读不到令牌列表：{error}", "Could not read the tokens: {error}"],
   "ui.next.apitok.revoke": ["吊销", "Revoke"],
   "ui.next.apitok.and": ["、", ", "],
+  "ui.next.apitok.revokeSure": ["确认吊销{name}的令牌", "Confirm: revoke the token of {name}"],
   "ui.next.apitok.revoked": ["已吊销，这个令牌立即失效。", "Revoked: the token stops working now."],
   "ui.next.apitok.copied": ["我已复制", "I have copied it"],
   "ui.next.apitok.needName": ["请写上这个集成的名称。", "Name the integration."],

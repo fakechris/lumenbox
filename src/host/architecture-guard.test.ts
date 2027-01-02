@@ -604,6 +604,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/permissions/default": { acts: ["permissions.default"] },
   "POST /api/permissions/reset": { acts: ["permissions.reset"] },
   "POST /api/permissions/clear-browser": { acts: ["permissions.clear-browser"] },
+  "POST /api/permissions/everyone/reset": { acts: ["permissions.reset-others"], via: "web/everyones-approvals.ts" },
+  "POST /api/permissions/everyone/clear-browser": { acts: ["permissions.clear-others"], via: "web/everyones-approvals.ts" },
   // Organisation unified connectors (INV-2781)
   "POST /api/org-connectors/save": { acts: ["org-connector.save"] },
   "POST /api/org-connectors/remove": { acts: ["org-connector.remove"] },

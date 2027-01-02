@@ -20,7 +20,7 @@ import { confirmMerge, declineMerge, MergeRefused, mergePreview, type MergePaths
 /**
  * `GET /api/installation` also says which installation this is to a phone (installation-identity.ts, INV-2751): its
  * stable `id`, the `name` phones show, and whether that name was given. `POST /api/installation/name` (`{ name }`,
- * `null` or blank for the default) is the Owner's or an Admin's, written to the administration ledger first.
+ * `null` or blank for the default, and `previous` to refuse a name changed meanwhile) is the Owner's or an Admin's, written to the administration ledger first.
  */
 export async function installationRoute(route: string, deps: {
   principals: Principals; identity: InstallationIdentity; record: WriteAdminAct; refusedAdmin: () => boolean; readJson: () => Promise<Record<string, unknown>>;
@@ -31,7 +31,10 @@ export async function installationRoute(route: string, deps: {
   if (deps.refusedAdmin()) return { status: 0, body: undefined };
   const body = await deps.readJson();
   if (body.name !== null && typeof body.name !== "string") return { status: 400, body: apiError("body-invalid") };
-  const before = deps.identity.name(), after = body.name === null ? undefined : cleanName(body.name);
+  const before = deps.identity.name();
+  // The console sends the name it showed: another Admin's change since then is shown, not written over.
+  if (typeof body.previous === "string" && body.previous !== before) return { status: 409, body: { ...apiError("installation-renamed"), reread: true } };
+  const after = body.name === null ? undefined : cleanName(body.name);
   const refused = unrecorded(deps.record, { act: "installation.rename", before, after: after ?? "(default)" }); if (refused) return refused;
   deps.identity.rename(after ?? null);
   return { status: 200, body: { identity: identity() } };

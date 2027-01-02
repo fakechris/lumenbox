@@ -14,6 +14,7 @@ export const UI_SETTINGS_PANES: Record<string, readonly [zh: string, en: string]
   // Team sub-tabs & cards
   "ui.next.team.tab.people": ["成员与邀请", "Members & invites"],
   "ui.next.team.tab.access": ["权限范围与令牌", "Scopes & tokens"],
+  "ui.next.team.tab.scopes": ["权限范围", "Scopes"],
   "ui.next.team.tab.limits": ["额度与策略", "Budgets & policies"],
   "ui.next.team.tab.integrations": ["技能库与工具", "Skills & integrations"],
   "ui.next.team.peopleCount": ["{n}人", "{n}"],

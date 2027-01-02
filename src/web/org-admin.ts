@@ -1,5 +1,5 @@
 import { REQUEST_FAILURE_JS } from "./request-failure-ui.ts";
-import { ADMIN_WORKSPACE_JS, WORKSPACES } from "./org-workspace-ui.ts";
+import { ADMIN_WORKSPACE_JS, CONSOLE_PAGES, WORKSPACES } from "./org-workspace-ui.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import { ORG_OPERATIONS_JS } from "./org-operations-ui.ts";
 import { LUMEN_BASE, LUMEN_TYPE, LUMEN_BRAND, LUMEN_ACTIONS, LUMEN_THEME } from "./lumen-theme.ts";
@@ -108,13 +108,8 @@ input.quota{width:7em}input,select{font:inherit;max-width:100%;border:var(--set-
 <div id="notice" role="status"></div><section class="setting"></section></main></div>
 <script>
 const zh = ${zh};
-const labels = {home:"{{ui.org.console.overview}}",approvals:"{{ui.org.console.approvals}}",knowledge:"{{ui.org.console.knowledge}}",
-  ${Object.entries(WORKSPACES).map(([key,[,label]])=>key+':"{{'+label+'}}"').join(",")},
-  join:"{{ui.org.console.onboarding}}",people:"{{ui.org.console.members}}",boxes:"{{ui.org.console.handovers}}",tickets:"{{ui.org.console.tickets}}",
-  delegations:"{{ui.org.console.delegations}}",identity:"{{ui.org.console.identity}}",models:"{{ui.org.console.models}}",
-  sessions:"{{ui.org.console.sessions}}",directory:"{{ui.org.console.directory-duty}}",selection:"{{ui.org.console.selection}}",
-  assets:"{{ui.org.console.assets}}",work:"{{ui.org.console.work}}",budget:"{{ui.org.console.budget}}",
-  quotas:"{{ui.org.console.quotas}}",storage:"{{ui.org.console.storage}}"};
+const labels = {${Object.entries({ ...CONSOLE_PAGES, ...Object.fromEntries(Object.entries(WORKSPACES).map(([key, [, label]]) => [key, label])) })
+    .map(([key, label]) => key+':"{{'+label+'}}"').join(",")}};
 const dutyKeys=${JSON.stringify(ADMIN_SCOPES)},allowed=${JSON.stringify(scopes ?? null)};
 const pages=Object.fromEntries(Object.entries(labels).filter(([key])=>allowed?allowed.includes(key):!["directory","selection"].includes(key)));
 const panel=document.querySelector("section"), notice=document.querySelector("#notice");
@@ -124,12 +119,12 @@ function add(parent,tag,text,style){
 function link(parent,text,href){const a=add(parent,"a",text); a.href=href;return a}
 const compact=document.querySelector(".settings-compact");
 const groups=[
-  ["{{ui.org.console.group.start}}",["home", "approvals"]],
-  ["{{ui.org.console.group.team}}",["join", "people", "sessions", "delegations", "identity", "enrol", "access", "directory", "guests"]],
-  ["{{ui.org.console.group.library}}",["skills", "catalog", "knowledge", "knowledgeItems", "memory"]],
+  ["{{ui.org.console.group.start}}",["home", "approvals", "organisation"]],
+  ["{{ui.org.console.group.team}}",["join", "people", "sessions", "delegations", "identity", "access", "directory", "guests"]],
+  ["{{ui.org.console.group.library}}",["skills", "drafts", "catalog", "knowledge", "knowledgeItems", "memory"]],
   ["{{ui.org.console.group.tools}}",["models", "advanced", "selection", "channels", "apps", "extensions", "connections", "credentials"]],
   ["{{ui.org.console.group.infra}}",["boxes", "tickets", "topology", "resources", "quotas", "work", "supervision", "budget"]],
-  ["{{ui.org.console.group.ops}}",["assets", "audit", "events", "storage", "diagnostics"]],
+  ["{{ui.org.console.group.ops}}",["assets", "audit", "events", "storage", "system"]],
 ];
 const nav=document.querySelector("nav");
 for(const [name,items] of groups){
@@ -434,6 +429,8 @@ ${ORG_SETTINGS_JS}
 ${ORG_OPERATIONS_JS}
 ${ADMIN_WORKSPACE_JS}
 async function draw(message=""){
+  const moved=movedPages[location.hash.slice(1)];
+  if(moved&&pages[moved])history.replaceState(null,"","#"+moved);
   const id=++generation,key=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):Object.keys(pages)[0];
   compact.value=key;
   reviewJoin.hidden=true;
@@ -462,6 +459,8 @@ async function draw(message=""){
         if(key==="identity"&&pages.channels)link(panel,pages.channels+" →","#channels");
         if(key==="models"&&pages.advanced)link(panel,pages.advanced+" →","#advanced");
         show(data);
+        // Below who signs in and where: the code phones scan, and the company's directory with who in it may come in.
+        if(key==="identity"){add(panel,"h2","{{ui.org.console.directoryAndCode}}");openEditor("enrol","{{ui.org.console.directoryAndCode}}")}
       }
       return;
     }
@@ -470,7 +469,12 @@ async function draw(message=""){
       if(id===generation)(key==="storage"?storageView:quotasView)(data);
       return;
     }
-    const related={people:"access",join:"enrol",assets:"skills",boxes:"resources",budget:"access"};
+    if(key==="organisation"){
+      const [got,roster]=await Promise.all([api("installation"),api("people")]);
+      if(id===generation)organisationView(got.identity,roster.people.length);
+      return;
+    }
+    const related={people:"access",join:"identity",assets:"skills",boxes:"resources",budget:"access"};
     if(pages[related[key]])link(panel,pages[related[key]]+" →","#"+related[key]);
     if(key==="budget")return await budgetView(id);
     if(key==="assets")return await assetView(id);
@@ -534,10 +538,13 @@ export function adminIdentity(
   address: { publicUrl: string; publicUrlLocked: boolean; feishuCallbackTemplate?: string },
   records: readonly { id: string; type: string; name?: string }[],
   credentialsSet: (record: { id: string; type: string }) => boolean,
+  channels: readonly { name: string; connection?: string }[] = [],
 ) {
+  // A channel goes by its record's id; one that was started and is still trying is not connected.
+  const connected = (r: { id: string }) => channels.some(c => c.name === r.id && c.connection === "connected");
   return {
     ...address,
     publicUrlLocal: isLoopbackHost(URL.parse(address.publicUrl)?.hostname, { subdomains: true }),
-    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r) })),
+    records: records.map(r => ({ id: r.id, type: r.type, name: r.name, credentialsSet: credentialsSet(r), connected: credentialsSet(r) && connected(r) })),
   };
 }

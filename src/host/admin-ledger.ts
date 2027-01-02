@@ -95,7 +95,8 @@ const RANK: Record<string, number> = { viewer: 0, driver: 1, admin: 2 };
  * when the role it ends at is lower than the one it started from.
  */
 export const REVOKING_ACTS: ReadonlySet<string> = new Set(["people.undelegate", "people.sign-out", "people.sign-in-revoke", "people.remove",
-  "handover.revoked", "box.revoke", "personal-box.sign-ins-cleared", "org-connector.secrets-migrated"]);
+  "handover.revoked", "box.revoke", "personal-box.sign-ins-cleared", "org-connector.secrets-migrated",
+  "permissions.reset-others", "permissions.clear-others"]);
 
 /** Whether an act takes access away, and so takes effect even when its line cannot be written yet. */
 export function revokes(act: Pick<AdminAct, "act" | "before" | "after">): boolean {

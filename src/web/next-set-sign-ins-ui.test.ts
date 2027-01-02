@@ -44,6 +44,7 @@ function page() {
   let refuse: string | null = null, view = new Node("main");
   const none = () => null;
   const context = vm.createContext({
+    isOrganisation: () => true,
     next: { view: "settings" }, settings: { pane: "team" },
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t,
     selectOf: () => new Node("select"), labelled: (_words: string, node: Node) => node, fact: (a: string, b: string) => new Node("div", "fact", `${a} ${b}`),

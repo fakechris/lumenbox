@@ -554,9 +554,11 @@ function renderSkillsPane(view) {
     if (skillsUi.tab==="teaching") return renderSkillsTeachingSection(view);
     return renderExtensions(view, skillsUi.data || {}, admin);
   }
-  if (admin && typeof teach !== "undefined" && teach.drafts === null && !teach.loading && typeof loadTeach === "function") loadTeach();
+  // Publishing a draft reaches everybody who uses the skill: on an organisation that is the console's Skill drafts.
+  var reviews = admin && !(typeof inOrganisationApp === "function" && inOrganisationApp());
+  if (reviews && typeof teach !== "undefined" && teach.drafts === null && !teach.loading && typeof loadTeach === "function") loadTeach();
   var data = skillsUi.data || { skills: [], problems: [] };
-  var pendingTeach = admin && typeof teachPendingCount === "function" ? teachPendingCount() : 0;
+  var pendingTeach = reviews && typeof teachPendingCount === "function" ? teachPendingCount() : 0;
   var tabEntries = [
     ["installed", t("ui.next.skills.tab.installed"), 0],
     ["extensions", t("ui.next.extensions.title"), 0],
@@ -565,7 +567,7 @@ function renderSkillsPane(view) {
   if (typeof isOrganisation === "function" && isOrganisation() && canDriveAgents()) {
     tabEntries.splice(1,0,["offer",t("ui.next.orgSkills.shareTab"),0],["requests",t("ui.next.orgSkills.requests"),0]);
   }
-  if (admin && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
+  if (reviews && typeof renderSkillsTeachingSection === "function") tabEntries.push(["teaching", t("ui.next.skills.tab.teaching"), pendingTeach]);
   var active = tabEntries.some(function (e) { return e[0] === skillsUi.tab; }) ? skillsUi.tab : "installed";
 
   var subtabs = el("div", "settings-subtabs");
@@ -599,7 +601,7 @@ function renderSkillsPane(view) {
     if (typeof renderSkillsTeachingSection === "function") renderSkillsTeachingSection(view);
     return;
   }
-  if (admin && typeof renderSkillsTeachingSection === "function" && pendingTeach > 0) {
+  if (reviews && typeof renderSkillsTeachingSection === "function" && pendingTeach > 0) {
     renderSkillsTeachingSection(view);
   }
   var q = skillsUi.query.trim().toLowerCase();

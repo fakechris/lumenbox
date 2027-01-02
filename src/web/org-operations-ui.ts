@@ -186,11 +186,7 @@ async function assetView(id){
   for(const n of nodes.nodes)row(n.name,n.boxes.map(b=>b.name+" · "+(nodeState[b.state]||b.state)).join(" / "));
   add(panel,"h2","{{ui.org.console.connectors}} · "+links.items.length);
   for(const x of links.items)row(x.name,[x.provider,x.mode,x.secretNeeded?"{{ui.org.console.review}}":""].filter(Boolean).join(" · "));
-  add(panel,"h2","{{ui.org.console.clients}} · "+clients.tokens.length);
-  for(const t of clients.tokens){
-    const r=row(t.label,[t.kind,t.principalId,t.expiresAt].join(" · "));
-    action(r,"{{ui.org.console.revoke-credential}}",b=>change(b,"/api/client-tokens/revoke",{id:t.id},t.principalId+" · "+t.label+" · {{ui.org.console.revoke-credential}}?"),"act-danger");
-  }
+  link(row("{{ui.org.console.clients}} · "+clients.tokens.length),pages.credentials+" →","#credentials");
 }
 async function knowledgeView(id){
   const knowledge=await api("org-knowledge/review");

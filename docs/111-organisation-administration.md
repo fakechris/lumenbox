@@ -87,7 +87,7 @@ API, a reply that did not go out and a chat card read one rule (`src/web/member-
 
 | Entrance (surface and authority) | Belongs to | What an Admin reads and does | What a Member reads and does |
 |---|---|---|---|
-| Settings → System / setup, upgrade, exposure, provider, extensions, MCP servers, host restart and limits | Installation | Configure, reload and upgrade; configuration and status, not a key's value | Read only the catalogues and readiness used by their own setup |
+| Admin console → System / setup, upgrade, exposure, provider, extensions, MCP servers, host restart and limits | Installation | Configure, reload and upgrade; configuration and status, not a key's value | Read only the catalogues and readiness used by their own setup |
 | Settings → Doors; channels, knocks, directory sync and activation; connectors, guest budgets and held guest delivery; webhooks and browser site allowlist | Organisation or channel, not a member's private reply | Configure, revoke or rotate credentials; review a deliberately held **guest** response because the channel is the recipient | Use available doors and connectors; manage personal connections where supported |
 | Settings → Boxes, nodes, enrolment and tokens; personal-box lifecycle, quota, image and recovery | Organisation infrastructure; contents belong to the box's members | Inventory, status and usage; administer lifecycle and security. Transfer only under the existing owner-confirmation rules | Enter and use boxes they belong to; use their personal desktop, files, recordings and browser |
 | Settings → Team: roster, invitations, roles, scopes, policy bundles, prompt/teaching publication and organisation knowledge/skills | Organisation | Edit rules and membership; read material submitted for publication so it can be reviewed; never use publication as access to an unsubmitted private record | Manage own sign-ins and accept or decline changes that would run in their box |
@@ -357,7 +357,21 @@ Only Admins can delegate, change membership, export audits or configure sign-in 
 In the console, set the public address, register a Feishu or DingTalk app, and copy its
 callback URL. Both credential fields blank keep existing credentials. An app without credentials
 is a draft. Select the default model provider and model, then check the running model after saving.
-Environment overrides can take precedence. The original Settings editors remain available.
+Environment overrides can take precedence.
+
+Each organisation setting has one home, and it is here: Settings holds only the Admin's own things
+([docs/138 §5.1](138-settings-workspace.md)). **Organisation** holds the name phones show. **Sign-in and
+directory** holds the public address, the sign-in app, the company directory and the phone QR code.
+**Secrets and tokens** holds the organisation's credentials, service tokens and every token anybody
+holds; revoking somebody else's asks first. **Skill drafts** holds the drafts from the sandboxes an
+Admin may enter. **System** holds versions, usage, health, exceptions, and stopping and archiving work.
+
+**Supervision → Everyone's approvals** shows, for each person and each Team sandbox, how many standing
+approvals and website logins there are: numbers only, never what was approved or which site. An Admin
+takes them back for one or for all of those shown. The confirmation names them, somebody who came
+since is not reached, and each gets a line in the audit (`permissions.reset-others`,
+`permissions.clear-others`). A sandbox that does not answer keeps its logins and is named.
+Nobody's choice of when to be asked changes.
 
 In **Sandbox quotas**, edit one
 limit at a time. A personal override takes precedence over the lowest applicable department
@@ -372,8 +386,7 @@ turned on in Invitations & access, issues invitations. Members changes one role
 at a time and can sign somebody out or remove them while retaining their computers. Handovers
 uses the existing consent and clearing rules. Restore the retained sandbox after handing it
 over. Refresh until the pending sign-in removal notice has gone and the sandbox is ready.
-Audit shows the latest 100 rows. The detailed
-settings and export remain available in the app.
+Audit shows the latest 100 rows.
 
 ### Organisation database on a single server
 

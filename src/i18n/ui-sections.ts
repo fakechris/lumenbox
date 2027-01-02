@@ -116,6 +116,7 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.mcp.bootstrap-code": ["使用这个安装本地 bootstrap-code 文件中的一次性验证码；设置页面会说明飞书登录的要求。", "Use the one-time code in the installation's local bootstrap-code file; the setup page explains the Feishu sign-in requirements."],
   "ui.channels.bootstrap-pending": ["首位管理员尚未设置。继续首位管理员设置", "First administrator setup is incomplete. Continue setup"],
   "ui.channels.add-credentials": ["点击填写凭据，或在添加渠道中用此标识保存凭据。", "Click Set credentials, or use Add channel with this channel ID to save its credentials."],
+  "ui.channels.add-credentials-org": ["请在“登录与目录”填写应用 ID 和密钥。", "Enter its app ID and secret on Sign-in and directory."],
   "ui.channels.telegram-setup": ["在服务器上设置 TELEGRAM_BOT_TOKEN。", "Set TELEGRAM_BOT_TOKEN on the server."],
   "ui.channels.callback": ["在该应用中登记此 OAuth 回调地址：", "Register this OAuth callback URL in the app:"],
   "ui.channels.callback-missing": ["设置网页登录回调基地址（AGENTBOX_PUBLIC_URL）后，这里会显示 OAuth 回调地址。", "Set the web sign-in address (AGENTBOX_PUBLIC_URL) to see the OAuth callback URL here."],

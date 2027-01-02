@@ -60,9 +60,21 @@ function editorRow(title,note){
 function editorPick(r,choices,label){
   return pick(add(r,"label",label,"field"),choices,label);
 }
+/** What belongs to the organisation as a whole, and to nobody's own Settings: its name, and how many people see it. */
+function organisationView(identity,people){
+  const r=row("{{ui.org.console.org-name}}","{{ui.org.console.org-name-note}}".replace("{n}",people));
+  const name=field(r,"{{ui.next.mine.nameLabel}}",identity.name);name.maxLength=60;
+  const rename=(button,value,shown)=>change(button,"installation/name",{name:value,previous:identity.name},
+    "{{ui.org.console.org-name-sure}}".replace("{before}",()=>identity.name).replace("{after}",()=>shown).replace("{n}",people),null,"{{ui.org.console.org-name-done}}");
+  const save=action(r,"{{ui.next.mine.saveName}}",b=>rename(b,name.value.trim(),name.value.trim()),"act-primary");
+  save.disabled=true;name.oninput=()=>{save.disabled=!name.value.trim()||name.value.trim()===identity.name};
+  if(identity.named)action(r,"{{ui.next.mine.defaultName}}",b=>rename(b,null,"{{ui.org.console.org-name-default}}"));
+  link(row(pages.identity,"{{ui.org.console.org-identity-note}}"),pages.identity+" →","#identity");
+}
 function identityView(data){
-  const r=row("{{ui.org.console.public-url}}",data.publicUrlLocked?"{{ui.org.console.locked}}":"");
-  const url=field(r,"URL",data.publicUrl);url.disabled=data.publicUrlLocked;
+  const r=row("{{ui.org.console.public-url}}",data.publicUrlLocked?"{{ui.org.console.locked}}":"{{ui.next.doors.publicUrlHint}}");
+  const url=field(r,"URL",data.publicUrl);url.disabled=data.publicUrlLocked;url.placeholder=location.origin;
+  if(!data.publicUrl&&!url.disabled)action(r,"{{ui.next.doors.publicUrlUseOrigin}}",()=>{url.value=location.origin;url.focus();checkAddress()});
   const warning=add(panel,"p","{{ui.org.console.local-url}}");
   warning.setAttribute("role","status");
   function checkAddress(){
@@ -75,7 +87,7 @@ function identityView(data){
   function editor(d){
     const title=d?d.name||d.id:"{{ui.org.console.add-door}}";
     const status=d?.credentialsSet?"{{ui.org.console.present}}":"{{ui.org.console.missing}}";
-    const r=editorRow(title,d?status:"");
+    const r=editorRow(title,d?status+" · "+(d.connected?"{{ui.org.state.connected}}":"{{ui.org.state.notConnected}}"):"");
     const type=editorPick(r,[["feishu","{{ui.org.console.feishu}}"],["dingtalk","{{ui.org.console.dingtalk}}"]],"{{ui.org.console.identity-provider}}");
     const id=field(r,"ID",d?.id),name=field(r,"{{ui.org.console.name}}",d?.name);
     if(d){type.value=d.type;type.disabled=id.disabled=true}

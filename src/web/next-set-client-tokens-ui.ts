@@ -5,7 +5,7 @@
  *
  * - Settings → Mine: a person's own personal tokens, for their scripts — the list, a form (name, scopes,
  *   days, at most a year) and revoking one.
- * - Settings → Team, for an Admin: service tokens for a named integration — read scopes only, and a view
+ * - Settings → Team, for an Admin (on an organisation the console's Secrets and tokens, and only there): service tokens for a named integration — read scopes only, and a view
  *   naming which agents and which work it reads and whether conversation text is included (not, unless
  *   ticked) — and every token anybody holds, each revocable.
  *
@@ -86,12 +86,19 @@ function clientTokenLine(token, withHolder) {
     token.lastUsedAt ? t("ui.next.mine.lastUsed", { when: new Date(token.lastUsedAt).toLocaleString() }) : t("ui.next.apitok.neverUsed")];
   body.appendChild(el("div", "why", dates.join(" · ")));
   if (token.view) body.appendChild(el("div", "why", clientViewWords(token.view)));
-  revoke.addEventListener("click", function () {
+  // Another person's token, or one a whole integration runs on, ends for them: asked for twice, with whose it is.
+  if (withHolder) revoke.addEventListener("click", function () {
+    var sure = el("button", "act-danger", t("ui.next.apitok.revokeSure", { name: clientHolder(token) }));
+    sure.addEventListener("click", end);
+    revoke.replaceWith(sure);
+  });
+  else revoke.addEventListener("click", end);
+  function end() {
     postJson("/api/client-tokens/revoke", { id: token.id }).then(function () {
       if (clientTokens.issued && clientTokens.issued.id === token.id) clientTokens.issued = null;
       toast(t("ui.next.apitok.revoked")); loadClientTokens();
     }, failed);
-  });
+  }
   line.appendChild(body); line.appendChild(revoke);
   return line;
 }

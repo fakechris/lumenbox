@@ -18,7 +18,9 @@ class Node {
   checked = false;
   placeholder = "";
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
-  appendChild(child: Node) { this.children.push(child); }
+  parent?: Node;
+  appendChild(child: Node) { this.children.push(child); child.parent = this; }
+  replaceWith(other: Node) { const rows = this.parent!.children; rows[rows.indexOf(this)] = other; other.parent = this.parent; }
   addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
   setAttribute() {}
   all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
@@ -125,5 +127,7 @@ test("an Admin issues a service token for a named integration with read scopes a
   at.answering(() => Promise.resolve({ revoked: true }));
   const dee = block.all().find(node => node.cls === "tok-line" && node.text().includes("dee's"))!;
   dee.button(t("ui.next.apitok.revoke")).handlers.get("click")!(); await at.settle();
+  assert.equal(at.posts.length, 1, "somebody else's token is asked for twice");
+  dee.button(t("ui.next.apitok.revokeSure", { name: "Dee" })).handlers.get("click")!(); await at.settle();
   assert.deepEqual(at.posts[1], { path: "/api/client-tokens/revoke", body: { id: "c2" } });
 });

@@ -20,11 +20,14 @@ import { apiKeyId, commandName, internalName, nameHandedBack, ownLoginId } from 
 import { isOrgSecretId } from "../host/org-connectors.ts";
 import { apiError } from "./api-error.ts";
 import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
+import type { Locale } from "../i18n/locale.ts";
+import { clearEveryones, everyonesApprovals, type EveryonesApprovalsDeps, namedHolders, resetEveryones } from "./everyones-approvals.ts";
 
 export interface StandingGrantSummary {
   fingerprint: string;
   agentId: string;
   principalId?: string;
+  personId?: string;
   description: string;
 }
 
@@ -47,12 +50,16 @@ export interface SecurityCenterDeps {
   standingGrants(): StandingGrantSummary[];
   revokeStanding(fingerprint: string, by?: string): boolean;
   routines(): RoutinePermissionSummary[] | Promise<RoutinePermissionSummary[]>;
+  /** Who is in the organisation and whose each sandbox is: for what an Admin does to everybody's (everyones-approvals.ts). */
+  roster?: Pick<EveryonesApprovalsDeps, "people" | "boxes" | "boxOf">;
 }
 
 export interface SecurityCenterContext {
   route: string;
   role: "admin" | "driver" | "viewer" | "none";
   principalId?: string;
+  /** The reader's language, for a Team sandbox's label. */
+  locale?: Locale;
   /** False only on a single-machine installation, where the signed-out operator is its one person. */
   isOrganisation: boolean;
   personalBoxId?: string;
@@ -65,7 +72,7 @@ export interface SecurityCenterContext {
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
   refusedAdmin(): boolean;
-  adminActRefused(act: { act: string; subject: string; after?: string; to?: string }): boolean;
+  adminActRefused(act: { act: string; subject?: string; after?: string; to?: string; person?: string; box?: string; boxName?: string }): boolean;
   log(line: string): void;
 }
 
@@ -73,7 +80,10 @@ export interface SecurityCenterContext {
 export function securityCenterDeps(input: {
   vault: Vault;
   neededBy(): Record<string, string[]>;
-  orchestrator: Pick<Orchestrator, "customConnectors" | "policy" | "scheduler">;
+  orchestrator: Pick<Orchestrator, "customConnectors" | "policy" | "scheduler" | "registry">;
+  people: EveryonesApprovalsDeps["people"];
+  /** What people call each personal sandbox, by its id. */
+  boxNames(): ReadonlyMap<string, string>;
   browserSites(): string[];
   sessions: Pick<BrowserSessionsDeps, "store" | "dispatch">;
 }): SecurityCenterDeps {
@@ -90,6 +100,11 @@ export function securityCenterDeps(input: {
     revokeStanding: (fp, by) => orchestrator.policy.revokeStanding(fp, by),
     routines: async () => (await orchestrator.scheduler.status({ includeListeners: true }))
       .map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
+    roster: {
+      people: input.people,
+      boxes: () => { const names = input.boxNames(); return orchestrator.registry.listBoxes().map(box => ({ ...box, name: names.get(box.id) ?? box.name })); },
+      boxOf: id => (orchestrator.registry.has(id) ? orchestrator.registry.boxOf(id).id : undefined),
+    },
   };
 }
 
@@ -415,6 +430,24 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     deps.vault.removeSecret(id);
     ctx.log(`secure-store: removed credential ${id}`);
     ctx.send(200, { ok: true, removed: id });
+    return true;
+  }
+
+  if (ctx.route === "GET /api/permissions/everyone" || ctx.route === "POST /api/permissions/everyone/reset" || ctx.route === "POST /api/permissions/everyone/clear-browser") {
+    if (ctx.refusedAdmin()) return true;
+    // A single-machine installation has nobody else: its two actions in Settings already act on everything.
+    if (!ctx.isOrganisation || deps.roster === undefined) { ctx.send(404, {}); return true; }
+    const everyone: EveryonesApprovalsDeps<SiteSessionRecord> = {
+      ...deps.roster, locale: ctx.locale ?? "zh", by: ctx.principalId ?? "operator",
+      grants: () => deps.standingGrants(), sessions: () => deps.browserSessions(),
+      revoke: (fingerprint, by) => deps.revokeStanding(fingerprint, by), clear: session => deps.revokeBrowserSession(session),
+      refused: act => ctx.adminActRefused(act),
+    };
+    if (ctx.route.startsWith("GET")) { ctx.send(200, everyonesApprovals(everyone)); return true; }
+    const keys = namedHolders(await ctx.body());
+    if (keys === undefined) { ctx.send(400, apiError("body-invalid")); return true; }
+    const done = ctx.route.endsWith("/reset") ? resetEveryones(everyone, keys) : await clearEveryones(everyone, keys);
+    if (done !== undefined) ctx.send(done.status, done.body);
     return true;
   }
 

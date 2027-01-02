@@ -168,16 +168,20 @@ function loadSystemWork() {
   }, failed);
 }
 function showSystemWork(on) {
+  if (typeof orgEditor !== "undefined" && orgEditor) return leaveForApp({ view: "work", records: "system" });
   next.records = on ? "system" : "user";
   if (on) loadSystemWork();
-  if (next.view === "work") render(); else navigateView("work");
+  if (next.view === "work") { writeViewAddress("work", ""); render(); } else navigateView("work"); // the address no longer asks for the list just left
 }
 function systemWorkFoot() {
   var acts = el("div", "acts"), more = el("button", "act", t(next.systemEnded ? "ui.next.work.systemOpenOnly" : "ui.next.work.systemEnded"));
   more.dataset.systemEnded = "1";
   more.addEventListener("click", function () { next.systemEnded = !next.systemEnded; loadSystemWork(); });
   acts.appendChild(more);
-  if (canOperateInstallation()) { var arch = el("button", "act", t("ui.next.work.openArchive")); arch.addEventListener("click", function () { system.state = null; navigateView("system"); }); acts.appendChild(arch); }
+  if (canOperateInstallation()) {
+    var arch = el("button", "act", t(isOrganisation() ? "ui.next.work.openArchiveOrg" : "ui.next.work.openArchive"));
+    arch.addEventListener("click", function () { system.state = null; navigateView("system"); }); acts.appendChild(arch);
+  }
   return acts;
 }
 
@@ -840,7 +844,8 @@ function comeBackWhenDue() {
 
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
-  ["token", "agent", "conversation", "task", "view", "pane", "fileBox"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
+  ["token", "agent", "conversation", "task", "view", "pane", "records", "fileBox"]
+    .concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
   if (view !== "usage" && /^#spend(?:[?]|$)/.test(url.hash)) url.hash = "";
   sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
@@ -851,6 +856,11 @@ function readViewAddress() {
   var params = new URLSearchParams(location.search), view = params.get("view");
   if (view === "usage" && typeof readSpendBookmark === "function") readSpendBookmark();
   selectView(["work", "inbox", "search", "settings", "auto", "files", "boxes", "system", "usage", "health"].includes(view) ? view : (typeof readSpendBookmark === "function" && readSpendBookmark()) || "chat", params.get("pane"));
+  if (next.view === "work" && params.get("records") === "system") { next.records = "system"; loadSystemWork(); } // the console's System page opens it
+  if (params.has("fork")) { // the console's event intake asks for a run's own page: once, so that Back does not ask again
+    forkUi.wanted = params.get("fork"); forkUi.wantedAt = "";
+    var asked = new URL(location.href); asked.searchParams.delete("fork"); history.replaceState(history.state, "", asked);
+  }
   if (next.view !== "chat" || params.has("agent")) document.body.dataset.open = "1";
   else delete document.body.dataset.open;
 }
@@ -868,6 +878,7 @@ function selectView(view, pane, beside) {
   if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 function navigateView(view, pane, href) {
+  if (typeof orgEditor !== "undefined" && orgEditor) return leaveForApp(Object.assign({ view: view }, pane ? { pane: pane } : {}));
   if ((view === "settings" || view === "system") && typeof next !== "undefined" && !["settings", "system", "usage", "health"].includes(next.view)) settings.returnView = next.view || "chat";
   if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";
   selectView(view, pane);

@@ -216,6 +216,7 @@ function focusTopic(view) {
 function panelDocked() { return typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches; }
 /** Shows a conversation. "beside" is asked from the panel: where the panel stands beside the conversation it stays open, so what was being read is not lost. */
 function showConversation(agentId, conversation, beside) {
+  if (typeof orgEditor !== "undefined" && orgEditor) return leaveForApp(Object.assign({ agent: agentId }, conversation ? { conversation: conversation } : {}));
   // A timed task's, a run's or a teammate's work is read on the right, over the agent's main conversation in the middle.
   if (besideOwn(conversation)) { openSession(agentId, conversation); return; }
   screen2.turns++; // gone to a topic of the same conversation is gone, too (sideSpot)

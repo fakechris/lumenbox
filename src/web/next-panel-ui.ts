@@ -416,6 +416,7 @@ function loadPanel() {
 }
 
 function openPanel(taskId, preview) {
+  if (typeof orgEditor !== "undefined" && orgEditor) return leaveForApp({ task: taskId });
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.snapshot = ""; panel.coverage = "";
   panel.refresh = null; panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
