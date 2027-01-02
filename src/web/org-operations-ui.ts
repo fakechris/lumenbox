@@ -82,7 +82,7 @@ function auditView(){
     for(const x of rows){
       const change=x.before||x.after?[x.before||"—",x.after||"—"].join(" → "):x.requestedMode;
       const phase=x.phase==="requested"?"{{ui.next.audit.phase.requested}}":x.phase==="completed"?"{{ui.next.audit.phase.completed}}":"";
-      row(x.act,[phase,new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.requestId].filter(Boolean).join(" · "));
+      row(x.act,[phase,new Date(x.at).toLocaleString(),x.by,x.person,x.subject,x.boxName||x.box,change,x.act==="activation.dismiss"?x.note:"",x.requestId].filter(Boolean).join(" · "));
     }
     if(rows.length===200)add(panel,"p","{{ui.org.console.narrow}}");
   }
