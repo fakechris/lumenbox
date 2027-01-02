@@ -61,7 +61,7 @@ const WORDS = {
   en: { page: "Requests", review: "Review requests · 5", approve: "Approve", decline: "Decline", confirm: "Confirm", removed: "Removed", refused: "Use your work account", unlisted: "Not in the directory",
     first: "Olivia Hart already approved Ada Lin", firstRefused: "Sam Reyes already declined", left: "They have left", keep: "The list is wrong; change nobody", ended: "Olivia Hart already confirmed", off: "Invite codes are off" },
   zh: { page: "待处理", review: "处理申请 · 5", approve: "批准", decline: "拒绝", confirm: "确认", removed: "移除", refused: "Use your work account", unlisted: "不在通讯录",
-    first: "Olivia Hart已", firstRefused: "Sam Reyes已", left: "他们确实离开了", keep: "名单不对，保持原样", ended: "Olivia Hart已确认", off: "邀请码已关闭" },
+    first: "Olivia Hart 已批准", firstRefused: "Sam Reyes 已拒绝", left: "他们确实离开了", keep: "名单不对，保持原样", ended: "Olivia Hart 已确认", off: "邀请码已关闭" },
 };
 const WHY = "No longer on the project";
 let browser, running;
