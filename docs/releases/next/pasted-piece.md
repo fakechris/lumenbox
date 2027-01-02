@@ -1,0 +1,3 @@
+section: Conversations
+inv: INV-4031
+A long text pasted into the message box (a thousand characters or twenty lines and more) no longer fills the box. It is held just above it as a piece showing how it begins and how long it is, and the box stays a place to write your own sentence. Each paste is a piece of its own: it can be opened to read, turned back into ordinary text to edit, or removed, without touching the others. Sending sends your words, then each pasted text in the order pasted, exactly as it was, a blank line between them; the draft, pieces included, comes back after a reload. A shorter paste, and a paste that carries a file or a screenshot, work as before.

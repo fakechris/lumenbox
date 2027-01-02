@@ -256,3 +256,28 @@ test("a turn opened only by notices of requests set aside ends before anybody is
   assert.equal(noticeKept(registry, focus, "ada", "main", [], {}), false);
   assert.equal(written.length, kept, "and nothing is written for a turn that goes on");
 });
+
+import { turnOpener } from "../host/prompt.ts";
+import { selectBatch } from "./turn-batch.ts";
+
+test("one owner turn reads two returns and a failure with three durable receipts (INV-4033)", () => {
+  const at = paths(), focus = new WorkAttention(at.work);
+  const work = focus.begin("ada", "main", [person("start")])!;
+  const { bus, inbox } = busOver(focus, at.inbox);
+  for (const id of ["bo", "cy", "dee"]) focus.link(work, "ada", id, true, "ask-" + id);
+  for (const fromId of ["bo", "cy"]) bus.send({ fromId, toId: "ada", work, text: "ok-" + fromId, relayed: true, answering: ["ask-" + fromId] });
+  bus.notifySenders({ id: "dee", profile: { name: "Dee" } }, [{ id: "ask-dee", work, fromId: "ada" }], "export failed");
+  const queued = inbox.pending().map(row => row.message);
+  const restored = new WorkAttention(at.work);
+  const take = (messages: InboundMessage[], owner = "ada") => selectBatch(messages, Date.now(), { items: 8, bytes: 24000 }, owner, restored);
+  const batch = take(queued);
+  assert.deepEqual(batch.flatMap(m => m.settles?.delegations), ["ask-bo", "ask-cy", "ask-dee"]);
+  const opened = turnOpener(batch).text;
+  for (const evidence of ["ok-bo", "ok-cy", "export failed"]) assert.ok(opened.includes(evidence), evidence);
+  assert.deepEqual(batch.map(m => m.id), restored.byId(work.id)?.delegations?.map(d => d.settled?.ref));
+  assert.deepEqual(take([...queued, person("steer")]).map(m => m.id), ["steer"]);
+  assert.equal(take(queued, "other").length, 1);
+  for (const change of [{ personId: "other" }, { work: { ...work, epoch: work.epoch + 1 } }, { id: "replay" }, { toolScope: [] }, { steerable: false }]) {
+    assert.equal(take([queued[0]!, { ...queued[1]!, ...change }]).length, 1);
+  }
+});

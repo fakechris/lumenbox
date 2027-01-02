@@ -76,7 +76,15 @@ export const STEPS = [
       const mainUsage = () => c.get("/api/conversation-usage?agent=" + c.meta.agent + "&conversation=main");
       const totals = async () => (await c.get("/api/usage-report?f.kind=turn&f.kind=brief")).totals;
       const before = await totals(), original = await mainUsage();
+      // Both fixture sends can pulse. Begin a fresh composition after their throttle window.
+      await page.waitForTimeout(2100);
+      await main.focus();
+      const pulse = page.waitForResponse(r => r.url().endsWith("/api/composing"), { timeout: 5000 });
+      await main.dispatchEvent("compositionstart");
+      await main.dispatchEvent("compositionend");
       await main.fill("SC-DRAFT");
+      const activity = await pulse;
+      if (!activity.ok() || Object.keys(activity.request().postDataJSON()).sort().join() !== "agent,conversation") throw new Error("composer activity must carry only its target");
       const source = page.locator("#view [data-side-point]").filter({ hasText: "SC-ALPHA" }).first();
       // A redraw can replace the hovered message before its actions become clickable.
       // Reacquire hover only before the click. Never repeat the action itself.
@@ -2303,6 +2311,52 @@ export const STEPS = [
         ...[c.s.multiStepNote1, c.s.multiStepTell, c.s.multiStepDone].flatMap(words => want(inc(copied, words), `the copied reply lacks "${words}": ${JSON.stringify(copied)}`)),
       ];
     },
+    needs: 0,
+  },
+  {
+    // INV-4031: a long paste (a whole reply, once Copy takes one) filled the box, and the person's own sentence was lost in it.
+    name: "long texts pasted into the box are held as pieces beside the words, one is removed alone, and the rest is sent whole",
+    act: async c => {
+      const line = n => (c.lang === "zh" ? `第 ${n} 行：复制来的内容，原样保留。` : `Line ${n}: copied text, kept as it is.`);
+      c.pastedLong = Array.from({ length: 30 }, (_, n) => line(n + 1)).join("\n");
+      c.pastedWords = c.lang === "zh" ? "帮我压缩下面这段" : "Shorten the text below";
+      await c.page.fill("#composer-text", c.pastedWords);
+      c.pastedTaken = await c.page.evaluate(text => {
+        const data = new DataTransfer(); data.setData("text/plain", text);
+        return !document.getElementById("composer-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      }, c.pastedLong);
+      const paste = text => c.page.evaluate(text => {
+        const data = new DataTransfer(); data.setData("text/plain", text);
+        return !document.getElementById("composer-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+      // A second paste the person thinks better of: it is its own piece, and goes alone.
+      c.pastedSecond = Array.from({ length: 22 }, (_, n) => line(n + 100)).join("\n");
+      await paste(c.pastedSecond);
+      const box = () => c.page.evaluate(() => {
+        const held = document.getElementById("composer-pasted"), shown = [...held.querySelectorAll(".composer-pasted-piece")];
+        return { words: document.getElementById("composer-text").value, shown: !held.hidden && held.getClientRects().length > 0, pieces: shown.map(piece => ({ says: piece.innerText, buttons: piece.querySelectorAll("button").length })) };
+      });
+      c.pastedTwo = await box();
+      if (process.env.WALK_SHOTS) await c.page.screenshot({ path: `${process.env.WALK_SHOTS}/${c.lang}-pasted-piece.png` });
+      await c.page.locator("#composer-pasted .composer-pasted-piece").nth(1).getByRole("button", { name: c.t("ui.next.pasted.remove") }).click();
+      c.pastedBox = await box();
+      const sent = c.page.waitForRequest(request => request.url().endsWith("/api/prompt") && request.method() === "POST");
+      const key = await c.page.evaluate(() => chatComposer.key);
+      await c.page.focus("#composer-text"); await c.page.keyboard.press("Enter");
+      c.pastedSent = (await sent).postDataJSON().text;
+      await until(c.page, () => c.page.evaluate(key => !chatComposer.pending.has(key), key), 15000, 25);
+      await c.idle();
+      c.pastedAfter = await c.page.evaluate(() => ({ words: document.getElementById("composer-text").value, hidden: document.getElementById("composer-pasted").hidden }));
+    },
+    said: c => c.pastedWords + "\n\n" + c.pastedLong,
+    expect: async c => [
+      ...want(c.pastedTaken, "the long paste was left to the browser: it would have filled the box"),
+      ...want(c.pastedBox.words === c.pastedWords, `the box holds ${JSON.stringify(c.pastedBox.words)}, not the words typed`),
+      ...want(c.pastedTwo.pieces.length === 2 && inc(c.pastedTwo.pieces[1].says, c.t("ui.next.pasted.size", { n: c.pastedSecond.length })), `two pastes are not two pieces: ${JSON.stringify(c.pastedTwo)}`),
+      ...want(c.pastedBox.shown && c.pastedBox.pieces.length === 1 && c.pastedBox.pieces[0].buttons === 4 && inc(c.pastedBox.pieces[0].says, c.t("ui.next.pasted.size", { n: c.pastedLong.length })), `removing the second piece did not leave the first alone with its size and actions: ${JSON.stringify(c.pastedBox)}`),
+      ...want(c.pastedSent === c.pastedWords + "\n\n" + c.pastedLong, `what was sent is not the words, a blank line and the piece to the letter: ${JSON.stringify(c.pastedSent)}`),
+      ...want(c.pastedAfter.words === "" && c.pastedAfter.hidden, `after sending, the box still holds something: ${JSON.stringify(c.pastedAfter)}`),
+    ],
     needs: 0,
   },
   {

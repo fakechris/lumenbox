@@ -11,7 +11,7 @@
 export const NEXT_STOP_JS = `
 /** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
 function stopShown() {
-  return !!chat.live?.turnId && !!chat.live.executionId && !watchOnly() && !$("composer-text").value.trim() && !chatComposer.quotes.has(chatComposer.key) && !attachCount();
+  return !!chat.live?.turnId && !!chat.live.executionId && !watchOnly() && !chatDraft(chatComposer.key).trim() && !chatComposer.quotes.has(chatComposer.key) && !attachCount();
 }
 
 function renderStopSend() {
@@ -26,7 +26,7 @@ function renderStopSend() {
   button.replaceChildren();
   if (stop && !pressed) button.appendChild(el("span", "square"));
   button.appendChild(document.createTextNode(t(!stop ? "ui.next.act.send" : pressed ? "ui.next.chat.stopping" : "ui.next.chat.stop")));
-  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && !chatComposer.capture && (input.value.trim() || chatComposer.quotes.has(chatComposer.key)) && !watchOnly()
+  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && !chatComposer.capture && (chatDraft(chatComposer.key).trim() || chatComposer.quotes.has(chatComposer.key)) && !watchOnly()
     ? t("ui.next.chat.sendNowHint", { shortcut: isMac ? "⌘+Enter" : "Ctrl+Enter" }) : "";
   if (pressed) button.disabled = true;
 }

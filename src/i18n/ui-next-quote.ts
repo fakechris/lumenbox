@@ -10,6 +10,12 @@ export const UI_NEXT_QUOTE: Record<string, readonly [string, string]> = {
   "ui.next.msg.sideBack": ["返回主对话", "Back to main chat"],
   "ui.next.msg.copyPart": ["复制这一段", "Copy this part"],
   "ui.next.msg.quote": ["引用", "Quote"],
+  "ui.next.pasted.label": ["粘贴的文字", "Pasted text"],
+  "ui.next.pasted.size": ["{n}字", "{n} characters"],
+  "ui.next.pasted.show": ["展开", "Show"],
+  "ui.next.pasted.hide": ["收起", "Hide"],
+  "ui.next.pasted.inline": ["转为文字", "Edit as text"],
+  "ui.next.pasted.remove": ["移除粘贴的文字", "Remove pasted text"],
   "ui.next.msg.quotePreview": ["引用预览", "Quote preview"],
   "ui.next.msg.cancelQuote": ["移除引用", "Remove quote"],
 };

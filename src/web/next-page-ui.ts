@@ -793,6 +793,7 @@ ${NEXT_ACCOUNT_HTML}
     <div class="plusmenu" id="plus-menu" hidden></div>
     <div class="attachnote" id="attach-note" role="status" hidden></div>
     <div class="attachrow" id="attach-row" role="list" aria-label="{{ui.attach.list}}" hidden></div><input type="file" id="attach-input" multiple hidden>
+    <div class="composer-pasted" id="composer-pasted" role="group" aria-label="{{ui.next.pasted.label}}" hidden></div>
     <form id="composer-form">
       <textarea id="composer-text" rows="1"></textarea>
       <div class="composer-tools">

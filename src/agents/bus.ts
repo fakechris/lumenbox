@@ -508,7 +508,7 @@ export class AgentBus {
     }
     // The final read belongs after eligibility and batch selection. Keep the original
     // admissions for custody, even when a reminder will open a newer report.
-    let taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits);
+    let taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits, agentId, this.workAttention);
     while (taken.some(m => m.forkReceipt)) {
       const spent = this.spentReports?.(agentId);
       const stale = taken.filter(m => spent?.(m));
@@ -517,7 +517,7 @@ export class AgentBus {
       queue = queue.filter(m => !stale.includes(m));
       if (!queue.length) { this.pending.delete(agentId); return []; }
       this.pending.set(agentId, queue);
-      taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits);
+      taken = selectBatch(this.ready(agentId, conversation), now, this.batchLimits, agentId, this.workAttention);
     }
     if (!taken.length) return [];
     const work = this.workAttention?.begin(agentId, conversation, taken);

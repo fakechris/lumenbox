@@ -6183,6 +6183,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         if (await modelReadinessRoute(route, url, registry, orchestrator.provider, refused, body => send(res, 200, { ...body, capture: mayInspect(url.searchParams.get("agent")!) }), callerRole === "admin")) return;
+        if (route === "POST /api/composing") {
+          const body = await readJson(req), id = String(body.agent ?? ""), topic = String(body.conversation ?? "");
+          if (refused(id)) return;
+          if (registry.tryGet(id) && mayInspect(id) && routineActor() === routineOwner(id) &&
+              (topic === "main" || (/^[a-zA-Z0-9_-]{1,160}$/.test(topic) && !registry.isFreshConversation(id, topic)))) unprompted.queue.editing(id, topic);
+          send(res, 200, {});
+          return;
+        }
         if (route === "POST /api/prompt") { // one path with a phone's message (send-message.ts)
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
