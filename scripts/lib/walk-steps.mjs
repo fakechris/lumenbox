@@ -76,9 +76,12 @@ export const STEPS = [
       const mainUsage = () => c.get("/api/conversation-usage?agent=" + c.meta.agent + "&conversation=main");
       const totals = async () => (await c.get("/api/usage-report?f.kind=turn&f.kind=brief")).totals;
       const before = await totals(), original = await mainUsage();
+      // Both fixture sends can pulse. Begin a fresh composition after their throttle window.
+      await page.waitForTimeout(2100);
       await main.focus();
       const pulse = page.waitForResponse(r => r.url().endsWith("/api/composing"), { timeout: 5000 });
       await main.dispatchEvent("compositionstart");
+      await main.dispatchEvent("compositionend");
       await main.fill("SC-DRAFT");
       const activity = await pulse;
       if (!activity.ok() || Object.keys(activity.request().postDataJSON()).sort().join() !== "agent,conversation") throw new Error("composer activity must carry only its target");
