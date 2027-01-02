@@ -2,7 +2,7 @@
      title: The watchdog: a control loop outside the orchestrator
      family: guide
      status: current
-     updated: 2026-11-06
+     updated: 2027-01-01
 -->
 # The watchdog: a control loop outside the orchestrator
 
@@ -42,7 +42,7 @@ The token can come from `AGENTBOX_WATCHDOG_TOKEN` instead. Other flags:
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--stall-minutes` | 60 | Work in hand with no change on its record for this long is flagged. |
+| `--stall-minutes` | 60 | Work in hand with no change on its record for this long is logged locally. |
 | `--paused-minutes` | 30 | A goal the gate stopped, untouched for this long, is flagged. |
 | `--wait` | 25 | Seconds each `watch` waits for a change; the loop's pace when nothing moves. |
 | `--on-down` | none | A shell command run once per outage when the door stops answering; `WATCHDOG_REASON` says why. |
@@ -78,7 +78,8 @@ token the door no longer accepts is also said once, and is not treated as an out
 Every rule reads the record only, and each says something a person can check by opening the task.
 
 - **Stalled.** The task is in hand, its goal if any is active, and nothing on its record changed
-  for the stall limit.
+  for the stall limit. This observation stays in the watchdog log. It does not update the task,
+  notify its chat or count as unread. A pause still raises a flag.
 - **Stopped and unattended.** The gate stopped a goal for budget, repetition, idling or a failed
   check, and nobody touched it for the paused limit. A person's own pause is never flagged.
 - **Verification failing.** A goal's verification failed twice or more.
@@ -91,7 +92,7 @@ carry may have moved it.
 
 | It may | How |
 |---|---|
-| Flag a task for a person | `raise_attention`: a line on the task, an item on the requester's "needs you" list, a notice in the task's chat |
+| Flag a task for a person | `raise_attention`: a line on the task, an item under "For your information", a notice in the task's chat |
 | Pause a goal its own principal started, stalled two hours or more | `goal_control pause`; only that principal can resume this pause from the door |
 | Say the orchestrator is gone | the `--on-down` command, once per outage, and a log line when it is back |
 

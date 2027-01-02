@@ -141,6 +141,7 @@ if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
   const store = new TaskStore();
   const asked = store.create({ title: "Tidy the walk notes", requester: "chris", assigneeId: ada.id, conversation: "walk-close", origin: { kind: "user" }, now: new Date(Date.now() - 3 * 86_400_000) });
   if (asked && "task" in store.proposeClose(asked.id, ada.id, "the notes were tidied in another request")) closing = { id: asked.id, title: asked.title };
+  if (asked) store.flag(asked.id, "chris", "no change on its record for over 60 minutes while in hand", new Date());
   for (const title of ["Reconcile the walk ledger", "Review the walk archive"]) {
     // Eight days old, so from before a task kept its requester's roster id (INV-3420): it names the sign-in it was asked under.
     const task = store.create({ title, requester: "web:chris", assigneeId: ada.id, origin: { kind: "user" }, now: new Date(Date.now() - 8 * 86_400_000) });

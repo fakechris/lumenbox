@@ -12,7 +12,7 @@ import { mcpServerTools } from "../web/mcp-tools.ts";
 import { ChangeFeed } from "../web/mcp-watch.ts";
 import { type Door, doorClient, DoorUnreachable } from "./client.ts";
 import { Watchdog } from "./main.ts";
-import { DEFAULT_LIMITS, findingsFor } from "./rules.ts";
+import { DEFAULT_LIMITS, findingsFor, lastWatchdogFlag } from "./rules.ts";
 import { taskRecord } from "../web/mcp-record.ts";
 
 const T0 = new Date("2026-11-02T08:00:00.000Z");
@@ -61,7 +61,7 @@ async function sideDoor(board: TaskStore, feed: ChangeFeed, notices: string[]) {
   return { url, token: token.token, stop: () => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); } };
 }
 
-test("end to end: a stalled task gets one flag through the door, lands on the person's list and in its chat, and a quiet board stays quiet", async () => {
+test("end to end: elapsed time stays local while an explicit flag still reaches the person once", async () => {
   const board = new TaskStore(null);
   const feed = new ChangeFeed();
   board.onChange(task => feed.record(task));
@@ -75,24 +75,31 @@ test("end to end: a stalled task gets one flag through the door, lands on the pe
     let now = at(61);
     const logs: string[] = [];
     const watchdog = new Watchdog({ door: doorClient(door.url, door.token), waitSeconds: 0, log: line => logs.push(line), now: () => now });
-    const first = await watchdog.tick();
-    assert.deepEqual(first, [`flagged ${stalled.id} stalled`], "the stalled one, not the fresh one");
-    assert.equal(currentFlag(board.get(stalled.id)!)?.by, "p1", "in the token holder's name");
-    assert.equal(notices.length, 1);
-    assert.match(notices[0]!, /needs a look — Chris: no change on its record/);
-    const attention = attentionFor({ principalId: "p1", identities: [], tasks: board.list(), questions: [], nameOf: id => (id === "p1" ? "Chris" : id) });
-    assert.ok(attention.unread.some(item => item.kind === "flagged" && item.ref === stalled.id && /Chris flagged it/.test(item.detail)), "on the person's list, to read: a flag changes nothing (docs/121 §8a row 12)");
-    assert.equal(board.get(stalled.id)!.status, "doing", "a flag moves nothing");
+    const before = board.get(stalled.id)!.updatedAt;
+    assert.deepEqual(await watchdog.tick(), []);
+    assert.ok(logs.some(line => line.includes(stalled.id) && line.includes("stalled")));
+    assert.equal(lastWatchdogFlag(logs), undefined);
+    assert.equal(lastWatchdogFlag(["watchdog: progress-review t1: review", ...logs]), "watchdog: progress-review t1: review");
+    const unread = () => attentionFor({ principalId: "p1", identities: [], tasks: board.list(), questions: [], nameOf }).unread;
     now = at(90);
-    assert.deepEqual(await watchdog.tick(), [], "the same finding inside the cooldown: nothing said twice");
-    assert.equal(notices.length, 1);
+    assert.deepEqual(await watchdog.tick(), []);
     now = new Date(at(61).getTime() + FLAG_COOLDOWN_MS + 60_000);
-    const later = await watchdog.tick();
-    assert.ok(later.includes(`flagged ${fresh.id} stalled`), "six hours on, the other task is stalled too: its own first flag");
-    assert.equal(notices.filter(text => text.startsWith(stalled.id)).length, 1, "past the watchdog's cooldown, the door's still holds: the same note while the status has not moved is one flag");
+    assert.deepEqual(await watchdog.tick(), []);
+    assert.equal(board.get(stalled.id)!.updatedAt, before);
+    assert.equal(currentFlag(board.get(stalled.id)!), undefined);
+    assert.deepEqual(notices, []);
+    assert.deepEqual(unread(), []);
+    board.flag(stalled.id, "p1", "no change on its record for over 60.5 minutes while in hand", now);
+    assert.deepEqual(unread(), [], "a pre-upgrade timer flag stays in task history only");
+    const client = doorClient(door.url, door.token);
+    for (const key of ["first", "repeat"])
+      await client.call("raise_attention", { task_id: stalled.id, note: "Check the missing invoice" }, { idempotencyKey: key });
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!, /needs a look — Chris: Check the missing invoice/);
+    assert.ok(unread().some(item => item.kind === "flagged" && item.ref === stalled.id));
+    assert.equal(board.get(stalled.id)!.status, "doing");
     board.update(stalled.id, { status: "blocked", note: "waiting on a key" }, "a1");
     assert.equal(currentFlag(board.get(stalled.id)!), undefined, "the status moved: the flag no longer holds");
-    const client = doorClient(door.url, door.token);
     board.update(fresh.id, { status: "done", note: "ok" }, "p2");
     assert.match((await client.call("raise_attention", { task_id: fresh.id, note: "look" }, { idempotencyKey: "x1" })).text, /has ended/);
     assert.match((await client.call("raise_attention", { task_id: "t999", note: "look" }, { idempotencyKey: "x2" })).text, /No task t999/);
@@ -115,11 +122,15 @@ test("it pauses only its own stalled goal, and never resumes, completes or touch
     const calls: string[] = [];
     const real = doorClient(door.url, door.token);
     const spy: Door = { call: (name, args, options) => { calls.push(name); return real.call(name, args, options); } };
-    const watchdog = new Watchdog({ door: spy, waitSeconds: 0, log: () => {}, now: () => at(121) });
+    let now = at(61);
+    const watchdog = new Watchdog({ door: spy, waitSeconds: 0, log: () => {}, now: () => now });
+    assert.deepEqual(await watchdog.tick(), [], "the quiet observation must not delay a real pause");
+    now = at(121);
     const did = await watchdog.tick();
     assert.ok(did.includes(`paused ${own.id}`));
-    assert.ok(!did.includes(`paused ${theirs.id}`), "somebody else's goal is flagged, never paused");
-    assert.ok(did.includes(`flagged ${theirs.id} stalled`));
+    assert.ok(!did.includes(`paused ${theirs.id}`), "somebody else's goal is never paused");
+    assert.ok(!did.includes(`flagged ${theirs.id} stalled`));
+    assert.ok(did.includes(`flagged ${own.id} stalled`));
     assert.equal(board.get(own.id)!.pursuit?.status, "paused");
     assert.equal(board.get(own.id)!.pursuit?.limits.budget, 1000, "budget untouched");
     assert.deepEqual([...new Set(calls)].sort(), ["goal_control", "raise_attention", "task_status", "watch"], "the only doors it knocks on");
@@ -167,7 +178,7 @@ test("the decision model is not asked unless it was given", async () => {
     const judged = new Watchdog({ door: doorClient(door.url, door.token), waitSeconds: 0, log: () => {}, now: () => at(5), judge: async () => { asked++; return "the decision model reads its latest moves as not advancing the checklist"; } });
     const did = await judged.tick();
     assert.equal(asked, 1);
-    assert.deepEqual(did, [`flagged ${goal.id} stalled`], "a judge's no is a flag for a person, nothing more");
+    assert.deepEqual(did, [`flagged ${goal.id} progress-review`], "a judge's no is a flag for a person, nothing more");
   } finally {
     await door.stop();
   }

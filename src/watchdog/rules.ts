@@ -9,7 +9,7 @@
 import type { TaskRecord } from "../web/mcp-record.ts";
 
 export interface WatchdogLimits {
-  /** In hand (status doing) with no change on the record for this long: flagged. */
+  /** In hand (status doing) with no change on the record for this long: diagnostic only. */
   stallMinutes: number;
   /** A goal the gate stopped, untouched for this long: flagged. */
   pausedMinutes: number;
@@ -21,7 +21,11 @@ export interface WatchdogLimits {
 
 export const DEFAULT_LIMITS: WatchdogLimits = { stallMinutes: 60, pausedMinutes: 30, rejections: 2, pauseOwnMinutes: 120 };
 
-export type Rule = "stalled" | "stopped-unattended" | "verification-failing";
+export type Rule = "progress-review" | "stalled" | "stopped-unattended" | "verification-failing";
+
+export function lastWatchdogFlag(lines: readonly string[]): string | undefined {
+  return lines.findLast(line => /watchdog: (stalled|stopped-unattended|verification-failing|progress-review) /.test(line));
+}
 
 export interface Finding {
   taskId: string;
@@ -34,6 +38,13 @@ export interface Finding {
 const minutesSince = (iso: string, now: Date) => (now.getTime() - Date.parse(iso)) / 60_000;
 const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
 
+const timerNote = (limit: number) => `no change on its record for over ${minutes(limit)} while in hand`;
+
+export function isTimerNote(note: string): boolean {
+  const limit = Number(/^no change on its record for over (\S+) /.exec(note)?.[1]);
+  return Number.isFinite(limit) && limit > 0 && note === timerNote(limit);
+}
+
 /** The findings for one task; `mine` says whether the watchdog's principal asked for it. */
 export function findingsFor(record: TaskRecord, mine: boolean, now: Date, limits: WatchdogLimits = DEFAULT_LIMITS): Finding[] {
   if (record.outcome.status !== "in_progress" && record.outcome.status !== "failed" && record.outcome.status !== "incomplete") return [];
@@ -45,7 +56,7 @@ export function findingsFor(record: TaskRecord, mine: boolean, now: Date, limits
     found.push({
       taskId: record.id,
       rule: "stalled",
-      note: `no change on its record for over ${minutes(limits.stallMinutes)} while in hand${pause ? "; the watchdog paused its own goal" : ""}`,
+      note: `${timerNote(limits.stallMinutes)}${pause ? "; the watchdog paused its own goal" : ""}`,
       ...(pause ? { pause: true as const } : {}),
     });
   }

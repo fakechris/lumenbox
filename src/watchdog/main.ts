@@ -131,23 +131,36 @@ export class Watchdog {
     if (findings.length === 0 && this.deps.judge !== undefined && record.pursuit?.status === "active" && now.getTime() - (this.judged.get(record.id) ?? 0) >= JUDGE_EVERY_MS) {
       this.judged.set(record.id, now.getTime());
       const note = await this.deps.judge(record).catch(error => { this.deps.log(`watchdog: judge failed on ${record.id} (${error instanceof Error ? error.message : String(error)})`); return undefined; });
-      if (note !== undefined) findings = [{ taskId: record.id, rule: "stalled", note }];
+      if (note !== undefined) findings = [{ taskId: record.id, rule: "progress-review", note }];
     }
     if (findings.length === 0) return did;
     // Read it again before acting: a note the feed does not carry may have moved it.
     const current = await this.refresh(record.id);
     if (current === undefined) return did;
-    const confirmed = findings.filter(finding => finding.note.startsWith("the decision model") || findingsFor(current, this.mine.has(current.id), now, limits).some(again => again.rule === finding.rule));
-    for (const finding of confirmed) did.push(...(await this.act(finding, current, now)));
+    const latest = findingsFor(current, this.mine.has(current.id), now, limits);
+    for (const finding of findings) {
+      const confirmed = finding.rule === "progress-review" ? finding : latest.find(item => item.rule === finding.rule);
+      if (confirmed && this.fresh(confirmed, now)) did.push(...(await this.act(confirmed, current, now)));
+    }
     return did;
   }
 
+  private cooldownKey(finding: Finding): string {
+    return `${finding.taskId}:${finding.pause ? "pause" : finding.rule}`;
+  }
+
   private fresh(finding: Finding, now: Date): boolean {
-    return now.getTime() - (this.raised.get(`${finding.taskId}:${finding.rule}`) ?? 0) >= RAISE_COOLDOWN_MS;
+    return now.getTime() - (this.raised.get(this.cooldownKey(finding)) ?? 0) >= RAISE_COOLDOWN_MS;
   }
 
   private async act(finding: Finding, record: TaskRecord, now: Date): Promise<string[]> {
     const did: string[] = [];
+    // Elapsed time alone is diagnostic. Raising a flag would also reset updatedAt.
+    if (finding.rule === "stalled" && !finding.pause) {
+      this.raised.set(this.cooldownKey(finding), now.getTime());
+      this.deps.log(`watchdog: observation stalled ${record.id}: ${finding.note}`);
+      return did;
+    }
     const day = now.toISOString().slice(0, 10);
     if (finding.pause === true) {
       const paused = await this.deps.door.call("goal_control", { task_id: record.id, action: "pause" }, { idempotencyKey: `watchdog-pause-${record.id}-${record.updatedAt}` });
@@ -155,7 +168,7 @@ export class Watchdog {
       if (!paused.isError) did.push(`paused ${record.id}`);
     }
     const flagged = await this.deps.door.call("raise_attention", { task_id: record.id, note: finding.note }, { idempotencyKey: `watchdog-flag-${record.id}-${finding.rule}-${day}` });
-    this.raised.set(`${finding.taskId}:${finding.rule}`, now.getTime());
+    this.raised.set(this.cooldownKey(finding), now.getTime());
     this.deps.log(`watchdog: ${finding.rule} ${record.id}: ${flagged.text.split("\n")[0]}`);
     if (!flagged.isError) did.push(`flagged ${record.id} ${finding.rule}`);
     return did;
