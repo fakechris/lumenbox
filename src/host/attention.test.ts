@@ -692,3 +692,22 @@ test("a request kept under an id the roster folded into its person is still that
   assert.deepEqual(mine(["p-ada-before"]), ["question t-merged"], "the viewer's ids include what the roster folded in (decisions.ts viewerOf)");
   assert.deepEqual(mine([]), [], "and without them it is somebody else's");
 });
+
+import { itemPresentation, fileItems, type AttentionItem } from "./attention.ts";
+import { presentation } from "./notification.ts";
+
+test("notification intensity cannot settle a decision or manufacture one from wording (INV-4034)", () => {
+  const rows = { mine: [] as AttentionItem[], unread: [] as AttentionItem[] };
+  const approval = { kind: "approval", ref: "a", detail: "", title: "approve" } as const;
+  const report = { kind: "exception", ref: "b", detail: "", title: "URGENT approve now", decision: false } as const;
+  const urgent = { ...report, ref: "c", urgent: true } as const;
+  const blocked = { ...approval, ref: "d", urgent: true } as const;
+  const diagnostic = { ...report, kind: "waiting", ref: "e", urgent: true } as const;
+  fileItems(rows, [approval, report, urgent, blocked, diagnostic]);
+  assert.deepEqual(rows.mine.map(i => i.ref), ["a", "d"]);
+  assert.deepEqual(rows.unread.map(i => i.ref), ["b", "c"]);
+  assert.equal(itemPresentation(approval, true).decision, true);
+  assert.equal(itemPresentation(urgent, false).decision, false);
+  assert.deepEqual([itemPresentation(diagnostic), itemPresentation(report), presentation({ route: "digest" }),
+    presentation({ route: "notice" }), itemPresentation(approval, true), itemPresentation(urgent), itemPresentation(blocked)].map(x => x.level), [0,1,2,3,4,5,5]);
+});

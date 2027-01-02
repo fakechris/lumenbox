@@ -16,6 +16,7 @@
  * the counts and what is held.
  */
 
+import { presentation, strength } from "./notification.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { appendLine } from "./jsonl.ts";
 
@@ -75,7 +76,8 @@ export class PushBudget {
       this.write({ kind: "exempt", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }
-    if (input.digest !== true && this.counts(input.agentId).sent < this.perDayOf(input.agentId)) {
+    const exhausted = this.counts(input.agentId).sent >= this.perDayOf(input.agentId);
+    if (presentation({ route: input.digest ? "digest" : "notice", exhausted }).level === strength.ordinary) {
       this.write({ kind: "sent", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }

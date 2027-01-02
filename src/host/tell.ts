@@ -1,3 +1,4 @@
+import { presentation, strength } from "./notification.ts";
 import { namedTarget } from "../identity-target.ts";
 /**
  * Tell (INV-1853): a member says one thing to the person in the middle of a turn and keeps working.
@@ -95,10 +96,11 @@ export function admitTell(situation: TellSituation): TellVerdict {
     const minutes = Math.round(situation.gapMs / 6_000) / 10, left = Math.max(1, Math.ceil((situation.gapMs - since) / 1_000));
     return { allow: false, reason: `the last Tell went ${Math.floor(since / 1_000)}s ago and two are at least ${minutes} min apart. Keep working; say it in ${left}s if it still matters, or in your reply` };
   }
-  if (!situation.waited && situation.pushesLeft !== undefined && situation.pushesLeft <= 0) {
+  const notice = presentation({ route: "notice", owed: situation.waited, exhausted: situation.pushesLeft !== undefined && situation.pushesLeft <= 0 });
+  if (notice.level === strength.digest) {
     return { allow: false, reason: "nobody is waiting on this turn and today's allowance of unprompted messages is used. Put it in your reply, which goes out with the daily digest" };
   }
-  return { allow: true, counted: !situation.waited, ...(!situation.waited && situation.busy === true ? { wait: true as const } : {}) };
+  return { allow: true, counted: !situation.waited, ...(notice.waitsForQuiet && situation.busy === true ? { wait: true as const } : {}) };
 }
 
 export interface TellRequest {

@@ -1,3 +1,4 @@
+import { presentation, strength } from "./notification.ts";
 import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
 import { UNREAD_SUBJECT, unreadNames } from "./skills-unread.ts";
 import { handler } from "./routine-help.ts";
@@ -235,11 +236,15 @@ function attentionRoute(item: Pick<AttentionItem, "kind" | "decision" | "stall">
 
 export const isDecision = (item: Pick<AttentionItem, "kind" | "decision">): boolean => attentionRoute(item) === "decision";
 
+export function itemPresentation(item: Pick<AttentionItem, "kind" | "decision" | "stall" | "urgent">, seen?: boolean) {
+  return presentation({ route: attentionRoute(item), urgent: item.urgent === true, ...(seen !== undefined ? { seen } : {}) });
+}
+
 export function classify<T extends AttentionItem>(items: readonly T[]): T[] {
   return items.filter(item => {
-    const route = attentionRoute(item);
-    if (route === "record") return false;
-    item.decision = route === "decision";
+    const shown = itemPresentation(item);
+    if (shown.level === strength.silent) return false;
+    item.decision = shown.decision;
     return true;
   });
 }
@@ -789,7 +794,7 @@ export function attentionFor(input: AttentionInput): Attention {
     return Date.parse(a.deadline) - Date.parse(b.deadline);
   };
   // What is urgent leads (INV-2643); the rest keep the order above.
-  const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
+  const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(itemPresentation(b).urgent) - Number(itemPresentation(a).urgent) || byDeadline(a, b);
   const sorted = admitted.sort(urgentFirst);
   return { stages, ...(history.length ? { history } : {}), ...(Number.isFinite(nextRetirement) ? { retireInMs: nextRetirement } : {}),
     mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
