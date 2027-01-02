@@ -1,26 +1,46 @@
 /**
- * An organisation with invented people for the console's layout checks (ui-requests.mjs, ui-audit.mjs): two Admins, a member
+ * An organisation with invented people for the console's layout checks (ui-requests.mjs, ui-audit.mjs, ui-join-wait.mjs): two Admins, a member
  * with the audit duty, four people asking to join, one of them declined before and one removed, and a held directory sync.
- * The department's line names its Admin by their sign-in, as lines written before 0.5.34 do.
+ * The department's line names its Admin by their sign-in, as lines written before 0.5.34 do. The vendor is a stand-in: a
+ * sign-in's code is who signs in, and the bot's messages are kept in `sent` instead of leaving this computer.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as lark from "@larksuiteoapi/node-sdk";
 import { resetConfigEnvForTests } from "../../src/config.ts";
 import { directorySource } from "../../src/host/directory.ts";
 import { startWebServer } from "../../src/web/server.ts";
 import { makeSession, SESSION_COOKIE, sessionKey } from "../../src/web/session.ts";
 
-const KEYS = ["AGENTBOX_HOME", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE", "AGENTBOX_UI_TOKEN"];
+const KEYS = ["AGENTBOX_HOME", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE", "AGENTBOX_UI_TOKEN", "FIXTURE_APP_ID", "FIXTURE_APP_SECRET"];
 const saved = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
 const TOKEN = "joining-fixture";
 export const shots = process.env.UI_LAYOUT_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
-export async function installation() {
+/** Feishu as the sign-in asks it. */
+const vendor = async (url, init = {}) => {
+  const address = String(url), ok = body => Response.json({ code: 0, ...body });
+  if (address.includes("tenant_access_token")) return ok({ tenant_access_token: "fixture", expire: 7200 });
+  if (address.includes("oauth/token")) return ok({ access_token: String(init.body).match(/"code":"([^"]+)"/)?.[1] ?? new URLSearchParams(String(init.body)).get("code"), expires_in: 7200 });
+  if (address.includes("user_info")) { const who = new Headers(init.headers).get("authorization").slice("Bearer ".length); return ok({ data: { open_id: who, name: who, tenant_key: "fixture" } }); }
+  const user = address.match(/contact\/v3\/users\/([A-Za-z]+)/)?.[1];
+  return ok({ data: user === undefined ? {} : { user: { open_id: user, department_ids: ["10"] } } });
+};
+
+/** `bot`: the channel's bot runs too, and what it writes is in `sent`. */
+export async function installation({ bot = false } = {}) {
+  const sent = [];
+  lark.defaultHttpInstance.defaults.adapter = async config => {
+    const url = String(config.url), data = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+    if (url.includes("im/v1/messages")) sent.push({ to: data.receive_id, text: JSON.parse(data.content).text });
+    return { data: url.includes("tenant_access_token") ? { code: 0, tenant_access_token: "fixture", expire: 7200 } : { code: 0, data: { message_id: "om_fixture" } }, status: 200, statusText: "OK", headers: {}, config };
+  };
   for (const key of KEYS) delete process.env[key];
   const home = mkdtempSync(join(tmpdir(), "lumen-joining-"));
   process.env.AGENTBOX_HOME = home;
+  if (bot) Object.assign(process.env, { FIXTURE_APP_ID: "app", FIXTURE_APP_SECRET: "fixture" });
   const save = (name, data) => writeFileSync(join(home, name), JSON.stringify(data));
   const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString(), day = 24 * 60;
   const source = directorySource("fixture", 1, "app", "feishu");
@@ -51,9 +71,9 @@ export async function installation() {
   resetConfigEnvForTests();
   let listening = "";
   const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: TOKEN, useBox: false, desktop: false, onLog: () => {}, onReady: url => { listening = url; },
-    loginFetch: async url => String(url).includes("tenant_access_token") ? Response.json({ code: 0, tenant_access_token: "fixture", expire: 7200 }) : Response.json({ code: 0, data: {} }),
+    loginFetch: vendor,
     personalBoxDriver: { start: async () => "http://127.0.0.1:1", remove: async () => {} } });
-  return { base: new URL(listening).origin, home, stop: async () => { await stop(); rmSync(home, { recursive: true, force: true }); } };
+  return { base: new URL(listening).origin, home, sent, stop: async () => { await stop(); rmSync(home, { recursive: true, force: true }); } };
 }
 
 /** The cookies of somebody signed in at the fixture, in a language. */

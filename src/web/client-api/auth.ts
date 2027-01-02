@@ -128,6 +128,7 @@ export function checkJoinRequest(call: Call) {
   const found = call.deps.devices.waits?.check(token) ?? { state: "unknown" as const };
   // A guess is a sign-in try; a wait that was one of ours is not a guess.
   if (found.state === "unknown") call.signInFailed("wait-token");
+  if (found.state === "declined") return refuse("join-declined");
   if (found.state === "unknown" || found.state === "ended") return refuse("join-wait-over");
   if (found.state === "asked") return askedToJoin(call, token);
   return signedIn(call, { principalId: found.principalId, identity: found.identity, via: "sign-in" }, "oauth", found.providerId);

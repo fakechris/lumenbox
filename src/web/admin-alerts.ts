@@ -11,8 +11,8 @@ import type { Locale } from "../i18n/locale.ts";
 
 type Level = "all" | "limits" | "off";
 type Recipient = { key: string; person: string; door: string; identity: string; type: string };
-type Delivery = { person: string; door: string; key: string; status: "pending" | "accepted" | "unknown" | "unavailable" | "filtered" | "combined" };
-type Alert = { runtime?: RuntimeNotice; kind?: SpendNotice["kind"]; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
+export type Delivery = { person: string; door: string; key: string; status: "pending" | "accepted" | "unknown" | "unavailable" | "filtered" | "combined" };
+type Alert = { runtime?: RuntimeNotice; kind?: SpendNotice["kind"] | "join"; id: string; at: string; agentId?: string; turnId?: string; conversation?: string; runId?: string;
   zh: string; en: string; deliveries: Delivery[] };
 type State = { latest?: Record<string, { event: RuntimeNotice; id: string }>; levels: Record<string, Level>; recent: Alert[] };
 type Dependencies = {
@@ -29,13 +29,18 @@ type Dependencies = {
 };
 
 export function alertLink(base: string | undefined, id: string): string | undefined {
+  return outsideLink(base, url => { url.searchParams.set("adminAlert", id); });
+}
+
+/** A page of this installation as somebody outside it opens it: undefined where its address is unset, or only reaches itself. */
+export function outsideLink(base: string | undefined, to: (url: URL) => void): string | undefined {
   if (!base) return;
   try {
     const url = new URL(base);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
     const host = url.hostname.toLowerCase().replace(/\.$/, "");
     if (isLoopbackHost(host, { subdomains: true }) || classifyAddress(host) === "unspecified") return;
-    url.hash = ""; url.search = ""; url.searchParams.set("adminAlert", id);
+    url.hash = ""; url.search = ""; to(url);
     return url.href;
   } catch { return; }
 }
@@ -134,6 +139,35 @@ export class AdminAlerts {
     return this.deliver("", undefined, undefined, { door, seconds, reason });
   }
 
+  /**
+   * People who asked to join and wait for an Admin (join-notices.ts): one message to every Admin but those who turned
+   * private messages off. An Admin who asked for budgets and security only is told too: somebody is waiting for an answer.
+   * Resolves to what became of each, or undefined when this page's own record cannot be kept and nothing was sent.
+   */
+  async joins(text: Record<Locale, string>, link: string | undefined): Promise<Delivery["status"][] | undefined> {
+    if (this.failed) return;
+    const targets = this.recipients(), item: Alert = { id: randomUUID(), at: new Date().toISOString(), kind: "join", zh: text.zh, en: text.en,
+      deliveries: targets.map(({ key, person, door }) => ({ key, person, door, status: this.state.levels[key] === "off" ? "filtered" : "pending" })) };
+    const previous = this.state;
+    this.state = { ...previous, recent: [item, ...previous.recent].slice(0, 100) };
+    try { this.save(); } catch { this.state = previous; this.deps.log("Could not record a notice about requests to join. No message sent."); return; }
+    await this.send(item, targets, link);
+    return item.deliveries.map(delivery => delivery.status);
+  }
+
+  /** Every pending delivery of this notice, each in its door's language, and how it went written down as it comes in. */
+  private async send(item: Alert, targets: readonly Recipient[], link: string | undefined): Promise<void> {
+    await Promise.all(targets.map(async (target, i) => {
+      const delivery = item.deliveries[i];
+      if (delivery?.status !== "pending") return;
+      const line = item[this.deps.locale(target.door)] + (link ? "\n" + link : "");
+      delivery.status = await privateNotice(this.deps.adapter(target.identity), target.type, target.identity, line);
+      this.persist();
+    }));
+  }
+
+  private persist(): void { try { this.save(); } catch { this.deps.log("Could not save admin alert delivery state"); } }
+
   publish(text: string, agentId?: string, detail?: SpendNotice) {
     return this.deliver(text, agentId, detail);
   }
@@ -220,14 +254,8 @@ export class AdminAlerts {
         return;
       }
     }
-    const persist = () => { try { this.save(); } catch { this.deps.log("Could not save admin alert delivery state"); } };
-    if (!runtime) persist();
-    for (const [i, target] of targets.entries()) {
-      const d = item.deliveries[i];
-      if (!d || d.status !== "pending") continue;
-      const line = item[this.deps.locale(target.door)] + (link ? "\n" + link : "");
-      void privateNotice(this.deps.adapter(target.identity), target.type, target.identity, line).then(status => { d.status = status; persist(); });
-    }
+    if (!runtime) this.persist();
+    void this.send(item, targets, link);
     return item;
   }
 }

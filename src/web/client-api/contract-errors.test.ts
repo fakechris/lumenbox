@@ -311,6 +311,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "auth-provider-unknown": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, provider: "nope" } }),
     "auth-redirect-invalid": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, redirectUri: "https://evil.example/callback" } }),
     "auth-code-invalid": () => box.call(box.op("exchangeOAuthCode"), { body: WELL_FORMED.exchangeOAuthCode }),
+    "join-declined": undefined,
     "join-wait-over": () => box.call(box.op("checkJoinRequest"), { body: WELL_FORMED.checkJoinRequest }),
     "pairing-code-invalid": () => box.call(box.op("pairDevice"), { body: WELL_FORMED.pairDevice }),
     "refresh-superseded": async () => {

@@ -447,11 +447,15 @@ that §4 and docs/110 left open:
   moment; the app only asks again, every 15 seconds while its page is open and when it is opened
   again. The token proves the sign-in just made (`<door>:<subject>`) and admits nobody: a check from
   somebody not let in gets nothing. It works once, for seven days; it is over sooner when the request
-  is dismissed, the door is given another app or organisation, or the person's access ends. All of those
-  answer `join-wait-over`, and the person signs in again. Kept as a hash in `join-waits.json`, so a
-  restart ends no wait. An older server sends no `wait`, nor does the public pilot: there the person
-  signs in again, as before. Nothing wakes the phone when the app is closed; the channel's own message
-  (*your assistant is ready*) tells the person.
+  is dismissed, the door is given another app or organisation, or the person's access ends. A dismissed
+  request answers `join-declined` (1.38): the app says that the request was declined, without the Admin's
+  reason, and signing in asks again. All the others answer `join-wait-over`, and the person signs in
+  again. An app that does not know `join-declined` takes it for a wait that is over, as before. Kept as
+  a hash in `join-waits.json`, so a restart ends no wait. An older server sends no `wait`, nor does the public pilot: there the person
+  signs in again, as before. Nothing wakes the phone when the app is closed; the channel's bot writes to
+  the person when the request is approved or declined (docs/109 §3), and when their assistant is ready.
+  A browser waits too, on `/join-request` (`src/web/join-wait-page.ts`), with a wait of its own that
+  signs nobody in and that `POST /auth/join/check` does not know.
 - **Pairing**: *Connect a phone*, the icon beside the account, shows a QR code holding
   `lumenbox://pair#server=<public origin>&code=<code>` (the fragment, so nothing on the way logs it):
   two minutes, once, signing the phone in as the person who showed it. Showing one needs a recent

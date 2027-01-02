@@ -583,7 +583,7 @@ not apply to another.
 | `enrolled` | the roster people an activation made: `people` (`subject`, `principalId`), one line for the act however many. `migrated: true` when they were made after the fact — by home format 2 from an activation older than INV-2220 (§2.0), or by a server start finishing an activation that had made nobody: no box is asked for on their behalf, and they get theirs at their first use |
 | `admitted` | the activated subject's first sign-in through the door, as `principalId`. In a ledger written before INV-2220 it is also when the roster gained them |
 | `boxes` | personal boxes were asked for on behalf of the roster people in `people` (`count` of them): `by` the Admin whose activation it followed, or `start` for people a stopped server had left queued. What became of each is the box's own record |
-| `told` | the person was told their assistant is ready, by their agent through the door (`delivered: true`), or the door would not carry it (`delivered: false`, `why`): `by` `activation` for the first try, else the Admin who asked again. Only for people an activation asked a box for |
+| `told` | the person was told their assistant is ready, by their agent through the door (`delivered: true`), or the door would not carry it (`delivered: false`, `why`). With `decision` (`approved`, `refused`) it is the message about the Admin's answer instead, and `by` is that Admin. Without one: `by` `activation` for the first try, else the Admin who asked again. Only for people an activation asked a box for, unless it has a `decision` |
 | `listed` | a sync listed people who had been activated before the directory showed them |
 | `left` | a sync no longer listed an activated person: the sign-in this source gave them was ended (`principalId` when they had signed in). Nothing else was changed |
 | `hold` | a sync was not believed and changed nothing: `reason` (`empty`: it listed nobody; `halved`: fewer than half the people of the one before; `many`: more than 5 people and more than 10% of the source's `standing` activations would leave) and the `people` it would have ended |
@@ -940,8 +940,17 @@ hours and when it was said; it goes when the device ends, and when the gateway a
 waiting for an Admin to let its person in, the SHA-256 of its wait token, the door, the identity the
 sign-in proved, which app and organisation the door had then, and when. A wait lets nobody in
 after seven days; its line goes when it is spent, and one that is over goes at its next check or when
-another wait begins. A lost file costs those phones another sign-in. Not in `audit
+another wait begins. `page` marks one a browser holds (`/join-request`): it shows what became of the
+request and signs nobody in. `turnedDown` marks one whose request an Admin turned down, kept so that the
+phone or the page can say so. A lost file costs those phones another sign-in. Not in `audit
 export`: `activations.jsonl` has the request and who decided it, `tokens.jsonl` the device that came of it.
+
+`join-notices.json` (docs/109 §3, mode 0600, replaced whole on each change) is state: for each request
+to join that still waits, when the Admins were written to about it, whether the message reached one of
+them, when it is tried again and whether the day's reminder went; and when they were last written to
+at all. It is written before a message is sent, so a restart repeats none. A request's line goes when
+it is answered. Lost, the Admins hear once more of who still waits. Not in `audit export`:
+`activations.jsonl` has the requests, and `told` what each person was told.
 
 Two more files the host keeps for its boxes are state, not records: `box-pins.json` — for each
 box reached over HTTPS with a certificate no authority vouches for, the SHA-256 of the public key

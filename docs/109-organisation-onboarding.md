@@ -78,6 +78,30 @@ person is not sent it. Two Admins can have the same request open: the first answ
 the second press changes nothing and is answered with who decided, what and when (409 with
 `decided`), also when it asks for another role. The record names an Admin by their roster id.
 
+**Who hears about a request** (`src/web/join-notices.ts`, started by `src/web/joining.ts`). A
+DingTalk or Feishu door's bot writes, in the door's language, and nothing waits for it:
+
+| When | To | What |
+|---|---|---|
+| A minute after somebody asks | Every Admin who wants private alerts | Who asks, with department or that the directory does not list them, and the address of Requests. One message for everybody who asked meanwhile; five names, the rest counted |
+| Again at most every ten minutes | The same | Only those not named before |
+| A day after that message, once | The same | Who is still waiting |
+| Approved | The person | That they can sign in, with the address; or that their assistant is being set up, when a box was asked for. Somebody activated without asking hears it too, unless their assistant will write |
+| Declined | The person | That it was declined and to talk to an Admin. Never the reason |
+
+A message that reached no Admin is tried again after ten minutes and an hour, and then waits for
+the day's reminder; the request says so on the page meanwhile. Each Admin's delivery is listed
+with the other private alerts, and an Admin who turned those off gets none of these. Whether a
+person was reached is in the ledger (`told`) and on the Audit page, and the Admin who decided is
+told at once when they were not. No message is sent twice because its answer was lost. A name is
+written without line breaks and addresses, so that nobody can put a link into the bot's words.
+
+**The page that waits** (`src/web/join-wait-page.ts`). A browser whose sign-in asked to join is
+left on `/join-request`. It asks again every 15 seconds while it is in front and changes by itself:
+approved, with one button that signs in through the same channel; declined; or over, after seven
+days. It signs nobody in by itself, because a browser can be shared. A phone that waits goes in by
+itself (docs/106 §8.1).
+
 **One place to answer.** The console's Requests page lists everybody who asks to join and every
 held directory sync, for all doors, above the other reviews. The Overview, Onboarding, the
 directory settings and the application say that something waits and link there; none of them

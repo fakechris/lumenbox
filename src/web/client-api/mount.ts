@@ -419,6 +419,8 @@ export function mountClientApi(server: {
       take: (id: string) => signIns.take(id),
       finish: (id: string, outcome: DoorOutcome, providerId: string) => signIns.finish(id, outcome.kind === "asked" ? { ...outcome, source: server.joins?.source(providerId) } : outcome),
     },
+    /** The waits themselves, for the page that waits in a browser (join-wait-page.ts). */
+    joinWaits: waits,
     /** An Admin turned a request to join down: the phones that wait on it are told so, whatever is asked for or approved later. */
     requestTurnedDown: (providerId: string, subject: string) => {
       const identity = `${providerId}:${subject}`;

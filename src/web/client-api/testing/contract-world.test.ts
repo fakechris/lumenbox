@@ -64,6 +64,7 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "work-continue-paused": "send-message.test.ts: paused continuation refusal passes through the send path",
   "work-continue-withdrawn": "send-message.test.ts: withdrawn continuation refusal passes through the send path",
   "goal-resume-stopped": "work-stop-scenario.test.ts: continuing stopped work returns a conflict to the client",
+  "join-declined": "sign-in.test.ts: a phone whose request an Admin declined",
   "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
   "attachment-missing": "attachments.test.ts: a sent file whose kept copy is lost, asked for by its id and by the link given before",};
 

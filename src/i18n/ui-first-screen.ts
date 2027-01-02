@@ -207,6 +207,8 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.console.join.decline": ["拒绝", "Decline"],
   "ui.org.console.join.decline-sure": ["拒绝{name}的申请？对方可以再次申请。", "Decline {name}'s request? They can ask again."],
   "ui.org.console.join.decline-reason": ["原因（可不填），只有管理员能看到", "Reason (optional). Only Admins see it."],
+  "ui.org.console.join.not-told": ["没能在{channel}里通知对方，请用别的方式告诉对方。", "They couldn't be messaged in {channel}, so let them know another way."],
+  "ui.org.console.join.admins-not-told": ["这条申请没能私聊通知到任何管理员。", "No Admin could be messaged about this request."],
   "ui.org.console.onboarding": ["入职与目录", "Onboarding"],
   "ui.org.console.sandbox-count": ["个人沙盒", "Personal sandboxes"],
   "ui.org.console.members": ["成员与权限", "Members"],

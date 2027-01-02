@@ -374,6 +374,7 @@ import { InviteStore } from "./invite-store.ts";
 import { Directories } from "../host/directory.ts";
 import { Activations, activationRole } from "../host/activations.ts";
 import { admission, activationRoute, joinRequestWords } from "./activation-routes.ts";
+import { startJoining } from "./joining.ts";
 import { lastRemoval } from "./join-requests.ts";
 import { directoryHelpers } from "../channels/directory-sources.ts";
 import { mayReadScopedEvent } from "./event-visibility.ts";
@@ -2931,13 +2932,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
   const admissionDeps = { activations: new Activations(), directories, principals, credentials: directoryCredentials, fetch: options.directoryFetch ?? fetch,
     signOut: (id: string) => { epochs.bump(id); }, revokeTokens: (ids: readonly string[], signInOnly?: boolean) => { mcpTokens.revokeFor(ids, signInOnly); v1.endAccess(ids, signInOnly === true, "directory"); }, log,
+    decided: (...told: Parameters<typeof joining.decided>) => joining.decided(...told),
     boxes: (people: readonly { id: string; name: string }[]) => autoBoxes.activated(people, person => tr("ui.personal.defaultName", localeOfPerson(person.id), { name: person.name })) };
   const onboarding = members.attach({ activations: admissionDeps.activations, reach, autoBoxes, publicUrl: () => configuredPublicUrl(), sourceOf: door => directoryCredentials(door)?.source,
     quotaOf: id => personalQuotaFor(id, loadConfig(), directories.membership([id], directorySources())) }); // estimate, progress, telling people (INV-2220)
   const orgAdmission = admission(admissionDeps); chatDesk = orgAdmission;
   orgAdmission.catchUp(channelRecords.map(record => record.id)); // an activation a crash interrupted is finished, and boxes owed from before are queued (INV-2220)
   void members.catchUp(channelRecords.map(record => record.id), door => directoryCredentials(door)?.source); // and whoever the record owes "assistant ready" is told (INV-2304)
-  const directoryRefresh = setInterval(() => { void orgAdmission.refreshStale(channelRecords.map(record => record.id)); }, 60 * 60_000); directoryRefresh.unref();
+  const joining = startJoining({ home: agentboxHome(), activations: admissionDeps.activations, admission: orgAdmission, sourceOf: door => directoryCredentials(door)?.source, doors: () => channelRecords,
+    alerts: adminAlerts, adapter: key => channels.adapterFor(key), locale: doorLocale, publicUrl: configuredPublicUrl, secureCookies: () => secureCookies, waits: v1.joinWaits, send, log });
   // The web sign-in through a Feishu or DingTalk door (INV-1701, INV-729): one dispatcher in door-sign-in.ts.
   const accountDeps = {
     principals, epochs, roleLabel,
@@ -2949,7 +2952,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     publicUrl: configuredPublicUrl, feishuDomain: () => process.env.FEISHU_DOMAIN ?? "feishu", fetch: options.loginFetch ?? fetch,
     bootstrap, setupPending: bootstrapPending, principals, send, log, admit: (...who) => orgAdmission.admit(...who),
     sessionCookie: (identity, principalId, cookieHeader) => signInCookies(cookieHeader, identity, principalId, accountDeps),
-    secureCookies: () => secureCookies, device: v1.doorSignIn, // a phone's sign-in through the same door (INV-2214)
+    secureCookies: () => secureCookies, waits: joining.cookie, device: v1.doorSignIn, // a phone's sign-in through the same door (INV-2214)
     attempts: {
       blocked: res => signIns.blocked(attemptFrom(res.req, "door")),
       failed: (res, reason, account, counts) => signIns.failed(attemptFrom(res.req, "door", account), reason, counts),
@@ -3046,6 +3049,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next")), invites.enabled), "text/html");
         return;
       }
+      if (joining.page(route, req, url, res)) return; // what became of a request to join
       const accountReply = await accountRoute(route, req, {
         ...accountDeps,
         gateway: callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey())).userId !== undefined,
@@ -4590,6 +4594,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (peopleReply !== undefined) { if (peopleReply.status !== 0) send(res, peopleReply.status, peopleReply.body); return; }
         const activationReply = await activationRoute(route, url.searchParams, { ...admissionDeps, admission: orgAdmission, refusedAdmin: refusedAdminNow, readJson: readBody,
           callerId: personOf, doors: () => channelRecords, onboarding, boxesHeld: id => personalBoxesOf(registry.listBoxes(), id).length, turnedDown: v1.requestTurnedDown,
+          adminsReached: joining.adminsReached,
           teamSandbox: () => registry.listBoxes().some(box => box.members === "everyone"), removal: (id, since) => lastRemoval(agentboxHome(), id, since) });
         if (activationReply !== undefined) { if (activationReply.status !== 0) send(res, activationReply.status, activationReply.body); return; }
 
@@ -4612,11 +4617,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           principals.requireOrganisation();
           // Through a door whose directory covers them it is an activation: the person, their box and their agent as any activation makes them (INV-2221, INV-2220).
-          const role0 = activationRole(body.role ?? "driver"), door0 = identity.split(":")[0] ?? "";
+          const role0 = activationRole(body.role ?? "driver");
           const activated = role0 === undefined ? undefined : orgAdmission.approveRequest(identity, role0, personOf() ?? "operator", knock !== undefined);
           if (activated?.conflict !== undefined) { knocks.delete(identity); send(res, activated.conflict.status, activated.conflict.body); return; }
           if (activated !== undefined) {
-            knocks.delete(identity); void channels.push(door0, identity, tr("access.activated", doorLocale(door0)));
+            knocks.delete(identity); if (!activated.already) joining.approvedInChat(identity, personOf() ?? "operator"); // they asked in the chat, and are told there
             send(res, 200, { principals: principals.list(), knocks: [...knocks.values()] }); return;
           }
           if (knock === undefined) { send(res, 404, apiError("knock-unknown")); return; }
@@ -6503,7 +6508,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     clearInterval(boxWatch); diskWatch.stop();
     clearInterval(teachWatch);
     // Same reason as the backups: an old tick beside a new one delivers a reminder twice (INV-861).
-    clearInterval(reminderTimer); clearInterval(directoryRefresh);
+    clearInterval(reminderTimer); joining.stop();
     // And every other sweep this server set going (INV-2852): left running, each fires beside the next server's on stores this one no longer owns.
     for (const timer of [owedSweep, digestTimer, abandonedTimer, questionTimer, boardTimer, livenessTimer, wedgeTimer, upgradeTimer, spendSweep, involuteTimer]) clearInterval(timer);
     stopNotices(); help.stop();

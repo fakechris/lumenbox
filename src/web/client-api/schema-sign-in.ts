@@ -34,12 +34,12 @@ export const SIGN_IN_SCHEMAS = {
 
 export const JOIN_WAIT_OPERATION = {
   operationId: "checkJoinRequest", method: "POST", path: "/auth/join/check", auth: "none", tier: "stable", response: "DeviceSignIn", requestBody: "JoinCheck",
-  secret: true, signIn: true, repeats: true, errors: ["join-wait-over", "sign-in-limited"],
+  secret: true, signIn: true, repeats: true, errors: ["join-declined", "join-wait-over", "sign-in-limited"],
   summary: "Whether an Admin let this device's person in, and the end of its sign-in if so",
   description: [
     "For a device whose sign-in was answered `asked_to_join` with a `wait`. Still with the Admins: `asked_to_join` again, with the same `wait`. Let in: `authenticated`,",
     "with the device's tokens and `me` as `POST /auth/oauth/exchange` answers them, and the wait is spent. Send each check with its own `Idempotency-Key` and a retry",
-    "with the same one, so a lost answer is not a lost sign-in. `join-wait-over`: the request is no longer waiting and the person was not let in, the wait is over",
+    "with the same one, so a lost answer is not a lost sign-in. `join-declined`: an Admin declined the request. `join-wait-over`: the request is no longer waiting and the person was not let in, the wait is over",
     "seven days old or spent, or the channel signs people in to something else now; the person signs in again. A token this server never gave counts as a sign-in try.",
   ].join(" "),
 } as const satisfies Operation;

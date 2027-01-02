@@ -203,3 +203,13 @@ test("joining: a directory id that became somebody else later does not take the 
     assert.deepEqual((await auditTimeline(root, {}, NAMES)).former.map(person => person.id), ["p-first", "p-second"], "both can still be looked up");
   }
 });
+
+test("joining: whether a person heard what was decided is a line of its own, by the Admin who decided", async () => {
+  const root = tempDir("audit-joining-told-"), source = { channelId: "ding", incarnation: 1, tenantKey: "k" }, at = (minute: number) => `2026-12-01T08:0${minute}:00.000Z`;
+  writeFileSync(join(root, "activations.jsonl"), [
+    { type: "request", subject: "bo", name: "Bo" }, { type: "dismiss", subject: "bo", name: "Bo", by: "p-admin" }, { type: "told", by: "p-admin", subject: "bo", delivered: false, decision: "refused" },
+    { type: "told", by: "p-admin", subject: "cy", principalId: "p-cy", delivered: true, decision: "approved" }, { type: "told", by: "activation", subject: "cy", principalId: "p-cy", delivered: true },
+  ].map((event, n) => line({ at: at(n), source, ...event })).join(""));
+  const rows = (await auditTimeline(root, { kind: "activation" }, NAMES)).rows.reverse();
+  assert.deepEqual(rows.slice(2).map(row => [row.act, row.by]), [["activation.not-told-refused", "p-admin"], ["activation.told-approved", "p-admin"], ["activation.told", "activation"]]);
+});
