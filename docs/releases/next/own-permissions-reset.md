@@ -1,0 +1,2 @@
+section: Fixed
+In an organisation, the two quick actions under Settings → Supervision act only on your own things, for an Admin too. "Clear sandbox browser cookies & logins" clears your own sandbox (each one, if you have several), and "Reset to default approval policy" resets your own policy and ends the standing approvals of your own agents. Before, an Admin's press did it to every member's sandbox and agent. A personal installation works as before.
